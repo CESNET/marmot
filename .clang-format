@@ -1,0 +1,21 @@
+BasedOnStyle: Google
+DerivePointerAlignment: false
+PointerAlignment: Left
+# clang-format 21 has no c++23.
+Standard: Latest
+ColumnLimit: 100
+IndentWidth: 4
+AccessModifierOffset: -2
+InsertBraces: true
+InsertNewlineAtEOF: true
+# Library headers get their own group, after the C++ standard library.
+IncludeBlocks: Regroup
+IncludeCategories:
+  - Regex: '^<(catch2|json-c|libtrap|libubox|libubus|netlink|ubus|ubusmsg|uci|udebug|unirec)[_/.]'
+    Priority: 3
+  - Regex: '^<.*\.h>'
+    Priority: 1
+  - Regex: '^<'
+    Priority: 2
+  - Regex: '.*'
+    Priority: 4

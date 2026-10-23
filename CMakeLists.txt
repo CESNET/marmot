@@ -57,6 +57,9 @@ function(marmot_add_unit_tests name)
     endif()
 endfunction()
 
-# Each layer links only the ones before it.
+# Each layer links only the ones before it (unit tests may also use tests/support).
 add_subdirectory(src)
 add_subdirectory(plugins)
+if(MARMOT_BUILD_TESTS)
+    add_subdirectory(tests)
+endif()

@@ -1,0 +1,16 @@
+#include "core/clock.h"
+
+#include <chrono>
+
+namespace marmot {
+
+// Out of line, so that plugins do not get weak copies of the vtable.
+Clock::~Clock() = default;
+
+Clock::MonotonicTime SystemClock::monotonicNow() const noexcept {
+    return std::chrono::steady_clock::now();
+}
+
+Clock::WallTime SystemClock::wallNow() const noexcept { return std::chrono::system_clock::now(); }
+
+}  // namespace marmot

@@ -1,1 +1,13 @@
 # Plain C++ without OpenWrt dependencies, testable on any host.
+add_library(marmot_core STATIC
+    clock.cc
+)
+target_include_directories(marmot_core PUBLIC "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(marmot_core PRIVATE marmot_defaults)
+
+marmot_add_unit_tests(marmot_core_test
+    SOURCES
+        clock_test.cc
+    LIBRARIES
+        marmot_core
+)

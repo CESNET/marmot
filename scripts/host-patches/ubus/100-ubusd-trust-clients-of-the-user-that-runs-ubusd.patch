@@ -1,0 +1,29 @@
+Subject: ubusd: trust clients of the user that runs ubusd
+
+ubusd_acl_check() lets only root clients through without an ACL entry,
+and ubusd loads ACL files only if they are owned by root. A private
+ubusd that a normal user starts with -s therefore refuses everything
+that its clients do as that user: registering objects, sending and
+listening for events, calling methods.
+
+Lets clients whose uid equals ubusd's effective uid through, as root is.
+They could do anything that ubusd does anyway.
+
+Host only: on OpenWrt, ubusd runs as root and must enforce ACLs for
+services that drop privileges, so this patch is never used there.
+
+diff --git a/ubusd_acl.c b/ubusd_acl.c
+index 438fa50..4b6d7f9 100644
+--- a/ubusd_acl.c
++++ b/ubusd_acl.c
+@@ -108,6 +108,10 @@ ubusd_acl_check(struct ubus_client *cl, const char *obj,
+ 	if (!cl || !cl->uid || !obj)
+ 		return 0;
+ 
++	/* Host only: trust clients of the user that runs this ubusd. */
++	if ((uid_t) cl->uid == geteuid())
++		return 0;
++
+ 	/*
+ 	 * Since this tree is sorted alphabetically, we can only expect
+ 	 * to find matching entries as long as the number of matching

@@ -1,0 +1,84 @@
+From 8dfee69c250c4bb781c90bc642daa2771f91240a Mon Sep 17 00:00:00 2001
+From: Felix Fietkau <nbd@nbd.name>
+Date: Fri, 10 Jul 2026 09:57:48 +0200
+Subject: [PATCH] ubusd_main: do not abort startup when the default socket dir
+ fails
+
+mkdir_sockdir() creates the directory of the compile-time default
+socket path and was originally best effort: commit d1d9ddf98d39
+ignored the mkdir result, and usock() reports a clear error if the
+requested socket path is actually unusable. The strdup check added in
+a564b8dcb395 also made any mkdir failure abort startup, so ubusd
+started with -s pointing to a perfectly usable location exits silently
+when /var/run is read-only or otherwise restricted, a common setup in
+containers.
+
+Reproduced with a read-only tmpfs on /run: ubusd -s /tmp/... exited at
+startup with no diagnostic; it now starts and serves. Make the helper
+best effort again, keeping the warning about a non-directory entry in
+the way.
+
+Signed-off-by: Felix Fietkau <nbd@nbd.name>
+---
+ ubusd_main.c | 21 +++++++++------------
+ 1 file changed, 9 insertions(+), 12 deletions(-)
+
+diff --git a/ubusd_main.c b/ubusd_main.c
+index 3641adf..2ee642c 100644
+--- a/ubusd_main.c
++++ b/ubusd_main.c
+@@ -296,32 +296,31 @@ static struct uloop_fd sighup_ufd = {
+ 	.cb = sighup_fd_cb,
+ };
+ 
+-static int mkdir_sockdir()
++/*
++ * Best effort only: the -s option may point somewhere else entirely, and
++ * usock() reports a clear error if the requested socket path is unusable.
++ */
++static void mkdir_sockdir(void)
+ {
+ 	char *ubus_sock_dir, *tmp;
+-	int ret = 0;
+ 
+ 	ubus_sock_dir = strdup(UBUS_UNIX_SOCKET);
+ 	if (!ubus_sock_dir)
+-		return -1;
++		return;
+ 
+ 	tmp = strrchr(ubus_sock_dir, '/');
+ 	if (tmp) {
+ 		*tmp = '\0';
+-		ret = mkdir(ubus_sock_dir, 0755);
+-		if (ret && errno == EEXIST) {
++		if (mkdir(ubus_sock_dir, 0755) && errno == EEXIST) {
+ 			struct stat st;
+ 
+-			if (stat(ubus_sock_dir, &st) == 0 && S_ISDIR(st.st_mode))
+-				ret = 0;
+-			else
++			if (stat(ubus_sock_dir, &st) || !S_ISDIR(st.st_mode))
+ 				fprintf(stderr, "%s exists but is not a directory\n",
+ 					ubus_sock_dir);
+ 		}
+ 	}
+ 
+ 	free(ubus_sock_dir);
+-	return ret;
+ }
+ 
+ #include <libubox/ulog.h>
+@@ -372,9 +371,7 @@ int main(int argc, char **argv)
+ 		}
+ 	}
+ 
+-	ret = mkdir_sockdir();
+-	if (ret)
+-		goto out;
++	mkdir_sockdir();
+ 	unlink(ubus_socket);
+ 	umask(0111);
+ 	server_fd.fd = usock(USOCK_UNIX | USOCK_SERVER | USOCK_NONBLOCK, ubus_socket, NULL);
+-- 
+2.53.0
+

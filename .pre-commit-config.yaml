@@ -1,0 +1,65 @@
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-added-large-files
+      - id: check-case-conflict
+      - id: check-executables-have-shebangs
+      - id: check-illegal-windows-names
+      - id: check-json
+      - id: check-merge-conflict
+      - id: check-shebang-scripts-are-executable
+      - id: check-symlinks
+      - id: check-toml
+      - id: check-vcs-permalinks
+      - id: check-xml
+      - id: check-yaml
+      - id: debug-statements
+      - id: destroyed-symlinks
+      - id: detect-private-key
+      # Blank context lines in patches are a single space.
+      - id: end-of-file-fixer
+        exclude: &patches '^scripts/host-patches/'
+      - id: fix-byte-order-marker
+      - id: mixed-line-ending
+        args: [--fix, lf]
+        exclude: *patches
+      - id: pretty-format-json
+        args: [--autofix, --no-sort-keys]
+      - id: requirements-txt-fixer
+      - id: trailing-whitespace
+        exclude: *patches
+
+  - repo: https://github.com/shellcheck-py/shellcheck-py
+    rev: v0.11.0.1
+    hooks:
+      - id: shellcheck
+
+  - repo: local
+    hooks:
+      - id: clang-format
+        name: clang-format
+        entry: clang-format --style=file -i
+        language: system
+        types_or: [c, c++]
+      - id: clang-tidy
+        name: clang-tidy
+        # compile_commands.json may hold GCC-only warning options.
+        entry: clang-tidy -p=build --quiet --extra-arg=-Wno-unknown-warning-option
+        language: system
+        types_or: [c, c++]
+      - id: cppcheck
+        name: cppcheck
+        entry: >-
+          cppcheck --std=c++23 --language=c++
+          --enable=warning,style,performance,portability --inline-suppr
+          --error-exitcode=1 --quiet -Isrc -I.
+        language: system
+        types_or: [c, c++]
+        exclude: ^tests/|_test\.cc$
+      - id: cpplint
+        name: cpplint
+        entry: cpplint --quiet
+        language: python
+        additional_dependencies: [cpplint==2.0.2]
+        types_or: [c, c++]

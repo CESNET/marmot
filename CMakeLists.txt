@@ -11,6 +11,11 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE MinSizeRel CACHE STRING "Build type" FORCE)
 endif()
 
+set(tests_default ON)
+if(CMAKE_CROSSCOMPILING)
+    set(tests_default OFF)
+endif()
+option(MARMOT_BUILD_TESTS "Build the Catch2 tests" ${tests_default})
 option(MARMOT_WERROR "Treat compiler warnings as errors" OFF)
 option(MARMOT_MOD_FLOWS "Build the marmot-mod-flows plugin" OFF)
 option(MARMOT_MOD_SNMP "Build the marmot-mod-snmp plugin" ON)
@@ -29,6 +34,28 @@ target_compile_options(marmot_warnings INTERFACE
 add_library(marmot_defaults INTERFACE)
 target_link_libraries(marmot_defaults INTERFACE marmot_warnings)
 target_compile_options(marmot_defaults INTERFACE -fno-exceptions)
+
+if(MARMOT_BUILD_TESTS)
+    enable_testing()
+    include(FetchContent)
+    FetchContent_Declare(Catch2
+        URL https://github.com/catchorg/Catch2/archive/refs/tags/v3.16.1.tar.gz
+        URL_HASH SHA256=d16bd1b8b2364918bd472cb216394acb93bde6784890df0d91bccfb3f28d777d
+        SYSTEM EXCLUDE_FROM_ALL)
+    FetchContent_MakeAvailable(Catch2)
+    include("${catch2_SOURCE_DIR}/extras/Catch.cmake")
+endif()
+
+# One Catch2 executable per layer. Does nothing when tests are off.
+function(marmot_add_unit_tests name)
+    cmake_parse_arguments(PARSE_ARGV 1 arg "" "" "SOURCES;LIBRARIES")
+    if(MARMOT_BUILD_TESTS)
+        add_executable(${name} ${arg_SOURCES})
+        target_link_libraries(${name}
+            PRIVATE ${arg_LIBRARIES} marmot_warnings Catch2::Catch2WithMain)
+        catch_discover_tests(${name} DISCOVERY_MODE PRE_TEST)
+    endif()
+endfunction()
 
 # Each layer links only the ones before it.
 add_subdirectory(src)

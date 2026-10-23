@@ -1,0 +1,10 @@
+# One shared object per directory, each with its own dependencies.
+if(MARMOT_MOD_FLOWS)
+    add_subdirectory(flows)
+endif()
+if(MARMOT_MOD_SNMP)
+    add_subdirectory(snmp)
+endif()
+if(MARMOT_MOD_EMAIL)
+    add_subdirectory(email)
+endif()

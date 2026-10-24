@@ -14,6 +14,7 @@ marmot_add_unit_tests(marmot_core_test
         address_test.cc
         alert_type_test.cc
         capped_test.cc
+        history_test.cc
         subject_test.cc
         clock_test.cc
     LIBRARIES

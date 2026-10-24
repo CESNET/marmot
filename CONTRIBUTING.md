@@ -7,7 +7,7 @@ clang-format and clang-tidy 21, cppcheck 2.19, CMake 4.2):
 
 ```sh
 sudo apt install build-essential g++-14 clang cmake ninja-build git python3-venv \
-    clang-format clang-tidy cppcheck
+    clang-format clang-tidy cppcheck doxygen
 ```
 
 On Ubuntu 26.04, GCC is 15.2 by default, but OpenWrt toolchain uses GCC 14, so both are used here.
@@ -92,7 +92,9 @@ Doxygen comments, always in the `@` form:
   restate the name.
 - Comments inside function bodies are plain `//`.
 
-Clang builds check the comments with `-Wdocumentation`.
+Clang builds check the comments with `-Wdocumentation`. Doxygen generates the API docs from the
+`Doxyfile`: run `doxygen` in the repository root or `cmake --build --preset dev --target docs`, and
+open `build-docs/html/index.html`. An undocumented item is an error, and CI fails on it.
 
 ## Commit messages
 

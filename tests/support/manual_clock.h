@@ -4,6 +4,7 @@
 
 #include "core/clock.h"
 
+/// Fakes and helpers for testing the code in `marmot`.
 namespace marmot::test {
 
 /// A clock driven by the test.

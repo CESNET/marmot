@@ -57,6 +57,16 @@ function(marmot_add_unit_tests name)
     endif()
 endfunction()
 
+# The API docs: `cmake --build --preset dev --target docs`. The Doxyfile is the only configuration.
+find_package(Doxygen QUIET)
+if(DOXYGEN_FOUND)
+    add_custom_target(docs
+        COMMAND Doxygen::doxygen Doxyfile
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+        COMMENT "Generating the API docs in build-docs/html"
+        VERBATIM)
+endif()
+
 # Each layer links only the ones before it (unit tests may also use tests/support).
 add_subdirectory(src)
 add_subdirectory(plugins)

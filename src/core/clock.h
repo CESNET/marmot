@@ -2,6 +2,7 @@
 
 #include <chrono>
 
+/// The domain model and logic of the Marmot daemon, free of OpenWrt libraries.
 namespace marmot {
 
 /// Monotonic time for durations, and wall time only for labels.

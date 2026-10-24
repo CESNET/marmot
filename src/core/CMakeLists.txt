@@ -2,6 +2,7 @@
 add_library(marmot_core STATIC
     clock.cc
     contract.cc
+    timer.cc
 )
 target_include_directories(marmot_core PUBLIC "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(marmot_core PRIVATE marmot_defaults)

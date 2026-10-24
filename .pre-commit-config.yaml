@@ -50,9 +50,11 @@ repos:
         types_or: [c, c++]
       - id: cppcheck
         name: cppcheck
+        # The hook checks each header alone, so members used only by other files look unused.
         entry: >-
           cppcheck --std=c++23 --language=c++
           --enable=warning,style,performance,portability --inline-suppr
+          --suppress=unusedStructMember:*.h
           --error-exitcode=1 --quiet -Isrc -I.
         language: system
         types_or: [c, c++]

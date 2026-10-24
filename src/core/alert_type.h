@@ -1,0 +1,54 @@
+#pragma once
+
+#include <cstdint>
+#include <string_view>
+
+#include "core/clock.h"
+
+namespace marmot {
+
+/// How serious an alert is.
+enum class Severity : uint8_t { kInfo, kWarning, kCritical };
+
+/// The alert types. Conditions open and close, one-off alerts record an event.
+enum class AlertType : uint8_t {
+    kNewDevice,              ///< One-off: a device was seen for the first time.
+    kDeviceGone,             ///< Condition: an important device is offline.
+    kIpWithoutLease,         ///< Condition: an address is in use without a DHCP lease.
+    kNewOpenPort,            ///< One-off: a device opened a TCP port.
+    kPortDown,               ///< Condition: a switch or router port has no carrier.
+    kSpeedChanged,           ///< One-off: a link negotiated another speed.
+    kErrorRate,              ///< Condition: a port counts errors at a high rate.
+    kWanDown,                ///< Condition: the WAN interface is down.
+    kDeviceMoved,            ///< One-off: a device appeared on another port.
+    kCpuHigh,                ///< Condition: sustained high CPU load.
+    kRamHigh,                ///< Condition: little free memory.
+    kTemperatureHigh,        ///< Condition: a sensor reports a high temperature.
+    kStorageLow,             ///< Condition: little free storage.
+    kWanSaturated,           ///< Condition: WAN traffic is close to the link speed.
+    kDeviceDominating,       ///< Condition: one device uses most of the WAN traffic.
+    kWifiChannelOverloaded,  ///< Condition: a Wi-Fi channel is busy.
+    kScan,                   ///< One-off: a device scans the network.
+    kIocHit,                 ///< One-off: traffic matches an indicator of compromise.
+    kSwitchUnreachable,  ///< Condition: a managed switch does not answer. Keep last, tests iterate
+                         ///< up to it.
+};
+
+/// Whether an alert type is a state that can end or an event.
+enum class AlertKind : uint8_t {
+    kCondition,  ///< Opens when the state starts and resolves when it ends.
+    kOneOff,     ///< Records an event. Repeats inside a time window are folded into one alert.
+};
+
+/// The fixed properties of an alert type.
+struct AlertTypeInfo {
+    std::string_view name;  ///< Stable snake_case identifier for the API and files.
+    AlertKind kind;         ///< Condition or one-off.
+    Severity severity;      ///< Default severity of new alerts of this type.
+    Duration window;        ///< De-duplication window of a one-off type, zero for conditions.
+};
+
+/// Returns the properties of @p type.
+const AlertTypeInfo& alertTypeInfo(AlertType type);
+
+}  // namespace marmot

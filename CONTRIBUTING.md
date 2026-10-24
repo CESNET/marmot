@@ -76,6 +76,24 @@ Marmot code is built with `-fno-exceptions`. Only Catch2 and the `*_test.cc` fil
 - No calls that report errors only by throwing: `at()`, `std::sto*()` (use `std::from_chars()`),
   unchecked `value()`, runtime format strings. Without exceptions they abort.
 
+## Comments
+
+Everything declared in `src/` and `tests/support/`, private members included, is documented with
+Doxygen comments, always in the `@` form:
+
+- Classes, structs, enums, functions, methods, aliases and namespace-scope variables: a leading
+  `///` block. Its first sentence, up to the first full stop followed by a space, is the brief, so
+  there is no `@brief` tag. It is necessary to keep `e.g.` and similar abbreviations out of it.
+  Details may follow after a blank `///` line.
+- Members and enumerators: a trailing `///<` comment.
+- `@param`, `@return` and `@tparam` where they say more than the brief. Names must match, and
+  `@return` is never used on `void` functions.
+- Comments say why and state contracts (units, ownership, when `std::nullopt` is returned), not
+  restate the name.
+- Comments inside function bodies are plain `//`.
+
+Clang builds check the comments with `-Wdocumentation`.
+
 ## Commit messages
 
 [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) specification is followed:

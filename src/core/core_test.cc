@@ -1,0 +1,190 @@
+#include "core/core.h"
+
+#include <chrono>
+#include <cstdint>
+#include <vector>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include "core/address.h"
+#include "core/alert_manager.h"
+#include "core/alert_type.h"
+#include "core/clock.h"
+#include "core/event_bus.h"
+#include "core/events.h"
+#include "core/inventory.h"
+#include "core/inventory_types.h"
+#include "core/link_state.h"
+#include "core/subject.h"
+#include "tests/support/manual_clock.h"
+#include "tests/support/manual_timer.h"
+
+namespace marmot {
+namespace {
+
+using std::chrono::hours;
+using std::chrono::minutes;
+using std::chrono::seconds;
+using test::ManualClock;
+using test::ManualTimerFactory;
+
+constexpr Duration kDay = hours{24};
+
+MacAddr mac(uint8_t last) { return MacAddr{.bytes = {0, 0, 0, 0, 0, last}}; }
+
+struct Fixture {
+    Fixture()
+        : core(clock, timers, Limits{.max_devices = 100},
+               [this](const Alert& alert) { notified.push_back(alert); }) {
+        core.inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
+        InterfaceState lan{
+            .network = "lan", .device = "br-lan", .up = true, .prefixes = {}, .members = {}};
+        core.inventory.interfaceState(lan);
+    }
+
+    void seen(uint8_t last) {
+        core.inventory.neighborSeen(mac(last), IpAddr::parse("192.168.1.10").value_or(IpAddr{}),
+                                    "br-lan");
+    }
+
+    ManualClock clock;
+    ManualTimerFactory timers{clock};
+    std::vector<Alert> notified;
+    Core core;
+};
+
+TEST_CASE("the housekeeping runs every minute and takes devices offline", "[core]") {
+    Fixture f;
+    std::vector<PresenceChanged> changes;
+    const Subscription subscription = f.core.bus.subscribe<PresenceChanged>(
+        [&](const PresenceChanged& change) { changes.push_back(change); });
+    f.seen(1);
+    CHECK(changes.size() == 1);
+
+    f.timers.advance(minutes{9});
+    CHECK(changes.size() == 1);
+    f.timers.advance(minutes{1});
+    REQUIRE(changes.size() == 2);
+    CHECK_FALSE(changes[1].online);
+}
+
+TEST_CASE("the housekeeping resolves held alerts after the flap window", "[core]") {
+    Fixture f;
+    f.core.alerts.set(AlertType::kDeviceGone, mac(1), "", true);
+    f.core.alerts.set(AlertType::kDeviceGone, mac(1), "", false);
+
+    f.timers.advance(minutes{4});
+    CHECK(f.notified.size() == 1);
+    f.timers.advance(minutes{2});
+    REQUIRE(f.notified.size() == 2);
+    CHECK(f.notified[1].resolved.has_value());
+}
+
+TEST_CASE("devices are aged out only once the wall time is usable", "[core]") {
+    Fixture f;
+    f.seen(1);
+    f.core.alerts.set(AlertType::kDeviceGone, mac(1), "", true);
+
+    f.timers.advance(31 * kDay);
+    CHECK_FALSE(f.core.wallTimeUsable());
+    CHECK(f.core.inventory.device(mac(1)) != nullptr);
+
+    // A sync is noticed by the next housekeeping, which then ages and resolves.
+    f.clock.setWallTime(Clock::WallTime{20000 * kDay});
+    CHECK_FALSE(f.core.wallTimeUsable());
+    f.timers.advance(minutes{1});
+    CHECK(f.core.wallTimeUsable());
+    CHECK(f.core.inventory.device(mac(1)) == nullptr);
+    REQUIRE(f.notified.size() == 2);
+    CHECK(f.notified[1].resolved.has_value());
+}
+
+TEST_CASE("the wall time correction moves loaded times by the change of the offset", "[core]") {
+    Fixture f;
+    const TimePoint loaded = f.clock.monotonicNow() - hours{2};
+    Device old_device(mac(1));
+    old_device.first_seen = loaded;
+    old_device.last_seen = loaded;
+    REQUIRE(f.core.inventory.restoreDevice(old_device));
+    f.seen(2);
+    const TimePoint fresh = f.clock.monotonicNow();
+
+    const Duration offset_before = f.clock.wallOffset();
+    f.clock.setWallTime(f.clock.wallNow() + seconds{5000});
+    f.core.onWallTimeUsable();
+
+    CHECK(f.core.wallTimeUsable());
+    CHECK(f.core.inventory.device(mac(1))->last_seen ==
+          loaded - (f.clock.wallOffset() - offset_before));
+    CHECK(f.core.inventory.device(mac(2))->last_seen == fresh);
+
+    // The housekeeping does not correct a second time.
+    const TimePoint corrected = f.core.inventory.device(mac(1))->last_seen;
+    f.timers.advance(minutes{3});
+    CHECK(f.core.inventory.device(mac(1))->last_seen == corrected);
+
+    // A later step of the wall clock corrects by the change since the last correction.
+    f.clock.setWallTime(f.clock.wallNow() - seconds{100});
+    f.core.onWallTimeUsable();
+    CHECK(f.core.inventory.device(mac(1))->last_seen == corrected + seconds{100});
+}
+
+TEST_CASE("a sync after the fallback is corrected too", "[core]") {
+    Fixture f;
+    const TimePoint loaded = f.clock.monotonicNow() - hours{2};
+    Device old_device(mac(1));
+    old_device.last_seen = loaded;
+    REQUIRE(f.core.inventory.restoreDevice(old_device));
+
+    // The fallback decides the unsynced wall time is usable: nothing moved yet.
+    f.core.onWallTimeUsable();
+    CHECK(f.core.wallTimeUsable());
+    CHECK(f.core.inventory.device(mac(1))->last_seen == loaded);
+
+    // The real sync arrives later and is applied once, by the housekeeping.
+    const Duration offset_before = f.clock.wallOffset();
+    f.clock.setWallTime(f.clock.wallNow() + seconds{5000});
+    const Duration step = f.clock.wallOffset() - offset_before;
+    f.timers.advance(minutes{1});
+    CHECK(f.core.inventory.device(mac(1))->last_seen == loaded - step);
+    f.timers.advance(minutes{3});
+    CHECK(f.core.inventory.device(mac(1))->last_seen == loaded - step);
+}
+
+TEST_CASE("forgetting a device resolves the alerts about it and notifies", "[core]") {
+    Fixture f;
+    f.seen(1);
+    f.core.alerts.set(AlertType::kDeviceGone, mac(1), "", true);
+    f.core.alerts.set(AlertType::kDeviceGone, mac(2), "", true);
+    f.notified.clear();
+
+    CHECK(f.core.forgetDevice(mac(1)));
+
+    CHECK(f.core.inventory.device(mac(1)) == nullptr);
+    REQUIRE(f.notified.size() == 1);
+    CHECK(f.notified[0].subject == Subject{mac(1)});
+    CHECK(f.notified[0].resolved.has_value());
+}
+
+TEST_CASE("removing a switch resolves the alerts about it and its ports", "[core]") {
+    Fixture f;
+    const PortRef port{.switch_id = "sw1", .name = "Gi1/0/1"};
+    const PortRef other{.switch_id = "sw2", .name = "Gi1/0/1"};
+    const LinkState link{.carrier = false, .speed_mbps = 0, .duplex = Duplex::kUnknown};
+    f.core.inventory.switchState(Switch{.id = "sw1", .addr = IpAddr{}, .sys_name = "core"});
+    f.core.inventory.portState(port, link, Counters64{});
+    f.core.alerts.set(AlertType::kSwitchUnreachable, SwitchId{.id = "sw1"}, "", true);
+    f.core.alerts.set(AlertType::kPortDown, port, "", true);
+    f.core.alerts.set(AlertType::kPortDown, other, "", true);
+    f.notified.clear();
+
+    f.core.removeSwitch(SwitchId{.id = "sw1"});
+
+    CHECK(f.core.inventory.switches().empty());
+    CHECK(f.core.inventory.ports().size() == 0);
+    CHECK(f.notified.size() == 2);
+    CHECK(isOpen(*f.core.alerts.find(3)));
+}
+
+}  // namespace
+}  // namespace marmot

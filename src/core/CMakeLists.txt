@@ -5,6 +5,7 @@ add_library(marmot_core STATIC
     alert_type.cc
     clock.cc
     contract.cc
+    core.cc
     inventory.cc
     timer.cc
     utf8.cc
@@ -19,6 +20,7 @@ marmot_add_unit_tests(marmot_core_test
         alert_type_test.cc
         capped_test.cc
         clock_test.cc
+        core_test.cc
         event_bus_test.cc
         history_test.cc
         inventory_test.cc

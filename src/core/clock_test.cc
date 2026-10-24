@@ -29,5 +29,10 @@ TEST_CASE("SystemClock wall time follows the system clock", "[clock]") {
     CHECK(now <= after + minutes{1});
 }
 
+TEST_CASE("SystemClock is not synced until a sync source is wired in", "[clock]") {
+    const SystemClock clock;
+    CHECK_FALSE(clock.wallSynced());
+}
+
 }  // namespace
 }  // namespace marmot

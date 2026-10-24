@@ -13,4 +13,20 @@ Clock::MonotonicTime SystemClock::monotonicNow() const noexcept {
 
 Clock::WallTime SystemClock::wallNow() const noexcept { return std::chrono::system_clock::now(); }
 
+bool SystemClock::wallSynced() const noexcept { return false; }
+
+Duration Clock::wallOffset() const {
+    return wallNow().time_since_epoch() - monotonicNow().time_since_epoch();
+}
+
+Clock::WallTime Clock::toWall(MonotonicTime time) const {
+    return WallTime{
+        std::chrono::duration_cast<WallTime::duration>(time.time_since_epoch() + wallOffset())};
+}
+
+Clock::MonotonicTime Clock::fromWall(WallTime time) const {
+    return MonotonicTime{std::chrono::duration_cast<MonotonicTime::duration>(
+        time.time_since_epoch() - wallOffset())};
+}
+
 }  // namespace marmot

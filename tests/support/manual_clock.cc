@@ -4,6 +4,8 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "core/clock.h"
+
 namespace marmot::test {
 
 using std::chrono::hours;
@@ -13,9 +15,9 @@ ManualClock::ManualClock() : ManualClock(MonotonicTime{hours{1}}, WallTime{}) {}
 ManualClock::ManualClock(MonotonicTime monotonic, WallTime wall)
     : monotonic_(monotonic), wall_(wall) {}
 
-void ManualClock::advance(std::chrono::nanoseconds duration) {
+void ManualClock::advance(Duration duration) {
     // Not assert(), which NDEBUG removes.
-    if (duration < std::chrono::nanoseconds::zero()) {
+    if (duration < Duration::zero()) {
         std::fputs("ManualClock::advance(): negative duration\n", stderr);
         std::abort();
     }

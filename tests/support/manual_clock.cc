@@ -1,10 +1,9 @@
 #include "tests/support/manual_clock.h"
 
 #include <chrono>
-#include <cstdio>
-#include <cstdlib>
 
 #include "core/clock.h"
+#include "core/contract.h"
 
 namespace marmot::test {
 
@@ -16,10 +15,8 @@ ManualClock::ManualClock(MonotonicTime monotonic, WallTime wall)
     : monotonic_(monotonic), wall_(wall) {}
 
 void ManualClock::advance(Duration duration) {
-    // Not assert(), which NDEBUG removes.
     if (duration < Duration::zero()) {
-        std::fputs("ManualClock::advance(): negative duration\n", stderr);
-        std::abort();
+        contractViolation("ManualClock::advance(): negative duration");
     }
     monotonic_ += duration;
     wall_ += duration;

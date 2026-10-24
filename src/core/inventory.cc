@@ -1,0 +1,557 @@
+#include "core/inventory.h"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "core/address.h"
+#include "core/capped.h"
+#include "core/clock.h"
+#include "core/event_bus.h"
+#include "core/events.h"
+#include "core/inventory_types.h"
+#include "core/link_state.h"
+#include "core/subject.h"
+#include "core/utf8.h"
+
+namespace marmot {
+namespace {
+
+using std::chrono::hours;
+using std::chrono::minutes;
+
+constexpr Duration kOfflineAfter = minutes{10};
+constexpr Duration kAttachmentHold = minutes{5};
+constexpr Duration kAgeLimit = hours{24 * 30};
+constexpr size_t kMaxTextBytes = 64;
+constexpr size_t kMaxBannerBytes = 128;
+constexpr size_t kMaxDescriptionBytes = 128;
+constexpr size_t kMaxAnnotations = 500;
+
+/// Moves @p time back by @p correction if it is earlier than @p limit.
+void shift(TimePoint& time, TimePoint limit, Duration correction) {
+    if (time < limit) {
+        time -= correction;
+    }
+}
+
+size_t annotationLimit(size_t max_devices) {
+    return std::max<size_t>(1, std::min(kMaxAnnotations, max_devices / 2));
+}
+
+}  // namespace
+
+Inventory::Inventory(const Clock& clock, EventBus& bus, Limits limits)
+    : clock_(clock),
+      bus_(bus),
+      start_(clock.monotonicNow()),
+      devices_(limits.max_devices),
+      max_annotations_(annotationLimit(limits.max_devices)),
+      ports_(kMaxPorts),
+      interfaces_(kMaxInterfaces) {}
+
+void Inventory::setMonitoredNetworks(std::vector<NetworkName> networks) {
+    monitored_ = std::move(networks);
+}
+
+bool Inventory::monitoredNetdev(std::string_view netdev) const {
+    return std::ranges::any_of(monitored_, [&](const NetworkName& network) {
+        const Interface* interface = interfaces_.find(network.name);
+        return interface != nullptr &&
+               (interface->device == netdev ||
+                std::ranges::find(interface->members, netdev) != interface->members.end());
+    });
+}
+
+bool Inventory::monitoredIp(const IpAddr& ip) const {
+    return std::ranges::any_of(monitored_, [&](const NetworkName& network) {
+        const Interface* interface = interfaces_.find(network.name);
+        return interface != nullptr &&
+               std::ranges::any_of(interface->prefixes,
+                                   [&](const IpPrefix& prefix) { return prefix.contains(ip); });
+    });
+}
+
+bool Inventory::monitoredPort(const PortRef& port) const {
+    return !port.switch_id.empty() || monitoredNetdev(port.name);
+}
+
+bool Inventory::monitoredNetwork(const std::string& network) const {
+    return std::ranges::any_of(monitored_,
+                               [&](const NetworkName& name) { return name.name == network; });
+}
+
+Device* Inventory::findOrCreate(const MacAddr& mac) {
+    if (Device* known = devices_.find(mac)) {
+        return known;
+    }
+    if (devices_.full()) {
+        // The device seen longest ago among those that are offline or unknown and unannotated.
+        const std::optional<MacAddr> victim = devices_.victim(
+            [this](const MacAddr& key, const Device& dev) -> std::optional<TimePoint> {
+                if (dev.online.current().value_or(false) || annotations_.contains(key)) {
+                    return std::nullopt;
+                }
+                return dev.last_seen;
+            });
+        if (!victim) {
+            ++devices_dropped_;
+            return nullptr;
+        }
+        removeDevice(*victim);
+    }
+    Device* dev = devices_.insert(mac, Device(mac));
+    dev->first_seen = clock_.monotonicNow();
+    dev->last_seen = dev->first_seen;
+    bus_.publish(DeviceAdded{.mac = mac});
+    return dev;
+}
+
+void Inventory::markSeen(Device& dev) {
+    const TimePoint now = clock_.monotonicNow();
+    dev.last_seen = now;
+    const std::optional<bool> before = dev.online.current();
+    if (dev.online.report(true, now)) {
+        bus_.publish(PresenceChanged{.mac = dev.mac, .before = before, .online = true});
+    }
+}
+
+void Inventory::observeAddress(Device& dev, const IpAddr& ip) {
+    if (const std::optional<IpAddr> evicted = dev.addrs.observe(ip, clock_.monotonicNow())) {
+        dropOwnership(*evicted, dev.mac);
+    }
+    const auto it = owners_.find(ip);
+    if (it != owners_.end() && it->second == dev.mac) {
+        return;
+    }
+    owners_.insert_or_assign(ip, dev.mac);
+    bus_.publish(AddressAssigned{.mac = dev.mac, .ip = ip});
+}
+
+void Inventory::dropOwnership(const IpAddr& ip, const MacAddr& mac) {
+    const auto it = owners_.find(ip);
+    if (it != owners_.end() && it->second == mac) {
+        owners_.erase(it);
+    }
+}
+
+void Inventory::rebuildOwner(const Device& dev) {
+    for (const auto& entry : dev.addrs) {
+        const auto [it, inserted] = owners_.try_emplace(entry.value, dev.mac);
+        if (inserted || it->second == dev.mac) {
+            continue;
+        }
+        // The device with the newest sighting owns the address.
+        const Device* other = devices_.find(it->second);
+        const auto* theirs = other == nullptr ? nullptr : other->addrs.find(entry.value);
+        if (theirs == nullptr || theirs->last_seen < entry.last_seen) {
+            it->second = dev.mac;
+        }
+    }
+}
+
+void Inventory::removeDevice(const MacAddr& mac) {
+    if (const Device* dev = devices_.find(mac)) {
+        for (const auto& entry : dev->addrs) {
+            dropOwnership(entry.value, mac);
+        }
+    }
+    devices_.erase(mac);
+}
+
+void Inventory::addName(Device& dev, const Name& name) {
+    std::string text = cutUtf8(name.text, kMaxTextBytes);
+    if (!text.empty()) {
+        static_cast<void>(dev.names.observe(Name{.source = name.source, .text = std::move(text)},
+                                            clock_.monotonicNow()));
+    }
+}
+
+void Inventory::neighborSeen(const MacAddr& mac, const IpAddr& ip, std::string_view netdev) {
+    if (!monitoredNetdev(netdev)) {
+        return;
+    }
+    if (Device* dev = findOrCreate(mac)) {
+        markSeen(*dev);
+        observeAddress(*dev, ip);
+    }
+}
+
+void Inventory::leaseSeen(const MacAddr& mac, const LeaseObservation& lease) {
+    if (!monitoredIp(lease.ip)) {
+        return;
+    }
+    Device* dev = findOrCreate(mac);
+    if (dev == nullptr) {
+        return;
+    }
+    markSeen(*dev);
+    observeAddress(*dev, lease.ip);
+    static_cast<void>(dev->leases.observe(lease.ip, clock_.monotonicNow()));
+    if (!lease.ip.v6) {
+        dev->lease = Lease{.ip = lease.ip, .expires = lease.expires};
+    }
+    dev->client_id = cutUtf8(lease.client_id, kMaxTextBytes);
+    addName(*dev, Name{.source = NameSource::kDhcp, .text = std::string(lease.hostname)});
+}
+
+Device* Inventory::observeAttachment(const MacAddr& mac, const PortRef& port) {
+    if (!monitoredPort(port)) {
+        return nullptr;
+    }
+    Device* dev = findOrCreate(mac);
+    if (dev == nullptr) {
+        return nullptr;
+    }
+    // The device was seen either way.
+    markSeen(*dev);
+
+    const TimePoint now = clock_.monotonicNow();
+    const std::optional<PortRef> current = dev->attached.current();
+    // A device behind a switch is also learned on the router port towards the switch. After a
+    // restart the newest loaded entry counts, and the hold starts at the process start, which
+    // gives the switch source time to report.
+    const auto* newest = dev->attached.newest();
+    const bool on_switch = newest != nullptr && !newest->value.switch_id.empty() &&
+                           now - std::max(dev->attached_seen, start_) < kAttachmentHold;
+    if (port.switch_id.empty() && on_switch) {
+        return dev;
+    }
+    if (dev->attached.report(port, now)) {
+        bus_.publish(AttachmentChanged{.mac = mac, .before = current, .after = port});
+    }
+    dev->attached_seen = now;
+    return dev;
+}
+
+void Inventory::fdbEntry(const MacAddr& mac, const PortRef& port) {
+    static_cast<void>(observeAttachment(mac, port));
+}
+
+void Inventory::wifiStation(const MacAddr& mac, const WifiStation& station) {
+    Device* dev = observeAttachment(mac, PortRef{.switch_id = "", .name = station.ap_iface});
+    if (dev == nullptr) {
+        return;
+    }
+    dev->wifi = station;
+    dev->wifi->ssid = cutUtf8(station.ssid, kMaxTextBytes);
+}
+
+void Inventory::wifiGone(const MacAddr& mac) {
+    if (Device* dev = devices_.find(mac)) {
+        dev->wifi.reset();
+    }
+}
+
+void Inventory::nameSeen(const MacAddr& mac, const Name& name) {
+    if (Device* dev = devices_.find(mac)) {
+        addName(*dev, name);
+    }
+}
+
+void Inventory::serviceSeen(const MacAddr& mac, uint16_t tcp_port, std::string_view banner) {
+    Device* dev = devices_.find(mac);
+    if (dev == nullptr) {
+        return;
+    }
+    const TimePoint now = clock_.monotonicNow();
+    std::string text = cutUtf8(banner, kMaxBannerBytes);
+    if (ServiceInfo* service = dev->services.find(tcp_port)) {
+        service->last_seen = now;
+        service->banner = std::move(text);
+        return;
+    }
+    if (dev->services.full()) {
+        const std::optional<uint16_t> oldest = dev->services.victim(
+            [](uint16_t, const ServiceInfo& service) { return std::optional(service.last_seen); });
+        dev->services.erase(oldest.value_or(0));
+    }
+    dev->services.insert(
+        tcp_port, ServiceInfo{.first_seen = now, .last_seen = now, .banner = std::move(text)});
+    bus_.publish(ServiceOpened{.mac = mac, .tcp_port = tcp_port});
+}
+
+void Inventory::trafficSeen(const MacAddr& mac, const IpAddr& ip) {
+    if (!monitoredIp(ip)) {
+        return;
+    }
+    Device* dev = devices_.find(mac);
+    if (dev == nullptr) {
+        return;
+    }
+    markSeen(*dev);
+    // Flow data is spoofable: it never changes the owner.
+    if (owner(ip) == mac) {
+        observeAddress(*dev, ip);
+    }
+}
+
+void Inventory::interfaceState(const InterfaceState& state) {
+    const TimePoint now = clock_.monotonicNow();
+    Interface* interface = interfaces_.find(state.network);
+    if (interface == nullptr) {
+        if (interfaces_.full()) {
+            const std::optional<std::string> oldest =
+                interfaces_.victim([this](const std::string& network,
+                                          const Interface& other) -> std::optional<TimePoint> {
+                    if (monitoredNetwork(network)) {
+                        return std::nullopt;
+                    }
+                    return other.last_seen;
+                });
+            if (!oldest) {
+                return;
+            }
+            interfaces_.erase(*oldest);
+        }
+        interface = interfaces_.insert(state.network, Interface(state.network));
+    }
+    interface->device = state.device;
+    interface->prefixes = state.prefixes;
+    interface->members = state.members;
+    for (const IpPrefix& prefix : state.prefixes) {
+        static_cast<void>(interface->addrs.observe(prefix, now));
+    }
+    interface->last_seen = now;
+    const std::optional<bool> before = interface->up.current();
+    if (interface->up.report(state.up, now)) {
+        bus_.publish(InterfaceChanged{
+            .network = NetworkName{.name = state.network}, .before = before, .up = state.up});
+    }
+}
+
+void Inventory::portState(const PortRef& port, const LinkState& link, const Counters64& counters) {
+    const TimePoint now = clock_.monotonicNow();
+    Port* stored = ports_.find(port);
+    if (stored == nullptr) {
+        if (ports_.full()) {
+            const std::optional<PortRef> oldest = ports_.victim(
+                [](const PortRef&, const Port& other) { return std::optional(other.last_seen); });
+            ports_.erase(oldest.value_or(PortRef{}));
+        }
+        stored = ports_.insert(port, Port(port));
+    }
+    stored->counters = counters;
+    stored->last_seen = now;
+    const std::optional<LinkState> before = stored->link.current();
+    if (stored->link.report(link, now)) {
+        bus_.publish(LinkChanged{.port = port, .before = before, .after = link});
+    }
+}
+
+void Inventory::switchState(const Switch& sw) {
+    Switch stored = sw;
+    stored.sys_name = cutUtf8(sw.sys_name, kMaxTextBytes);
+    switches_.insert_or_assign(sw.id, std::move(stored));
+}
+
+std::vector<PortRef> Inventory::switchRemoved(const SwitchId& id) {
+    switches_.erase(id.id);
+    std::vector<PortRef> removed;
+    ports_.forEach([&](const PortRef& ref, const Port&) {
+        if (ref.switch_id == id.id) {
+            removed.push_back(ref);
+        }
+    });
+    for (const PortRef& ref : removed) {
+        ports_.erase(ref);
+    }
+    return removed;
+}
+
+bool Inventory::annotate(const MacAddr& mac, UserAnnotation annotation) {
+    annotation.name = cutUtf8(annotation.name, kMaxTextBytes);
+    annotation.description = cutUtf8(annotation.description, kMaxDescriptionBytes);
+    if (!annotations_.contains(mac) && annotations_.size() >= max_annotations_) {
+        return false;
+    }
+    annotations_.insert_or_assign(mac, std::move(annotation));
+    return true;
+}
+
+void Inventory::restoreAnnotation(const MacAddr& mac, UserAnnotation annotation) {
+    annotation.name = cutUtf8(annotation.name, kMaxTextBytes);
+    annotation.description = cutUtf8(annotation.description, kMaxDescriptionBytes);
+    annotations_.insert_or_assign(mac, std::move(annotation));
+}
+
+bool Inventory::forgetDevice(const MacAddr& mac) {
+    const bool had_device = devices_.find(mac) != nullptr;
+    removeDevice(mac);
+    const bool had_annotation = annotations_.erase(mac) != 0;
+    return had_device || had_annotation;
+}
+
+void Inventory::expire() {
+    const TimePoint now = clock_.monotonicNow();
+    std::vector<PresenceChanged> changes;
+    devices_.forEach([&](const MacAddr& mac, Device& dev) {
+        const std::optional<bool> before = dev.online.current();
+        if (before && !*before) {
+            return;
+        }
+        // A loaded device gets the same time to show up as a new one.
+        if (now - std::max(dev.last_seen, start_) < kOfflineAfter) {
+            return;
+        }
+        dev.online.report(false, now);
+        changes.push_back(PresenceChanged{.mac = mac, .before = before, .online = false});
+    });
+    for (const PresenceChanged& change : changes) {
+        bus_.publish(change);
+    }
+}
+
+std::vector<Subject> Inventory::age() {
+    const TimePoint now = clock_.monotonicNow();
+    std::vector<Subject> removed;
+
+    std::vector<MacAddr> old_devices;
+    devices_.forEach([&](const MacAddr& mac, const Device& dev) {
+        if (now - dev.last_seen > kAgeLimit && !annotations_.contains(mac)) {
+            old_devices.push_back(mac);
+        }
+    });
+    for (const MacAddr& mac : old_devices) {
+        removeDevice(mac);
+        removed.emplace_back(mac);
+    }
+
+    std::vector<PortRef> old_ports;
+    ports_.forEach([&](const PortRef& ref, const Port& port) {
+        if (now - port.last_seen > kAgeLimit) {
+            old_ports.push_back(ref);
+        }
+    });
+    for (const PortRef& ref : old_ports) {
+        ports_.erase(ref);
+        removed.emplace_back(ref);
+    }
+
+    std::vector<std::string> old_interfaces;
+    interfaces_.forEach([&](const std::string& network, const Interface& interface) {
+        if (now - interface.last_seen > kAgeLimit && !monitoredNetwork(network)) {
+            old_interfaces.push_back(network);
+        }
+    });
+    for (const std::string& network : old_interfaces) {
+        interfaces_.erase(network);
+        removed.emplace_back(NetworkName{.name = network});
+    }
+    return removed;
+}
+
+void Inventory::correctTimes(Duration correction) {
+    const TimePoint limit = start_;
+    devices_.forEach([&](const MacAddr&, Device& dev) {
+        shift(dev.first_seen, limit, correction);
+        shift(dev.last_seen, limit, correction);
+        shift(dev.attached_seen, limit, correction);
+        dev.online.shiftBefore(limit, correction);
+        dev.names.shiftBefore(limit, correction);
+        dev.addrs.shiftBefore(limit, correction);
+        dev.leases.shiftBefore(limit, correction);
+        dev.attached.shiftBefore(limit, correction);
+        if (dev.lease) {
+            shift(dev.lease->expires, limit, correction);
+        }
+        dev.services.forEach([&](uint16_t, ServiceInfo& service) {
+            shift(service.first_seen, limit, correction);
+            shift(service.last_seen, limit, correction);
+        });
+    });
+    ports_.forEach([&](const PortRef&, Port& port) {
+        shift(port.last_seen, limit, correction);
+        port.link.shiftBefore(limit, correction);
+    });
+    interfaces_.forEach([&](const std::string&, Interface& interface) {
+        shift(interface.last_seen, limit, correction);
+        interface.up.shiftBefore(limit, correction);
+        interface.addrs.shiftBefore(limit, correction);
+    });
+}
+
+bool Inventory::restoreDevice(Device dev) {
+    const MacAddr mac = dev.mac;
+    if (devices_.find(mac) != nullptr || devices_.full()) {
+        return false;
+    }
+    dev.online.setUnknown();
+    dev.attached.setUnknown();
+    dev.lease.reset();
+    dev.wifi.reset();
+    const Device* stored = devices_.insert(mac, std::move(dev));
+    rebuildOwner(*stored);
+    return true;
+}
+
+bool Inventory::restorePort(Port port) {
+    const PortRef ref = port.ref;
+    if (ports_.find(ref) != nullptr || ports_.full()) {
+        return false;
+    }
+    port.link.setUnknown();
+    port.counters = Counters64{};
+    ports_.insert(ref, std::move(port));
+    return true;
+}
+
+bool Inventory::restoreInterface(Interface interface) {
+    const std::string network = interface.network;
+    if (interfaces_.find(network) != nullptr || interfaces_.full()) {
+        return false;
+    }
+    interface.up.setUnknown();
+    interface.device.clear();
+    interface.prefixes.clear();
+    interface.members.clear();
+    interfaces_.insert(network, std::move(interface));
+    return true;
+}
+
+std::optional<MacAddr> Inventory::owner(const IpAddr& ip) const {
+    const auto it = owners_.find(ip);
+    if (it == owners_.end()) {
+        return std::nullopt;
+    }
+    return it->second;
+}
+
+std::string Inventory::displayName(const MacAddr& mac) const {
+    if (const auto annotation = annotations_.find(mac);
+        annotation != annotations_.end() && !annotation->second.name.empty()) {
+        return annotation->second.name;
+    }
+    if (const Device* dev = devices_.find(mac)) {
+        constexpr std::array kPriority = {NameSource::kDhcp, NameSource::kMdns,
+                                          NameSource::kNetbios, NameSource::kSsdp};
+        for (const NameSource source : kPriority) {
+            // Entries are least recently seen first, so the last match is the newest.
+            const Name* newest = nullptr;
+            for (const auto& entry : dev->names) {
+                if (entry.value.source == source) {
+                    newest = &entry.value;
+                }
+            }
+            if (newest != nullptr) {
+                return newest->text;
+            }
+        }
+    }
+    return mac.toString();
+}
+
+bool Inventory::important(const MacAddr& mac) const {
+    const auto annotation = annotations_.find(mac);
+    return annotation != annotations_.end() && annotation->second.important;
+}
+
+}  // namespace marmot

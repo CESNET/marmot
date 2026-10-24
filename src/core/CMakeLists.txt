@@ -4,7 +4,9 @@ add_library(marmot_core STATIC
     alert_type.cc
     clock.cc
     contract.cc
+    inventory.cc
     timer.cc
+    utf8.cc
 )
 target_include_directories(marmot_core PUBLIC "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(marmot_core PRIVATE marmot_defaults)
@@ -17,7 +19,10 @@ marmot_add_unit_tests(marmot_core_test
         clock_test.cc
         event_bus_test.cc
         history_test.cc
+        inventory_test.cc
         subject_test.cc
+        utf8_test.cc
     LIBRARIES
         marmot_core
+        marmot_test_support
 )

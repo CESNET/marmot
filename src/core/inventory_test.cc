@@ -1,0 +1,780 @@
+#include "core/inventory.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include "core/address.h"
+#include "core/clock.h"
+#include "core/event_bus.h"
+#include "core/inventory_types.h"
+#include "core/link_state.h"
+#include "core/subject.h"
+#include "tests/support/event_recorder.h"
+#include "tests/support/manual_clock.h"
+
+namespace marmot {
+namespace {
+
+using std::chrono::minutes;
+using std::chrono::seconds;
+using test::EventRecorder;
+using test::ManualClock;
+
+Duration days(int count) { return std::chrono::hours{24 * count}; }
+
+MacAddr mac(uint8_t last) { return MacAddr{.bytes = {0x00, 0x11, 0x22, 0x33, 0x44, last}}; }
+
+IpAddr ip(std::string_view text) { return IpAddr::parse(text).value_or(IpAddr{}); }
+
+UserAnnotation note(std::string name, bool important = false) {
+    return UserAnnotation{.name = std::move(name), .important = important, .description = ""};
+}
+
+WifiStation station(std::string ap_iface, std::string ssid = "") {
+    return WifiStation{
+        .ap_iface = std::move(ap_iface), .ssid = std::move(ssid), .signal_dbm = 0, .rate_kbps = 0};
+}
+
+LinkState link(bool carrier) {
+    return LinkState{.carrier = carrier, .speed_mbps = 0, .duplex = Duplex::kUnknown};
+}
+
+Counters64 counters(uint64_t rx_bytes) {
+    Counters64 result;
+    result.rx_bytes = rx_bytes;
+    return result;
+}
+
+InterfaceState interfaceState(const std::string& network, bool up, const std::string& prefix) {
+    InterfaceState state{
+        .network = network, .device = "eth-" + network, .up = up, .prefixes = {}, .members = {}};
+    if (!prefix.empty()) {
+        state.prefixes.push_back(IpPrefix::parse(prefix).value_or(IpPrefix{}));
+    }
+    return state;
+}
+
+PortRef routerPort(std::string name) { return PortRef{.switch_id = "", .name = std::move(name)}; }
+
+PortRef switchPort(std::string name) {
+    return PortRef{.switch_id = "sw1", .name = std::move(name)};
+}
+
+/// An Inventory with a monitored `lan` (br-lan, lan1..lan4, 192.168.1.1/24).
+struct Fixture {
+    explicit Fixture(size_t max_devices = 100)
+        : inventory(clock, bus, Limits{max_devices}), events(bus) {
+        inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
+        InterfaceState lan = interfaceState("lan", true, "192.168.1.1/24");
+        lan.device = "br-lan";
+        lan.members = {"lan1", "lan2", "lan3", "lan4"};
+        inventory.interfaceState(lan);
+        events.clear();
+    }
+
+    void advance(Duration duration) { clock.advance(duration); }
+
+    ManualClock clock;
+    EventBus bus;
+    Inventory inventory;
+    EventRecorder events;
+};
+
+/// A lease that expires in an hour, without client ID.
+LeaseObservation lease(const Fixture& f, std::string_view address, std::string_view hostname = "") {
+    return LeaseObservation{.ip = ip(address),
+                            .hostname = hostname,
+                            .client_id = "",
+                            .expires = f.clock.monotonicNow() + std::chrono::hours{1}};
+}
+
+TEST_CASE("a neighbour entry creates an online device and publishes its events", "[inventory]") {
+    Fixture f;
+    f.inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");
+
+    REQUIRE(f.events.added.size() == 1);
+    CHECK(f.events.added[0].mac == mac(1));
+    REQUIRE(f.events.presence.size() == 1);
+    CHECK_FALSE(f.events.presence[0].before.has_value());
+    CHECK(f.events.presence[0].online);
+    REQUIRE(f.events.assigned.size() == 1);
+    CHECK(f.events.assigned[0].ip == ip("192.168.1.10"));
+    CHECK(f.inventory.owner(ip("192.168.1.10")) == mac(1));
+
+    const Device* device = f.inventory.device(mac(1));
+    REQUIRE(device != nullptr);
+    CHECK(device->online.current() == true);
+    CHECK(device->first_seen == f.clock.monotonicNow());
+
+    // A repeat changes nothing and publishes nothing.
+    f.events.clear();
+    f.advance(seconds{30});
+    f.inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");
+    CHECK(f.events.added.empty());
+    CHECK(f.events.presence.empty());
+    CHECK(f.events.assigned.empty());
+    CHECK(f.inventory.device(mac(1))->last_seen == f.clock.monotonicNow());
+}
+
+TEST_CASE("observations outside the monitored networks are dropped", "[inventory]") {
+    Fixture f;
+    SECTION("neighbour on an unknown netdev") {
+        f.inventory.neighborSeen(mac(1), ip("10.0.0.5"), "wan");
+    }
+    SECTION("forwarding table entry on an unmonitored router port") {
+        f.inventory.fdbEntry(mac(1), routerPort("eth9"));
+    }
+    SECTION("lease outside the monitored prefixes") {
+        f.inventory.leaseSeen(mac(1), lease(f, "10.0.0.5", "host"));
+    }
+    SECTION("Wi-Fi station on an unmonitored AP interface") {
+        f.inventory.wifiStation(mac(1), station("phy9-ap0"));
+    }
+    CHECK(f.inventory.devices().size() == 0);
+    CHECK(f.events.added.empty());
+}
+
+TEST_CASE("observations on the bridge, its members and in its prefix are kept", "[inventory]") {
+    Fixture f;
+    f.inventory.neighborSeen(mac(1), ip("192.168.1.11"), "br-lan");
+    f.inventory.neighborSeen(mac(2), ip("192.168.1.12"), "lan3");
+    f.inventory.fdbEntry(mac(3), routerPort("lan1"));
+    f.inventory.leaseSeen(mac(4), lease(f, "192.168.1.14"));
+    f.inventory.wifiStation(mac(5), station("lan2"));
+    // IPv6 link-local addresses are kept when the netdev is monitored.
+    f.inventory.neighborSeen(mac(6), ip("fe80::1"), "br-lan");
+    CHECK(f.inventory.devices().size() == 6);
+}
+
+TEST_CASE("switch ports are always monitored", "[inventory]") {
+    Fixture f;
+    f.inventory.fdbEntry(mac(1), switchPort("Gi1/0/1"));
+    CHECK(f.inventory.device(mac(1)) != nullptr);
+}
+
+TEST_CASE("traffic is kept only for an address in a monitored prefix", "[inventory]") {
+    Fixture f;
+    f.inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");
+    f.advance(seconds{5});
+    f.inventory.trafficSeen(mac(1), ip("8.8.8.8"));
+    CHECK(f.inventory.device(mac(1))->last_seen != f.clock.monotonicNow());
+    f.inventory.trafficSeen(mac(1), ip("192.168.1.10"));
+    CHECK(f.inventory.device(mac(1))->last_seen == f.clock.monotonicNow());
+}
+
+TEST_CASE("an address moves to the device that reports it and the old one keeps the history",
+          "[inventory]") {
+    Fixture f;
+    f.inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");
+    f.advance(seconds{10});
+    f.inventory.neighborSeen(mac(2), ip("192.168.1.10"), "br-lan");
+
+    CHECK(f.inventory.owner(ip("192.168.1.10")) == mac(2));
+    REQUIRE(f.events.assigned.size() == 2);
+    CHECK(f.events.assigned[1].mac == mac(2));
+    CHECK(f.inventory.device(mac(1))->addrs.find(ip("192.168.1.10")) != nullptr);
+
+    // A lease for the new owner is not a move.
+    f.events.clear();
+    f.inventory.leaseSeen(mac(2), lease(f, "192.168.1.10"));
+    CHECK(f.events.assigned.empty());
+}
+
+TEST_CASE("traffic never changes the owner of an address", "[inventory]") {
+    Fixture f;
+    f.inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");
+    f.inventory.neighborSeen(mac(2), ip("192.168.1.20"), "br-lan");
+    f.events.clear();
+
+    f.inventory.trafficSeen(mac(2), ip("192.168.1.10"));
+
+    CHECK(f.inventory.owner(ip("192.168.1.10")) == mac(1));
+    CHECK(f.inventory.device(mac(2))->addrs.find(ip("192.168.1.10")) == nullptr);
+    CHECK(f.events.assigned.empty());
+}
+
+TEST_CASE("traffic from an unknown device creates nothing", "[inventory]") {
+    Fixture f;
+    f.inventory.trafficSeen(mac(1), ip("192.168.1.10"));
+    CHECK(f.inventory.devices().size() == 0);
+}
+
+TEST_CASE("an address evicted from a device history leaves the index", "[inventory]") {
+    Fixture f;
+    f.inventory.neighborSeen(mac(1), ip("192.168.1.100"), "br-lan");
+    for (uint8_t i = 1; i <= kMaxAddrs; ++i) {
+        f.advance(seconds{1});
+        f.inventory.neighborSeen(mac(1), ip("192.168.1." + std::to_string(100 + i)), "br-lan");
+    }
+    CHECK(f.inventory.device(mac(1))->addrs.size() == kMaxAddrs);
+    CHECK_FALSE(f.inventory.owner(ip("192.168.1.100")).has_value());
+    CHECK(f.inventory.owner(ip("192.168.1.108")) == mac(1));
+}
+
+TEST_CASE("a lease sets the current IPv4 lease, the history, the client ID and the name",
+          "[inventory]") {
+    Fixture f;
+    const TimePoint expires = f.clock.monotonicNow() + std::chrono::hours{12};
+    LeaseObservation observation = lease(f, "192.168.1.10", "laptop");
+    observation.client_id = "client-1";
+    observation.expires = expires;
+    f.inventory.leaseSeen(mac(1), observation);
+
+    const Device* device = f.inventory.device(mac(1));
+    REQUIRE(device != nullptr);
+    const Lease current = device->lease.value_or(Lease{});
+    CHECK(device->lease.has_value());
+    CHECK(current.ip == ip("192.168.1.10"));
+    CHECK(current.expires == expires);
+    CHECK(device->leases.find(ip("192.168.1.10")) != nullptr);
+    CHECK(device->client_id == "client-1");
+    CHECK(f.inventory.displayName(mac(1)) == "laptop");
+    CHECK(f.events.presence.size() == 1);
+}
+
+TEST_CASE("an IPv6 lease does not become the current lease", "[inventory]") {
+    Fixture f;
+    f.inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");
+    f.inventory.interfaceState(interfaceState("lan", true, "fd00::1/64"));
+    f.inventory.leaseSeen(mac(1), lease(f, "fd00::5"));
+    const Device* device = f.inventory.device(mac(1));
+    CHECK_FALSE(device->lease.has_value());
+    CHECK(device->leases.find(ip("fd00::5")) != nullptr);
+}
+
+TEST_CASE("untrusted strings are cut at a UTF-8 character boundary", "[inventory]") {
+    Fixture f;
+    // 63 ASCII bytes and a 2-byte character: the character would end at byte 65.
+    const std::string name = std::string(63, 'a') + "\xC3\xA9";
+    LeaseObservation observation = lease(f, "192.168.1.10", name);
+    observation.client_id = name;
+    f.inventory.leaseSeen(mac(1), observation);
+    const Device* device = f.inventory.device(mac(1));
+    CHECK(device->client_id == std::string(63, 'a'));
+    CHECK(f.inventory.displayName(mac(1)) == std::string(63, 'a'));
+
+    const std::string banner = std::string(127, 'b') + "\xE2\x82\xAC";
+    f.inventory.serviceSeen(mac(1), 22, banner);
+    CHECK(device->services.find(22)->banner == std::string(127, 'b'));
+
+    f.inventory.wifiStation(mac(1), station("lan1", name));
+    CHECK(device->wifi.value_or(WifiStation{}).ssid == std::string(63, 'a'));
+}
+
+TEST_CASE("the display name prefers the user's name, then DHCP, mDNS, NetBIOS and SSDP",
+          "[inventory]") {
+    Fixture f;
+    f.inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");
+    CHECK(f.inventory.displayName(mac(1)) == mac(1).toString());
+
+    f.inventory.nameSeen(mac(1), Name{.source = NameSource::kSsdp, .text = "ssdp"});
+    CHECK(f.inventory.displayName(mac(1)) == "ssdp");
+    f.inventory.nameSeen(mac(1), Name{.source = NameSource::kMdns, .text = "mdns-old"});
+    f.advance(seconds{1});
+    f.inventory.nameSeen(mac(1), Name{.source = NameSource::kMdns, .text = "mdns-new"});
+    CHECK(f.inventory.displayName(mac(1)) == "mdns-new");
+    f.inventory.nameSeen(mac(1), Name{.source = NameSource::kDhcp, .text = "dhcp"});
+    CHECK(f.inventory.displayName(mac(1)) == "dhcp");
+
+    CHECK(f.inventory.annotate(mac(1), note("Alice's phone")));
+    CHECK(f.inventory.displayName(mac(1)) == "Alice's phone");
+    // An annotation without a name leaves the discovered one.
+    CHECK(f.inventory.annotate(mac(1), note("", true)));
+    CHECK(f.inventory.displayName(mac(1)) == "dhcp");
+    CHECK(f.inventory.important(mac(1)));
+    CHECK_FALSE(f.inventory.important(mac(2)));
+}
+
+TEST_CASE("names and services never create devices", "[inventory]") {
+    Fixture f;
+    f.inventory.nameSeen(mac(1), Name{.source = NameSource::kMdns, .text = "x"});
+    f.inventory.serviceSeen(mac(1), 80, "");
+    CHECK(f.inventory.devices().size() == 0);
+    CHECK(f.events.service.empty());
+}
+
+TEST_CASE("a service is published once per newly opened port", "[inventory]") {
+    Fixture f;
+    f.inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");
+    f.events.clear();
+
+    f.inventory.serviceSeen(mac(1), 22, "SSH-2.0");
+    f.advance(seconds{5});
+    f.inventory.serviceSeen(mac(1), 22, "SSH-2.0-new");
+    f.inventory.serviceSeen(mac(1), 80, "");
+
+    REQUIRE(f.events.service.size() == 2);
+    CHECK(f.events.service[0].tcp_port == 22);
+    CHECK(f.events.service[1].tcp_port == 80);
+    const ServiceInfo* ssh = f.inventory.device(mac(1))->services.find(22);
+    CHECK(ssh->banner == "SSH-2.0-new");
+    CHECK(ssh->last_seen - ssh->first_seen == seconds{5});
+}
+
+TEST_CASE("a router port is ignored as attachment while a switch port is fresh", "[inventory]") {
+    Fixture f;
+    f.inventory.fdbEntry(mac(1), switchPort("Gi1/0/3"));
+    REQUIRE(f.events.attachment.size() == 1);
+    CHECK_FALSE(f.events.attachment[0].before.has_value());
+
+    f.advance(minutes{2});
+    f.events.clear();
+    f.inventory.fdbEntry(mac(1), routerPort("lan1"));
+    CHECK(f.events.attachment.empty());
+    CHECK(f.inventory.device(mac(1))->attached.current() == switchPort("Gi1/0/3"));
+    // The device was seen anyway.
+    CHECK(f.inventory.device(mac(1))->last_seen == f.clock.monotonicNow());
+
+    // The router port does not refresh the confirmation, so it is accepted after 5 minutes.
+    f.advance(minutes{3});
+    f.inventory.fdbEntry(mac(1), routerPort("lan1"));
+    REQUIRE(f.events.attachment.size() == 1);
+    CHECK(f.events.attachment[0].before == switchPort("Gi1/0/3"));
+    CHECK(f.events.attachment[0].after == routerPort("lan1"));
+}
+
+TEST_CASE("a switch port report refreshes the confirmation", "[inventory]") {
+    Fixture f;
+    f.inventory.fdbEntry(mac(1), switchPort("Gi1/0/3"));
+    f.advance(minutes{4});
+    f.inventory.fdbEntry(mac(1), switchPort("Gi1/0/3"));
+    f.advance(minutes{4});
+    f.events.clear();
+    f.inventory.fdbEntry(mac(1), routerPort("lan1"));
+    CHECK(f.events.attachment.empty());
+}
+
+TEST_CASE("a Wi-Fi station attaches to its AP interface and can be dropped", "[inventory]") {
+    Fixture f;
+    f.inventory.wifiStation(
+        mac(1),
+        WifiStation{.ap_iface = "lan2", .ssid = "home", .signal_dbm = -55, .rate_kbps = 866});
+    const Device* device = f.inventory.device(mac(1));
+    CHECK(device->wifi.has_value());
+    CHECK(device->wifi.value_or(WifiStation{}).signal_dbm == -55);
+    REQUIRE(f.events.attachment.size() == 1);
+    CHECK(f.events.attachment[0].after == routerPort("lan2"));
+
+    f.inventory.wifiGone(mac(1));
+    CHECK_FALSE(device->wifi.has_value());
+    f.inventory.wifiGone(mac(9));
+}
+
+TEST_CASE("a device goes offline after 10 minutes without observation", "[inventory]") {
+    Fixture f;
+    f.inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");
+    f.events.clear();
+
+    f.advance(minutes{9});
+    f.inventory.expire();
+    CHECK(f.events.presence.empty());
+
+    f.advance(minutes{1});
+    f.inventory.expire();
+    REQUIRE(f.events.presence.size() == 1);
+    CHECK(f.events.presence[0].before == true);
+    CHECK_FALSE(f.events.presence[0].online);
+
+    f.inventory.expire();
+    CHECK(f.events.presence.size() == 1);
+
+    f.inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");
+    REQUIRE(f.events.presence.size() == 2);
+    CHECK(f.events.presence[1].online);
+}
+
+TEST_CASE("a loaded device is unknown and expires 10 minutes after the start", "[inventory]") {
+    Fixture f;
+    Device loaded(mac(1));
+    loaded.first_seen = f.clock.monotonicNow() - days(3);
+    loaded.last_seen = f.clock.monotonicNow() - days(1);
+    loaded.online.report(true, loaded.last_seen);
+    REQUIRE(f.inventory.restoreDevice(loaded));
+    CHECK(f.events.added.empty());
+    CHECK_FALSE(f.inventory.device(mac(1))->online.current().has_value());
+
+    f.advance(minutes{9});
+    f.inventory.expire();
+    CHECK(f.events.presence.empty());
+    f.advance(minutes{1});
+    f.inventory.expire();
+    REQUIRE(f.events.presence.size() == 1);
+    CHECK_FALSE(f.events.presence[0].before.has_value());
+    CHECK_FALSE(f.events.presence[0].online);
+    // The first report appends nothing: the newest loaded entry already says online, and the
+    // offline report differs, so it does.
+    CHECK(f.inventory.device(mac(1))->online.size() == 2);
+}
+
+TEST_CASE("the first report after a load appends only a different value", "[inventory]") {
+    Fixture f;
+    Device loaded(mac(1));
+    loaded.online.report(true, f.clock.monotonicNow() - days(1));
+    REQUIRE(f.inventory.restoreDevice(loaded));
+
+    f.inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");
+    REQUIRE(f.events.presence.size() == 1);
+    CHECK_FALSE(f.events.presence[0].before.has_value());
+    CHECK(f.events.presence[0].online);
+    CHECK(f.inventory.device(mac(1))->online.size() == 1);
+}
+
+TEST_CASE("interface and port state changes are reported from unknown", "[inventory]") {
+    Fixture f;
+    const InterfaceState wan = interfaceState("wan", false, "");
+    f.inventory.interfaceState(wan);
+    REQUIRE(f.events.interface.size() == 1);
+    CHECK(f.events.interface[0].network == NetworkName{.name = "wan"});
+    CHECK_FALSE(f.events.interface[0].before.has_value());
+    CHECK_FALSE(f.events.interface[0].up);
+
+    f.inventory.interfaceState(wan);
+    CHECK(f.events.interface.size() == 1);
+    InterfaceState up = wan;
+    up.up = true;
+    f.inventory.interfaceState(up);
+    REQUIRE(f.events.interface.size() == 2);
+    CHECK(f.events.interface[1].before == false);
+
+    const LinkState gigabit{.carrier = true, .speed_mbps = 1000, .duplex = Duplex::kFull};
+    f.inventory.portState(routerPort("lan1"), gigabit, counters(5));
+    REQUIRE(f.events.link.size() == 1);
+    CHECK_FALSE(f.events.link[0].before.has_value());
+    f.inventory.portState(routerPort("lan1"), gigabit, counters(9));
+    CHECK(f.events.link.size() == 1);
+    CHECK(f.inventory.ports().find(routerPort("lan1"))->counters.rx_bytes == 9);
+    f.inventory.portState(routerPort("lan1"), link(false), Counters64{});
+    REQUIRE(f.events.link.size() == 2);
+    CHECK(f.events.link[1].before == gigabit);
+}
+
+TEST_CASE("an interface remembers the prefixes it had", "[inventory]") {
+    Fixture f;
+    f.inventory.interfaceState(interfaceState("wan", true, "203.0.113.5/24"));
+    f.inventory.interfaceState(interfaceState("wan", true, "203.0.113.9/24"));
+    const Interface* wan = f.inventory.interfaces().find("wan");
+    REQUIRE(wan != nullptr);
+    CHECK(wan->addrs.size() == 2);
+    CHECK(wan->prefixes.size() == 1);
+}
+
+TEST_CASE("removing a switch drops its ports and returns them", "[inventory]") {
+    Fixture f;
+    const LinkState up_link = link(true);
+    f.inventory.switchState(Switch{.id = "sw1", .addr = ip("192.168.1.2"), .sys_name = "core"});
+    f.inventory.portState(switchPort("Gi1/0/1"), up_link, Counters64{});
+    f.inventory.portState(switchPort("Gi1/0/2"), up_link, Counters64{});
+    f.inventory.portState(PortRef{.switch_id = "sw2", .name = "Gi1/0/1"}, up_link, Counters64{});
+    f.inventory.portState(routerPort("lan1"), up_link, Counters64{});
+
+    const std::vector<PortRef> removed = f.inventory.switchRemoved(SwitchId{.id = "sw1"});
+
+    CHECK(removed.size() == 2);
+    CHECK(f.inventory.switches().empty());
+    CHECK(f.inventory.ports().size() == 2);
+    CHECK(f.inventory.ports().find(routerPort("lan1")) != nullptr);
+}
+
+TEST_CASE("a full inventory evicts the least recently seen offline device without annotation",
+          "[inventory]") {
+    Fixture f(3);
+    f.inventory.neighborSeen(mac(1), ip("192.168.1.11"), "br-lan");
+    f.advance(seconds{1});
+    f.inventory.neighborSeen(mac(2), ip("192.168.1.12"), "br-lan");
+    f.advance(seconds{1});
+    f.inventory.neighborSeen(mac(3), ip("192.168.1.13"), "br-lan");
+    f.advance(minutes{11});
+    f.inventory.expire();
+    // Device 1 was seen again, so device 2 is the least recently seen.
+    f.inventory.neighborSeen(mac(1), ip("192.168.1.11"), "br-lan");
+    f.events.clear();
+
+    f.inventory.neighborSeen(mac(4), ip("192.168.1.14"), "br-lan");
+
+    CHECK(f.inventory.device(mac(2)) == nullptr);
+    CHECK_FALSE(f.inventory.owner(ip("192.168.1.12")).has_value());
+    CHECK(f.inventory.device(mac(4)) != nullptr);
+    CHECK(f.inventory.devices().size() == 3);
+    CHECK(f.inventory.devicesDropped() == 0);
+}
+
+TEST_CASE("annotated and online devices are never evicted, and the drop is counted",
+          "[inventory]") {
+    Fixture f(2);
+    f.inventory.neighborSeen(mac(1), ip("192.168.1.11"), "br-lan");
+    f.inventory.neighborSeen(mac(2), ip("192.168.1.12"), "br-lan");
+    f.advance(minutes{11});
+    f.inventory.expire();
+    // Device 2 is offline but annotated, device 1 is online again.
+    CHECK(f.inventory.annotate(mac(2), note("", true)));
+    f.inventory.neighborSeen(mac(1), ip("192.168.1.11"), "br-lan");
+    f.events.clear();
+
+    f.inventory.neighborSeen(mac(3), ip("192.168.1.13"), "br-lan");
+    f.inventory.fdbEntry(mac(4), switchPort("Gi1/0/1"));
+
+    CHECK(f.inventory.device(mac(3)) == nullptr);
+    CHECK(f.inventory.device(mac(4)) == nullptr);
+    CHECK(f.inventory.devicesDropped() == 2);
+    CHECK(f.events.added.empty());
+    CHECK(f.inventory.owner(ip("192.168.1.13")) == std::nullopt);
+}
+
+TEST_CASE("annotations are limited to half the devices and may exist without a device",
+          "[inventory]") {
+    Fixture f(4);
+    CHECK(f.inventory.annotate(mac(1), note("a")));
+    CHECK(f.inventory.annotate(mac(2), note("b")));
+    CHECK_FALSE(f.inventory.annotate(mac(3), note("c")));
+    // Replacing an existing one always works.
+    CHECK(f.inventory.annotate(mac(2), note("b2")));
+    CHECK(f.inventory.annotations().find(mac(2))->second.name == "b2");
+    CHECK(f.inventory.device(mac(1)) == nullptr);
+}
+
+TEST_CASE("forgetting a device removes its annotation and address ownership", "[inventory]") {
+    Fixture f;
+    f.inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");
+    CHECK(f.inventory.annotate(mac(1), note("x")));
+
+    CHECK(f.inventory.forgetDevice(mac(1)));
+    CHECK(f.inventory.device(mac(1)) == nullptr);
+    CHECK_FALSE(f.inventory.annotations().contains(mac(1)));
+    CHECK_FALSE(f.inventory.owner(ip("192.168.1.10")).has_value());
+    CHECK_FALSE(f.inventory.forgetDevice(mac(1)));
+
+    CHECK(f.inventory.annotate(mac(2), note("only annotation")));
+    CHECK(f.inventory.forgetDevice(mac(2)));
+}
+
+TEST_CASE(
+    "ageing removes what was unseen for 30 days, except annotated devices and monitored "
+    "interfaces",
+    "[inventory]") {
+    Fixture f;
+    f.inventory.neighborSeen(mac(1), ip("192.168.1.11"), "br-lan");
+    f.inventory.neighborSeen(mac(2), ip("192.168.1.12"), "br-lan");
+    CHECK(f.inventory.annotate(mac(2), note("", true)));
+    f.inventory.portState(routerPort("lan1"), link(false), Counters64{});
+    f.advance(days(29));
+    f.inventory.neighborSeen(mac(3), ip("192.168.1.13"), "br-lan");
+    f.inventory.interfaceState(interfaceState("wan", true, ""));
+    CHECK(f.inventory.age().empty());
+
+    f.advance(days(2));
+    const std::vector<Subject> removed = f.inventory.age();
+
+    // Device 1 and the port are old. The wan interface was reported 2 days ago, and `lan` is
+    // old but monitored.
+    CHECK(removed.size() == 2);
+    CHECK(f.inventory.device(mac(1)) == nullptr);
+    CHECK_FALSE(f.inventory.owner(ip("192.168.1.11")).has_value());
+    CHECK(f.inventory.device(mac(2)) != nullptr);
+    CHECK(f.inventory.device(mac(3)) != nullptr);
+    CHECK(f.inventory.ports().size() == 0);
+    CHECK(f.inventory.interfaces().find("lan") != nullptr);
+
+    f.advance(days(29));
+    const std::vector<Subject> later = f.inventory.age();
+    CHECK(std::ranges::find(later, Subject{NetworkName{.name = "wan"}}) != later.end());
+    CHECK(f.inventory.interfaces().find("wan") == nullptr);
+    CHECK(f.inventory.interfaces().find("lan") != nullptr);
+}
+
+TEST_CASE("correcting times moves only times before the process start", "[inventory]") {
+    Fixture f;
+    const TimePoint loaded = f.clock.monotonicNow() - days(1);
+    Device old_device(mac(1));
+    old_device.first_seen = loaded;
+    old_device.last_seen = loaded;
+    old_device.addrs.observe(ip("192.168.1.10"), loaded);
+    old_device.online.report(true, loaded);
+    old_device.services.insert(
+        22, ServiceInfo{.first_seen = loaded, .last_seen = loaded, .banner = ""});
+    REQUIRE(f.inventory.restoreDevice(old_device));
+
+    f.advance(seconds{30});
+    f.inventory.neighborSeen(mac(2), ip("192.168.1.20"), "br-lan");
+    const TimePoint since_boot = f.clock.monotonicNow();
+
+    f.inventory.correctTimes(seconds{100});
+
+    const Device* corrected = f.inventory.device(mac(1));
+    CHECK(corrected->first_seen == loaded - seconds{100});
+    CHECK(corrected->last_seen == loaded - seconds{100});
+    CHECK(corrected->addrs.find(ip("192.168.1.10"))->last_seen == loaded - seconds{100});
+    CHECK(corrected->online.begin()->since == loaded - seconds{100});
+    CHECK(corrected->services.find(22)->first_seen == loaded - seconds{100});
+    CHECK(f.inventory.device(mac(2))->last_seen == since_boot);
+}
+
+TEST_CASE("restoring publishes nothing and rebuilds the address owners", "[inventory]") {
+    Fixture f;
+    const TimePoint t0 = f.clock.monotonicNow() - days(2);
+    Device first(mac(1));
+    first.addrs.observe(ip("192.168.1.10"), t0);
+    first.addrs.observe(ip("192.168.1.11"), t0 + seconds{50});
+    Device second(mac(2));
+    second.addrs.observe(ip("192.168.1.10"), t0 + seconds{10});
+    second.lease = Lease{.ip = ip("192.168.1.10"), .expires = t0};
+    second.wifi = station("lan1");
+    second.online.report(true, t0);
+
+    CHECK(f.inventory.restoreDevice(first));
+    CHECK(f.inventory.restoreDevice(second));
+
+    CHECK(f.events.added.empty());
+    CHECK(f.events.assigned.empty());
+    CHECK(f.events.presence.empty());
+    CHECK(f.inventory.owner(ip("192.168.1.10")) == mac(2));
+    CHECK(f.inventory.owner(ip("192.168.1.11")) == mac(1));
+    CHECK_FALSE(f.inventory.device(mac(2))->lease.has_value());
+    CHECK_FALSE(f.inventory.device(mac(2))->wifi.has_value());
+    CHECK_FALSE(f.inventory.device(mac(2))->online.current().has_value());
+}
+
+TEST_CASE("restoring refuses known keys and stops at the limits without changing anything",
+          "[inventory]") {
+    Fixture f(2);
+    Device first(mac(1));
+    first.client_id = "first";
+    CHECK(f.inventory.restoreDevice(first));
+    CHECK(f.inventory.restoreDevice(Device(mac(2))));
+    CHECK_FALSE(f.inventory.restoreDevice(Device(mac(3))));
+    CHECK(f.inventory.devices().size() == 2);
+
+    // A known device is left as it is.
+    CHECK_FALSE(f.inventory.restoreDevice(Device(mac(1))));
+    CHECK(f.inventory.device(mac(1))->client_id == "first");
+
+    CHECK(f.inventory.restorePort(Port(routerPort("lan1"))));
+    CHECK_FALSE(f.inventory.restorePort(Port(routerPort("lan1"))));
+    CHECK(f.inventory.restoreInterface(Interface("wan")));
+    CHECK_FALSE(f.inventory.restoreInterface(Interface("wan")));
+}
+
+TEST_CASE("restored annotations are never limited and are cut", "[inventory]") {
+    Fixture f(2);
+    for (uint8_t i = 1; i <= 5; ++i) {
+        f.inventory.restoreAnnotation(mac(i), note(std::string(70, 'x')));
+    }
+    CHECK(f.inventory.annotations().size() == 5);
+    CHECK(f.inventory.annotations().find(mac(1))->second.name == std::string(64, 'x'));
+    // The limit still applies to new annotations from the user.
+    CHECK_FALSE(f.inventory.annotate(mac(9), note("new")));
+    CHECK(f.inventory.annotate(mac(1), note("replaced")));
+}
+
+TEST_CASE("restored ports and interfaces start unknown without RAM-only state", "[inventory]") {
+    Fixture f;
+    Port port(routerPort("lan1"));
+    port.link.report(link(true), f.clock.monotonicNow());
+    port.counters.rx_bytes = 7;
+    CHECK(f.inventory.restorePort(port));
+    const Port* stored = f.inventory.ports().find(routerPort("lan1"));
+    CHECK_FALSE(stored->link.current().has_value());
+    CHECK(stored->counters.rx_bytes == 0);
+
+    Interface wan("wan");
+    wan.up.report(true, f.clock.monotonicNow());
+    wan.prefixes = {IpPrefix::parse("203.0.113.5/24").value_or(IpPrefix{})};
+    wan.device = "eth1";
+    CHECK(f.inventory.restoreInterface(wan));
+    const Interface* restored = f.inventory.interfaces().find("wan");
+    CHECK_FALSE(restored->up.current().has_value());
+    CHECK(restored->prefixes.empty());
+    CHECK(restored->device.empty());
+    CHECK(restored->up.size() == 1);
+}
+
+TEST_CASE("eviction follows the stored last-seen times, not the order of loading", "[inventory]") {
+    Fixture f(3);
+    const TimePoint now = f.clock.monotonicNow();
+    // Loaded newest first: the device seen longest ago is loaded last.
+    for (uint8_t i = 1; i <= 3; ++i) {
+        Device loaded(mac(i));
+        loaded.last_seen = now - days(i);
+        REQUIRE(f.inventory.restoreDevice(loaded));
+    }
+
+    f.inventory.neighborSeen(mac(4), ip("192.168.1.14"), "br-lan");
+
+    CHECK(f.inventory.device(mac(3)) == nullptr);
+    CHECK(f.inventory.device(mac(1)) != nullptr);
+    CHECK(f.inventory.device(mac(2)) != nullptr);
+    CHECK(f.inventory.device(mac(4)) != nullptr);
+}
+
+TEST_CASE("a full port table evicts the port with the oldest report", "[inventory]") {
+    Fixture f;
+    for (size_t i = 0; i <= Inventory::kMaxPorts; ++i) {
+        f.advance(seconds{1});
+        f.inventory.portState(routerPort("p" + std::to_string(i)), link(true), Counters64{});
+    }
+    CHECK(f.inventory.ports().size() == Inventory::kMaxPorts);
+    CHECK(f.inventory.ports().find(routerPort("p0")) == nullptr);
+    CHECK(f.inventory.ports().find(routerPort("p1")) != nullptr);
+}
+
+TEST_CASE("a full service table evicts the service seen longest ago", "[inventory]") {
+    Fixture f;
+    f.inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");
+    for (uint16_t port = 1; port <= kMaxServices; ++port) {
+        f.advance(seconds{1});
+        f.inventory.serviceSeen(mac(1), port, "");
+    }
+    // Seeing port 1 again makes port 2 the oldest.
+    f.advance(seconds{1});
+    f.inventory.serviceSeen(mac(1), 1, "");
+    f.inventory.serviceSeen(mac(1), 1000, "");
+
+    const Device* dev = f.inventory.device(mac(1));
+    CHECK(dev->services.size() == kMaxServices);
+    CHECK(dev->services.find(2) == nullptr);
+    CHECK(dev->services.find(1) != nullptr);
+    CHECK(dev->services.find(1000) != nullptr);
+}
+
+TEST_CASE("after a restart a router port is ignored for 5 minutes behind a loaded switch port",
+          "[inventory]") {
+    Fixture f;
+    Device loaded(mac(1));
+    loaded.attached.report(switchPort("Gi1/0/3"), f.clock.monotonicNow() - days(1));
+    loaded.attached_seen = f.clock.monotonicNow() - days(1);
+    REQUIRE(f.inventory.restoreDevice(loaded));
+
+    f.advance(minutes{4});
+    f.inventory.fdbEntry(mac(1), routerPort("lan1"));
+    CHECK(f.events.attachment.empty());
+
+    // The switch reports: a transition from unknown, not from the router port.
+    f.inventory.fdbEntry(mac(1), switchPort("Gi1/0/3"));
+    REQUIRE(f.events.attachment.size() == 1);
+    CHECK_FALSE(f.events.attachment[0].before.has_value());
+    CHECK(f.inventory.device(mac(1))->attached.size() == 1);
+}
+
+TEST_CASE("after a restart a router port wins when the switch does not report", "[inventory]") {
+    Fixture f;
+    Device loaded(mac(1));
+    loaded.attached.report(switchPort("Gi1/0/3"), f.clock.monotonicNow() - days(1));
+    REQUIRE(f.inventory.restoreDevice(loaded));
+
+    f.advance(minutes{5});
+    f.inventory.fdbEntry(mac(1), routerPort("lan1"));
+    REQUIRE(f.events.attachment.size() == 1);
+    CHECK_FALSE(f.events.attachment[0].before.has_value());
+    CHECK(f.events.attachment[0].after == routerPort("lan1"));
+}
+
+}  // namespace
+}  // namespace marmot

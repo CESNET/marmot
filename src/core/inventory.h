@@ -1,0 +1,223 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "core/address.h"
+#include "core/capped.h"
+#include "core/clock.h"
+#include "core/event_bus.h"
+#include "core/inventory_types.h"
+#include "core/link_state.h"
+#include "core/subject.h"
+
+namespace marmot {
+
+/// Size limits of the Inventory.
+struct Limits {
+    size_t max_devices = 0;  ///< Maximum number of devices, at least 1.
+};
+
+/// What a DHCP server reports about a lease.
+struct LeaseObservation {
+    IpAddr ip;                   ///< Leased address.
+    std::string_view hostname;   ///< Name the client sent (may be empty).
+    std::string_view client_id;  ///< DHCP client ID (may be empty).
+    TimePoint expires;           ///< When the lease runs out.
+};
+
+/// What a source reports about a logical interface.
+struct InterfaceState {
+    std::string network;               ///< Network name, such as `lan`.
+    std::string device;                ///< Layer 3 netdev.
+    bool up = false;                   ///< Current state.
+    std::vector<IpPrefix> prefixes;    ///< Current prefixes.
+    std::vector<std::string> members;  ///< Bridge member netdevs.
+};
+
+/// What the router knows about the network: devices, ports, switches and interfaces.
+///
+/// Sources report observations through the mutators. Each mutator records what changed and
+/// publishes a domain event on a transition, never while loading with the restore functions.
+/// Event handlers must not call mutators. Strings that come from the network are cut to a safe
+/// length. Observations from networks that are not monitored are dropped.
+class Inventory {
+  public:
+    /// Maximum number of ports. A new one evicts the port with the oldest report.
+    static constexpr size_t kMaxPorts = 1024;
+    /// Maximum number of interfaces.
+    ///
+    /// They come from the local configuration, so this is only a safety bound. A new one evicts
+    /// the interface with the oldest report that is not monitored.
+    static constexpr size_t kMaxInterfaces = 64;
+
+    /// Creates an empty Inventory. The creation time is the process start.
+    Inventory(const Clock& clock, EventBus& bus, Limits limits);
+
+    Inventory(const Inventory&) = delete;
+    Inventory& operator=(const Inventory&) = delete;
+    ~Inventory() = default;
+
+    /// Sets the networks whose devices are tracked, from the configuration.
+    void setMonitoredNetworks(std::vector<NetworkName> networks);
+
+    /// A neighbour table entry on @p netdev: a presence observation.
+    void neighborSeen(const MacAddr& mac, const IpAddr& ip, std::string_view netdev);
+
+    /// A DHCP lease: a presence observation, and the hostname is a DHCP name.
+    ///
+    /// Only the IPv4 lease becomes the device's current lease.
+    void leaseSeen(const MacAddr& mac, const LeaseObservation& lease);
+
+    /// A bridge FDB entry or a switch port report: a presence observation.
+    ///
+    /// A router port is ignored as an attachment while the device is on a switch port that was
+    /// confirmed in the last 5 minutes, because it is also learned on the port towards the switch.
+    void fdbEntry(const MacAddr& mac, const PortRef& port);
+
+    /// A Wi-Fi association: like fdbEntry() on the AP interface, plus the station data.
+    void wifiStation(const MacAddr& mac, const WifiStation& station);
+
+    /// Forgets the Wi-Fi association of an existing device.
+    void wifiGone(const MacAddr& mac);
+
+    /// Adds a name to an existing device (unknown devices are ignored).
+    void nameSeen(const MacAddr& mac, const Name& name);
+
+    /// An open TCP port of an existing device (publishes ServiceOpened for a new port).
+    void serviceSeen(const MacAddr& mac, uint16_t tcp_port, std::string_view banner);
+
+    /// Traffic from an existing device: a presence observation.
+    ///
+    /// Flow data is spoofable, so it refreshes an address the device owns and never moves one.
+    void trafficSeen(const MacAddr& mac, const IpAddr& ip);
+
+    /// Creates or updates an interface and reports its up state.
+    void interfaceState(const InterfaceState& state);
+
+    /// Creates or updates a port, reports its link state and replaces its counters.
+    void portState(const PortRef& port, const LinkState& link, const Counters64& counters);
+
+    /// Creates or updates a switch.
+    void switchState(const Switch& sw);
+
+    /// Removes a switch and its ports.
+    /// @return The removed ports, whose alerts the caller must resolve.
+    std::vector<PortRef> switchRemoved(const SwitchId& id);
+
+    /// Sets the user's annotation of a device, which may not exist (yet).
+    /// @return False if the annotation is new and half the device limit (at most 500) is reached.
+    bool annotate(const MacAddr& mac, UserAnnotation annotation);
+
+    /// Removes a device with its annotation and address ownership.
+    /// @return Whether anything was removed.
+    bool forgetDevice(const MacAddr& mac);
+
+    /// Marks devices offline that were not seen for 10 minutes. Call it every minute.
+    ///
+    /// The time is counted from the later of the last observation and the process start.
+    void expire();
+
+    /// Removes devices without annotation, ports and interfaces unseen for 30 days.
+    ///
+    /// Monitored interfaces are never removed: without them the monitored filter would drop
+    /// everything. Call only when the wall time is usable. Does not resolve alerts.
+    /// @return What was removed, whose alerts the caller must resolve.
+    std::vector<Subject> age();
+
+    /// Moves every stored time earlier than the process start back by @p correction.
+    ///
+    /// For times that were loaded with an estimated clock offset.
+    void correctTimes(Duration correction);
+
+    /// Adds a loaded device with unknown presence and no RAM-only state.
+    ///
+    /// Restore functions publish no events. Eviction order comes from the stored times, so the
+    /// order of loading does not matter.
+    /// @return False, with no change, if the MAC address is known or the limit is reached.
+    bool restoreDevice(Device dev);
+    /// Adds a loaded port with unknown link state and no counters.
+    /// @return False, with no change, if the port is known or the limit is reached.
+    bool restorePort(Port port);
+    /// Adds a loaded interface with unknown state and no current prefixes.
+    /// @return False, with no change, if the interface is known or the limit is reached.
+    bool restoreInterface(Interface interface);
+    /// Adds or replaces a loaded annotation, cutting its strings.
+    ///
+    /// Never limited: user data always loads completely, even if the device limit was lowered.
+    void restoreAnnotation(const MacAddr& mac, UserAnnotation annotation);
+
+    /// Returns the device, or nullptr.
+    const Device* device(const MacAddr& mac) const { return devices_.find(mac); }
+    /// Returns the devices by MAC address.
+    const CappedMap<MacAddr, Device>& devices() const { return devices_; }
+    /// Returns the ports by reference.
+    const CappedMap<PortRef, Port>& ports() const { return ports_; }
+    /// Returns the interfaces by network name.
+    const CappedMap<std::string, Interface>& interfaces() const { return interfaces_; }
+    /// Returns the switches by id.
+    const std::map<std::string, Switch>& switches() const { return switches_; }
+    /// Returns the user's annotations by MAC address (a device need not exist).
+    const std::map<MacAddr, UserAnnotation>& annotations() const { return annotations_; }
+
+    /// Returns the device that currently owns @p ip, if any.
+    std::optional<MacAddr> owner(const IpAddr& ip) const;
+
+    /// Returns the name to show: the user's, else the newest of the best source, else the
+    /// MAC.
+    std::string displayName(const MacAddr& mac) const;
+
+    /// Tells whether the user marked the device as important.
+    bool important(const MacAddr& mac) const;
+
+    /// Returns how many new devices were dropped because the limit was reached.
+    uint64_t devicesDropped() const { return devices_dropped_; }
+
+  private:
+    /// Tells whether @p netdev belongs to a monitored interface.
+    bool monitoredNetdev(std::string_view netdev) const;
+    /// Tells whether @p ip is in a prefix of a monitored interface.
+    bool monitoredIp(const IpAddr& ip) const;
+    /// Tells whether an observation on @p port is kept.
+    bool monitoredPort(const PortRef& port) const;
+    /// Tells whether @p network is in the monitored list.
+    bool monitoredNetwork(const std::string& network) const;
+
+    /// Returns the device, creating it if new (publishes DeviceAdded).
+    /// @return nullptr if the device is new and the limit leaves no room.
+    Device* findOrCreate(const MacAddr& mac);
+    /// Records a presence observation.
+    void markSeen(Device& dev);
+    /// Records an address of @p dev and gives it the address if it had another owner.
+    void observeAddress(Device& dev, const IpAddr& ip);
+    /// Observes @p port as the attachment of @p mac, for fdbEntry() and wifiStation().
+    Device* observeAttachment(const MacAddr& mac, const PortRef& port);
+    /// Adds a name to @p dev.
+    void addName(Device& dev, const Name& name);
+    /// Removes a device and the ownership of its addresses.
+    void removeDevice(const MacAddr& mac);
+    /// Records that an address left the history of @p mac.
+    void dropOwnership(const IpAddr& ip, const MacAddr& mac);
+    /// Makes the device with the newest sighting of @p ip its owner, for loaded devices.
+    void rebuildOwner(const Device& dev);
+
+    const Clock& clock_;                             ///< Source of the observation times.
+    EventBus& bus_;                                  ///< Receives the domain events.
+    TimePoint start_;                                ///< Process start.
+    CappedMap<MacAddr, Device> devices_;             ///< Evicts the oldest `last_seen` when full.
+    std::map<MacAddr, UserAnnotation> annotations_;  ///< The user's annotations.
+    size_t max_annotations_;                         ///< Limit for annotate().
+    CappedMap<PortRef, Port> ports_;                 ///< Evicts the oldest report when full.
+    CappedMap<std::string, Interface> interfaces_;   ///< Evicts the oldest unmonitored report.
+    std::map<std::string, Switch> switches_;         ///< Switches from the configuration.
+    std::map<IpAddr, MacAddr> owners_;               ///< Current owner of each address.
+    std::vector<NetworkName> monitored_;             ///< From the configuration.
+    uint64_t devices_dropped_ = 0;                   ///< For the health report.
+};
+
+}  // namespace marmot

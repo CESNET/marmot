@@ -1,5 +1,6 @@
 # Plain C++ without OpenWrt dependencies, testable on any host.
 add_library(marmot_core STATIC
+    address.cc
     clock.cc
     contract.cc
     timer.cc
@@ -9,6 +10,7 @@ target_link_libraries(marmot_core PRIVATE marmot_defaults)
 
 marmot_add_unit_tests(marmot_core_test
     SOURCES
+        address_test.cc
         clock_test.cc
     LIBRARIES
         marmot_core

@@ -1,0 +1,30 @@
+name: docs
+on:
+  push:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DEBIAN_FRONTEND: noninteractive
+
+jobs:
+  docs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: ubuntu:26.04
+    steps:
+      - name: Install tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends doxygen git ca-certificates
+
+      - uses: actions/checkout@v7
+
+      # An undocumented item is a warning, and the Doxyfile turns warnings into errors.
+      - name: Generate the API docs
+        run: doxygen

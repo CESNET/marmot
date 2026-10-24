@@ -29,7 +29,7 @@ target_compile_options(marmot_warnings INTERFACE
     -Wold-style-cast -Woverloaded-virtual -Wshadow -Wsign-conversion -Wundef
     "$<$<CXX_COMPILER_ID:GNU>:-Wcast-align=strict;-Wduplicated-branches;-Wduplicated-cond>"
     $<$<CXX_COMPILER_ID:GNU>:-Wlogical-op>
-    $<$<CXX_COMPILER_ID:Clang>:-Wcast-align>
+    "$<$<CXX_COMPILER_ID:Clang>:-Wcast-align;-Wdocumentation;-Wdocumentation-unknown-command>"
     $<$<BOOL:${MARMOT_WERROR}>:-Werror>)
 add_library(marmot_defaults INTERFACE)
 target_link_libraries(marmot_defaults INTERFACE marmot_warnings)

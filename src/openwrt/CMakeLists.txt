@@ -17,20 +17,32 @@ set_target_properties(owrt_blobmsg_json PROPERTIES
     INTERFACE_INCLUDE_DIRECTORIES "${UBOX_INCLUDE_DIR};${JSON_C_INCLUDE_DIR}"
     INTERFACE_LINK_LIBRARIES "owrt_ubox;${JSON_C_LIBRARY}")
 
+find_library(UBUS_LIBRARY NAMES ubus REQUIRED)
+find_path(UBUS_INCLUDE_DIR libubus.h REQUIRED)
+add_library(owrt_ubus UNKNOWN IMPORTED)
+set_target_properties(owrt_ubus PROPERTIES
+    IMPORTED_LOCATION "${UBUS_LIBRARY}"
+    INTERFACE_INCLUDE_DIRECTORIES "${UBUS_INCLUDE_DIR}"
+    INTERFACE_LINK_LIBRARIES owrt_ubox)
+
 add_library(marmot_openwrt STATIC
     blob.cc
+    ubus.cc
     uloop.cc
 )
 target_link_libraries(marmot_openwrt
     PUBLIC marmot_core
-    PRIVATE marmot_defaults owrt_ubox owrt_blobmsg_json)
+    PRIVATE marmot_defaults owrt_ubox owrt_blobmsg_json owrt_ubus)
 
 marmot_add_unit_tests(marmot_openwrt_test
     SOURCES
         blob_test.cc
+        ubus_test.cc
         uloop_test.cc
     LIBRARIES
         marmot_openwrt
         marmot_test_support
+        owrt_blobmsg_json
         owrt_ubox
+        owrt_ubus
 )

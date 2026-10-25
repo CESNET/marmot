@@ -6,3 +6,5 @@
 struct blob_attr;
 // NOLINTNEXTLINE(readability-identifier-naming)
 struct blob_buf;
+// NOLINTNEXTLINE(readability-identifier-naming)
+struct ubus_context;

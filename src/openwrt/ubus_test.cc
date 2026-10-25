@@ -1,0 +1,294 @@
+#include "openwrt/ubus.h"
+
+extern "C" {
+#include <libubox/blob.h>
+#include <libubox/blobmsg.h>
+#include <libubox/blobmsg_json.h>
+#include <libubus.h>
+#include <ubusmsg.h>
+}
+
+#include <chrono>
+#include <cstdint>
+#include <cstdlib>
+#include <expected>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include "openwrt/blob.h"
+#include "openwrt/uloop.h"
+#include "tests/support/private_ubusd.h"
+
+namespace marmot {
+namespace {
+
+using std::chrono::milliseconds;
+using std::chrono::seconds;
+
+/// Name of the object that the tests register.
+constexpr const char* kObject = "marmot.test";
+
+/// What a call returned: the ubus status and the reply as JSON.
+struct Reply {
+    int status = -1;   ///< UBUS_STATUS_*, -1 while the call is running.
+    std::string json;  ///< Reply of the method, empty if there was none.
+};
+
+/// Receives the reply data of a call.
+void onData(ubus_request* request, int /*type*/, blob_attr* message) {
+    char* json = blobmsg_format_json(message, true);
+    static_cast<Reply*>(request->priv)->json = json;
+    free(json);
+}
+
+/// Receives the end of a call.
+void onComplete(ubus_request* request, int status) {
+    static_cast<Reply*>(request->priv)->status = status;
+}
+
+/// A private ubusd with a server and a client connection, all on one loop.
+struct Env {
+    /// Starts everything, or returns why this test has to be skipped.
+    static std::expected<std::unique_ptr<Env>, std::string> create() {
+        auto env = std::make_unique<Env>();
+        auto loop = Uloop::create();
+        auto ubusd = test::PrivateUbusd::start();
+        if (!loop || !ubusd) {
+            return std::unexpected(loop ? ubusd.error() : loop.error());
+        }
+        env->loop = std::move(*loop);
+        env->ubusd = std::move(*ubusd);
+        auto server = UbusConnection::connect(env->ubusd->socketPath());
+        auto client = UbusConnection::connect(env->ubusd->socketPath());
+        if (!server || !client) {
+            return std::unexpected(server ? client.error() : server.error());
+        }
+        env->server = std::move(*server);
+        env->client = std::move(*client);
+        return env;
+    }
+
+    /// Calls @p method of the test object through the client and runs the loop until it ends.
+    ///
+    /// The server answers on the same thread, so the call has to be asynchronous.
+    Reply call(const char* method, const BlobBuilder& arguments) const {
+        return call(method, arguments.head());
+    }
+
+    /// Calls @p method with the raw message @p arguments, which need not be well formed.
+    Reply call(const char* method, const blob_attr* arguments) const {
+        Reply reply;
+        uint32_t id = 0;
+        ubus_context* context = client->context();
+        reply.status = ubus_lookup_id(context, kObject, &id);
+        if (reply.status != 0) {
+            return reply;
+        }
+        ubus_request request{};
+        reply.status =
+            ubus_invoke_async(context, id, method, const_cast<blob_attr*>(arguments), &request);
+        if (reply.status != 0) {
+            return reply;
+        }
+        reply.status = -1;
+        request.priv = &reply;
+        request.data_cb = onData;
+        request.complete_cb = onComplete;
+        ubus_complete_request_async(context, &request);
+        const auto deadline = std::chrono::steady_clock::now() + seconds{5};
+        while (reply.status == -1 && std::chrono::steady_clock::now() < deadline) {
+            Uloop::runOnce(milliseconds{10});
+        }
+        if (reply.status == -1) {
+            ubus_abort_request(context, &request);
+        }
+        return reply;
+    }
+
+    std::unique_ptr<Uloop> loop;                ///< Lives longest.
+    std::unique_ptr<test::PrivateUbusd> ubusd;  ///< The bus.
+    std::unique_ptr<UbusConnection> server;     ///< Owns the objects of the test.
+    std::unique_ptr<UbusConnection> client;     ///< Makes the calls.
+};
+
+/// The methods of the test object.
+std::vector<UbusObject::Method> testMethods() {
+    std::vector<UbusObject::Method> methods;
+    methods.push_back({"echo", [](const BlobView& request, BlobBuilder& reply) {
+                           const auto text = request.find("text");
+                           const auto count = request.find("n");
+                           if (!text || !text->asString() || !count || !count->asInt64()) {
+                               return UbusStatus::kInvalidArgument;
+                           }
+                           reply.addString("text", text->asString().value_or(""));
+                           reply.addInt64("n", count->asInt64().value_or(0) + 1);
+                           reply.addBool("ok", true);
+                           return UbusStatus::kOk;
+                       }});
+    methods.push_back({"missing", [](const BlobView& /*request*/, BlobBuilder& reply) {
+                           reply.addString("dropped", "yes");
+                           return UbusStatus::kNotFound;
+                       }});
+    methods.push_back({"big", [](const BlobView& /*request*/, BlobBuilder& reply) {
+                           reply.addString("data", std::string(1200000, 'x'));
+                           return UbusStatus::kOk;
+                       }});
+    methods.push_back({"denied", [](const BlobView& /*request*/, BlobBuilder& /*reply*/) {
+                           return UbusStatus::kPermissionDenied;
+                       }});
+    methods.push_back({"unsupported", [](const BlobView& /*request*/, BlobBuilder& /*reply*/) {
+                           return UbusStatus::kNotSupported;
+                       }});
+    methods.push_back({"broken", [](const BlobView& /*request*/, BlobBuilder& /*reply*/) {
+                           return UbusStatus::kUnknownError;
+                       }});
+    methods.push_back({"nested", [](const BlobView& /*request*/, BlobBuilder& reply) {
+                           const auto list = reply.openArray("items");
+                           reply.addInt64("", 1);
+                           reply.addInt64("", 2);
+                           return UbusStatus::kOk;
+                       }});
+    return methods;
+}
+
+TEST_CASE("UbusObject answers a call with the reply of its handler", "[ubus]") {
+    auto env = Env::create();
+    if (!env) {
+        SKIP(env.error());
+    }
+    auto object = UbusObject::add(*(*env)->server, kObject, testMethods());
+    REQUIRE(object.has_value());
+
+    const auto arguments = BlobBuilder::fromJson(R"({"text":"hi","n":41})");
+    REQUIRE(arguments.has_value());
+    const Reply reply = (*env)->call("echo", *arguments);
+    CHECK(reply.status == UBUS_STATUS_OK);
+    CHECK(reply.json == R"({"text":"hi","n":42,"ok":true})");
+
+    const Reply nested = (*env)->call("nested", BlobBuilder());
+    CHECK(nested.status == UBUS_STATUS_OK);
+    CHECK(nested.json == R"({"items":[1,2]})");
+}
+
+TEST_CASE("UbusObject rejects a request that the handler does not accept", "[ubus]") {
+    auto env = Env::create();
+    if (!env) {
+        SKIP(env.error());
+    }
+    auto object = UbusObject::add(*(*env)->server, kObject, testMethods());
+    REQUIRE(object.has_value());
+
+    const Reply empty = (*env)->call("echo", BlobBuilder());
+    CHECK(empty.status == UBUS_STATUS_INVALID_ARGUMENT);
+    CHECK(empty.json.empty());
+
+    const auto wrong_type = BlobBuilder::fromJson(R"({"text":5,"n":"x"})");
+    REQUIRE(wrong_type.has_value());
+    CHECK((*env)->call("echo", *wrong_type).status == UBUS_STATUS_INVALID_ARGUMENT);
+}
+
+TEST_CASE("UbusObject drops the reply when the handler fails", "[ubus]") {
+    auto env = Env::create();
+    if (!env) {
+        SKIP(env.error());
+    }
+    auto object = UbusObject::add(*(*env)->server, kObject, testMethods());
+    REQUIRE(object.has_value());
+
+    const Reply missing = (*env)->call("missing", BlobBuilder());
+    CHECK(missing.status == UBUS_STATUS_NOT_FOUND);
+    CHECK(missing.json.empty());
+}
+
+TEST_CASE("UbusObject does not send a reply that ubusd would reject", "[ubus]") {
+    auto env = Env::create();
+    if (!env) {
+        SKIP(env.error());
+    }
+    auto object = UbusObject::add(*(*env)->server, kObject, testMethods());
+    REQUIRE(object.has_value());
+
+    const Reply big = (*env)->call("big", BlobBuilder());
+    CHECK(big.status == UBUS_STATUS_UNKNOWN_ERROR);
+    CHECK(big.json.empty());
+    // The connection is still served.
+    CHECK((*env)->call("nested", BlobBuilder()).status == UBUS_STATUS_OK);
+}
+
+TEST_CASE("UbusObject rejects a malformed request before the handler runs", "[ubus]") {
+    auto env = Env::create();
+    if (!env) {
+        SKIP(env.error());
+    }
+    auto object = UbusObject::add(*(*env)->server, kObject, testMethods());
+    REQUIRE(object.has_value());
+
+    // A string member without its terminator.
+    blob_buf message{};
+    REQUIRE(blob_buf_init(&message, 0) == 0);
+    blobmsg_add_field(&message, BLOBMSG_TYPE_STRING, "text", "abc", 3);
+    CHECK((*env)->call("echo", message.head).status == UBUS_STATUS_INVALID_ARGUMENT);
+    blob_buf_free(&message);
+}
+
+TEST_CASE("UbusObject::add reports a name that is taken", "[ubus]") {
+    auto env = Env::create();
+    if (!env) {
+        SKIP(env.error());
+    }
+    auto first = UbusObject::add(*(*env)->server, kObject, testMethods());
+    REQUIRE(first.has_value());
+    // A second process that serves the same name gets refused.
+    auto second = UbusObject::add(*(*env)->client, kObject, testMethods());
+    CHECK(!second.has_value());
+}
+
+TEST_CASE("UbusObject passes every status of a handler to the caller", "[ubus]") {
+    auto env = Env::create();
+    if (!env) {
+        SKIP(env.error());
+    }
+    auto object = UbusObject::add(*(*env)->server, kObject, testMethods());
+    REQUIRE(object.has_value());
+    CHECK((*env)->call("denied", BlobBuilder()).status == UBUS_STATUS_PERMISSION_DENIED);
+    CHECK((*env)->call("unsupported", BlobBuilder()).status == UBUS_STATUS_NOT_SUPPORTED);
+    CHECK((*env)->call("broken", BlobBuilder()).status == UBUS_STATUS_UNKNOWN_ERROR);
+}
+
+TEST_CASE("UbusObject refuses a method it does not have", "[ubus]") {
+    // libubus rejects the name before the handler table is asked, so this is its answer.
+    auto env = Env::create();
+    if (!env) {
+        SKIP(env.error());
+    }
+    auto object = UbusObject::add(*(*env)->server, kObject, testMethods());
+    REQUIRE(object.has_value());
+    CHECK((*env)->call("unknown", BlobBuilder()).status == UBUS_STATUS_METHOD_NOT_FOUND);
+}
+
+TEST_CASE("UbusObject leaves the bus when it is destroyed", "[ubus]") {
+    auto env = Env::create();
+    if (!env) {
+        SKIP(env.error());
+    }
+    auto object = UbusObject::add(*(*env)->server, kObject, testMethods());
+    REQUIRE(object.has_value());
+    CHECK((*env)->call("nested", BlobBuilder()).status == UBUS_STATUS_OK);
+    object->reset();
+    CHECK((*env)->call("nested", BlobBuilder()).status == UBUS_STATUS_NOT_FOUND);
+}
+
+TEST_CASE("UbusConnection reports a socket that nobody listens on", "[ubus]") {
+    auto loop = Uloop::create();
+    REQUIRE(loop.has_value());
+    const auto connection = UbusConnection::connect("/nonexistent/ubus.sock");
+    CHECK(!connection.has_value());
+}
+
+}  // namespace
+}  // namespace marmot

@@ -22,16 +22,41 @@ marmotd works without configuration: every option has a default in the code, so
 `/etc/config/marmot_secrets`, described in
 [docs/marmot_secrets.uci.example](docs/marmot_secrets.uci.example).
 
-## Quick start
+## Setup
 
-With the tools listed in [CONTRIBUTING.md](CONTRIBUTING.md#development-setup) and the
-[host prefix](CONTRIBUTING.md#host-prefix) with libubox, ubus and uci:
+<!-- TODO: update installation instructions later -->
 
-```sh
-cmake --preset dev
-cmake --build --preset dev
-ctest --preset dev
+The OpenWrt packages come from the [feed-the-marmots](https://github.com/CESNET/feed-the-marmots)
+feed, which also holds their dependencies (ipfixprobe, the NEMEA libraries).
+Add it to `feeds.conf` (or `feeds.conf.default`) of an OpenWrt buildroot or
+SDK for your target:
+
+```
+src-git marmot https://github.com/CESNET/feed-the-marmots.git
 ```
 
-For the pre-commit hooks and the OpenWrt libraries needed to run `marmotd` on a development
-machine, see [CONTRIBUTING.md](CONTRIBUTING.md).
+Then install the feed's packages and build the ones you want:
+
+```sh
+./scripts/feeds update marmot
+./scripts/feeds install -a -p marmot
+make menuconfig     # select marmotd, luci-app-marmot and any marmot-mod-* plugins
+make -j"$(nproc)"   # builds the selected packages into bin/packages/
+```
+
+Copy the built `.apk` files to the router and install them:
+
+```sh
+apk add --allow-untrusted ./marmotd-*.apk ./luci-app-marmot-*.apk
+```
+
+`marmotd` alone (with `luci-app-marmot`) fits devices with 16 MB of flash. A plugin is enabled just
+by installing its package, for example `marmot-mod-snmp` for managed switches. Finish the setup in
+LuCI under Services → Marmot.
+
+### Running Marmotd locally
+
+Running the daemon on host machine (outside of OpenWrt) is cumbersome due to OpenWrt's
+dependencies that have to be installed too (libubox, ubus and uci).
+It is, however, possible, and actually necessary for the development.
+See [CONTRIBUTING.md](CONTRIBUTING.md) document for all the details.

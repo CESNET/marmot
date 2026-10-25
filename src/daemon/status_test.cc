@@ -1,0 +1,219 @@
+#include "daemon/status.h"
+
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <utility>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include "core/address.h"
+#include "core/alert_manager.h"
+#include "core/alert_type.h"
+#include "core/core.h"
+#include "core/inventory.h"
+#include "core/inventory_types.h"
+#include "core/module.h"
+#include "daemon/config.h"
+#include "daemon/module_manager.h"
+#include "daemon/persistence.h"
+#include "daemon/time_sync.h"
+#include "openwrt/blob.h"
+#include "tests/support/blob_path.h"
+#include "tests/support/manual_clock.h"
+#include "tests/support/manual_timer.h"
+
+namespace marmot {
+namespace {
+
+using test::flagAt;
+using test::hasAt;
+using test::itemsAt;
+using test::numberAt;
+using test::stringAt;
+
+MacAddr mac(uint8_t last) { return MacAddr{.bytes = {0x02, 0, 0, 0, 0, last}}; }
+
+/// Everything that a status needs, with a Core that has a device and an alert.
+struct Fixture {
+    Fixture() {
+        core.inventory.restoreDevice(Device(mac(1)));
+        core.alerts.set(AlertType::kDeviceGone, mac(1), "", true);
+        config.credentials = {"switch1"};
+        config.warnings = {"option storage ignored"};
+        health.storage = StorageState::kReady;
+        modules.modules.push_back(
+            ModuleReport{.name = "probe",
+                         .enabled = true,
+                         .status = ModuleStatus{.state = ModuleState::kRunning,
+                                                .last_data = std::nullopt,
+                                                .message = "",
+                                                .counters = {{"seen", 3}}}});
+    }
+
+    /// Builds the status.
+    BlobBuilder build(TimeState time = TimeState::kSynced,
+                      std::optional<std::string> time_warning = std::nullopt) const {
+        const StatusInput input{.version = "1.2.3",
+                                .core = core,
+                                .config = config,
+                                .persistence = health,
+                                .modules = modules,
+                                .time = time,
+                                .time_warning = std::move(time_warning),
+                                .device_limit = 500,
+                                .rss_bytes = 4096,
+                                .storage_dir = dir};
+        BlobBuilder out;
+        toBlob(input, clock, out);
+        return out;
+    }
+
+    test::ManualClock clock;
+    test::ManualTimerFactory timers{clock};
+    Core core{clock, timers, Limits{.max_devices = 10}, [](const Alert&) {}};
+    Config config;
+    PersistenceHealth health;
+    ManagerStatus modules;
+    std::string dir = "/mnt/marmot";
+};
+
+TEST_CASE("the status names the version, the API and the size of the process", "[status]") {
+    const Fixture f;
+    const BlobBuilder status = f.build();
+    CHECK(stringAt(status.view(), {"version"}) == "1.2.3");
+    CHECK(numberAt(status.view(), {"api_version"}) == kApiVersion);
+    CHECK(numberAt(status.view(), {"rss_bytes"}) == 4096);
+}
+
+TEST_CASE("the status counts what the Core holds", "[status]") {
+    const Fixture f;
+    const BlobBuilder built = f.build();
+    const BlobView status = built.view();
+    CHECK(numberAt(status, {"counters", "devices"}) == 1);
+    CHECK(numberAt(status, {"counters", "device_limit"}) == 500);
+    CHECK(numberAt(status, {"counters", "alerts"}) == 1);
+    CHECK(numberAt(status, {"counters", "open_alerts"}) == 1);
+    CHECK(numberAt(status, {"counters", "ignore_rules"}) == 0);
+}
+
+TEST_CASE("the status shows the time and the storage", "[status]") {
+    Fixture f;
+    f.health.storage = StorageState::kUnavailable;
+    f.health.last_error = "not mounted";
+    const BlobBuilder built = f.build(TimeState::kFallback);
+    const BlobView status = built.view();
+    CHECK(stringAt(status, {"time", "state"}) == "fallback");
+    CHECK(stringAt(status, {"storage", "state"}) == "unavailable");
+    CHECK(stringAt(status, {"storage", "dir"}) == "/mnt/marmot");
+    CHECK(stringAt(status, {"storage", "last_error"}) == "not mounted");
+}
+
+TEST_CASE("every state of the time, the storage and a module has a name", "[status]") {
+    Fixture f;
+    const std::array<std::pair<TimeState, const char*>, 4> times = {
+        {{TimeState::kSynced, "synced"},
+         {TimeState::kWaiting, "waiting"},
+         {TimeState::kFallback, "fallback"},
+         {TimeState::kUnusable, "unusable"}}};
+    for (const auto& [state, name] : times) {
+        const BlobBuilder built = f.build(state);
+        CHECK(stringAt(built.view(), {"time", "state"}) == name);
+    }
+    const std::array<std::pair<StorageState, const char*>, 4> storages = {
+        {{StorageState::kIdle, "idle"},
+         {StorageState::kWaiting, "waiting"},
+         {StorageState::kReady, "ready"},
+         {StorageState::kUnavailable, "unavailable"}}};
+    for (const auto& [state, name] : storages) {
+        f.health.storage = state;
+        const BlobBuilder built = f.build();
+        CHECK(stringAt(built.view(), {"storage", "state"}) == name);
+    }
+}
+
+TEST_CASE("every load state and module state has a name", "[status]") {
+    Fixture f;
+    f.health.user.load = LoadState::kNew;
+    f.health.inventory.load = LoadState::kLoaded;
+    f.modules.modules.push_back(ModuleReport{.name = "idle",
+                                             .enabled = false,
+                                             .status = ModuleStatus{.state = ModuleState::kStopped,
+                                                                    .last_data = std::nullopt,
+                                                                    .message = "",
+                                                                    .counters = {}}});
+    f.modules.modules.push_back(
+        ModuleReport{.name = "bad",
+                     .enabled = true,
+                     .status = ModuleStatus{.state = ModuleState::kError,
+                                            .last_data = f.clock.monotonicNow(),
+                                            .message = "oops",
+                                            .counters = {}}});
+    const BlobBuilder built = f.build();
+    CHECK(stringAt(built.view(), {"persistence", "user", "load"}) == "new");
+    CHECK(stringAt(built.view(), {"persistence", "inventory", "load"}) == "loaded");
+    const auto modules = itemsAt(built.view(), {"modules"});
+    REQUIRE(modules.size() == 3);
+    CHECK(stringAt(modules[1], {"state"}) == "stopped");
+    CHECK(stringAt(modules[2], {"state"}) == "error");
+    CHECK(hasAt(modules[2], {"last_data"}));
+}
+
+TEST_CASE("the status shows how the files were loaded", "[status]") {
+    Fixture f;
+    f.health.inventory.load = LoadState::kLoadedFromBackup;
+    f.health.inventory.detail = "file: line 2: bad";
+    f.health.alerts.load = LoadState::kCorrupt;
+    const BlobBuilder built = f.build();
+    const BlobView status = built.view();
+    CHECK(stringAt(status, {"persistence", "inventory", "load"}) == "loaded_from_backup");
+    CHECK(stringAt(status, {"persistence", "inventory", "detail"}) == "file: line 2: bad");
+    CHECK(stringAt(status, {"persistence", "alerts", "load"}) == "corrupt");
+    CHECK(stringAt(status, {"persistence", "user", "load"}) == "not_loaded");
+}
+
+TEST_CASE("the status lists the modules with their counters", "[status]") {
+    const Fixture f;
+    const BlobBuilder built = f.build();
+    const BlobView status = built.view();
+    const auto modules = itemsAt(status, {"modules"});
+    REQUIRE(modules.size() == 1);
+    CHECK(stringAt(modules[0], {"name"}) == "probe");
+    CHECK(stringAt(modules[0], {"state"}) == "running");
+    CHECK(flagAt(modules[0], {"enabled"}));
+    CHECK(numberAt(modules[0], {"counters", "seen"}) == 3);
+}
+
+TEST_CASE("the status reports credentials by name only", "[status]") {
+    const Fixture f;
+    const BlobBuilder status = f.build();
+    const std::string text = status.toJson();
+    CHECK(text.find("switch1") != std::string::npos);
+    CHECK(text.find("community") == std::string::npos);
+    CHECK(itemsAt(status.view(), {"config", "credentials"}).size() == 1);
+}
+
+TEST_CASE("the warnings gather time, storage, configuration and plugin problems", "[status]") {
+    Fixture f;
+    f.health.storage = StorageState::kUnavailable;
+    f.modules.errors = {"plugin x.so: no entry"};
+    const BlobBuilder status = f.build(TimeState::kWaiting, "time not synced yet");
+    CHECK(itemsAt(status.view(), {"warnings"}).size() == 4);
+    const std::string text = status.toJson();
+    CHECK(text.find("time not synced yet") != std::string::npos);
+    CHECK(text.find("storage unavailable") != std::string::npos);
+    CHECK(text.find("option storage ignored") != std::string::npos);
+    CHECK(text.find("plugin x.so") != std::string::npos);
+}
+
+TEST_CASE("a healthy daemon has no warnings", "[status]") {
+    Fixture f;
+    f.config.warnings.clear();
+    const BlobBuilder status = f.build();
+    CHECK(hasAt(status.view(), {"warnings"}));
+    CHECK(itemsAt(status.view(), {"warnings"}).empty());
+}
+
+}  // namespace
+}  // namespace marmot

@@ -7,6 +7,7 @@ add_library(marmot_daemon STATIC
     module_manager.cc
     persistence.cc
     serialize.cc
+    status.cc
     time_sync.cc
 )
 target_link_libraries(marmot_daemon
@@ -20,6 +21,7 @@ marmot_add_unit_tests(marmot_daemon_test
         module_manager_test.cc
         persistence_test.cc
         serialize_test.cc
+        status_test.cc
         time_sync_test.cc
     LIBRARIES
         marmot_daemon

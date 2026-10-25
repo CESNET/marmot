@@ -1,6 +1,5 @@
 #pragma once
 
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -13,6 +12,7 @@
 #include "core/capped.h"
 #include "core/clock.h"
 #include "core/subject.h"
+#include "core/tuning.h"
 
 namespace marmot {
 
@@ -63,8 +63,6 @@ struct AlertSnapshot {
 /// are driven by set(), one-off alerts by fire().
 class AlertManager {
   public:
-    /// How long a resolution is held back. A flap inside it sends no message.
-    static constexpr Duration kFlapWindow = std::chrono::minutes{5};
     /// Maximum number of ignore rules.
     static constexpr size_t kMaxIgnoreRules = 100;
 
@@ -75,7 +73,7 @@ class AlertManager {
     /// and silent resolutions.
     /// @param max_alerts Size of the history, at least 1.
     AlertManager(const Clock& clock, std::move_only_function<void(const Alert&)> notify,
-                 size_t max_alerts = 1000);
+                 size_t max_alerts);
 
     AlertManager(const AlertManager&) = delete;
     AlertManager& operator=(const AlertManager&) = delete;
@@ -85,8 +83,13 @@ class AlertManager {
     ///
     /// Active: folds into the open alert of the same type, subject and key, cancelling a held
     /// resolution silently, or else opens an alert unless an ignore rule matches. Inactive:
-    /// puts the open alert's resolution on hold, and expire() resolves it after kFlapWindow.
+    /// puts the open alert's resolution on hold, and expire() resolves it after the flap window
+    /// (at once if that is zero).
     void set(AlertType type, const Subject& subject, std::string_view key, bool active);
+
+    /// Sets the flap window of Tuning, for a reload of the configuration. expire() reads it, so
+    /// it applies to the holds that are already running.
+    void setTuning(const Tuning& tuning) { flap_window_ = tuning.flap_window; }
 
     /// Reports an event. The type must be a one-off type (aborts otherwise).
     ///
@@ -161,6 +164,7 @@ class AlertManager {
     const Clock& clock_;                                  ///< Source of the alert times.
     std::move_only_function<void(const Alert&)> notify_;  ///< Hand-off to the sinks.
     TimePoint start_;                                     ///< Construction time.
+    Duration flap_window_ = Tuning{}.flap_window;         ///< How long a resolution is held back.
     CappedMap<uint64_t, Alert> alerts_;  ///< The history (evicts the oldest closed alert).
     std::vector<IgnoreRule> rules_;      ///< Applied when an alert would open.
     uint64_t next_id_ = 1;               ///< Next alert id.

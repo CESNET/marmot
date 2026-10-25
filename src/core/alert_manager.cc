@@ -116,8 +116,14 @@ void AlertManager::set(AlertType type, const Subject& subject, std::string_view 
             openAlert(type, subject, key);
         }
     } else if (open != nullptr && !open->resolving_since) {
-        open->resolving_since = now;
-        bump(*open);
+        if (flap_window_ <= Duration::zero()) {
+            open->resolved = now;
+            bump(*open);
+            notify_(*open);
+        } else {
+            open->resolving_since = now;
+            bump(*open);
+        }
     }
 }
 
@@ -169,7 +175,8 @@ void AlertManager::expire() {
     const TimePoint now = clock_.monotonicNow();
     std::vector<uint64_t> ids;
     alerts_.forEach([&](uint64_t id, const Alert& alert) {
-        if (isOpen(alert) && alert.resolving_since && now - *alert.resolving_since >= kFlapWindow) {
+        if (isOpen(alert) && alert.resolving_since &&
+            now - *alert.resolving_since >= flap_window_) {
             ids.push_back(id);
         }
     });

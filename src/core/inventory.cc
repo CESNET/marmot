@@ -25,12 +25,9 @@
 namespace marmot {
 namespace {
 
-using std::chrono::hours;
 using std::chrono::minutes;
 
-constexpr Duration kOfflineAfter = minutes{10};
 constexpr Duration kAttachmentHold = minutes{5};
-constexpr Duration kAgeLimit = hours{24 * 30};
 constexpr size_t kMaxBannerBytes = 128;
 constexpr size_t kMaxAnnotations = 500;
 
@@ -404,7 +401,7 @@ void Inventory::expire() {
             return;
         }
         // A loaded device gets the same time to show up as a new one.
-        if (now - std::max(dev.last_seen, start_) < kOfflineAfter) {
+        if (now - std::max(dev.last_seen, start_) < tuning_.offline_after) {
             return;
         }
         dev.online.report(false, now);
@@ -421,7 +418,7 @@ std::vector<Subject> Inventory::age() {
 
     std::vector<MacAddr> old_devices;
     devices_.forEach([&](const MacAddr& mac, const Device& dev) {
-        if (now - dev.last_seen > kAgeLimit && !annotations_.contains(mac)) {
+        if (now - dev.last_seen > tuning_.forget_after && !annotations_.contains(mac)) {
             old_devices.push_back(mac);
         }
     });
@@ -432,7 +429,7 @@ std::vector<Subject> Inventory::age() {
 
     std::vector<PortRef> old_ports;
     ports_.forEach([&](const PortRef& ref, const Port& port) {
-        if (now - port.last_seen > kAgeLimit) {
+        if (now - port.last_seen > tuning_.forget_after) {
             old_ports.push_back(ref);
         }
     });
@@ -443,7 +440,7 @@ std::vector<Subject> Inventory::age() {
 
     std::vector<std::string> old_interfaces;
     interfaces_.forEach([&](const std::string& network, const Interface& interface) {
-        if (now - interface.last_seen > kAgeLimit && !monitoredNetwork(network)) {
+        if (now - interface.last_seen > tuning_.forget_after && !monitoredNetwork(network)) {
             old_interfaces.push_back(network);
         }
     });

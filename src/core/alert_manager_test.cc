@@ -12,6 +12,7 @@
 #include "core/alert_type.h"
 #include "core/clock.h"
 #include "core/subject.h"
+#include "core/tuning.h"
 #include "tests/support/manual_clock.h"
 
 namespace marmot {
@@ -107,6 +108,32 @@ TEST_CASE("a flap inside the window sends no message and clears the acknowledgem
     f.clock.advance(minutes{10});
     f.manager.expire();
     CHECK(f.notified.size() == 1);
+}
+
+TEST_CASE("the flap window of the tuning applies to a hold that is running", "[alerts]") {
+    Fixture f;
+    f.manager.set(AlertType::kDeviceGone, device(1), "", true);
+    f.manager.set(AlertType::kDeviceGone, device(1), "", false);
+    f.clock.advance(minutes{1});
+    f.manager.setTuning(Tuning{.flap_window = minutes{1}});
+    f.manager.expire();
+    CHECK(f.notified.size() == 2);
+    CHECK_FALSE(isOpen(f.only()));
+}
+
+TEST_CASE("a flap window of zero resolves without a hold and leaves other holds alone",
+          "[alerts]") {
+    Fixture f;
+    f.manager.set(AlertType::kDeviceGone, device(2), "", true);
+    f.manager.set(AlertType::kDeviceGone, device(2), "", false);
+    f.manager.setTuning(Tuning{.flap_window = Duration::zero()});
+    f.manager.set(AlertType::kDeviceGone, device(1), "", true);
+    f.manager.set(AlertType::kDeviceGone, device(1), "", false);
+    REQUIRE(f.notified.size() == 3);
+    CHECK(f.notified[2].resolved == f.clock.monotonicNow());
+    // The hold that started under the old window is still running.
+    CHECK(isOpen(*f.manager.find(1)));
+    CHECK(f.manager.find(1)->resolving_since.has_value());
 }
 
 TEST_CASE("a held resolution is sent after the flap window with the time it was put on hold",

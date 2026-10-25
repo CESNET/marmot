@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstddef>
 #include <functional>
 #include <memory>
 
@@ -23,13 +24,17 @@ class Core {
     /// How often the housekeeping runs.
     static constexpr Duration kHousekeepingInterval = std::chrono::minutes{1};
 
+    /// Default size of the alert history.
+    static constexpr size_t kDefaultMaxAlerts = 1000;
+
     /// Creates the core and starts the housekeeping timer.
     /// @param clock Source of the times and of the wall offset.
     /// @param timers Creates the housekeeping timer.
     /// @param limits Size limits of the Inventory.
     /// @param notify Receives the alerts that open and the resolutions to send.
+    /// @param max_alerts Size of the alert history, at least 1.
     Core(const Clock& clock, TimerFactory& timers, Limits limits,
-         std::move_only_function<void(const Alert&)> notify);
+         std::move_only_function<void(const Alert&)> notify, size_t max_alerts = kDefaultMaxAlerts);
 
     Core(const Core&) = delete;
     Core& operator=(const Core&) = delete;

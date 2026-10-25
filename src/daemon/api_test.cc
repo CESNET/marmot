@@ -31,6 +31,7 @@ extern "C" {
 #include "core/inventory_types.h"
 #include "core/link_state.h"
 #include "core/subject.h"
+#include "core/tuning.h"
 #include "daemon/persistence.h"
 #include "openwrt/blob.h"
 #include "openwrt/ubus.h"
@@ -405,7 +406,7 @@ void openAlerts(Env& env) {
     env.core.alerts.set(AlertType::kDeviceGone, mac(2), "", true);
     env.core.alerts.fire(AlertType::kScan, mac(3), "");
     env.core.alerts.set(AlertType::kDeviceGone, mac(1), "", false);
-    env.clock.advance(AlertManager::kFlapWindow + seconds{1});
+    env.clock.advance(Tuning{}.flap_window + seconds{1});
     env.core.alerts.expire();
 }
 

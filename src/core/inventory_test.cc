@@ -18,6 +18,7 @@
 #include "core/inventory_types.h"
 #include "core/link_state.h"
 #include "core/subject.h"
+#include "core/tuning.h"
 #include "tests/support/event_recorder.h"
 #include "tests/support/manual_clock.h"
 
@@ -72,7 +73,7 @@ PortRef switchPort(std::string name) {
 /// An Inventory with a monitored `lan` (br-lan, lan1..lan4, 192.168.1.1/24).
 struct Fixture {
     explicit Fixture(size_t max_devices = 100)
-        : inventory(clock, bus, Limits{max_devices}), events(bus) {
+        : inventory(clock, bus, Limits{.max_devices = max_devices}), events(bus) {
         inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
         InterfaceState lan = interfaceState("lan", true, "192.168.1.1/24");
         lan.device = "br-lan";
@@ -417,6 +418,23 @@ TEST_CASE("a device goes offline after 10 minutes without observation", "[invent
     f.inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");
     REQUIRE(f.events.presence.size() == 2);
     CHECK(f.events.presence[1].online);
+}
+
+TEST_CASE("a changed tuning applies to the devices that are already stored", "[inventory]") {
+    Fixture f;
+    f.inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");
+    f.events.clear();
+
+    f.advance(Tuning{}.offline_after - minutes{1});
+    f.inventory.setTuning(Tuning{.offline_after = minutes{2}});
+    f.inventory.expire();
+    REQUIRE(f.events.presence.size() == 1);
+    CHECK_FALSE(f.events.presence[0].online);
+
+    f.advance(Tuning{}.forget_after);
+    f.inventory.setTuning(Tuning{.forget_after = days(1)});
+    CHECK(f.inventory.age().size() == 1);
+    CHECK(f.inventory.device(mac(1)) == nullptr);
 }
 
 TEST_CASE("a loaded device is unknown and expires 10 minutes after the start", "[inventory]") {

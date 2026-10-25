@@ -1,5 +1,6 @@
 #include "core/core.h"
 
+#include <cstddef>
 #include <functional>
 #include <utility>
 #include <vector>
@@ -14,9 +15,9 @@
 namespace marmot {
 
 Core::Core(const Clock& clock, TimerFactory& timers, Limits limits,
-           std::move_only_function<void(const Alert&)> notify)
+           std::move_only_function<void(const Alert&)> notify, size_t max_alerts)
     : inventory(clock, bus, limits),
-      alerts(clock, std::move(notify)),
+      alerts(clock, std::move(notify), max_alerts),
       clock_(clock),
       offset_at_correction_(clock.wallOffset()),
       timer_(timers.create([this] { housekeeping(); })) {

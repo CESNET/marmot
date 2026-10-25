@@ -15,6 +15,7 @@
 #include "core/inventory_types.h"
 #include "core/link_state.h"
 #include "core/subject.h"
+#include "core/tuning.h"
 
 namespace marmot {
 
@@ -68,6 +69,10 @@ class Inventory {
     /// Nothing is removed: with a lower device limit the devices that are there stay, and new
     /// ones are refused (or evict, as at the limit) until there are fewer.
     void setLimits(Limits limits);
+
+    /// Changes the timing, for a reload of the configuration. It applies from the next expire()
+    /// and age(), so a shorter time can take effect on what is already stored.
+    void setTuning(const Tuning& tuning) { tuning_ = tuning; }
 
     /// Sets the networks whose devices are tracked, from the configuration.
     void setMonitoredNetworks(std::vector<NetworkName> networks);
@@ -222,6 +227,7 @@ class Inventory {
     CappedMap<MacAddr, Device> devices_;             ///< Evicts the oldest `last_seen` when full.
     std::map<MacAddr, UserAnnotation> annotations_;  ///< The user's annotations.
     size_t max_annotations_;                         ///< Limit for annotate().
+    Tuning tuning_;                                  ///< Offline and forget times.
     CappedMap<PortRef, Port> ports_;                 ///< Evicts the oldest report when full.
     CappedMap<std::string, Interface> interfaces_;   ///< Evicts the oldest unmonitored report.
     std::map<std::string, Switch> switches_;         ///< Switches from the configuration.

@@ -1,0 +1,776 @@
+#include "daemon/persistence.h"
+
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <fstream>
+#include <ios>
+#include <iterator>
+#include <optional>
+#include <set>
+#include <string>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include "core/address.h"
+#include "core/alert_manager.h"
+#include "core/alert_type.h"
+#include "core/clock.h"
+#include "core/core.h"
+#include "core/inventory.h"
+#include "core/inventory_types.h"
+#include "core/link_state.h"
+#include "core/subject.h"
+#include "daemon/jsonl.h"
+#include "tests/support/manual_clock.h"
+#include "tests/support/manual_timer.h"
+#include "tests/support/temp_dir.h"
+
+namespace marmot {
+namespace {
+
+using std::chrono::hours;
+using std::chrono::minutes;
+using std::chrono::seconds;
+
+constexpr int64_t kWallStart = 1'800'000'000;  ///< Epoch seconds of the test clocks.
+constexpr uint64_t kGiB = 1024ULL * 1024 * 1024;
+
+MacAddr mac(uint8_t last) { return MacAddr{.bytes = {0x02, 0, 0, 0, 0, last}}; }
+
+/// Returns whether the file at @p path exists.
+bool exists(const std::string& path) { return std::ifstream(path).good(); }
+
+/// Returns the content of the file at @p path.
+std::string slurp(const std::string& path) {
+    std::ifstream file(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(file), {}};
+}
+
+/// What a test chooses about one process.
+struct Options {
+    size_t max_devices = 100;               ///< Device limit.
+    std::optional<uint64_t> inventory_kib;  ///< Budget override of the inventory file.
+    std::optional<uint64_t> alerts_kib;     ///< Budget override of the alerts file.
+    FsStats fs{.total_bytes = kGiB, .free_bytes = kGiB};  ///< What the filesystem reports.
+    bool synced = true;                                   ///< Whether the wall clock is set.
+    std::vector<std::string> fstab_targets;               ///< Mount points of the system.
+    std::string subdir;     ///< Storage directory below the temp directory.
+    bool fs_fails = false;  ///< Makes the filesystem lookup fail.
+
+    /// Returns a copy with the device limit @p count.
+    Options withMaxDevices(size_t count) const {
+        Options copy = *this;
+        copy.max_devices = count;
+        return copy;
+    }
+    /// Returns a copy with the inventory budget @p kib.
+    Options withInventoryKib(uint64_t kib) const {
+        Options copy = *this;
+        copy.inventory_kib = kib;
+        return copy;
+    }
+    /// Returns a copy with the alerts budget @p kib.
+    Options withAlertsKib(uint64_t kib) const {
+        Options copy = *this;
+        copy.alerts_kib = kib;
+        return copy;
+    }
+    /// Returns a copy whose filesystem lookup fails.
+    Options withFailingFsStat() const {
+        Options copy = *this;
+        copy.fs_fails = true;
+        return copy;
+    }
+    /// Returns a copy whose wall clock is not set.
+    Options unsynced() const {
+        Options copy = *this;
+        copy.synced = false;
+        return copy;
+    }
+    /// Returns a copy with the mount point @p target in the fstab.
+    Options withFstab(const std::string& target) const {
+        Options copy = *this;
+        copy.fstab_targets = {target};
+        return copy;
+    }
+    /// Returns a copy whose storage is the directory @p sub of the temporary directory.
+    Options withSubdir(const std::string& sub) const {
+        Options copy = *this;
+        copy.subdir = sub;
+        return copy;
+    }
+};
+
+/// One "process": clock, timers, Core and Persistence on a directory that outlives it.
+struct Node {
+    Node(const test::TempDir& dir, Options opts)
+        : options(std::move(opts)),
+          clock(TimePoint{hours{10}}, Clock::WallTime{seconds{kWallStart}}),
+          core(clock, timers, Limits{.max_devices = options.max_devices}, [](const Alert&) {}),
+          persistence(
+              core, clock, timers,
+              PersistenceConfig{.dir = dir.path() + options.subdir,
+                                .fstab_targets = options.fstab_targets,
+                                .inventory_max_kib = options.inventory_kib,
+                                .alerts_max_kib = options.alerts_kib,
+                                .max_devices = options.max_devices,
+                                .max_alerts = 1000},
+              PersistenceSeams{
+                  .fs_stat = [this](const std::string&) -> std::expected<FsStats, std::string> {
+                      if (options.fs_fails) {
+                          return std::unexpected("statvfs failed");
+                      }
+                      return options.fs;
+                  },
+                  .mounts_path = dir.file("mounts")}) {
+        if (options.synced) {
+            // The same wall time as before, so that the offset does not move.
+            clock.setWallTime(clock.wallNow());
+        }
+    }
+
+    /// Starts the persistence and returns whether it called back at once.
+    bool start() {
+        persistence.start([this] { ++ready_calls; });
+        return ready_calls > 0;
+    }
+
+    /// Adds a device that was last seen @p ago before now.
+    void addDevice(uint8_t last, Duration ago) {
+        Device device(mac(last));
+        device.first_seen = clock.monotonicNow() - ago - hours{1};
+        device.last_seen = clock.monotonicNow() - ago;
+        device.online.restore(true, device.last_seen);
+        const bool added = core.inventory.restoreDevice(device);
+        REQUIRE(added);
+    }
+
+    Options options;                         ///< What the test chose.
+    test::ManualClock clock;                 ///< Time of this process.
+    test::ManualTimerFactory timers{clock};  ///< Its timers.
+    Core core;                               ///< The state.
+    Persistence persistence;                 ///< Under test.
+    int ready_calls = 0;                     ///< How often start() called back.
+};
+
+/// Returns the content of the inventory file in @p dir.
+std::string inventoryText(const test::TempDir& dir) { return slurp(dir.file("inventory.jsonl")); }
+
+TEST_CASE("the state survives a restart", "[persistence]") {
+    const test::TempDir dir;
+    TimePoint last_seen;
+    uint64_t next_id = 0;
+    {
+        Node node(dir, Options());
+        REQUIRE(node.start());
+        node.addDevice(1, minutes{5});
+        node.addDevice(2, hours{2});
+        last_seen = node.core.inventory.device(mac(1))->last_seen;
+        node.core.inventory.annotate(mac(2),
+                                     {.name = "Printer", .important = true, .description = "hall"});
+        node.core.alerts.set(AlertType::kDeviceGone, mac(1), "", true);
+        node.core.alerts.addIgnore(AlertType::kScan, std::nullopt);
+        node.core.onWallTimeUsable();
+        next_id = node.core.alerts.nextId();
+        node.persistence.userChanged();
+        node.persistence.flush();
+    }
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    CHECK(node.persistence.health().inventory.load == LoadState::kLoaded);
+    CHECK(node.persistence.health().alerts.load == LoadState::kLoaded);
+    CHECK(node.persistence.health().user.load == LoadState::kLoaded);
+    REQUIRE(node.core.inventory.device(mac(1)) != nullptr);
+    CHECK(node.core.inventory.device(mac(1))->last_seen == last_seen);
+    CHECK(node.core.inventory.devices().size() == 2);
+    CHECK(node.core.inventory.displayName(mac(2)) == "Printer");
+    CHECK(node.core.inventory.important(mac(2)));
+    CHECK(node.core.alerts.alerts().size() == 1);
+    CHECK(node.core.alerts.ignoreRules().size() == 1);
+    // The counters moved on, so no number from the last run comes up again.
+    CHECK(node.core.alerts.nextId() > next_id);
+}
+
+TEST_CASE("the first alert of a fresh installation has id 1", "[persistence]") {
+    const test::TempDir dir;
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    node.core.alerts.set(AlertType::kDeviceGone, mac(1), "", true);
+    CHECK(node.core.alerts.nextId() == 2);
+    CHECK(node.core.alerts.find(1) != nullptr);
+}
+
+TEST_CASE("a saved ignore rule does not move the counters of a first start", "[persistence]") {
+    const test::TempDir dir;
+    dir.write("user.jsonl",
+              "{\"type\":\"header\",\"version\":1}\n{\"type\":\"ignore\",\"id\":4,"
+              "\"alert_type\":\"scan\"}\n");
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    CHECK(node.core.alerts.ignoreRules().size() == 1);
+    node.core.alerts.set(AlertType::kDeviceGone, mac(1), "", true);
+    CHECK(node.core.alerts.find(1) != nullptr);
+}
+
+TEST_CASE("a shutdown does not rewrite the user file when nothing changed", "[persistence]") {
+    const test::TempDir dir;
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    node.core.inventory.annotate(mac(1), {.name = "A", .important = false, .description = ""});
+    node.persistence.userChanged();
+    node.core.onWallTimeUsable();
+    const uint64_t writes = node.persistence.health().writes;
+    node.persistence.flush();
+    // The inventory and the alerts, not the user file.
+    CHECK(node.persistence.health().writes == writes + 2);
+}
+
+TEST_CASE("ports and interfaces are stored too", "[persistence]") {
+    const test::TempDir dir;
+    {
+        Node node(dir, Options());
+        REQUIRE(node.start());
+        Interface lan("lan");
+        lan.last_seen = node.clock.monotonicNow();
+        lan.up.restore(true, node.clock.monotonicNow());
+        const bool lan_added = node.core.inventory.restoreInterface(lan);
+        REQUIRE(lan_added);
+        Port port(PortRef{.switch_id = "sw", .name = "p1"});
+        port.last_seen = node.clock.monotonicNow();
+        port.link.restore(LinkState{.carrier = true, .speed_mbps = 1000, .duplex = Duplex::kFull},
+                          node.clock.monotonicNow());
+        const bool port_added = node.core.inventory.restorePort(port);
+        REQUIRE(port_added);
+        node.core.onWallTimeUsable();
+        node.persistence.flush();
+    }
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    CHECK(node.core.inventory.interfaces().find("lan") != nullptr);
+    const Port* port = node.core.inventory.ports().find(PortRef{.switch_id = "sw", .name = "p1"});
+    CHECK((port != nullptr && port->link.size() == 1));
+}
+
+TEST_CASE("the previous run is reported from the runtime record", "[persistence]") {
+    const test::TempDir dir;
+    {
+        Node node(dir, Options());
+        REQUIRE(node.start());
+        node.core.onWallTimeUsable();
+        node.timers.advance(minutes{30});
+        node.persistence.flush();
+    }
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    const PersistenceHealth& health = node.persistence.health();
+    const Clock::WallTime never{};
+    const Clock::WallTime started = health.previous_started.value_or(never);
+    const Clock::WallTime saved = health.previous_saved.value_or(never);
+    CHECK(started != never);
+    CHECK(saved - started >= minutes{30});
+}
+
+TEST_CASE("a first start has nothing to load", "[persistence]") {
+    const test::TempDir dir;
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    CHECK(node.persistence.health().inventory.load == LoadState::kNew);
+    CHECK(node.persistence.health().user.load == LoadState::kNew);
+    CHECK(node.persistence.health().alerts.load == LoadState::kNew);
+    CHECK(node.persistence.storageAvailable());
+    CHECK(node.core.inventory.devices().size() == 0);
+}
+
+TEST_CASE("user data is written at once but files with times wait for the wall time",
+          "[persistence]") {
+    const test::TempDir dir;
+    Node node(dir, Options().unsynced());
+    REQUIRE(node.start());
+    node.core.inventory.annotate(mac(1), {.name = "A", .important = false, .description = ""});
+    node.persistence.userChanged();
+    CHECK(exists(dir.file("user.jsonl")));
+
+    node.addDevice(1, minutes{1});
+    node.core.alerts.set(AlertType::kDeviceGone, mac(1), "", true);
+    node.persistence.alertAcked();
+    node.persistence.importantChange();
+    node.persistence.flush();
+    node.timers.advance(hours{5});
+    CHECK_FALSE(exists(dir.file("inventory.jsonl")));
+    CHECK_FALSE(exists(dir.file("alerts.jsonl")));
+
+    node.clock.setWallTime(node.clock.wallNow());
+    node.timers.advance(minutes{1});
+    CHECK(node.core.wallTimeUsable());
+    CHECK(exists(dir.file("inventory.jsonl")));
+    CHECK(exists(dir.file("alerts.jsonl")));
+}
+
+TEST_CASE("an acknowledgement is written at once", "[persistence]") {
+    const test::TempDir dir;
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    node.core.onWallTimeUsable();
+    node.core.alerts.set(AlertType::kDeviceGone, mac(1), "", true);
+    CHECK_FALSE(exists(dir.file("alerts.jsonl")));
+    node.core.alerts.acknowledge(node.core.alerts.nextId() - 1);
+    node.persistence.alertAcked();
+    CHECK(slurp(dir.file("alerts.jsonl")).find("\"acked\"") != std::string::npos);
+}
+
+TEST_CASE("a snapshot follows an important change after 15 minutes at most", "[persistence]") {
+    const test::TempDir dir;
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    node.core.onWallTimeUsable();
+    node.addDevice(1, minutes{1});
+    node.persistence.importantChange();
+    node.timers.advance(minutes{14});
+    CHECK_FALSE(exists(dir.file("inventory.jsonl")));
+    node.timers.advance(minutes{1});
+    CHECK(exists(dir.file("inventory.jsonl")));
+    CHECK(exists(dir.file("alerts.jsonl")));
+}
+
+TEST_CASE("without changes a snapshot comes every four hours", "[persistence]") {
+    const test::TempDir dir;
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    node.core.onWallTimeUsable();
+    node.timers.advance(hours{3} + minutes{59});
+    CHECK_FALSE(exists(dir.file("inventory.jsonl")));
+    node.timers.advance(minutes{1});
+    CHECK(exists(dir.file("inventory.jsonl")));
+    CHECK(node.persistence.health().writes == 2);
+}
+
+TEST_CASE("a snapshot is not repeated before it is due", "[persistence]") {
+    const test::TempDir dir;
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    node.core.onWallTimeUsable();
+    node.persistence.importantChange();
+    node.timers.advance(minutes{15});
+    const uint64_t writes = node.persistence.health().writes;
+    node.timers.advance(minutes{10});
+    CHECK(node.persistence.health().writes == writes);
+}
+
+/// Writes 30 devices into a 4 KiB budget. Device 1 is the oldest and annotated, 2 to 30 get newer.
+/// Returns how many devices the write left out.
+uint64_t writeOverBudget(const test::TempDir& dir) {
+    Node node(dir, Options().withInventoryKib(4));
+    REQUIRE(node.start());
+    for (uint8_t i = 1; i <= 30; ++i) {
+        node.addDevice(i, minutes{100 - i});
+    }
+    node.core.inventory.annotate(mac(1), {.name = "Keep", .important = false, .description = ""});
+    node.core.onWallTimeUsable();
+    node.persistence.flush();
+    return node.persistence.health().devices_left_out;
+}
+
+TEST_CASE("a full budget counts what it leaves out", "[persistence]") {
+    const test::TempDir dir;
+    const uint64_t left_out = writeOverBudget(dir);
+    CHECK(left_out > 0);
+    CHECK(left_out < 30);
+}
+
+TEST_CASE("a full budget keeps the most important records", "[persistence]") {
+    const test::TempDir dir;
+    writeOverBudget(dir);
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    const size_t kept = node.core.inventory.devices().size();
+    CHECK(kept > 3);
+    CHECK(kept < 30);
+    CHECK(node.core.inventory.device(mac(1)) != nullptr);
+    CHECK(node.core.inventory.device(mac(30)) != nullptr);
+    CHECK(node.core.inventory.device(mac(2)) == nullptr);
+}
+
+TEST_CASE("a full alerts budget keeps the open alerts and leaves out the oldest others",
+          "[persistence]") {
+    const test::TempDir dir;
+    Node node(dir, Options().withAlertsKib(1));
+    REQUIRE(node.start());
+    for (uint8_t i = 1; i <= 20; ++i) {
+        node.core.alerts.fire(AlertType::kNewDevice, mac(i), "");
+    }
+    node.core.alerts.set(AlertType::kDeviceGone, mac(1), "", true);
+    node.core.onWallTimeUsable();
+    node.persistence.flush();
+
+    const std::string text = slurp(dir.file("alerts.jsonl"));
+    CHECK(text.find("device_gone") != std::string::npos);
+    CHECK(text.find("02:00:00:00:00:14") != std::string::npos);
+    CHECK(text.find("02:00:00:00:00:02") == std::string::npos);
+    CHECK(node.persistence.health().alerts_left_out > 0);
+    // The counters are in the header, outside the budget.
+    CHECK(text.find("next_id") != std::string::npos);
+}
+
+TEST_CASE("a device limit lower than before cuts the inventory and keeps the annotations",
+          "[persistence]") {
+    const test::TempDir dir;
+    {
+        Node node(dir, Options());
+        REQUIRE(node.start());
+        for (uint8_t i = 1; i <= 5; ++i) {
+            node.addDevice(i, minutes{10 * i});
+        }
+        // The annotated devices are not the newest.
+        node.core.inventory.annotate(mac(4),
+                                     {.name = "Four", .important = false, .description = ""});
+        node.core.inventory.annotate(mac(5),
+                                     {.name = "Five", .important = false, .description = ""});
+        node.core.onWallTimeUsable();
+        node.persistence.userChanged();
+        node.persistence.flush();
+    }
+    Node node(dir, Options().withMaxDevices(2));
+    REQUIRE(node.start());
+    CHECK(node.core.inventory.devices().size() == 2);
+    CHECK(node.core.inventory.device(mac(4)) != nullptr);
+    CHECK(node.core.inventory.device(mac(5)) != nullptr);
+    CHECK(node.core.inventory.annotations().size() == 2);
+    CHECK(node.persistence.health().devices_truncated);
+}
+
+TEST_CASE("annotations load completely even for devices that did not fit", "[persistence]") {
+    const test::TempDir dir;
+    {
+        Node node(dir, Options());
+        REQUIRE(node.start());
+        for (uint8_t i = 1; i <= 3; ++i) {
+            node.core.inventory.annotate(mac(i),
+                                         {.name = "N", .important = false, .description = ""});
+        }
+        node.persistence.userChanged();
+    }
+    Node node(dir, Options().withMaxDevices(1));
+    REQUIRE(node.start());
+    CHECK(node.core.inventory.annotations().size() == 3);
+}
+
+TEST_CASE("a full disk skips the write and keeps the files", "[persistence]") {
+    const test::TempDir dir;
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    node.addDevice(1, minutes{1});
+    node.core.onWallTimeUsable();
+    node.persistence.flush();
+    const std::string before = inventoryText(dir);
+    REQUIRE_FALSE(before.empty());
+
+    node.addDevice(2, minutes{1});
+    node.options.fs.free_bytes = 1000;
+    const uint64_t skipped = node.persistence.health().writes_skipped;
+    node.persistence.flush();
+    CHECK(node.persistence.health().writes_skipped > skipped);
+    CHECK(node.persistence.health().last_error.find("free space") != std::string::npos);
+    CHECK(inventoryText(dir) == before);
+    CHECK_FALSE(exists(dir.file("inventory.jsonl.tmp")));
+}
+
+TEST_CASE("room for the new file and the backup is needed, not for the whole budget",
+          "[persistence]") {
+    const test::TempDir dir;
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    node.core.onWallTimeUsable();
+    // A first write wants 64 KiB, which is available.
+    node.options.fs.free_bytes = uint64_t{64} * 1024;
+    node.persistence.flush();
+    CHECK(node.persistence.health().writes_skipped == 0);
+    CHECK(exists(dir.file("inventory.jsonl")));
+}
+
+TEST_CASE("a write that fails leaves the files alone and is counted", "[persistence]") {
+    if (geteuid() == 0) {
+        SKIP("a directory cannot be made unwritable for root");
+    }
+    const test::TempDir dir;
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    node.addDevice(1, minutes{1});
+    node.core.onWallTimeUsable();
+    node.persistence.flush();
+    const std::string before = inventoryText(dir);
+    REQUIRE_FALSE(before.empty());
+
+    chmod(dir.path().c_str(), 0555);
+    node.persistence.flush();
+    chmod(dir.path().c_str(), 0755);
+    CHECK(node.persistence.health().write_failures > 0);
+    CHECK(inventoryText(dir) == before);
+}
+
+TEST_CASE("a storage directory that cannot be made means no persistence", "[persistence]") {
+    const test::TempDir dir;
+    Node node(dir, Options().withSubdir("/missing/child"));
+    CHECK(node.start());
+    CHECK_FALSE(node.persistence.storageAvailable());
+    CHECK(node.persistence.health().storage == StorageState::kUnavailable);
+    CHECK(node.persistence.health().last_error.find("cannot use") != std::string::npos);
+}
+
+TEST_CASE("a filesystem lookup that fails is reported and no file is written", "[persistence]") {
+    const test::TempDir dir;
+    Node node(dir, Options().withFailingFsStat());
+    REQUIRE(node.start());
+    CHECK(node.persistence.health().last_error == "statvfs failed");
+    node.core.onWallTimeUsable();
+    node.persistence.flush();
+    CHECK(node.persistence.health().write_failures > 0);
+    CHECK_FALSE(exists(dir.file("inventory.jsonl")));
+}
+
+TEST_CASE("a missing mount point holds the start back and then gives up", "[persistence]") {
+    const test::TempDir dir;
+    dir.write("mounts", "proc /proc proc rw 0 0\n");
+    Node node(dir, Options().withFstab(dir.path()).withSubdir("/state"));
+    CHECK_FALSE(node.start());
+    CHECK(node.persistence.health().storage == StorageState::kWaiting);
+
+    node.timers.advance(minutes{1});
+    CHECK(node.ready_calls == 0);
+    node.timers.advance(minutes{1} + seconds{5});
+    CHECK(node.ready_calls == 1);
+    CHECK(node.persistence.health().storage == StorageState::kUnavailable);
+    CHECK_FALSE(node.persistence.storageAvailable());
+    CHECK_FALSE(node.persistence.health().last_error.empty());
+
+    node.core.inventory.annotate(mac(1), {.name = "A", .important = false, .description = ""});
+    node.persistence.userChanged();
+    node.persistence.flush();
+    CHECK_FALSE(exists(dir.file("state/user.jsonl")));
+}
+
+TEST_CASE("a mount point that shows up while waiting lets the start go on", "[persistence]") {
+    const test::TempDir dir;
+    dir.write("mounts", "proc /proc proc rw 0 0\n");
+    Node node(dir, Options().withFstab(dir.path()).withSubdir("/state"));
+    CHECK_FALSE(node.start());
+    node.timers.advance(seconds{30});
+    CHECK(node.ready_calls == 0);
+
+    dir.write("mounts", "proc /proc proc rw 0 0\n/dev/sda1 " + dir.path() + " ext4 rw 0 0\n");
+    node.timers.advance(seconds{5});
+    CHECK(node.ready_calls == 1);
+    CHECK(node.persistence.storageAvailable());
+    CHECK(node.persistence.health().inventory.load == LoadState::kNew);
+}
+
+TEST_CASE("a storage outside the mount points of the system starts at once", "[persistence]") {
+    const test::TempDir dir;
+    dir.write("mounts", "proc /proc proc rw 0 0\n");
+    Node node(dir, Options().withFstab("/mnt/elsewhere"));
+    CHECK(node.start());
+    CHECK(node.persistence.storageAvailable());
+}
+
+TEST_CASE("statFilesystem reports the size of the filesystem", "[persistence]") {
+    const test::TempDir dir;
+    const auto stats = statFilesystem(dir.path());
+    REQUIRE(stats.has_value());
+    CHECK(stats->total_bytes > 0);
+    CHECK(stats->free_bytes <= stats->total_bytes);
+    CHECK_FALSE(statFilesystem("/nonexistent/dir").has_value());
+}
+
+TEST_CASE("storageMounted compares paths by component and decodes spaces", "[persistence]") {
+    const std::string mounts =
+        "/dev/sda1 /mnt/usb ext4 rw 0 0\n/dev/sdb1 /mnt/my\\040disk ext4 rw 0 0\n";
+    CHECK(storageMounted("/mnt/usb/marmot", {"/mnt/usb"}, mounts));
+    CHECK(storageMounted("/mnt/usb", {"/mnt/usb/"}, mounts));
+    CHECK(storageMounted("/mnt/my disk/x", {"/mnt/my disk"}, mounts));
+    CHECK_FALSE(storageMounted("/mnt/other/marmot", {"/mnt/other"}, mounts));
+    CHECK_FALSE(storageMounted("/mnt/usb2/x", {"/mnt/usb2"}, mounts));
+    // A mount point that merely starts with the same letters is not the storage's.
+    CHECK(storageMounted("/mnt/usb2/x", {"/mnt/usb"}, mounts));
+    CHECK(storageMounted("/etc/marmot", {"/"}, mounts));
+    CHECK(storageMounted("/etc/marmot", {}, mounts));
+}
+
+/// Writes a state file, then a second one so that the first becomes the backup.
+void saveTwice(const test::TempDir& dir) {
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    node.addDevice(1, minutes{1});
+    node.addDevice(2, minutes{2});
+    node.core.onWallTimeUsable();
+    node.persistence.flush();
+    node.persistence.flush();
+}
+
+TEST_CASE("a damaged file is replaced by the backup and says so", "[persistence]") {
+    const test::TempDir dir;
+    saveTwice(dir);
+    dir.write("inventory.jsonl", "{\"type\":\"header\",\"version\":1}\n{\"type\":\"device\"\n");
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    const FileHealth& health = node.persistence.health().inventory;
+    CHECK(health.load == LoadState::kLoadedFromBackup);
+    CHECK(health.detail.find("line 2") != std::string::npos);
+    CHECK(node.core.inventory.devices().size() == 2);
+}
+
+TEST_CASE("a line over the limit is damage too", "[persistence]") {
+    const test::TempDir dir;
+    saveTwice(dir);
+    const std::string big(kMaxJsonlLineBytes, 'x');
+    dir.write("inventory.jsonl",
+              "{\"type\":\"header\",\"version\":1}\n{\"type\":\"device\",\"x\":\"" + big + "\"}\n");
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    CHECK(node.persistence.health().inventory.load == LoadState::kLoadedFromBackup);
+    CHECK(node.core.inventory.devices().size() == 2);
+}
+
+TEST_CASE("a missing file is replaced by the backup", "[persistence]") {
+    const test::TempDir dir;
+    saveTwice(dir);
+    REQUIRE(unlink(dir.file("inventory.jsonl").c_str()) == 0);
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    CHECK(node.persistence.health().inventory.load == LoadState::kLoadedFromBackup);
+    CHECK(node.core.inventory.devices().size() == 2);
+}
+
+TEST_CASE("a file and a backup that are both damaged are reported, not taken for empty",
+          "[persistence]") {
+    const test::TempDir dir;
+    saveTwice(dir);
+    dir.write("inventory.jsonl", "garbage\n");
+    dir.write("inventory.jsonl.bak", "{\"type\":\"header\",\"version\":1}\nbroken");
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    const FileHealth& health = node.persistence.health().inventory;
+    CHECK(health.load == LoadState::kCorrupt);
+    CHECK_FALSE(health.detail.empty());
+    CHECK(node.core.inventory.devices().size() == 0);
+    // The other files are not affected.
+    CHECK(node.persistence.health().alerts.load == LoadState::kLoaded);
+}
+
+TEST_CASE("a damaged user file is put aside and not overwritten", "[persistence]") {
+    const test::TempDir dir;
+    dir.write("user.jsonl", "{\"type\":\"header\",\"version\":1}\nbroken\n");
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    CHECK(node.persistence.health().user.load == LoadState::kCorrupt);
+    CHECK(exists(dir.file("user.jsonl.corrupt")));
+    CHECK_FALSE(exists(dir.file("user.jsonl")));
+
+    node.core.inventory.annotate(mac(1), {.name = "A", .important = false, .description = ""});
+    node.persistence.userChanged();
+    CHECK(slurp(dir.file("user.jsonl.corrupt")).find("broken") != std::string::npos);
+    CHECK(slurp(dir.file("user.jsonl")).find("\"A\"") != std::string::npos);
+}
+
+TEST_CASE("a record that is too long for a line is left out and the others are written",
+          "[persistence]") {
+    const test::TempDir dir;
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    node.addDevice(1, minutes{1});
+    Device huge(mac(2));
+    huge.last_seen = node.clock.monotonicNow();
+    huge.client_id = std::string(70000, 'x');
+    const bool added = node.core.inventory.restoreDevice(huge);
+    REQUIRE(added);
+    node.addDevice(3, minutes{2});
+    node.core.onWallTimeUsable();
+    node.persistence.flush();
+
+    CHECK(node.persistence.health().records_too_long == 1);
+    CHECK(node.persistence.health().devices_left_out == 0);
+    const std::string text = inventoryText(dir);
+    CHECK(text.find("02:00:00:00:00:01") != std::string::npos);
+    CHECK(text.find("02:00:00:00:00:02") == std::string::npos);
+    CHECK(text.find("02:00:00:00:00:03") != std::string::npos);
+}
+
+TEST_CASE("new budgets apply from the next write", "[persistence]") {
+    const test::TempDir dir;
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    for (uint8_t i = 1; i <= 30; ++i) {
+        node.addDevice(i, minutes{i});
+    }
+    node.core.onWallTimeUsable();
+    node.persistence.setBudgets(2, std::nullopt);
+    node.persistence.flush();
+    CHECK(node.persistence.health().devices_left_out > 0);
+    node.persistence.setBudgets(std::nullopt, std::nullopt);
+    node.persistence.flush();
+    CHECK(node.persistence.health().devices_left_out == 0);
+}
+
+TEST_CASE("a file from a newer version is not loaded", "[persistence]") {
+    const test::TempDir dir;
+    dir.write("alerts.jsonl", "{\"type\":\"header\",\"version\":99}\n");
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    CHECK(node.persistence.health().alerts.load == LoadState::kCorrupt);
+}
+
+TEST_CASE("invalid records are dropped and counted", "[persistence]") {
+    const test::TempDir dir;
+    dir.write("inventory.jsonl",
+              "{\"type\":\"header\",\"version\":1}\n{\"type\":\"device\",\"mac\":\"bad\"}\n"
+              "{\"type\":\"device\",\"mac\":\"02:00:00:00:00:09\"}\n{\"type\":\"future\"}\n");
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    CHECK(node.persistence.health().inventory.records_skipped == 1);
+    CHECK(node.core.inventory.devices().size() == 1);
+}
+
+TEST_CASE("orphan alerts are resolved after the load, the others stay open", "[persistence]") {
+    const test::TempDir dir;
+    {
+        Node node(dir, Options());
+        REQUIRE(node.start());
+        node.addDevice(1, minutes{1});
+        node.core.alerts.set(AlertType::kDeviceGone, mac(1), "", true);
+        // A device that is not in the inventory.
+        node.core.alerts.set(AlertType::kDeviceGone, mac(9), "", true);
+        node.core.alerts.set(AlertType::kPortDown, PortRef{.switch_id = "sw", .name = "p"}, "",
+                             true);
+        node.core.alerts.set(AlertType::kCpuHigh, Subject{}, "", true);
+        node.core.alerts.set(AlertType::kWanDown, NetworkName{.name = "wan"}, "", true);
+        node.core.onWallTimeUsable();
+        node.persistence.flush();
+    }
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    node.persistence.resolveOrphans(
+        {AlertType::kDeviceGone, AlertType::kPortDown, AlertType::kWanDown});
+    std::set<AlertType> open;
+    std::vector<MacAddr> open_devices;
+    node.core.alerts.alerts().forEach([&](uint64_t, const Alert& alert) {
+        if (isOpen(alert)) {
+            open.insert(alert.type);
+            if (const auto* device = std::get_if<MacAddr>(&alert.subject)) {
+                open_devices.push_back(*device);
+            }
+        }
+    });
+    // Not listed: cpu_high. Subject not loaded: device 9 and the port.
+    CHECK(open == std::set<AlertType>{AlertType::kDeviceGone, AlertType::kWanDown});
+    CHECK(open_devices == std::vector<MacAddr>{mac(1)});
+    CHECK(node.persistence.health().orphan_alerts_resolved == 3);
+}
+
+}  // namespace
+}  // namespace marmot

@@ -3,6 +3,7 @@
 add_library(marmot_daemon STATIC
     config.cc
     jsonl.cc
+    persistence.cc
     serialize.cc
 )
 target_link_libraries(marmot_daemon
@@ -13,6 +14,7 @@ marmot_add_unit_tests(marmot_daemon_test
     SOURCES
         config_test.cc
         jsonl_test.cc
+        persistence_test.cc
         serialize_test.cc
     LIBRARIES
         marmot_daemon

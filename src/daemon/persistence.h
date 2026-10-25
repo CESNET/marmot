@@ -1,0 +1,228 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "core/alert_type.h"
+#include "core/clock.h"
+#include "core/core.h"
+#include "core/timer.h"
+#include "daemon/jsonl.h"
+
+namespace marmot {
+
+/// Where the storage directory stands.
+enum class StorageState : uint8_t {
+    kIdle,         ///< start() was not called.
+    kWaiting,      ///< The mount point is missing, start() polls for it.
+    kReady,        ///< Loaded, and files are written.
+    kUnavailable,  ///< No persistence: the mount never came or the directory is unusable.
+};
+
+/// How a state file was loaded.
+enum class LoadState : uint8_t {
+    kNotLoaded,         ///< Nothing was loaded yet.
+    kNew,               ///< Neither the file nor its backup exists.
+    kLoaded,            ///< Loaded from the file.
+    kLoadedFromBackup,  ///< The file was missing or damaged and the backup was loaded.
+    kCorrupt,           ///< The file and the backup are damaged, so the state started empty.
+};
+
+/// What loading one file did.
+struct FileHealth {
+    LoadState load = LoadState::kNotLoaded;  ///< How it was loaded.
+    std::string detail;                      ///< Why the file was not used, if it was not.
+    uint64_t records_skipped = 0;            ///< Records that were invalid and dropped.
+};
+
+/// What the persistence reports for the `status` call.
+struct PersistenceHealth {
+    StorageState storage = StorageState::kIdle;  ///< Where the storage stands.
+    FileHealth user;                             ///< Loading of `user.jsonl`.
+    FileHealth inventory;                        ///< Loading of `inventory.jsonl`.
+    FileHealth alerts;                           ///< Loading of `alerts.jsonl`.
+    bool devices_truncated = false;              ///< The inventory file had more devices than fit.
+    uint64_t orphan_alerts_resolved = 0;         ///< Open alerts resolved after the load.
+    uint64_t devices_left_out = 0;               ///< Devices the last write left out (budget).
+    uint64_t ports_left_out = 0;                 ///< Ports the last write left out (budget).
+    uint64_t interfaces_left_out = 0;            ///< Interfaces the last write left out (budget).
+    uint64_t alerts_left_out = 0;                ///< Alerts the last write left out (budget).
+    uint64_t writes = 0;                         ///< Files written.
+    uint64_t write_failures = 0;                 ///< Writes that failed and left the files alone.
+    uint64_t writes_skipped = 0;                 ///< Writes skipped for lack of free space.
+    uint64_t records_too_long = 0;  ///< Records left out because a line may not be so long.
+    std::string last_error;         ///< The latest failure or skip, empty if none.
+    /// When the previous run started and last saved, from the `runtime` record.
+    std::optional<Clock::WallTime> previous_started;
+    std::optional<Clock::WallTime> previous_saved;  ///< See previous_started.
+};
+
+/// The settings of the persistence.
+struct PersistenceConfig {
+    std::string dir;                            ///< Directory of the state files.
+    std::vector<std::string> fstab_targets;     ///< Mount points that the system mounts at boot.
+    std::optional<uint64_t> inventory_max_kib;  ///< Override of the inventory budget.
+    std::optional<uint64_t> alerts_max_kib;     ///< Override of the alerts budget.
+    size_t max_devices = 500;                   ///< Device limit, the file is read up to it.
+    size_t max_alerts = 1000;                   ///< Size of the alert history.
+};
+
+/// The size of a filesystem, from statvfs.
+struct FsStats {
+    uint64_t total_bytes = 0;  ///< Size of the filesystem.
+    uint64_t free_bytes = 0;   ///< What a normal user can still write.
+};
+
+/// Looks up the filesystem that holds a path. Tests replace it.
+using FsStatFn = std::function<std::expected<FsStats, std::string>(const std::string& path)>;
+
+/// Returns the statistics of the filesystem of @p path with statvfs().
+std::expected<FsStats, std::string> statFilesystem(const std::string& path);
+
+/// What tests replace to reach the system.
+struct PersistenceSeams {
+    FsStatFn fs_stat = statFilesystem;         ///< Size and free space of the filesystem.
+    std::string mounts_path = "/proc/mounts";  ///< The list of mounted filesystems.
+};
+
+/// Tells whether @p storage is not under a mount point of @p fstab_targets that is missing from
+/// @p mounts_text, the content of /proc/mounts.
+bool storageMounted(const std::string& storage, const std::vector<std::string>& fstab_targets,
+                    const std::string& mounts_text);
+
+/// Keeps the state of the Core in three files and loads it back.
+///
+/// - `user.jsonl`: annotations and ignore rules. Written at once when they change, as soon as
+///   the storage is ready.
+/// - `inventory.jsonl`: interfaces, ports and devices, most important first, within a byte
+///   budget, with a record of when the process ran.
+/// - `alerts.jsonl`: the counters, the open alerts, then the others newest first, within a budget.
+///
+/// The last two carry times, so nothing is written before the Core says that the wall time is
+/// usable. They are written every few hours, after important changes at most every 15 minutes,
+/// at once for an acknowledgement and by flush(). A write that cannot happen (no free space,
+/// an error) leaves the old files as they are and is counted in the health. A write needs free
+/// space for a new file as big as the current one (at least 64 KiB) besides the current file,
+/// which stays as the backup until the new one is in place.
+///
+/// A record that is longer than a line may be is left out and counted, and does not stop the
+/// others. The API that sets annotations must keep its fields far below that.
+///
+/// start() waits for the storage if its mount point is not there yet. The waiting is done with
+/// timers, so the daemon runs it on the loop and starts the sources from the callback.
+class Persistence {
+  public:
+    /// How often the housekeeping looks for what to write.
+    static constexpr Duration kTickInterval = std::chrono::minutes{1};
+    /// How often the inventory and the alerts are written regardless of changes.
+    static constexpr Duration kSnapshotInterval = std::chrono::hours{4};
+    /// The shortest time between two writes after important changes.
+    static constexpr Duration kImportantInterval = std::chrono::minutes{15};
+    /// How often the mount point is checked while waiting.
+    static constexpr Duration kMountPollInterval = std::chrono::seconds{5};
+    /// How long start() waits for the mount point.
+    static constexpr Duration kMountWait = std::chrono::minutes{2};
+
+    /// Creates the persistence of @p core. Nothing happens before start().
+    Persistence(Core& core, const Clock& clock, TimerFactory& timers, PersistenceConfig config,
+                PersistenceSeams seams = {});
+
+    Persistence(const Persistence&) = delete;
+    Persistence& operator=(const Persistence&) = delete;
+    ~Persistence() = default;
+
+    /// Waits for the storage if needed, loads the state and calls @p ready.
+    ///
+    /// @p ready is called once, from here if the storage is there, else from a timer after the
+    /// mount point showed up or the waiting ended (then without persistence).
+    void start(std::move_only_function<void()> ready);
+
+    /// Changes the byte budgets of the two files, for a reload of the configuration. They apply
+    /// from the next write. The directory and the other settings need a restart.
+    void setBudgets(std::optional<uint64_t> inventory_max_kib,
+                    std::optional<uint64_t> alerts_max_kib);
+
+    /// Resolves the open alerts that nothing can close any more, without a message.
+    ///
+    /// These are alerts of a type that is not in @p module_types and alerts about a device or
+    /// port that was not loaded. Call it after the modules are known and before they start.
+    void resolveOrphans(const std::set<AlertType>& module_types);
+
+    /// Tells that an annotation or an ignore rule changed. Writes `user.jsonl` at once.
+    void userChanged();
+
+    /// Tells that an alert was acknowledged. Writes `alerts.jsonl` at once.
+    void alertAcked();
+
+    /// Tells that something important changed, such as a new device or an alert. The next
+    /// snapshot comes within 15 minutes of the last one.
+    void importantChange();
+
+    /// Writes everything now, for the shutdown.
+    void flush();
+
+    /// Tells whether files can be written. Write calls of the API fail while it is false.
+    bool storageAvailable() const { return state_ == StorageState::kReady; }
+
+    /// Returns the state and what loading and writing did.
+    const PersistenceHealth& health() const { return health_; }
+
+  private:
+    /// The result of a write: it happened, or it was refused with the reason in the health.
+    using WriteFn = std::function<std::expected<void, std::string>(JsonlWriter&)>;
+
+    /// Reads /proc/mounts and decides whether the storage is mounted.
+    bool mounted() const;
+    /// Polls the mount point while waiting.
+    void pollMount();
+    /// Creates the directory, loads the state and starts the housekeeping.
+    void becomeReady();
+    /// Loads the three files and gives the state to the Core.
+    void loadAll();
+    /// Tells whether files with times may be written.
+    bool canWriteTimed() const { return state_ == StorageState::kReady && core_.wallTimeUsable(); }
+    /// Writes one file through @p fill, with the checks and the bookkeeping.
+    bool writeFile(const std::string& name, const WriteFn& fill);
+    /// Writes `user.jsonl`. Returns whether it was written.
+    bool saveUser();
+    /// Writes `inventory.jsonl`. Returns whether it was written.
+    bool saveInventory();
+    /// Writes `alerts.jsonl`. Returns whether it was written.
+    bool saveAlerts();
+    /// Writes the inventory and the alerts.
+    void snapshot();
+    /// Housekeeping: writes what is due.
+    void tick();
+
+    Core& core_;                                ///< Source of the state, and where it is loaded to.
+    const Clock& clock_;                        ///< Converts the times.
+    TimerFactory& timers_;                      ///< Creates the timers.
+    PersistenceConfig config_;                  ///< Directory, limits and overrides.
+    PersistenceSeams seams_;                    ///< Access to the system.
+    PersistenceHealth health_;                  ///< Reported to the status.
+    StorageState state_ = StorageState::kIdle;  ///< Where the storage stands.
+    TimePoint started_;                         ///< Process start, for the runtime record.
+    TimePoint wait_deadline_;                   ///< When the waiting for the mount point ends.
+    TimePoint last_snapshot_;        ///< When the inventory and alerts were last written.
+    uint64_t inventory_budget_ = 0;  ///< Bytes of `inventory.jsonl` without its fixed records.
+    uint64_t alerts_budget_ = 0;     ///< Bytes of `alerts.jsonl` without its fixed records.
+    uint64_t fs_total_bytes_ = 0;    ///< Size of the filesystem, which the default budgets follow.
+    uint64_t too_long_user_ = 0;     ///< Records the last write of `user.jsonl` left out.
+    uint64_t too_long_inventory_ = 0;  ///< Records the last write of `inventory.jsonl` left out.
+    uint64_t too_long_alerts_ = 0;     ///< Records the last write of `alerts.jsonl` left out.
+    bool user_dirty_ = false;          ///< `user.jsonl` has to be written.
+    bool alerts_dirty_ = false;        ///< `alerts.jsonl` has to be written.
+    bool snapshot_pending_ = false;    ///< An important change waits for a snapshot.
+    std::move_only_function<void()> ready_;  ///< Called when the storage is decided.
+    std::unique_ptr<Timer> poll_timer_;      ///< Polls the mount point.
+    std::unique_ptr<Timer> tick_timer_;      ///< Runs tick().
+};
+
+}  // namespace marmot

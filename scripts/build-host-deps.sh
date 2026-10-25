@@ -84,8 +84,10 @@ fetch telemetry https://github.com/CESNET/telemetry.git \
     "$(feed_var ipfixprobe TELEMETRY_SOURCE_VERSION)"
 # Patches 2xx only change OpenWrt's Release flags.
 apply ipfixprobe "$FEED_DIR"/ipfixprobe/patches/1*.patch
-cmake_build ipfixprobe -DENABLE_RPMBUILD=OFF -DENABLE_TESTS=OFF -DENABLE_INPUT_PCAP=ON \
-    -DENABLE_PROCESS_QUIC=ON -DENABLE_NEMEA=ON -DENABLE_OUTPUT_UNIREC=ON \
+# With ENABLE_NEMEA every plugin includes unirec/unirec.h, but only the UniRec ones get the include
+# directory of libunirec. In OpenWrt it is on the default path, CPATH does the same here.
+CPATH="$PREFIX/include" cmake_build ipfixprobe -DENABLE_RPMBUILD=OFF -DENABLE_TESTS=OFF \
+    -DENABLE_INPUT_PCAP=ON -DENABLE_PROCESS_QUIC=ON -DENABLE_NEMEA=ON -DENABLE_OUTPUT_UNIREC=ON \
     -DUR_PROCESSOR="$PREFIX/bin/ur_processor.sh" -DFETCHCONTENT_FULLY_DISCONNECTED=ON \
     -DFETCHCONTENT_SOURCE_DIR_TELEMETRY="$WORK/src/telemetry"
 # As in the feed: process plugins link the IPFIX output plugin.

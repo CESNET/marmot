@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.28)
 project(marmot VERSION 0.0.0 LANGUAGES CXX)
 
+include(GNUInstallDirs)
+
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -54,6 +56,26 @@ function(marmot_add_unit_tests name)
         target_link_libraries(${name}
             PRIVATE ${arg_LIBRARIES} marmot_warnings Catch2::Catch2WithMain)
         catch_discover_tests(${name} DISCOVERY_MODE PRE_TEST)
+    endif()
+endfunction()
+
+# A plugin: a shared library with modules in it, which marmotd loads from
+# ${CMAKE_INSTALL_LIBDIR}/marmot/modules. It needs only the headers of src/. The functions of the
+# core are in marmotd, which exports them, so the plugin links against none of them. Only
+# marmot_plugin_entry() is exported by the plugin (see cmake/plugin.map).
+function(marmot_add_plugin name)
+    cmake_parse_arguments(PARSE_ARGV 1 arg "NO_INSTALL" "" "SOURCES")
+    add_library(${name} MODULE ${arg_SOURCES})
+    set_target_properties(${name} PROPERTIES
+        PREFIX ""
+        CXX_VISIBILITY_PRESET hidden
+        VISIBILITY_INLINES_HIDDEN ON)
+    target_include_directories(${name} PRIVATE "${PROJECT_SOURCE_DIR}/src")
+    target_link_libraries(${name} PRIVATE marmot_defaults)
+    target_link_options(${name} PRIVATE
+        "-Wl,--version-script=${PROJECT_SOURCE_DIR}/cmake/plugin.map")
+    if(NOT arg_NO_INSTALL)
+        install(TARGETS ${name} LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}/marmot/modules")
     endif()
 endfunction()
 

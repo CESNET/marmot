@@ -1,0 +1,7 @@
+/* A plugin exports its entry and nothing else. */
+{
+    global:
+        marmot_plugin_entry;
+    local:
+        *;
+};

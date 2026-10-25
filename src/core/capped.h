@@ -126,6 +126,15 @@ class CappedMap {
         return best == nullptr ? std::nullopt : std::optional<K>(*best);
     }
 
+    /// Changes the maximum number of entries to @p capacity, at least 1. Entries above a lowered
+    /// capacity stay, and nothing is added until there are fewer than the capacity.
+    void setCapacity(size_t capacity) {
+        if (capacity == 0) {
+            contractViolation("CappedMap: capacity must be at least 1");
+        }
+        capacity_ = capacity;
+    }
+
     /// Returns the number of entries.
     size_t size() const { return map_.size(); }
     /// Tells whether the next insert of a new key fails.

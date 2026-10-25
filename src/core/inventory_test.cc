@@ -97,6 +97,23 @@ LeaseObservation lease(const Fixture& f, std::string_view address, std::string_v
                             .expires = f.clock.monotonicNow() + std::chrono::hours{1}};
 }
 
+TEST_CASE("setLimits raises the device limit at once and a lower one removes nothing",
+          "[inventory]") {
+    Fixture f(1);
+    f.inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");
+    f.inventory.neighborSeen(mac(2), ip("192.168.1.11"), "br-lan");
+    CHECK(f.inventory.devices().size() == 1);
+    CHECK(f.inventory.devicesDropped() == 1);
+
+    f.inventory.setLimits(Limits{.max_devices = 3});
+    f.inventory.neighborSeen(mac(2), ip("192.168.1.11"), "br-lan");
+    f.inventory.neighborSeen(mac(3), ip("192.168.1.12"), "br-lan");
+    CHECK(f.inventory.devices().size() == 3);
+
+    f.inventory.setLimits(Limits{.max_devices = 1});
+    CHECK(f.inventory.devices().size() == 3);
+}
+
 TEST_CASE("a neighbour entry creates an online device and publishes its events", "[inventory]") {
     Fixture f;
     f.inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");

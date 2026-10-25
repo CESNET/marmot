@@ -31,9 +31,7 @@ using std::chrono::minutes;
 constexpr Duration kOfflineAfter = minutes{10};
 constexpr Duration kAttachmentHold = minutes{5};
 constexpr Duration kAgeLimit = hours{24 * 30};
-constexpr size_t kMaxTextBytes = 64;
 constexpr size_t kMaxBannerBytes = 128;
-constexpr size_t kMaxDescriptionBytes = 128;
 constexpr size_t kMaxAnnotations = 500;
 
 /// Moves @p time back by @p correction if it is earlier than @p limit.
@@ -57,6 +55,11 @@ Inventory::Inventory(const Clock& clock, EventBus& bus, Limits limits)
       max_annotations_(annotationLimit(limits.max_devices)),
       ports_(kMaxPorts),
       interfaces_(kMaxInterfaces) {}
+
+void Inventory::setLimits(Limits limits) {
+    devices_.setCapacity(limits.max_devices);
+    max_annotations_ = annotationLimit(limits.max_devices);
+}
 
 void Inventory::setMonitoredNetworks(std::vector<NetworkName> networks) {
     monitored_ = std::move(networks);

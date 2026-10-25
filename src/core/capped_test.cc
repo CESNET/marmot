@@ -127,6 +127,20 @@ TEST_CASE("CappedMap::victim breaks ties by key and finds nothing in an empty ma
     CHECK(map.victim(constant) == "a");
 }
 
+TEST_CASE("CappedMap::setCapacity changes what fits and removes nothing", "[capped]") {
+    StringMap map(2);
+    map.insert("a", 1);
+    map.insert("b", 2);
+    CHECK(map.full());
+    map.setCapacity(3);
+    CHECK_FALSE(map.full());
+    CHECK(map.insert("c", 3) != nullptr);
+    map.setCapacity(1);
+    CHECK(map.size() == 3);
+    CHECK(map.full());
+    CHECK(map.find("c") != nullptr);
+}
+
 TEST_CASE("CappedMap::forEach visits entries in key order and can change values", "[capped]") {
     StringMap map(5);
     map.insert("b", 2);

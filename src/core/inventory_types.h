@@ -16,14 +16,16 @@
 
 namespace marmot {
 
-inline constexpr size_t kMaxNames = 8;            ///< Names per device.
-inline constexpr size_t kMaxAddrs = 8;            ///< Addresses per device or interface.
-inline constexpr size_t kMaxLeases = 4;           ///< Leases per device.
-inline constexpr size_t kMaxServices = 32;        ///< Open TCP ports per device.
-inline constexpr size_t kMaxOnlineEntries = 16;   ///< Presence changes kept per device.
-inline constexpr size_t kMaxAttachedEntries = 8;  ///< Port changes kept per device.
-inline constexpr size_t kMaxLinkEntries = 32;     ///< Link state changes kept per port.
-inline constexpr size_t kMaxUpEntries = 32;       ///< Up/down changes kept per interface.
+inline constexpr size_t kMaxTextBytes = 64;          ///< Longest name or other text, in bytes.
+inline constexpr size_t kMaxDescriptionBytes = 128;  ///< Longest description of an annotation.
+inline constexpr size_t kMaxNames = 8;               ///< Names per device.
+inline constexpr size_t kMaxAddrs = 8;               ///< Addresses per device or interface.
+inline constexpr size_t kMaxLeases = 4;              ///< Leases per device.
+inline constexpr size_t kMaxServices = 32;           ///< Open TCP ports per device.
+inline constexpr size_t kMaxOnlineEntries = 16;      ///< Presence changes kept per device.
+inline constexpr size_t kMaxAttachedEntries = 8;     ///< Port changes kept per device.
+inline constexpr size_t kMaxLinkEntries = 32;        ///< Link state changes kept per port.
+inline constexpr size_t kMaxUpEntries = 32;          ///< Up/down changes kept per interface.
 
 /// Where a device name came from. The order is the display-name priority.
 enum class NameSource : uint8_t {

@@ -63,6 +63,12 @@ class Inventory {
     Inventory& operator=(const Inventory&) = delete;
     ~Inventory() = default;
 
+    /// Changes the size limits, for a reload of the configuration.
+    ///
+    /// Nothing is removed: with a lower device limit the devices that are there stay, and new
+    /// ones are refused (or evict, as at the limit) until there are fewer.
+    void setLimits(Limits limits);
+
     /// Sets the networks whose devices are tracked, from the configuration.
     void setMonitoredNetworks(std::vector<NetworkName> networks);
 

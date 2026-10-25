@@ -1,0 +1,673 @@
+#include "daemon/api.h"
+
+extern "C" {
+#include <libubox/blob.h>
+#include <libubox/blobmsg_json.h>
+#include <libubus.h>
+#include <ubusmsg.h>
+}
+
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <cstdlib>
+#include <expected>
+#include <fstream>
+#include <ios>
+#include <iterator>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include "core/address.h"
+#include "core/alert_manager.h"
+#include "core/alert_type.h"
+#include "core/core.h"
+#include "core/inventory.h"
+#include "core/inventory_types.h"
+#include "core/link_state.h"
+#include "core/subject.h"
+#include "daemon/persistence.h"
+#include "openwrt/blob.h"
+#include "openwrt/ubus.h"
+#include "openwrt/uloop.h"
+#include "tests/support/blob_path.h"
+#include "tests/support/manual_clock.h"
+#include "tests/support/private_ubusd.h"
+#include "tests/support/temp_dir.h"
+
+namespace marmot {
+namespace {
+
+using std::chrono::milliseconds;
+using std::chrono::seconds;
+using test::flagAt;
+using test::hasAt;
+using test::itemsAt;
+using test::numberAt;
+using test::stringAt;
+
+MacAddr mac(uint8_t last) { return MacAddr{.bytes = {0x02, 0, 0, 0, 0, last}}; }
+
+/// Returns the settings of a persistence in @p dir.
+PersistenceConfig storageIn(const std::string& dir) {
+    return PersistenceConfig{.dir = dir,
+                             .fstab_targets = {},
+                             .inventory_max_kib = std::nullopt,
+                             .alerts_max_kib = std::nullopt,
+                             .max_devices = 100,
+                             .max_alerts = 1000};
+}
+
+/// Parses the JSON object @p text, which the test knows to be valid.
+BlobBuilder json(const std::string& text) {
+    auto parsed = BlobBuilder::fromJson(text);
+    REQUIRE(parsed.has_value());
+    return std::move(parsed).value_or(BlobBuilder());
+}
+
+/// What a call returned: the ubus status and the reply as a table.
+struct Reply {
+    int status = -1;   ///< UBUS_STATUS_*, -1 while the call runs.
+    std::string text;  ///< The reply as JSON, empty if there was none.
+    BlobBuilder body;  ///< The reply as a table, empty if there was none.
+
+    /// Returns the reply as a view.
+    BlobView view() const { return body.view(); }
+};
+
+/// Receives the data of a call.
+void onData(ubus_request* request, int /*type*/, blob_attr* message) {
+    char* text = blobmsg_format_json(message, true);
+    static_cast<Reply*>(request->priv)->text = text;
+    free(text);
+}
+
+/// Receives the end of a call.
+void onComplete(ubus_request* request, int status) {
+    static_cast<Reply*>(request->priv)->status = status;
+}
+
+/// The API on a private ubusd, with a client that calls it, all on one loop.
+struct Env {
+    /// Starts everything, or returns why the test has to be skipped.
+    static std::expected<std::unique_ptr<Env>, std::string> create() {
+        auto env = std::make_unique<Env>();
+        auto loop = Uloop::create();
+        auto ubusd = test::PrivateUbusd::start();
+        if (!loop || !ubusd) {
+            return std::unexpected(loop ? ubusd.error() : loop.error());
+        }
+        env->loop = std::move(*loop);
+        env->ubusd = std::move(*ubusd);
+        auto server = UbusConnection::connect(env->ubusd->socketPath());
+        auto client = UbusConnection::connect(env->ubusd->socketPath());
+        if (!server || !client) {
+            return std::unexpected(server ? client.error() : server.error());
+        }
+        env->server = std::move(*server);
+        env->client = std::move(*client);
+        env->persistence.start([] {});
+        auto api = MarmotApi::create(*env->server, env->services());
+        if (!api) {
+            return std::unexpected(api.error());
+        }
+        env->api = std::move(*api);
+        return env;
+    }
+
+    /// Returns what the API needs.
+    ApiServices services() {
+        return ApiServices{.core = core,
+                           .persistence = persistence,
+                           .clock = clock,
+                           .status = [](BlobBuilder& out) { out.addString("version", "test"); },
+                           .reload =
+                               [this] {
+                                   ++reloads;
+                                   return std::vector<std::string>{"a warning"};
+                               }};
+    }
+
+    /// Calls @p method with the arguments @p arguments and runs the loop until it ends.
+    Reply call(const std::string& method, const BlobBuilder& arguments) const {
+        Reply reply;
+        uint32_t id = 0;
+        ubus_context* context = client->context();
+        reply.status = ubus_lookup_id(context, "marmot", &id);
+        if (reply.status != 0) {
+            return reply;
+        }
+        ubus_request request{};
+        reply.status = ubus_invoke_async(context, id, method.c_str(),
+                                         const_cast<blob_attr*>(arguments.head()), &request);
+        if (reply.status != 0) {
+            return reply;
+        }
+        reply.status = -1;
+        request.priv = &reply;
+        request.data_cb = onData;
+        request.complete_cb = onComplete;
+        ubus_complete_request_async(context, &request);
+        const auto deadline = std::chrono::steady_clock::now() + seconds{5};
+        while (reply.status == -1 && std::chrono::steady_clock::now() < deadline) {
+            Uloop::runOnce(milliseconds{10});
+        }
+        if (reply.status == -1) {
+            ubus_abort_request(context, &request);
+        }
+        reply.body = json(reply.text.empty() ? "{}" : reply.text);
+        return reply;
+    }
+
+    /// Calls @p method without arguments.
+    Reply call(const std::string& method) const { return call(method, BlobBuilder()); }
+
+    /// Calls @p method with the arguments written as the JSON object @p arguments.
+    Reply callWith(const std::string& method, const std::string& arguments) const {
+        return call(method, json(arguments));
+    }
+
+    test::TempDir dir;                          ///< The storage.
+    test::ManualClock clock;                    ///< Time of the core.
+    std::unique_ptr<Uloop> loop;                ///< Lives longest of the loop users.
+    std::unique_ptr<test::PrivateUbusd> ubusd;  ///< The bus.
+    UloopTimerFactory timers;                   ///< Timers of the core and persistence.
+    Core core{clock, timers, Limits{.max_devices = 100}, [](const Alert&) {}};
+    Persistence persistence{core, clock, timers, storageIn(dir.path())};
+    std::unique_ptr<UbusConnection> server;  ///< Serves the object.
+    std::unique_ptr<UbusConnection> client;  ///< Makes the calls.
+    std::unique_ptr<MarmotApi> api;          ///< Under test.
+    int reloads = 0;                         ///< How often reload was called.
+};
+
+/// Starts the environment of a test, or skips the test.
+std::unique_ptr<Env> startEnv() {
+    auto env = Env::create();
+    if (!env) {
+        SKIP(env.error());
+    }
+    return std::move(env).value_or(nullptr);
+}
+
+/// Reads the whole file at @p path.
+std::string slurp(const std::string& path) {
+    std::ifstream file(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(file), {}};
+}
+
+/// Adds the devices 1 to @p count, which are known by their MAC address only.
+void addDevices(Env& env, uint8_t count) {
+    for (uint8_t i = 1; i <= count; ++i) {
+        Device device(mac(i));
+        device.last_seen = env.clock.monotonicNow();
+        const bool added = env.core.inventory.restoreDevice(device);
+        REQUIRE(added);
+    }
+}
+
+TEST_CASE("status returns what the daemon fills in", "[api]") {
+    const auto env = startEnv();
+    const Reply reply = env->call("status");
+    CHECK(reply.status == UBUS_STATUS_OK);
+    CHECK(stringAt(reply.view(), {"version"}) == "test");
+}
+
+TEST_CASE("reload calls the daemon and returns its warnings", "[api]") {
+    const auto env = startEnv();
+    const Reply reply = env->call("reload");
+    CHECK(reply.status == UBUS_STATUS_OK);
+    CHECK(env->reloads == 1);
+    CHECK(itemsAt(reply.view(), {"warnings"}).size() == 1);
+}
+
+TEST_CASE("devices pages the list in MAC order and counts the total", "[api]") {
+    const auto env = startEnv();
+    addDevices(*env, 5);
+    const Reply reply = env->callWith("devices", R"({"offset":1,"limit":2})");
+    CHECK(reply.status == UBUS_STATUS_OK);
+    CHECK(numberAt(reply.view(), {"total"}) == 5);
+    CHECK(numberAt(reply.view(), {"offset"}) == 1);
+    const auto items = itemsAt(reply.view(), {"devices"});
+    REQUIRE(items.size() == 2);
+    CHECK(stringAt(items[0], {"mac"}) == "02:00:00:00:00:02");
+    CHECK(stringAt(items[1], {"mac"}) == "02:00:00:00:00:03");
+}
+
+TEST_CASE("devices limits a page", "[api]") {
+    const auto env = startEnv();
+    addDevices(*env, 3);
+    const Reply reply = env->callWith("devices", R"({"limit":100000})");
+    CHECK(numberAt(reply.view(), {"limit"}) == static_cast<int64_t>(kMaxListLimit));
+    const Reply beyond = env->callWith("devices", R"({"offset":50})");
+    CHECK(numberAt(beyond.view(), {"total"}) == 3);
+    CHECK(itemsAt(beyond.view(), {"devices"}).empty());
+}
+
+TEST_CASE("devices refuses a bad count", "[api]") {
+    const auto env = startEnv();
+    CHECK(env->callWith("devices", R"({"offset":-1})").status == UBUS_STATUS_INVALID_ARGUMENT);
+    CHECK(env->callWith("devices", R"({"limit":"many"})").status == UBUS_STATUS_INVALID_ARGUMENT);
+}
+
+/// Returns a device with every list full, which is the largest that the Inventory holds.
+Device worstCaseDevice(const Env& env, uint8_t last) {
+    Device device(mac(last));
+    device.first_seen = env.clock.monotonicNow();
+    device.last_seen = env.clock.monotonicNow();
+    for (uint8_t i = 0; i < kMaxNames; ++i) {
+        device.names.restore(Name{.source = NameSource::kMdns,
+                                  .text = std::string(60, 'n') + static_cast<char>('a' + i)},
+                             env.clock.monotonicNow(), env.clock.monotonicNow());
+    }
+    for (uint8_t i = 0; i < kMaxAddrs; ++i) {
+        const IpAddr ip = IpAddr::parse("10.0.0." + std::to_string(i + 1)).value_or(IpAddr{});
+        device.addrs.restore(ip, env.clock.monotonicNow(), env.clock.monotonicNow());
+        device.leases.restore(ip, env.clock.monotonicNow(), env.clock.monotonicNow());
+    }
+    for (uint16_t port = 1; port <= kMaxServices; ++port) {
+        device.services.insert(port, ServiceInfo{.first_seen = env.clock.monotonicNow(),
+                                                 .last_seen = env.clock.monotonicNow(),
+                                                 .banner = std::string(120, 'b')});
+    }
+    return device;
+}
+
+TEST_CASE("a page of the largest devices stays far below the limit of a reply", "[api]") {
+    const auto env = startEnv();
+    for (int i = 1; i <= 100; ++i) {
+        const bool added =
+            env->core.inventory.restoreDevice(worstCaseDevice(*env, static_cast<uint8_t>(i)));
+        REQUIRE(added);
+    }
+    const Reply page = env->callWith("devices", R"({"limit":100})");
+    CHECK(page.status == UBUS_STATUS_OK);
+    CHECK(itemsAt(page.view(), {"devices"}).size() == 100);
+    // The guard of a reply is about 1 MiB, a page of summaries needs a fraction of that.
+    CHECK(page.text.size() < 200000);
+    // The whole record is one call away.
+    const Reply one = env->callWith("device", R"({"mac":"02:00:00:00:00:01"})");
+    CHECK(itemsAt(one.view(), {"services"}).size() == kMaxServices);
+}
+
+TEST_CASE("a device in a list is a summary", "[api]") {
+    const auto env = startEnv();
+    Device device = worstCaseDevice(*env, 1);
+    device.attached.restore(PortRef{.switch_id = "sw", .name = "p1"}, env->clock.monotonicNow());
+    const bool added = env->core.inventory.restoreDevice(device);
+    REQUIRE(added);
+    const Reply reply = env->call("devices");
+    const auto items = itemsAt(reply.view(), {"devices"});
+    REQUIRE(items.size() == 1);
+    CHECK(stringAt(items[0], {"mac"}) == "02:00:00:00:00:01");
+    CHECK(flagAt(items[0], {"randomized"}));
+    CHECK(itemsAt(items[0], {"addresses"}).size() == kMaxAddrs);
+    CHECK(stringAt(items[0], {"attached", "port"}) == "p1");
+    CHECK_FALSE(hasAt(items[0], {"services"}));
+    CHECK_FALSE(hasAt(items[0], {"names"}));
+}
+
+TEST_CASE("device returns the lease and the Wi-Fi association", "[api]") {
+    const auto env = startEnv();
+    Inventory& inventory = env->core.inventory;
+    inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
+    inventory.interfaceState(InterfaceState{
+        .network = "lan", .device = "br-lan", .up = true, .prefixes = {}, .members = {"phy0-ap0"}});
+    inventory.wifiStation(
+        mac(1),
+        WifiStation{.ap_iface = "phy0-ap0", .ssid = "home", .signal_dbm = -55, .rate_kbps = 300});
+    const Reply reply = env->callWith("device", R"({"mac":"02:00:00:00:00:01"})");
+    CHECK(reply.status == UBUS_STATUS_OK);
+    CHECK(stringAt(reply.view(), {"wifi", "ssid"}) == "home");
+    CHECK(numberAt(reply.view(), {"wifi", "signal_dbm"}) == -55);
+    CHECK(stringAt(reply.view(), {"attached_now", "port"}) == "phy0-ap0");
+}
+
+TEST_CASE("device returns the record, the name and the current state", "[api]") {
+    const auto env = startEnv();
+    Inventory& inventory = env->core.inventory;
+    inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
+    inventory.interfaceState(
+        InterfaceState{.network = "lan",
+                       .device = "br-lan",
+                       .up = true,
+                       .prefixes = {IpPrefix::parse("192.168.1.1/24").value_or(IpPrefix{})},
+                       .members = {}});
+    inventory.leaseSeen(
+        mac(1), LeaseObservation{.ip = IpAddr::parse("192.168.1.20").value_or(IpAddr{}),
+                                 .hostname = "laptop",
+                                 .client_id = "",
+                                 .expires = env->clock.monotonicNow() + std::chrono::hours{1}});
+    inventory.annotate(mac(1), {.name = "Mine", .important = true, .description = "d"});
+
+    const Reply reply = env->callWith("device", R"({"mac":"02:00:00:00:00:01"})");
+    CHECK(reply.status == UBUS_STATUS_OK);
+    CHECK(stringAt(reply.view(), {"mac"}) == "02:00:00:00:00:01");
+    CHECK(stringAt(reply.view(), {"name"}) == "Mine");
+    CHECK(stringAt(reply.view(), {"lease", "ip"}) == "192.168.1.20");
+    CHECK(stringAt(reply.view(), {"annotation", "description"}) == "d");
+}
+
+TEST_CASE("device answers an unknown or bad MAC address", "[api]") {
+    const auto env = startEnv();
+    const Reply unknown = env->callWith("device", R"({"mac":"02:00:00:00:00:09"})");
+    CHECK(unknown.status == UBUS_STATUS_NOT_FOUND);
+    CHECK(stringAt(unknown.view(), {"error"}) == "no such device");
+    CHECK(env->callWith("device", R"({"mac":"nonsense"})").status == UBUS_STATUS_INVALID_ARGUMENT);
+    CHECK(env->call("device").status == UBUS_STATUS_INVALID_ARGUMENT);
+}
+
+TEST_CASE("device knows an annotation of a device that was never seen", "[api]") {
+    const auto env = startEnv();
+    env->core.inventory.annotate(mac(7), {.name = "Later", .important = false, .description = ""});
+    const Reply reply = env->callWith("device", R"({"mac":"02:00:00:00:00:07"})");
+    CHECK(reply.status == UBUS_STATUS_OK);
+    CHECK(stringAt(reply.view(), {"mac"}) == "02:00:00:00:00:07");
+    CHECK(stringAt(reply.view(), {"annotation", "name"}) == "Later");
+}
+
+TEST_CASE("ports shows the current link and the counters", "[api]") {
+    const auto env = startEnv();
+    Counters64 counters;
+    counters.rx_bytes = 42;
+    env->core.inventory.portState(
+        PortRef{.switch_id = "sw", .name = "p1"},
+        LinkState{.carrier = true, .speed_mbps = 1000, .duplex = Duplex::kFull}, counters);
+    const Reply reply = env->call("ports");
+    const auto items = itemsAt(reply.view(), {"ports"});
+    REQUIRE(items.size() == 1);
+    CHECK(flagAt(items[0], {"link_now", "carrier"}));
+    CHECK(numberAt(items[0], {"link_now", "speed_mbps"}) == 1000);
+    CHECK(numberAt(items[0], {"counters", "rx_bytes"}) == 42);
+}
+
+TEST_CASE("ports lists the ports with their counters", "[api]") {
+    const auto env = startEnv();
+    Port port(PortRef{.switch_id = "sw", .name = "p1"});
+    port.last_seen = env->clock.monotonicNow();
+    const bool added = env->core.inventory.restorePort(port);
+    REQUIRE(added);
+    const Reply reply = env->call("ports");
+    CHECK(numberAt(reply.view(), {"total"}) == 1);
+    const auto items = itemsAt(reply.view(), {"ports"});
+    REQUIRE(items.size() == 1);
+    CHECK(stringAt(items[0], {"port"}) == "p1");
+    CHECK(hasAt(items[0], {"counters"}));
+}
+
+/// Opens an alert for device 1 and resolves it, opens one for device 2 and fires a one-off one.
+void openAlerts(Env& env) {
+    env.core.alerts.set(AlertType::kDeviceGone, mac(1), "", true);
+    env.core.alerts.set(AlertType::kDeviceGone, mac(2), "", true);
+    env.core.alerts.fire(AlertType::kScan, mac(3), "");
+    env.core.alerts.set(AlertType::kDeviceGone, mac(1), "", false);
+    env.clock.advance(AlertManager::kFlapWindow + seconds{1});
+    env.core.alerts.expire();
+}
+
+TEST_CASE("alerts lists the newest change first", "[api]") {
+    const auto env = startEnv();
+    openAlerts(*env);
+    const Reply all = env->call("alerts");
+    CHECK(numberAt(all.view(), {"total"}) == 3);
+    const auto items = itemsAt(all.view(), {"alerts"});
+    REQUIRE(items.size() == 3);
+    CHECK(numberAt(items[0], {"seq"}) > numberAt(items[2], {"seq"}));
+    CHECK(std::ranges::count_if(items,
+                                [](const BlobView& item) { return flagAt(item, {"open"}); }) == 1);
+}
+
+TEST_CASE("alerts filters by state", "[api]") {
+    const auto env = startEnv();
+    openAlerts(*env);
+    CHECK(numberAt(env->callWith("alerts", R"({"state":"open"})").view(), {"total"}) == 1);
+    CHECK(numberAt(env->callWith("alerts", R"({"state":"resolved"})").view(), {"total"}) == 2);
+    CHECK(env->callWith("alerts", R"({"state":"other"})").status == UBUS_STATUS_INVALID_ARGUMENT);
+}
+
+TEST_CASE("alerts since a sequence number returns only the news", "[api]") {
+    const auto env = startEnv();
+    openAlerts(*env);
+    const int64_t latest = numberAt(env->call("alerts").view(), {"seq"});
+    CHECK(latest > 0);
+    CHECK(numberAt(env->callWith("alerts", R"({"since":1000000})").view(), {"total"}) == 0);
+    const Reply news = env->callWith("alerts", "{\"since\":" + std::to_string(latest - 1) + "}");
+    CHECK(numberAt(news.view(), {"total"}) == 1);
+}
+
+TEST_CASE("alerts since a cursor pages the changes oldest first without skipping one", "[api]") {
+    const auto env = startEnv();
+    for (uint8_t i = 1; i <= 5; ++i) {
+        env->core.alerts.set(AlertType::kDeviceGone, mac(i), "", true);
+    }
+    std::vector<int64_t> ids;
+    int64_t cursor = 0;
+    for (int round = 0; round < 10; ++round) {
+        const Reply reply =
+            env->callWith("alerts", "{\"since\":" + std::to_string(cursor) + ",\"limit\":2}");
+        const auto items = itemsAt(reply.view(), {"alerts"});
+        for (const BlobView& item : items) {
+            ids.push_back(numberAt(item, {"id"}));
+        }
+        cursor = numberAt(reply.view(), {"seq"});
+        if (items.size() < 2) {
+            break;
+        }
+    }
+    REQUIRE(ids.size() == 5);
+    CHECK(std::ranges::is_sorted(ids));
+    CHECK(cursor == static_cast<int64_t>(env->core.alerts.nextSeq() - 1));
+}
+
+TEST_CASE("device_set annotates a device and persists it at once", "[api]") {
+    const auto env = startEnv();
+    const Reply reply = env->callWith(
+        "device_set", R"({"mac":"02:00:00:00:00:01","name":"Laptop","important":true})");
+    CHECK(reply.status == UBUS_STATUS_OK);
+    CHECK(env->core.inventory.displayName(mac(1)) == "Laptop");
+    CHECK(env->core.inventory.important(mac(1)));
+    CHECK(slurp(env->dir.file("user.jsonl")).find("Laptop") != std::string::npos);
+}
+
+TEST_CASE("device_set changes only what it is given", "[api]") {
+    const auto env = startEnv();
+    env->callWith("device_set", R"({"mac":"02:00:00:00:00:01","name":"Laptop","important":true})");
+    env->callWith("device_set", R"({"mac":"02:00:00:00:00:01","description":"hall"})");
+    const auto& annotations = env->core.inventory.annotations();
+    const auto found = annotations.find(mac(1));
+    REQUIRE(found != annotations.end());
+    CHECK(found->second.name == "Laptop");
+    CHECK(found->second.important);
+    CHECK(found->second.description == "hall");
+}
+
+TEST_CASE("device_set checks the arguments", "[api]") {
+    const auto env = startEnv();
+    CHECK(env->callWith("device_set", R"({"name":"x"})").status == UBUS_STATUS_INVALID_ARGUMENT);
+    CHECK(env->callWith("device_set", R"({"mac":"02:00:00:00:00:01"})").status ==
+          UBUS_STATUS_INVALID_ARGUMENT);
+    CHECK(env->callWith("device_set", R"({"mac":"02:00:00:00:00:01","name":5})").status ==
+          UBUS_STATUS_INVALID_ARGUMENT);
+    CHECK(env->callWith("device_set", R"({"mac":"02:00:00:00:00:01","important":"yes"})").status ==
+          UBUS_STATUS_INVALID_ARGUMENT);
+    CHECK(env->core.inventory.annotations().empty());
+}
+
+TEST_CASE("device_set removes the annotation when nothing is left in it", "[api]") {
+    const auto env = startEnv();
+    env->callWith("device_set", R"({"mac":"02:00:00:00:00:01","name":"Laptop","important":true})");
+    CHECK(env->core.inventory.annotations().size() == 1);
+    env->callWith("device_set", R"({"mac":"02:00:00:00:00:01","name":"","important":false})");
+    CHECK(env->core.inventory.annotations().empty());
+}
+
+TEST_CASE("device_set refuses control characters", "[api]") {
+    const auto env = startEnv();
+    const Reply reply =
+        env->callWith("device_set", R"({"mac":"02:00:00:00:00:01","name":"a\u0001b"})");
+    CHECK(reply.status == UBUS_STATUS_INVALID_ARGUMENT);
+    CHECK(stringAt(reply.view(), {"error"}).find("control") != std::string::npos);
+    CHECK(env->callWith("device_set", R"({"mac":"02:00:00:00:00:01","description":"a\u007fb"})")
+              .status == UBUS_STATUS_INVALID_ARGUMENT);
+    CHECK(env->core.inventory.annotations().empty());
+}
+
+TEST_CASE("a failed call replies with the error and nothing else", "[api]") {
+    const auto env = startEnv();
+    const Reply reply = env->callWith("device_set", R"({"mac":"02:00:00:00:00:01"})");
+    CHECK(reply.status == UBUS_STATUS_INVALID_ARGUMENT);
+    CHECK(reply.text == R"({"error":"nothing to set"})");
+}
+
+TEST_CASE("device_set refuses a name that is too long and says so", "[api]") {
+    const auto env = startEnv();
+    const std::string request =
+        R"({"mac":"02:00:00:00:00:01","name":")" + std::string(65, 'x') + "\"}";
+    const Reply reply = env->callWith("device_set", request);
+    CHECK(reply.status == UBUS_STATUS_INVALID_ARGUMENT);
+    CHECK(stringAt(reply.view(), {"error"}).find("64") != std::string::npos);
+    CHECK(env->core.inventory.annotations().empty());
+}
+
+TEST_CASE("device_set counts bytes, not characters, and takes well-formed UTF-8", "[api]") {
+    const auto env = startEnv();
+    // 33 characters of 2 bytes are 66 bytes, over the limit of 64.
+    std::string accents = R"({"mac":"02:00:00:00:00:01","name":")";
+    for (int i = 0; i < 33; ++i) {
+        accents += "\xC3\xA9";
+    }
+    accents += "\"}";
+    CHECK(env->callWith("device_set", accents).status == UBUS_STATUS_INVALID_ARGUMENT);
+    const Reply fine = env->callWith("device_set", R"({"mac":"02:00:00:00:00:01","name":"café"})");
+    CHECK(fine.status == UBUS_STATUS_OK);
+    CHECK(env->core.inventory.displayName(mac(1)) == "caf\xC3\xA9");
+}
+
+TEST_CASE("alert_ack acknowledges an alert and persists it", "[api]") {
+    const auto env = startEnv();
+    env->core.onWallTimeUsable();
+    openAlerts(*env);
+    const std::string args = "{\"id\":" + std::to_string(env->core.alerts.nextId() - 1) + "}";
+    CHECK(env->callWith("alert_ack", args).status == UBUS_STATUS_OK);
+    CHECK(slurp(env->dir.file("alerts.jsonl")).find("\"acked\"") != std::string::npos);
+}
+
+TEST_CASE("alert_ack refuses an unknown alert and a missing id", "[api]") {
+    const auto env = startEnv();
+    CHECK(env->callWith("alert_ack", R"({"id":999999})").status == UBUS_STATUS_NOT_FOUND);
+    CHECK(env->call("alert_ack").status == UBUS_STATUS_INVALID_ARGUMENT);
+}
+
+TEST_CASE("ignore_add makes a rule and ignore_del removes it", "[api]") {
+    const auto env = startEnv();
+    const Reply added = env->callWith("ignore_add", R"({"alert_type":"scan"})");
+    CHECK(added.status == UBUS_STATUS_OK);
+    CHECK(env->core.alerts.ignoreRules().size() == 1);
+    CHECK(slurp(env->dir.file("user.jsonl")).find("\"scan\"") != std::string::npos);
+
+    const std::string args = "{\"id\":" + std::to_string(numberAt(added.view(), {"id"})) + "}";
+    CHECK(env->callWith("ignore_del", args).status == UBUS_STATUS_OK);
+    CHECK(env->core.alerts.ignoreRules().empty());
+    CHECK(env->callWith("ignore_del", args).status == UBUS_STATUS_NOT_FOUND);
+}
+
+TEST_CASE("ignore_add takes a subject", "[api]") {
+    const auto env = startEnv();
+    const Reply reply =
+        env->callWith("ignore_add", R"({"subject":{"kind":"mac","mac":"02:00:00:00:00:05"}})");
+    CHECK(reply.status == UBUS_STATUS_OK);
+    CHECK(env->core.alerts.ignoreRules().size() == 1);
+}
+
+/// Calls ignore_add with a port subject whose switch and name are the given bytes, which JSON
+/// could not carry.
+Reply ignorePort(const Env& env, const std::string& switch_id, const std::string& name) {
+    BlobBuilder arguments;
+    {
+        const auto subject = arguments.openTable("subject");
+        arguments.addString("kind", "port");
+        arguments.addString("switch", switch_id);
+        arguments.addString("port", name);
+    }
+    return env.call("ignore_add", arguments);
+}
+
+TEST_CASE("ignore_add checks the strings of a subject like any user text", "[api]") {
+    const auto env = startEnv();
+    CHECK(ignorePort(*env, "sw", std::string(65, 'x')).status == UBUS_STATUS_INVALID_ARGUMENT);
+    CHECK(ignorePort(*env, "s\x01w", "p1").status == UBUS_STATUS_INVALID_ARGUMENT);
+    CHECK(ignorePort(*env, "sw", "\xED\xA0\x80").status == UBUS_STATUS_INVALID_ARGUMENT);
+    const std::string network =
+        R"({"subject":{"kind":"network","network":")" + std::string(3000, 'n') + "\"}}";
+    CHECK(env->callWith("ignore_add", network).status == UBUS_STATUS_INVALID_ARGUMENT);
+    CHECK(env->core.alerts.ignoreRules().empty());
+    CHECK(ignorePort(*env, "sw", "p1").status == UBUS_STATUS_OK);
+}
+
+TEST_CASE("ignore_add refuses what it does not understand", "[api]") {
+    const auto env = startEnv();
+    CHECK(env->call("ignore_add").status == UBUS_STATUS_INVALID_ARGUMENT);
+    CHECK(env->callWith("ignore_add", R"({"alert_type":"nonsense"})").status ==
+          UBUS_STATUS_INVALID_ARGUMENT);
+    CHECK(env->callWith("ignore_add", R"({"subject":{"kind":"mac"}})").status ==
+          UBUS_STATUS_INVALID_ARGUMENT);
+    CHECK(env->callWith("ignore_add", R"({"subject":{"kind":"none"}})").status ==
+          UBUS_STATUS_INVALID_ARGUMENT);
+    CHECK(env->core.alerts.ignoreRules().empty());
+}
+
+TEST_CASE("forget_device removes the device with its annotation", "[api]") {
+    const auto env = startEnv();
+    addDevices(*env, 1);
+    env->core.inventory.annotate(mac(1), {.name = "Gone", .important = false, .description = ""});
+    CHECK(env->callWith("forget_device", R"({"mac":"02:00:00:00:00:01"})").status ==
+          UBUS_STATUS_OK);
+    CHECK(env->core.inventory.device(mac(1)) == nullptr);
+    CHECK(env->core.inventory.annotations().empty());
+    CHECK(env->callWith("forget_device", R"({"mac":"02:00:00:00:00:01"})").status ==
+          UBUS_STATUS_NOT_FOUND);
+}
+
+/// Replaces the API of @p env with one on @p idle, a persistence that was never started and so
+/// cannot write.
+void useIdlePersistence(Env& env, Persistence& idle) {
+    env.api.reset();
+    auto api = MarmotApi::create(*env.server,
+                                 ApiServices{.core = env.core,
+                                             .persistence = idle,
+                                             .clock = env.clock,
+                                             .status = [](BlobBuilder&) {},
+                                             .reload = [] { return std::vector<std::string>{}; }});
+    REQUIRE(api.has_value());
+    env.api = std::move(*api);
+}
+
+TEST_CASE("device_set fails with storage unavailable while the storage is not there", "[api]") {
+    const auto env = startEnv();
+    Persistence idle(env->core, env->clock, env->timers, storageIn(env->dir.path()));
+    useIdlePersistence(*env, idle);
+    const Reply set = env->callWith("device_set", R"({"mac":"02:00:00:00:00:01","name":"x"})");
+    CHECK(set.status == UBUS_STATUS_NOT_SUPPORTED);
+    CHECK(stringAt(set.view(), {"error"}) == "storage unavailable");
+    CHECK(env->core.inventory.annotations().empty());
+    CHECK(env->call("devices").status == UBUS_STATUS_OK);
+}
+
+TEST_CASE("the other writes fail while the storage is unavailable too", "[api]") {
+    const auto env = startEnv();
+    Persistence idle(env->core, env->clock, env->timers, storageIn(env->dir.path()));
+    useIdlePersistence(*env, idle);
+    CHECK(env->callWith("alert_ack", R"({"id":1})").status == UBUS_STATUS_NOT_SUPPORTED);
+    CHECK(env->callWith("ignore_add", R"({"alert_type":"scan"})").status ==
+          UBUS_STATUS_NOT_SUPPORTED);
+    CHECK(env->callWith("ignore_del", R"({"id":1})").status == UBUS_STATUS_NOT_SUPPORTED);
+    CHECK(env->callWith("forget_device", R"({"mac":"02:00:00:00:00:01"})").status ==
+          UBUS_STATUS_NOT_SUPPORTED);
+}
+
+}  // namespace
+}  // namespace marmot

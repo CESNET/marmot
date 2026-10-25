@@ -1,0 +1,535 @@
+#include "daemon/api.h"
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <limits>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include "core/address.h"
+#include "core/alert_manager.h"
+#include "core/alert_type.h"
+#include "core/clock.h"
+#include "core/inventory.h"
+#include "core/inventory_types.h"
+#include "core/subject.h"
+#include "core/utf8.h"
+#include "daemon/serialize.h"
+#include "openwrt/blob.h"
+#include "openwrt/ubus.h"
+
+namespace marmot {
+
+namespace {
+
+/// Answers with the status @p status and an `error` member that says why.
+UbusStatus fail(BlobBuilder& reply, UbusStatus status, std::string_view message) {
+    reply.addString("error", message);
+    return status;
+}
+
+/// Answers a call that needs the storage while there is none.
+UbusStatus storageUnavailable(BlobBuilder& reply) {
+    return fail(reply, UbusStatus::kNotSupported, "storage unavailable");
+}
+
+/// Reads the optional string argument @p key. Returns false if it has another type.
+bool readString(const BlobView& request, std::string_view key, std::optional<std::string>& out) {
+    const auto member = request.find(key);
+    if (!member) {
+        return true;
+    }
+    const auto text = member->asString();
+    if (!text) {
+        return false;
+    }
+    out = std::string(*text);
+    return true;
+}
+
+/// Reads the optional non-negative integer argument @p key. Returns false if it has another
+/// type or is negative.
+bool readCount(const BlobView& request, std::string_view key, std::optional<uint64_t>& out) {
+    const auto member = request.find(key);
+    if (!member) {
+        return true;
+    }
+    const auto number = member->asInt64();
+    if (!number || *number < 0) {
+        return false;
+    }
+    out = static_cast<uint64_t>(*number);
+    return true;
+}
+
+/// Reads the required argument `mac`.
+std::optional<MacAddr> readMac(const BlobView& request) {
+    const auto member = request.find("mac");
+    const auto text = member ? member->asString() : std::nullopt;
+    return text ? MacAddr::parse(*text) : std::nullopt;
+}
+
+/// The part of a list that a request asks for.
+struct Page {
+    size_t offset = 0;                 ///< Items to skip.
+    size_t limit = kDefaultListLimit;  ///< Items to return, at most kMaxListLimit.
+};
+
+/// Reads `offset` and `limit` of a list call, or returns std::nullopt if one is not a count.
+std::optional<Page> readPage(const BlobView& request) {
+    std::optional<uint64_t> offset;
+    std::optional<uint64_t> limit;
+    if (!readCount(request, "offset", offset) || !readCount(request, "limit", limit)) {
+        return std::nullopt;
+    }
+    Page page;
+    // A count above what a size_t holds (a 32-bit router) is past every list anyway.
+    page.offset = static_cast<size_t>(
+        std::min<uint64_t>(offset.value_or(0), std::numeric_limits<size_t>::max()));
+    page.limit =
+        static_cast<size_t>(std::min<uint64_t>(limit.value_or(kDefaultListLimit), kMaxListLimit));
+    return page;
+}
+
+/// Adds the members that every list reply has.
+void addPage(BlobBuilder& reply, const Page& page, size_t total) {
+    reply.addInt64("total", static_cast<int64_t>(total));
+    reply.addInt64("offset", static_cast<int64_t>(page.offset));
+    reply.addInt64("limit", static_cast<int64_t>(page.limit));
+}
+
+/// Returns the part of @p items that @p page selects.
+template <typename Item>
+std::vector<const Item*> slice(const std::vector<const Item*>& items, const Page& page) {
+    if (page.offset >= items.size()) {
+        return {};
+    }
+    const size_t end = std::min(items.size(), page.offset + page.limit);
+    return {items.begin() + static_cast<std::ptrdiff_t>(page.offset),
+            items.begin() + static_cast<std::ptrdiff_t>(end)};
+}
+
+/// Adds what a reader of a device wants besides its stored record: the display name, whether
+/// the user marked it important and its presence, if known.
+void addDeviceExtras(BlobBuilder& out, const Inventory& inventory, const Device& device) {
+    out.addString("name", inventory.displayName(device.mac));
+    out.addBool("important", inventory.important(device.mac));
+    if (const auto online = device.online.current()) {
+        out.addBool("now_online", *online);
+    }
+}
+
+/// Adds the summary of a device for a list: what a reader needs to show a row, none of the
+/// timelines, services and histories, which `device` has.
+void addDeviceSummary(BlobBuilder& out, const Inventory& inventory, const Device& device,
+                      const Clock& clock) {
+    out.addString("mac", device.mac.toString());
+    out.addString("name", inventory.displayName(device.mac));
+    out.addBool("important", inventory.important(device.mac));
+    out.addBool("randomized", device.mac.locallyAdministered());
+    out.addInt64("first_seen", toEpochSeconds(clock, device.first_seen));
+    out.addInt64("last_seen", toEpochSeconds(clock, device.last_seen));
+    if (const auto online = device.online.current()) {
+        out.addBool("now_online", *online);
+    }
+    {
+        const auto addresses = out.openArray("addresses");
+        for (const auto& entry : device.addrs) {
+            out.addString("", entry.value.toString());
+        }
+    }
+    if (const auto* port = device.attached.newest()) {
+        const auto table = out.openTable("attached");
+        out.addString("switch", port->value.switch_id);
+        out.addString("port", port->value.name);
+    }
+}
+
+/// Adds the annotation of @p mac as the table `annotation`, if it has one.
+void addAnnotation(BlobBuilder& out, const Inventory& inventory, const MacAddr& mac) {
+    const auto found = inventory.annotations().find(mac);
+    if (found == inventory.annotations().end()) {
+        return;
+    }
+    const auto table = out.openTable("annotation");
+    out.addString("name", found->second.name);
+    out.addBool("important", found->second.important);
+    out.addString("description", found->second.description);
+}
+
+/// Adds the state of a device that is only in RAM: the lease and the Wi-Fi association.
+void addCurrentState(BlobBuilder& out, const Device& device, const Clock& clock) {
+    if (device.lease) {
+        const auto table = out.openTable("lease");
+        out.addString("ip", device.lease->ip.toString());
+        out.addInt64("expires", toEpochSeconds(clock, device.lease->expires));
+    }
+    if (device.wifi) {
+        const auto table = out.openTable("wifi");
+        out.addString("ap_iface", device.wifi->ap_iface);
+        out.addString("ssid", device.wifi->ssid);
+        out.addInt64("signal_dbm", device.wifi->signal_dbm);
+        out.addInt64("rate_kbps", device.wifi->rate_kbps);
+    }
+    if (const auto port = device.attached.current()) {
+        const auto table = out.openTable("attached_now");
+        out.addString("switch", port->switch_id);
+        out.addString("port", port->name);
+    }
+}
+
+/// Adds the current link state and the counters of a port, which are only in RAM.
+void addPortState(BlobBuilder& out, const Port& port) {
+    if (const auto link = port.link.current()) {
+        const auto table = out.openTable("link_now");
+        out.addBool("carrier", link->carrier);
+        out.addInt64("speed_mbps", link->speed_mbps);
+    }
+    const auto table = out.openTable("counters");
+    out.addInt64("rx_bytes", static_cast<int64_t>(port.counters.rx_bytes));
+    out.addInt64("tx_bytes", static_cast<int64_t>(port.counters.tx_bytes));
+    out.addInt64("rx_packets", static_cast<int64_t>(port.counters.rx_packets));
+    out.addInt64("tx_packets", static_cast<int64_t>(port.counters.tx_packets));
+    out.addInt64("rx_errors", static_cast<int64_t>(port.counters.rx_errors));
+    out.addInt64("tx_errors", static_cast<int64_t>(port.counters.tx_errors));
+}
+
+/// Tells whether @p text has a control character: C0 or DEL.
+bool hasControlCharacter(std::string_view text) {
+    return std::ranges::any_of(text, [](char c) {
+        const auto byte = static_cast<unsigned char>(c);
+        return byte < 0x20U || byte == 0x7FU;
+    });
+}
+
+/// Checks a text that the user sets: valid UTF-8, no control characters and at most
+/// @p max_bytes. Returns the reason if it is not.
+std::optional<std::string> textProblem(std::string_view field, const std::string& text,
+                                       size_t max_bytes) {
+    if (text.size() > max_bytes) {
+        return std::string(field) + " is longer than " + std::to_string(max_bytes) + " bytes";
+    }
+    if (!isValidUtf8(text)) {
+        return std::string(field) + " is not valid UTF-8";
+    }
+    if (hasControlCharacter(text)) {
+        return std::string(field) + " has a control character";
+    }
+    return std::nullopt;
+}
+
+/// Checks the strings of a subject that the user names, as for any text. Returns the reason if
+/// one is not fine.
+std::optional<std::string> subjectProblem(const Subject& subject) {
+    if (const auto* port = std::get_if<PortRef>(&subject)) {
+        return textProblem("switch", port->switch_id, kMaxTextBytes).or_else([&] {
+            return textProblem("port", port->name, kMaxTextBytes);
+        });
+    }
+    if (const auto* sw = std::get_if<SwitchId>(&subject)) {
+        return textProblem("switch", sw->id, kMaxTextBytes);
+    }
+    if (const auto* network = std::get_if<NetworkName>(&subject)) {
+        return textProblem("network", network->name, kMaxTextBytes);
+    }
+    return std::nullopt;
+}
+
+}  // namespace
+
+MarmotApi::~MarmotApi() = default;
+
+std::expected<std::unique_ptr<MarmotApi>, std::string> MarmotApi::create(UbusConnection& connection,
+                                                                         ApiServices services) {
+    std::unique_ptr<MarmotApi> api(new MarmotApi(std::move(services)));
+    auto object = UbusObject::add(connection, "marmot", api->methods());
+    if (!object) {
+        return std::unexpected(std::move(object.error()));
+    }
+    api->object_ = std::move(*object);
+    return api;
+}
+
+std::vector<UbusObject::Method> MarmotApi::methods() {
+    using Handler = UbusStatus (MarmotApi::*)(const BlobView&, BlobBuilder&) const;
+    const std::array<std::pair<const char*, Handler>, 11> table = {{
+        {"status", &MarmotApi::status},
+        {"devices", &MarmotApi::devices},
+        {"device", &MarmotApi::device},
+        {"ports", &MarmotApi::ports},
+        {"alerts", &MarmotApi::alerts},
+        {"reload", &MarmotApi::reload},
+        {"device_set", &MarmotApi::deviceSet},
+        {"alert_ack", &MarmotApi::alertAck},
+        {"ignore_add", &MarmotApi::ignoreAdd},
+        {"ignore_del", &MarmotApi::ignoreDel},
+        {"forget_device", &MarmotApi::forgetDevice},
+    }};
+    std::vector<UbusObject::Method> methods;
+    methods.reserve(table.size());
+    for (const auto& [name, handler] : table) {
+        methods.push_back(UbusObject::Method{
+            .name = name, .handler = [this, handler](const BlobView& request, BlobBuilder& reply) {
+                return (this->*handler)(request, reply);
+            }});
+    }
+    return methods;
+}
+
+UbusStatus MarmotApi::status(const BlobView& /*request*/, BlobBuilder& reply) const {
+    services_.status(reply);
+    return UbusStatus::kOk;
+}
+
+UbusStatus MarmotApi::devices(const BlobView& request, BlobBuilder& reply) const {
+    const auto page = readPage(request);
+    if (!page) {
+        return fail(reply, UbusStatus::kInvalidArgument, "offset and limit must be counts");
+    }
+    const Inventory& inventory = services_.core.inventory;
+    std::vector<const Device*> all;
+    inventory.devices().forEach([&](const MacAddr&, const Device& item) { all.push_back(&item); });
+    addPage(reply, *page, all.size());
+    const auto list = reply.openArray("devices");
+    for (const Device* item : slice(all, *page)) {
+        const auto entry = reply.openTable("");
+        addDeviceSummary(reply, inventory, *item, services_.clock);
+    }
+    return UbusStatus::kOk;
+}
+
+UbusStatus MarmotApi::device(const BlobView& request, BlobBuilder& reply) const {
+    const auto mac = readMac(request);
+    if (!mac) {
+        return fail(reply, UbusStatus::kInvalidArgument,
+                    "mac must be an address aa:bb:cc:dd:ee:ff");
+    }
+    const Inventory& inventory = services_.core.inventory;
+    const Device* found = inventory.device(*mac);
+    if (found == nullptr && !inventory.annotations().contains(*mac)) {
+        return fail(reply, UbusStatus::kNotFound, "no such device");
+    }
+    if (found != nullptr) {
+        toBlob(*found, services_.clock, reply);
+        addDeviceExtras(reply, inventory, *found);
+        addCurrentState(reply, *found, services_.clock);
+    } else {
+        reply.addString("mac", mac->toString());
+    }
+    addAnnotation(reply, inventory, *mac);
+    return UbusStatus::kOk;
+}
+
+UbusStatus MarmotApi::ports(const BlobView& request, BlobBuilder& reply) const {
+    const auto page = readPage(request);
+    if (!page) {
+        return fail(reply, UbusStatus::kInvalidArgument, "offset and limit must be counts");
+    }
+    std::vector<const Port*> all;
+    services_.core.inventory.ports().forEach(
+        [&](const PortRef&, const Port& item) { all.push_back(&item); });
+    addPage(reply, *page, all.size());
+    const auto list = reply.openArray("ports");
+    for (const Port* item : slice(all, *page)) {
+        const auto entry = reply.openTable("");
+        toBlob(*item, services_.clock, reply);
+        addPortState(reply, *item);
+    }
+    return UbusStatus::kOk;
+}
+
+UbusStatus MarmotApi::alerts(const BlobView& request, BlobBuilder& reply) const {
+    const auto page = readPage(request);
+    std::optional<uint64_t> since;
+    std::optional<std::string> state;
+    if (!page || !readCount(request, "since", since) || !readString(request, "state", state) ||
+        (state && *state != "open" && *state != "resolved" && *state != "all")) {
+        return fail(reply, UbusStatus::kInvalidArgument,
+                    "offset, limit and since must be counts, state open, resolved or all");
+    }
+    std::vector<const Alert*> matching;
+    services_.core.alerts.alerts().forEach([&](uint64_t, const Alert& alert) {
+        const bool wanted = !state || *state == "all" || (*state == "open") == isOpen(alert);
+        if (alert.seq > since.value_or(0) && wanted) {
+            matching.push_back(&alert);
+        }
+    });
+    // A client that polls with `since` gets the changes oldest first, so that it never skips one
+    // when there are more than a page. Without `since` the newest change comes first.
+    const bool polling = since.has_value();
+    std::ranges::sort(matching, [polling](const Alert* a, const Alert* b) {
+        return polling ? a->seq < b->seq : a->seq > b->seq;
+    });
+    const std::vector<const Alert*> shown = slice(matching, *page);
+    // The cursor to poll with next: the last change of a page that leaves some behind, else the
+    // latest change there is.
+    const bool more = page->offset + shown.size() < matching.size();
+    const uint64_t cursor =
+        polling && more && !shown.empty() ? shown.back()->seq : services_.core.alerts.nextSeq() - 1;
+    addPage(reply, *page, matching.size());
+    reply.addInt64("seq", static_cast<int64_t>(cursor));
+    const auto list = reply.openArray("alerts");
+    for (const Alert* alert : shown) {
+        const auto entry = reply.openTable("");
+        toBlob(*alert, services_.clock, reply);
+        reply.addBool("open", isOpen(*alert));
+        reply.addBool("resolution_pending", alert->resolving_since.has_value());
+    }
+    return UbusStatus::kOk;
+}
+
+UbusStatus MarmotApi::reload(const BlobView& /*request*/, BlobBuilder& reply) const {
+    const std::vector<std::string> warnings = services_.reload();
+    reply.addBool("ok", true);
+    const auto list = reply.openArray("warnings");
+    for (const std::string& warning : warnings) {
+        reply.addString("", warning);
+    }
+    return UbusStatus::kOk;
+}
+
+UbusStatus MarmotApi::deviceSet(const BlobView& request, BlobBuilder& reply) const {
+    const auto mac = readMac(request);
+    std::optional<std::string> name;
+    std::optional<std::string> description;
+    if (!mac || !readString(request, "name", name) ||
+        !readString(request, "description", description)) {
+        return fail(reply, UbusStatus::kInvalidArgument,
+                    "mac must be an address, name and description strings");
+    }
+    std::optional<bool> important;
+    if (const auto member = request.find("important")) {
+        important = member->asBool();
+        if (!important) {
+            return fail(reply, UbusStatus::kInvalidArgument, "important must be a boolean");
+        }
+    }
+    if (!name && !description && !important) {
+        return fail(reply, UbusStatus::kInvalidArgument, "nothing to set");
+    }
+    const auto problem =
+        (name ? textProblem("name", *name, kMaxTextBytes) : std::nullopt).or_else([&] {
+            return description ? textProblem("description", *description, kMaxDescriptionBytes)
+                               : std::nullopt;
+        });
+    if (problem) {
+        return fail(reply, UbusStatus::kInvalidArgument, *problem);
+    }
+    if (!services_.persistence.storageAvailable()) {
+        return storageUnavailable(reply);
+    }
+    Inventory& inventory = services_.core.inventory;
+    UserAnnotation annotation;
+    if (const auto existing = inventory.annotations().find(*mac);
+        existing != inventory.annotations().end()) {
+        annotation = existing->second;
+    }
+    annotation.name = name.value_or(annotation.name);
+    annotation.description = description.value_or(annotation.description);
+    annotation.important = important.value_or(annotation.important);
+    if (annotation.name.empty() && annotation.description.empty() && !annotation.important) {
+        // Nothing is left to keep.
+        inventory.removeAnnotation(*mac);
+    } else if (!inventory.annotate(*mac, std::move(annotation))) {
+        return fail(reply, UbusStatus::kNotSupported, "too many annotated devices");
+    }
+    services_.persistence.userChanged();
+    services_.persistence.importantChange();
+    reply.addBool("ok", true);
+    return UbusStatus::kOk;
+}
+
+UbusStatus MarmotApi::alertAck(const BlobView& request, BlobBuilder& reply) const {
+    std::optional<uint64_t> id;
+    if (!readCount(request, "id", id) || !id) {
+        return fail(reply, UbusStatus::kInvalidArgument, "id must be an alert id");
+    }
+    if (!services_.persistence.storageAvailable()) {
+        return storageUnavailable(reply);
+    }
+    if (!services_.core.alerts.acknowledge(*id)) {
+        return fail(reply, UbusStatus::kNotFound, "no such alert");
+    }
+    services_.persistence.alertAcked();
+    reply.addBool("ok", true);
+    return UbusStatus::kOk;
+}
+
+UbusStatus MarmotApi::ignoreAdd(const BlobView& request, BlobBuilder& reply) const {
+    std::optional<std::string> type_name;
+    std::optional<AlertType> type;
+    std::optional<Subject> subject;
+    bool valid = readString(request, "alert_type", type_name);
+    if (valid && type_name) {
+        type = alertTypeFromName(*type_name);
+        valid = type.has_value();
+    }
+    if (const auto member = request.find("subject"); valid && member) {
+        subject = subjectFromBlob(*member);
+        valid = subject.has_value() && !std::holds_alternative<std::monostate>(*subject);
+        if (valid) {
+            if (const auto problem = subjectProblem(*subject)) {
+                return fail(reply, UbusStatus::kInvalidArgument, *problem);
+            }
+        }
+    }
+    if (!valid || (!type && !subject)) {
+        return fail(reply, UbusStatus::kInvalidArgument,
+                    "give a known alert_type, a subject or both");
+    }
+    if (!services_.persistence.storageAvailable()) {
+        return storageUnavailable(reply);
+    }
+    const auto id = services_.core.alerts.addIgnore(type, std::move(subject));
+    if (!id) {
+        return fail(reply, UbusStatus::kNotSupported, "too many ignore rules");
+    }
+    services_.persistence.userChanged();
+    services_.persistence.importantChange();
+    reply.addInt64("id", *id);
+    return UbusStatus::kOk;
+}
+
+UbusStatus MarmotApi::ignoreDel(const BlobView& request, BlobBuilder& reply) const {
+    std::optional<uint64_t> id;
+    if (!readCount(request, "id", id) || !id || *id > std::numeric_limits<uint32_t>::max()) {
+        return fail(reply, UbusStatus::kInvalidArgument, "id must be a rule id");
+    }
+    if (!services_.persistence.storageAvailable()) {
+        return storageUnavailable(reply);
+    }
+    if (!services_.core.alerts.removeIgnore(static_cast<uint32_t>(*id))) {
+        return fail(reply, UbusStatus::kNotFound, "no such rule");
+    }
+    services_.persistence.userChanged();
+    reply.addBool("ok", true);
+    return UbusStatus::kOk;
+}
+
+UbusStatus MarmotApi::forgetDevice(const BlobView& request, BlobBuilder& reply) const {
+    const auto mac = readMac(request);
+    if (!mac) {
+        return fail(reply, UbusStatus::kInvalidArgument,
+                    "mac must be an address aa:bb:cc:dd:ee:ff");
+    }
+    if (!services_.persistence.storageAvailable()) {
+        return storageUnavailable(reply);
+    }
+    if (!services_.core.forgetDevice(*mac)) {
+        return fail(reply, UbusStatus::kNotFound, "no such device");
+    }
+    services_.persistence.userChanged();
+    services_.persistence.importantChange();
+    reply.addBool("ok", true);
+    return UbusStatus::kOk;
+}
+
+}  // namespace marmot

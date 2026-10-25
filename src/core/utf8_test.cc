@@ -35,5 +35,29 @@ TEST_CASE("cutUtf8 of only continuation bytes stops at zero", "[utf8]") {
     CHECK(cutUtf8("\x80\x80\x80\x80", 2).empty());
 }
 
+TEST_CASE("isValidUtf8 accepts well-formed text", "[utf8]") {
+    CHECK(isValidUtf8(""));
+    CHECK(isValidUtf8("plain ASCII"));
+    CHECK(isValidUtf8("a\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80"));
+    CHECK(isValidUtf8("\xF4\x8F\xBF\xBF"));
+}
+
+TEST_CASE("isValidUtf8 rejects malformed text", "[utf8]") {
+    CHECK_FALSE(isValidUtf8("\x80"));
+    CHECK_FALSE(isValidUtf8("a\xC3"));
+    CHECK_FALSE(isValidUtf8("\xC3\x28"));
+    CHECK_FALSE(isValidUtf8("\xE2\x82"));
+    CHECK_FALSE(isValidUtf8("\xFF"));
+}
+
+TEST_CASE("isValidUtf8 rejects overlong forms, surrogates and too large values", "[utf8]") {
+    CHECK_FALSE(isValidUtf8("\xC0\x80"));
+    CHECK_FALSE(isValidUtf8("\xC1\xBF"));
+    CHECK_FALSE(isValidUtf8("\xE0\x80\x80"));
+    CHECK_FALSE(isValidUtf8("\xED\xA0\x80"));
+    CHECK_FALSE(isValidUtf8("\xF0\x80\x80\x80"));
+    CHECK_FALSE(isValidUtf8("\xF4\x90\x80\x80"));
+}
+
 }  // namespace
 }  // namespace marmot

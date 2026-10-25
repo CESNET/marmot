@@ -33,6 +33,7 @@ again after adding source files.
 | `dev` | Debug in `build/`, used by clang-tidy |
 | `asan` | Debug with ASan and UBSan |
 | `release` | `-Os`, like the OpenWrt packages |
+| `daemon` | `-Os` without the tests, to run marmotd on the host |
 | `gcc14` | GCC 14, the compiler and libstdc++ of OpenWrt 25.12 |
 | `clang` | clang, which rejects some code that GCC accepts |
 | `coverage` | Debug with gcov, for the coverage report |
@@ -78,11 +79,13 @@ With the prefix in `~/.local/owrt-host`, `marmotd` runs as a normal user against
 and `ubus` talks to the same socket:
 
 ```sh
+cmake --preset daemon
+cmake --build --preset daemon
 P=~/.local/owrt-host; W=$(mktemp -d)
 mkdir -p "$W"/{conf,state,run,plugins}
 printf "config main 'main'\n\tlist network 'lan'\n" > "$W/conf/marmot"
 $P/sbin/ubusd -s "$W/ubus.sock" &
-build/src/daemon/marmotd --ubus-socket "$W/ubus.sock" --uci-confdir "$W/conf" \
+build-daemon/src/daemon/marmotd --ubus-socket "$W/ubus.sock" --uci-confdir "$W/conf" \
     --state-dir "$W/state" --run-dir "$W/run" --plugin-dir "$W/plugins" --log-stderr &
 $P/bin/ubus -s "$W/ubus.sock" call marmot status
 ```

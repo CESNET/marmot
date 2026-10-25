@@ -47,6 +47,15 @@
       }
     },
     {
+      "name": "daemon",
+      "displayName": "Release (-Os) of marmotd, without tests",
+      "inherits": "release",
+      "binaryDir": "${sourceDir}/build-daemon",
+      "cacheVariables": {
+        "MARMOT_BUILD_TESTS": "OFF"
+      }
+    },
+    {
       "name": "gcc14",
       "displayName": "GCC 14 (libstdc++ 14)",
       "inherits": "base",
@@ -94,6 +103,10 @@
     {
       "name": "release",
       "configurePreset": "release"
+    },
+    {
+      "name": "daemon",
+      "configurePreset": "daemon"
     },
     {
       "name": "gcc14",

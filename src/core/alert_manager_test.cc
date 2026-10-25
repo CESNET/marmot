@@ -360,6 +360,19 @@ TEST_CASE("restoring keeps open alerts open, skips the counters and notifies not
     CHECK(f.manager.addIgnore(std::nullopt, device(9)) == 4);
 }
 
+TEST_CASE("a snapshot without counters leaves them alone, so a first start begins at 1",
+          "[alerts]") {
+    Fixture f;
+    IgnoreRule rule{.id = 3, .type = AlertType::kScan, .subject = std::nullopt};
+    REQUIRE(f.manager.restore(AlertSnapshot{
+        .alerts = {}, .next_id = std::nullopt, .next_seq = std::nullopt, .rules = {rule}}));
+    CHECK(f.manager.nextId() == 1);
+    CHECK(f.manager.nextSeq() == 1);
+    CHECK(f.manager.ignoreRules().size() == 1);
+    f.manager.set(AlertType::kDeviceGone, device(1), "", true);
+    CHECK(f.only().id == 1);
+}
+
 TEST_CASE("after a restore the same condition folds into the loaded alert", "[alerts]") {
     Fixture f;
     Alert open;

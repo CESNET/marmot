@@ -236,8 +236,12 @@ bool AlertManager::restore(AlertSnapshot snapshot) {
             complete = false;
         }
     }
-    next_id_ = snapshot.next_id + kRestoreSkip;
-    next_seq_ = snapshot.next_seq + kRestoreSkip;
+    if (snapshot.next_id) {
+        next_id_ = *snapshot.next_id + kRestoreSkip;
+    }
+    if (snapshot.next_seq) {
+        next_seq_ = *snapshot.next_seq + kRestoreSkip;
+    }
     return complete;
 }
 

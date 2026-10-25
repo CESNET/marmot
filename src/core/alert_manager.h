@@ -48,9 +48,11 @@ struct IgnoreRule {
 
 /// The saved state of an AlertManager.
 struct AlertSnapshot {
-    std::vector<Alert> alerts;      ///< The history.
-    uint64_t next_id = 1;           ///< Id of the next alert.
-    uint64_t next_seq = 1;          ///< Number of the next change.
+    std::vector<Alert> alerts;  ///< The history.
+    /// Id of the next alert, absent when there is no saved state of the alerts.
+    std::optional<uint64_t> next_id;
+    /// Number of the next change, absent when there is no saved state of the alerts.
+    std::optional<uint64_t> next_seq;
     std::vector<IgnoreRule> rules;  ///< The ignore rules.
 };
 
@@ -119,8 +121,9 @@ class AlertManager {
 
     /// Loads saved state, without notifying. Call it on a fresh manager.
     ///
-    /// Open alerts stay open. Both counters skip ahead by 2^20, so numbers handed out after
-    /// the last save are never reused.
+    /// Open alerts stay open. A counter that the snapshot has skips ahead by 2^20, so numbers
+    /// handed out after the last save are never reused. Without one the counter stays as it is,
+    /// so a first start, which has nothing saved, hands out id 1 first.
     /// @return False if the alerts or rules did not all fit.
     bool restore(AlertSnapshot snapshot);
 

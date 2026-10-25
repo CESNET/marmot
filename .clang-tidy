@@ -1,5 +1,5 @@
-# Disabled: trailing return types, nodiscard everywhere, std::format/print
-# (size unknown), short names and literals (allowed by Google style).
+# Disabled: trailing return types, nodiscard everywhere, std::print (the daemon logs to
+# syslog), short names and literals (allowed by Google style).
 Checks: >
   -*,
   bugprone-*,
@@ -16,7 +16,6 @@ Checks: >
   readability-*,
   -modernize-use-trailing-return-type,
   -modernize-use-nodiscard,
-  -modernize-use-std-format,
   -modernize-use-std-print,
   -readability-identifier-length,
   -readability-magic-numbers

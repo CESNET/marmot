@@ -106,7 +106,8 @@ state. `ubus -s "$W/ubus.sock" -v list marmot` lists the methods, such as `devic
 - camelCase functions and methods (`monotonicNow()`)
 - `#pragma once` instead of include guards.
 
-Avoid `<iostream>`, `<sstream>` and `std::regex`: they are large on the router.
+Avoid `<iostream>`, `<sstream>` and `std::regex`: they are large on the router. Format strings with
+`std::format` (not `snprintf`), always with a compile-time format string, never `std::vformat`.
 
 ## No exceptions
 

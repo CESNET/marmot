@@ -1,0 +1,39 @@
+# Reference of /etc/config/marmot, the UCI configuration of marmotd. Nothing here needs to be
+# set: every option has a default in marmotd, so the file normally holds only what differs from
+# it. Uncomment an option to change it. Invalid options and sections are skipped and reported in
+# `ubus call marmot status` (warnings), they never stop the daemon. Apply changes with
+# `ubus call marmot reload` (the init script's reload), which keeps the collected state.
+#
+# Credentials do not belong here but in /etc/config/marmot_secrets
+# (see marmot_secrets.uci.example).
+
+#config main 'main'
+	# Directory of the state files (absolute path). A USB disk or NAS keeps more history.
+	# Changing it takes effect after a restart of marmotd.
+	#option storage '/etc/marmot'
+
+	# Networks (sections of /etc/config/network) to monitor. Default: lan.
+	#list network 'lan'
+	#list network 'guest'
+
+	# low, medium or high. Read and validated, not used by any detector yet.
+	#option sensitivity 'medium'
+
+	# Device limit of the inventory. Default: 500 on routers with 128 MB of memory, 1000 from
+	# 256 MB. A larger value is clamped to the memory size / 32 KiB, with a warning.
+	#option max_devices '1000'
+
+	# Byte budgets of inventory.jsonl and alerts.jsonl, in KiB, at least 64. Default: 5 % and
+	# 2.5 % of the size of the filesystem that holds the storage directory.
+	#option inventory_max_kib '256'
+	#option alerts_max_kib '128'
+
+	# Set by the setup in LuCI when it is finished.
+	#option setup_done '0'
+
+# One section per module, named after the module. A module that is installed but has no
+# section runs with its defaults. A section of a module that is not installed is ignored.
+#config module 'flows'
+	# 0 stops the module, 1 (the default) runs it.
+	#option enabled '1'
+	# Any other option or list is handed to the module itself.

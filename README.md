@@ -14,6 +14,14 @@ Optional features come as plugins with their own dependencies:
 
 The OpenWrt packages are built from this repository by [feed-the-marmots](https://github.com/CESNET/feed-the-marmots).
 
+## Configuration
+
+marmotd works without configuration: every option has a default in the code, so
+`/etc/config/marmot` holds only what differs from it. All options are described in
+[docs/marmot.uci.example](docs/marmot.uci.example). Credentials live in
+`/etc/config/marmot_secrets`, described in
+[docs/marmot_secrets.uci.example](docs/marmot_secrets.uci.example).
+
 ## Quick start
 
 With the tools listed in [CONTRIBUTING.md](CONTRIBUTING.md#development-setup) and the

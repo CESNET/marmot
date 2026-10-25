@@ -1,0 +1,116 @@
+#include "openwrt/uloop.h"
+
+#include <chrono>
+#include <memory>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include "core/timer.h"
+
+namespace marmot {
+namespace {
+
+using std::chrono::milliseconds;
+using std::chrono::seconds;
+
+/// Runs the loop for about @p duration of wall time.
+void runFor(milliseconds duration) {
+    const auto end = std::chrono::steady_clock::now() + duration;
+    while (std::chrono::steady_clock::now() < end) {
+        Uloop::runOnce(milliseconds{5});
+    }
+}
+
+/// A real loop, initialized for the length of a test.
+struct Fixture {
+    Fixture() : loop(Uloop::create().value()) {}
+
+    std::unique_ptr<Uloop> loop;  ///< Global in libubox, one per test.
+    UloopTimerFactory factory;    ///< Creates the timers of the test.
+    int fired = 0;                ///< Counts the callbacks.
+};
+
+TEST_CASE("UloopTimer fires once after its delay", "[uloop]") {
+    Fixture f;
+    auto timer = f.factory.create([&] { ++f.fired; });
+    timer->start(milliseconds{200});
+    runFor(milliseconds{20});
+    CHECK(f.fired == 0);
+    runFor(milliseconds{600});
+    CHECK(f.fired == 1);
+    runFor(milliseconds{30});
+    CHECK(f.fired == 1);
+}
+
+TEST_CASE("UloopTimer stop and destruction cancel a pending shot", "[uloop]") {
+    Fixture f;
+    auto stopped = f.factory.create([&] { ++f.fired; });
+    stopped->start(milliseconds{10});
+    stopped->stop();
+    stopped->stop();
+    auto destroyed = f.factory.create([&] { ++f.fired; });
+    destroyed->start(milliseconds{10});
+    destroyed.reset();
+    runFor(milliseconds{60});
+    CHECK(f.fired == 0);
+}
+
+TEST_CASE("UloopTimer start replaces a pending shot", "[uloop]") {
+    Fixture f;
+    auto timer = f.factory.create([&] { ++f.fired; });
+    timer->start(milliseconds{10});
+    timer->start(seconds{60});
+    runFor(milliseconds{60});
+    CHECK(f.fired == 0);
+    timer->start(milliseconds{1});
+    runFor(milliseconds{60});
+    CHECK(f.fired == 1);
+}
+
+TEST_CASE("UloopTimer callback may re-arm its own timer and start others", "[uloop]") {
+    Fixture f;
+    std::unique_ptr<Timer> other;
+    std::unique_ptr<Timer> timer;
+    int other_fired = 0;
+    other = f.factory.create([&] { ++other_fired; });
+    timer = f.factory.create([&] {
+        if (++f.fired < 3) {
+            timer->start(milliseconds{1});
+        } else {
+            other->start(milliseconds{1});
+        }
+    });
+    timer->start(milliseconds{1});
+    runFor(milliseconds{100});
+    CHECK(f.fired == 3);
+    CHECK(other_fired == 1);
+}
+
+TEST_CASE("UloopTimer treats a negative delay as due now", "[uloop]") {
+    Fixture f;
+    auto timer = f.factory.create([&] { ++f.fired; });
+    timer->start(-seconds{5});
+    runFor(milliseconds{50});
+    CHECK(f.fired == 1);
+}
+
+TEST_CASE("only one Uloop exists at a time", "[uloop]") {
+    Fixture f;
+    CHECK_FALSE(Uloop::create().has_value());
+    f.loop.reset();
+    CHECK(Uloop::create().has_value());
+}
+
+TEST_CASE("Uloop stop ends run from a callback", "[uloop]") {
+    Fixture f;
+    auto timer = f.factory.create([&] {
+        ++f.fired;
+        Uloop::stop();
+    });
+    timer->start(milliseconds{5});
+    CHECK(Uloop::run() == 0);
+    CHECK(f.fired == 1);
+}
+
+}  // namespace
+}  // namespace marmot

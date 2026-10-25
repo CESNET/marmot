@@ -1,0 +1,226 @@
+#include "daemon/config.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <optional>
+#include <set>
+#include <string>
+#include <vector>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include "tests/support/temp_dir.h"
+
+namespace marmot {
+namespace {
+
+constexpr uint64_t kMiB = uint64_t{1024} * 1024;
+
+/// Returns the first module with the name, or an empty setting that is not enabled.
+ModuleSetting moduleNamed(const Config& config, const std::string& name) {
+    for (const ModuleSetting& module : config.modules) {
+        if (module.name == name) {
+            return module;
+        }
+    }
+    return ModuleSetting{.name = "", .enabled = false, .options = {}};
+}
+
+/// Returns whether some warning contains @p text.
+bool warned(const Config& config, const std::string& text) {
+    return std::ranges::any_of(config.warnings, [&](const std::string& warning) {
+        return warning.find(text) != std::string::npos;
+    });
+}
+
+TEST_CASE("a missing configuration gives the defaults without a warning", "[config]") {
+    const test::TempDir dir;
+    const Config config = loadConfig(dir.path());
+    CHECK(config.storage == Config::kDefaultStorage);
+    CHECK(config.networks == std::vector<std::string>{"lan"});
+    CHECK(config.sensitivity == Sensitivity::kMedium);
+    CHECK_FALSE(config.max_devices.has_value());
+    CHECK_FALSE(config.setup_done);
+    CHECK(config.modules.empty());
+    CHECK(config.credentials.empty());
+    CHECK(config.warnings.empty());
+}
+
+TEST_CASE("the main section is read", "[config]") {
+    const test::TempDir dir;
+    dir.write("marmot",
+              "config main 'main'\n"
+              "\toption storage '/mnt/usb/marmot'\n"
+              "\tlist network 'lan'\n\tlist network 'guest'\n"
+              "\toption sensitivity 'high'\n"
+              "\toption max_devices '300'\n"
+              "\toption inventory_max_kib '512'\n"
+              "\toption alerts_max_kib '128'\n"
+              "\toption setup_done '1'\n");
+    const Config config = loadConfig(dir.path());
+    CHECK(config.storage == "/mnt/usb/marmot");
+    CHECK(config.networks == std::vector<std::string>{"lan", "guest"});
+    CHECK(config.sensitivity == Sensitivity::kHigh);
+    CHECK(config.max_devices == 300);
+    CHECK(config.inventory_max_kib == 512);
+    CHECK(config.alerts_max_kib == 128);
+    CHECK(config.setup_done);
+    CHECK(config.warnings.empty());
+}
+
+TEST_CASE("bad options are skipped and reported", "[config]") {
+    const test::TempDir dir;
+    dir.write("marmot",
+              "config main\n"
+              "\toption storage 'relative/path'\n"
+              "\toption sensitivity 'extreme'\n"
+              "\toption max_devices 'many'\n"
+              "\toption inventory_max_kib '10'\n"
+              "\toption alerts_max_kib '-5'\n"
+              "\toption setup_done 'maybe'\n");
+    const Config config = loadConfig(dir.path());
+    CHECK(config.storage == Config::kDefaultStorage);
+    CHECK(config.sensitivity == Sensitivity::kMedium);
+    CHECK_FALSE(config.max_devices.has_value());
+    CHECK_FALSE(config.inventory_max_kib.has_value());
+    CHECK_FALSE(config.alerts_max_kib.has_value());
+    CHECK_FALSE(config.setup_done);
+    CHECK(config.warnings.size() == 6);
+}
+
+TEST_CASE("bad network names are skipped and the rest are kept", "[config]") {
+    const test::TempDir dir;
+    dir.write("marmot",
+              "config main\n\tlist network 'lan'\n\tlist network 'bad name'\n"
+              "\tlist network 'wan6.1'\n");
+    const Config config = loadConfig(dir.path());
+    CHECK(config.networks == std::vector<std::string>{"lan", "wan6.1"});
+    CHECK(warned(config, "bad name"));
+}
+
+TEST_CASE("module sections give the settings of the modules", "[config]") {
+    const test::TempDir dir;
+    dir.write(
+        "marmot",
+        "config module 'flows'\n\toption enabled '0'\n"
+        "config module 'snmp'\n\toption interval '30'\n\tlist target 'a'\n\tlist target 'b'\n");
+    const Config config = loadConfig(dir.path());
+    REQUIRE(config.modules.size() == 2);
+    CHECK_FALSE(moduleNamed(config, "flows").enabled);
+    const ModuleSetting snmp = moduleNamed(config, "snmp");
+    CHECK(snmp.enabled);
+    CHECK(snmp.options.size() == 2);
+    CHECK(snmp.options.find("interval")->second == std::vector<std::string>{"30"});
+    CHECK(snmp.options.find("target")->second == std::vector<std::string>{"a", "b"});
+    CHECK(config.warnings.empty());
+}
+
+TEST_CASE("an anonymous module section and a bad flag are reported", "[config]") {
+    const test::TempDir dir;
+    dir.write("marmot",
+              "config module\n\toption enabled '1'\n"
+              "config module 'a'\n\toption enabled 'sometimes'\n");
+    const Config config = loadConfig(dir.path());
+    REQUIRE(config.modules.size() == 1);
+    CHECK(config.modules[0].enabled);
+    CHECK(config.warnings.size() == 2);
+}
+
+TEST_CASE("a second main section is ignored", "[config]") {
+    const test::TempDir dir;
+    dir.write("marmot",
+              "config main 'one'\n\toption sensitivity 'low'\n"
+              "config main 'two'\n\toption sensitivity 'high'\n");
+    const Config config = loadConfig(dir.path());
+    CHECK(config.sensitivity == Sensitivity::kLow);
+    CHECK(warned(config, "second main section"));
+}
+
+TEST_CASE("a syntax error gives the defaults and a warning, not a failure", "[config]") {
+    const test::TempDir dir;
+    dir.write("marmot", "config main\n\toption storage '/mnt/x'\n\toption broken 'oops\n");
+    const Config config = loadConfig(dir.path());
+    CHECK(config.storage == Config::kDefaultStorage);
+    CHECK(warned(config, "defaults are used"));
+}
+
+TEST_CASE("the credential sections are listed by name only", "[config]") {
+    const test::TempDir dir;
+    dir.write("marmot_secrets",
+              "config snmp_v2 'switch1'\n\toption community 'hunter2'\n"
+              "config smtp 'mail'\n\toption password 'hunter3'\n"
+              "config smtp\n\toption password 'hunter4'\n");
+    const Config config = loadConfig(dir.path());
+    CHECK(config.credentials == std::set<std::string>{"mail", "switch1"});
+    CHECK(config.warnings.size() == 1);
+    CHECK_FALSE(warned(config, "hunter"));
+}
+
+TEST_CASE("the mount points come from the fstab package", "[config]") {
+    const test::TempDir dir;
+    dir.write("fstab",
+              "config global\n\toption anon_mount '0'\n"
+              "config mount\n\toption target '/mnt/usb'\n\toption uuid 'x'\n"
+              "config mount\n\toption target 'relative'\n"
+              "config mount\n\toption device '/dev/sda2'\n"
+              "config mount\n\toption target '/mnt/off'\n\toption enabled '0'\n"
+              "config mount\n\toption target '/mnt/on'\n\toption enabled '1'\n");
+    const Config config = loadConfig(dir.path());
+    CHECK(config.fstab_targets == std::vector<std::string>{"/mnt/usb", "/mnt/on"});
+}
+
+TEST_CASE("the device limit follows the memory", "[config]") {
+    std::string warning;
+    CHECK(deviceLimit(std::nullopt, 128 * kMiB, warning) == 500);
+    CHECK(deviceLimit(std::nullopt, 191 * kMiB, warning) == 500);
+    CHECK(deviceLimit(std::nullopt, 192 * kMiB, warning) == 1000);
+    // What a router with 256 MB of memory reports.
+    CHECK(deviceLimit(std::nullopt, 249000ULL * 1024, warning) == 1000);
+    // And one with 128 MB.
+    CHECK(deviceLimit(std::nullopt, 121000ULL * 1024, warning) == 500);
+    CHECK(deviceLimit(std::nullopt, 0, warning) == 500);
+    CHECK(warning.empty());
+}
+
+TEST_CASE("a requested device limit is honoured up to what the memory holds", "[config]") {
+    std::string warning;
+    CHECK(deviceLimit(2000, 256 * kMiB, warning) == 2000);
+    CHECK(warning.empty());
+    // 64 MB / 32 KiB = 2048 devices.
+    CHECK(deviceLimit(5000, 64 * kMiB, warning) == 2048);
+    CHECK_FALSE(warning.empty());
+    CHECK(deviceLimit(5000, 0, warning) == 5000);
+    CHECK(warning.empty());
+}
+
+TEST_CASE("the file budgets are a share of the filesystem with a floor", "[config]") {
+    CHECK(inventoryBudgetBytes(std::nullopt, 1000 * kMiB) == 50 * kMiB);
+    CHECK(alertsBudgetBytes(std::nullopt, 1000 * kMiB) == 25 * kMiB);
+    CHECK(inventoryBudgetBytes(std::nullopt, kMiB) == 64 * 1024);
+    CHECK(alertsBudgetBytes(std::nullopt, 0) == 64 * 1024);
+}
+
+TEST_CASE("an override replaces the share of the filesystem", "[config]") {
+    CHECK(inventoryBudgetBytes(200, 1000 * kMiB) == 200 * 1024);
+    CHECK(alertsBudgetBytes(64, 1000 * kMiB) == 64 * 1024);
+}
+
+TEST_CASE("memory and resident size are read from the proc files", "[config]") {
+    const test::TempDir dir;
+    dir.write("meminfo", "MemTotal:       247808 kB\nMemFree:        100000 kB\n");
+    dir.write("status", "Name:\tmarmotd\nVmRSS:\t    4096 kB\nThreads:\t1\n");
+    CHECK(readMemTotalBytes(dir.file("meminfo")) == 247808ULL * 1024);
+    CHECK(readRssBytes(dir.file("status")) == 4096ULL * 1024);
+    CHECK_FALSE(readMemTotalBytes(dir.file("status")).has_value());
+    CHECK_FALSE(readRssBytes(dir.file("missing")).has_value());
+}
+
+TEST_CASE("the real proc files give plausible numbers", "[config]") {
+    const auto memory = readMemTotalBytes();
+    const auto rss = readRssBytes();
+    CHECK((memory.has_value() && *memory > kMiB));
+    CHECK((rss.has_value() && *rss > 0));
+}
+
+}  // namespace
+}  // namespace marmot

@@ -1,0 +1,80 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace marmot {
+
+/// How readily the analyzers raise alerts.
+enum class Sensitivity : uint8_t {
+    kLow,     ///< Only clear problems.
+    kMedium,  ///< The default.
+    kHigh,    ///< Also marginal ones.
+};
+
+/// The settings of one module from a `module` section.
+struct ModuleSetting {
+    std::string name;     ///< The section name, which is the module name.
+    bool enabled = true;  ///< Whether the module runs.
+    /// All other options by name. A plain option has one value, a list has several.
+    std::map<std::string, std::vector<std::string>> options;
+};
+
+/// The configuration of marmotd, read from the UCI packages `marmot` (the section `config main
+/// 'main'` and the `module` sections) and `marmot_secrets`.
+///
+/// Every field has a default, so a missing or damaged file still gives a usable configuration.
+/// Whatever was ignored is reported in @c warnings, which the `status` call shows.
+struct Config {
+    /// Default directory of the state files.
+    static constexpr const char* kDefaultStorage = "/etc/marmot";
+
+    std::string storage = kDefaultStorage;           ///< Directory of the state files.
+    std::vector<std::string> networks = {"lan"};     ///< Monitored networks.
+    Sensitivity sensitivity = Sensitivity::kMedium;  ///< Alert sensitivity.
+    std::optional<uint64_t> max_devices;             ///< Override of the device limit.
+    std::optional<uint64_t> inventory_max_kib;       ///< Override of the inventory file budget.
+    std::optional<uint64_t> alerts_max_kib;          ///< Override of the alerts file budget.
+    bool setup_done = false;                         ///< Whether the user finished the setup.
+    std::vector<ModuleSetting> modules;              ///< The `module` sections, in file order.
+    std::set<std::string> credentials;               ///< Names of the sections of `marmot_secrets`.
+    std::vector<std::string> fstab_targets;          ///< Mount points from the `fstab` package.
+    std::vector<std::string> warnings;               ///< What was ignored and why.
+};
+
+/// Reads the configuration from the UCI directory @p confdir.
+///
+/// Never fails. A package that is missing gives the defaults. A package that cannot be parsed
+/// gives the defaults and a warning, because libuci rejects a whole file for one syntax error.
+/// A bad option or section is skipped with a warning.
+Config loadConfig(const std::string& confdir);
+
+/// Returns the device limit: the default for the memory, or @p requested clamped to a size that
+/// the memory can hold.
+///
+/// The default is 500 below 192 MiB of memory and 1000 from there (a router with 256 MB reports
+/// less than 256 MB). A request above MemTotal / 32 KiB is
+/// lowered to that, and @p warning says so. An unknown memory size (0) clamps nothing.
+size_t deviceLimit(std::optional<uint64_t> requested, uint64_t mem_total_bytes,
+                   std::string& warning);
+
+/// Returns the byte budget of `inventory.jsonl`: @p override_kib, else 5 % of the filesystem,
+/// but at least 64 KiB.
+uint64_t inventoryBudgetBytes(std::optional<uint64_t> override_kib, uint64_t fs_total_bytes);
+
+/// Returns the byte budget of `alerts.jsonl`: @p override_kib, else 2.5 % of the filesystem, but
+/// at least 64 KiB.
+uint64_t alertsBudgetBytes(std::optional<uint64_t> override_kib, uint64_t fs_total_bytes);
+
+/// Reads MemTotal from a file in the format of /proc/meminfo, in bytes.
+std::optional<uint64_t> readMemTotalBytes(const std::string& path = "/proc/meminfo");
+
+/// Reads VmRSS from a file in the format of /proc/self/status, in bytes.
+std::optional<uint64_t> readRssBytes(const std::string& path = "/proc/self/status");
+
+}  // namespace marmot

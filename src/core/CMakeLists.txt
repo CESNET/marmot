@@ -7,6 +7,7 @@ add_library(marmot_core STATIC
     contract.cc
     core.cc
     inventory.cc
+    module.cc
     timer.cc
     utf8.cc
 )

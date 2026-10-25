@@ -2,6 +2,7 @@
 add_library(marmot_test_support STATIC
     manual_clock.cc
     manual_timer.cc
+    temp_dir.cc
 )
 target_include_directories(marmot_test_support PUBLIC "${PROJECT_SOURCE_DIR}")
 target_link_libraries(marmot_test_support PUBLIC marmot_core)
@@ -11,6 +12,7 @@ marmot_add_unit_tests(marmot_test_support_test
     SOURCES
         manual_clock_test.cc
         manual_timer_test.cc
+        temp_dir_test.cc
     LIBRARIES
         marmot_test_support
 )

@@ -1,0 +1,247 @@
+#include "daemon/module_manager.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include "core/alert_manager.h"
+#include "core/alert_type.h"
+#include "core/core.h"
+#include "core/inventory.h"
+#include "core/module.h"
+#include "core/subject.h"
+#include "daemon/config.h"
+#include "tests/support/manual_clock.h"
+#include "tests/support/manual_timer.h"
+#include "tests/support/temp_dir.h"
+
+namespace marmot {
+namespace {
+
+/// A module that records what the manager does to it.
+class RecordingModule final : public Module {
+  public:
+    /// Creates a module called @p name that raises @p types.
+    RecordingModule(std::string name, std::vector<AlertType> types)
+        : name_(std::move(name)), types_(std::move(types)) {}
+
+    std::string_view name() const override { return name_; }
+
+    std::expected<void, std::string> start(Context& context) override {
+        ++starts;
+        config = context.config;
+        if (fail_start) {
+            return std::unexpected("cannot start");
+        }
+        running = true;
+        return {};
+    }
+
+    void reload(const ModuleConfig& new_config) override {
+        ++reloads;
+        config = new_config;
+    }
+
+    void stop() override {
+        ++stops;
+        running = false;
+    }
+
+    ModuleStatus status() const override {
+        return ModuleStatus{.state = running ? ModuleState::kRunning : ModuleState::kStopped,
+                            .last_data = std::nullopt,
+                            .message = "",
+                            .counters = {{"seen", 7}}};
+    }
+
+    std::vector<AlertType> alertTypes() const override { return types_; }
+
+    int starts = 0;           ///< Calls of start().
+    int reloads = 0;          ///< Calls of reload().
+    int stops = 0;            ///< Calls of stop().
+    bool running = false;     ///< Between a successful start() and stop().
+    bool fail_start = false;  ///< Makes start() fail.
+    ModuleConfig config;      ///< The settings of the last start() or reload().
+
+  private:
+    std::string name_;              ///< The module name.
+    std::vector<AlertType> types_;  ///< What alertTypes() returns.
+};
+
+/// A manager with two modules, which the test keeps pointers to.
+struct Fixture {
+    Fixture() {
+        auto first =
+            std::make_unique<RecordingModule>("alpha", std::vector<AlertType>{AlertType::kScan});
+        auto second = std::make_unique<RecordingModule>(
+            "beta", std::vector<AlertType>{AlertType::kPortDown, AlertType::kScan});
+        alpha = first.get();
+        beta = second.get();
+        manager.add(std::move(first));
+        manager.add(std::move(second));
+    }
+
+    test::ManualClock clock;
+    test::ManualTimerFactory timers{clock};
+    Core core{clock, timers, Limits{.max_devices = 10}, [](const Alert&) {}};
+    ModuleManager manager{core, timers, clock};
+    RecordingModule* alpha = nullptr;  ///< Owned by the manager.
+    RecordingModule* beta = nullptr;   ///< Owned by the manager.
+};
+
+/// Returns a setting for the module @p name.
+ModuleSetting setting(const std::string& name, bool enabled) {
+    return ModuleSetting{.name = name, .enabled = enabled, .options = {}};
+}
+
+TEST_CASE("modules without a section start with their defaults", "[modules]") {
+    Fixture f;
+    f.manager.apply({});
+    CHECK(f.alpha->running);
+    CHECK(f.beta->running);
+    CHECK(f.alpha->config.options.empty());
+}
+
+TEST_CASE("a section disables a module and hands its options to the others", "[modules]") {
+    Fixture f;
+    ModuleSetting alpha = setting("alpha", true);
+    alpha.options["interval"] = {"30"};
+    f.manager.apply({alpha, setting("beta", false)});
+    CHECK(f.alpha->running);
+    CHECK_FALSE(f.beta->running);
+    CHECK(f.beta->starts == 0);
+    CHECK(f.alpha->config.options.size() == 1);
+}
+
+TEST_CASE("a reload applies new options and starts and stops modules", "[modules]") {
+    Fixture f;
+    f.manager.apply({setting("beta", false)});
+    ModuleSetting alpha = setting("alpha", true);
+    alpha.options["interval"] = {"60"};
+    f.manager.apply({alpha, setting("beta", true)});
+    CHECK(f.alpha->reloads == 1);
+    CHECK(f.alpha->starts == 1);
+    CHECK(f.alpha->config.options.size() == 1);
+    CHECK(f.beta->running);
+    CHECK(f.beta->starts == 1);
+
+    f.manager.apply({setting("alpha", false)});
+    CHECK_FALSE(f.alpha->running);
+    CHECK(f.alpha->stops == 1);
+    CHECK(f.beta->reloads == 1);
+}
+
+TEST_CASE("a module that was switched off starts again when it is switched on", "[modules]") {
+    Fixture f;
+    f.manager.apply({});
+    f.manager.apply({setting("alpha", false)});
+    f.manager.apply({});
+    CHECK(f.alpha->running);
+    CHECK(f.alpha->starts == 2);
+    CHECK(f.alpha->stops == 1);
+}
+
+TEST_CASE("a module that fails to start is reported and tried again at the next apply",
+          "[modules]") {
+    Fixture f;
+    f.alpha->fail_start = true;
+    f.manager.apply({});
+    const ManagerStatus failed = f.manager.status();
+    REQUIRE(failed.modules.size() == 2);
+    CHECK(failed.modules[0].status.state == ModuleState::kError);
+    CHECK(failed.modules[0].status.message == "cannot start");
+    CHECK(failed.modules[1].status.state == ModuleState::kRunning);
+
+    f.alpha->fail_start = false;
+    f.manager.apply({});
+    CHECK(f.alpha->running);
+    CHECK(f.manager.status().modules[0].status.state == ModuleState::kRunning);
+}
+
+TEST_CASE("stop stops the running modules", "[modules]") {
+    Fixture f;
+    f.manager.apply({setting("beta", false)});
+    f.manager.stop();
+    CHECK_FALSE(f.alpha->running);
+    CHECK(f.alpha->stops == 1);
+    CHECK(f.beta->stops == 0);
+}
+
+TEST_CASE("the status lists the modules with what they report", "[modules]") {
+    Fixture f;
+    f.manager.apply({setting("beta", false)});
+    const ManagerStatus status = f.manager.status();
+    REQUIRE(status.modules.size() == 2);
+    CHECK(status.modules[0].name == "alpha");
+    CHECK(status.modules[0].enabled);
+    CHECK(status.modules[0].status.counters.size() == 1);
+    CHECK(status.modules[1].name == "beta");
+    CHECK_FALSE(status.modules[1].enabled);
+    CHECK(status.errors.empty());
+}
+
+TEST_CASE("the alert types are those of the modules that are enabled", "[modules]") {
+    Fixture f;
+    CHECK(f.manager.alertTypes({}) == std::set<AlertType>{AlertType::kScan, AlertType::kPortDown});
+    CHECK(f.manager.alertTypes({setting("beta", false)}) == std::set<AlertType>{AlertType::kScan});
+    CHECK(f.manager.alertTypes({setting("alpha", false), setting("beta", false)}).empty());
+}
+
+TEST_CASE("the open alerts of types that nobody lists any more are resolved", "[modules]") {
+    Fixture f;
+    f.core.alerts.set(AlertType::kCpuHigh, Subject{}, "", true);
+    f.core.alerts.set(AlertType::kPortDown, Subject{}, "", true);
+    f.core.alerts.set(AlertType::kWanDown, Subject{}, "", true);
+    const std::set<AlertType> types = f.manager.alertTypes({});
+    CHECK(resolveAlertsOfOtherTypes(f.core.alerts, types) == 2);
+    size_t open = 0;
+    f.core.alerts.alerts().forEach([&](uint64_t, const Alert& alert) { open += isOpen(alert); });
+    CHECK(open == 1);
+}
+
+TEST_CASE("a module name that is registered twice is refused and reported", "[modules]") {
+    Fixture f;
+    f.manager.add(std::make_unique<RecordingModule>("alpha", std::vector<AlertType>{}));
+    const ManagerStatus status = f.manager.status();
+    CHECK(status.modules.size() == 2);
+    REQUIRE(status.errors.size() == 1);
+    CHECK(status.errors[0].find("alpha") != std::string::npos);
+}
+
+TEST_CASE("a settings entry for a module that is not there is ignored", "[modules]") {
+    Fixture f;
+    f.manager.apply({setting("gamma", true)});
+    CHECK(f.manager.status().modules.size() == 2);
+}
+
+TEST_CASE("there are no built-in modules yet and no plugin directory is no error", "[modules]") {
+    Fixture f;
+    f.manager.addBuiltIns();
+    f.manager.loadPlugins("/nonexistent/marmot/modules");
+    CHECK(f.manager.status().modules.size() == 2);
+    CHECK(f.manager.status().errors.empty());
+}
+
+TEST_CASE("files that are not plugins are refused and reported, others are ignored", "[modules]") {
+    const test::TempDir dir;
+    dir.write("broken.so", "this is not a shared object");
+    dir.write("readme.txt", "ignored");
+    Fixture f;
+    f.manager.loadPlugins(dir.path());
+    const ManagerStatus status = f.manager.status();
+    REQUIRE(status.errors.size() == 1);
+    CHECK(status.errors[0].find("broken.so") != std::string::npos);
+    CHECK(status.modules.size() == 2);
+}
+
+}  // namespace
+}  // namespace marmot

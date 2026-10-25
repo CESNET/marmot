@@ -1,0 +1,214 @@
+#include "daemon/module_manager.h"
+
+#include <dirent.h>
+
+#include <algorithm>
+#include <cerrno>
+#include <cstring>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "core/alert_manager.h"
+#include "core/alert_type.h"
+#include "core/clock.h"
+#include "core/core.h"
+#include "core/module.h"
+#include "core/plugin.h"
+#include "core/timer.h"
+#include "daemon/builtin_modules.h"
+#include "daemon/config.h"
+#include "openwrt/dynamic_library.h"
+
+namespace marmot {
+
+namespace {
+
+/// The name of the entry function of a plugin.
+constexpr const char* kEntryName = "marmot_plugin_entry";
+
+/// Returns the setting of the module @p name, or nullptr if the configuration has none.
+const ModuleSetting* settingOf(const std::vector<ModuleSetting>& settings, std::string_view name) {
+    const auto it = std::ranges::find(settings, name, &ModuleSetting::name);
+    return it == settings.end() ? nullptr : &*it;
+}
+
+/// Returns whether the settings enable the module: without a section it is enabled.
+bool enabledBy(const std::vector<ModuleSetting>& settings, std::string_view name) {
+    const ModuleSetting* setting = settingOf(settings, name);
+    return setting == nullptr || setting->enabled;
+}
+
+/// Returns the options of the module in the settings, none without a section.
+ModuleConfig configOf(const std::vector<ModuleSetting>& settings, std::string_view name) {
+    const ModuleSetting* setting = settingOf(settings, name);
+    return ModuleConfig{.options = setting == nullptr ? decltype(ModuleConfig::options){}
+                                                      : setting->options};
+}
+
+/// Returns the message about the plugin @p file, with the reason @p why.
+std::string pluginError(const std::string& file, std::string_view why) {
+    std::string text = "plugin ";
+    text += file;
+    text += ": ";
+    text += why;
+    return text;
+}
+
+/// Returns the names of the `*.so` files in @p dir sorted, or std::nullopt if it cannot be read.
+std::optional<std::vector<std::string>> sharedObjectsIn(const std::string& dir) {
+    DIR* handle = opendir(dir.c_str());
+    if (handle == nullptr) {
+        return std::nullopt;
+    }
+    std::vector<std::string> names;
+    while (const dirent* entry = readdir(handle)) {
+        const std::string_view name = entry->d_name;
+        if (name.size() > 3 && name.ends_with(".so")) {
+            names.emplace_back(name);
+        }
+    }
+    closedir(handle);
+    std::ranges::sort(names);
+    return names;
+}
+
+}  // namespace
+
+ModuleManager::ModuleManager(Core& core, TimerFactory& timers, const Clock& clock)
+    : core_(core), timers_(timers), clock_(clock) {}
+
+ModuleManager::~ModuleManager() { stop(); }
+
+void ModuleManager::addBuiltIns() {
+    for (const ModuleFactory create : builtInModules()) {
+        add(create());
+    }
+}
+
+void ModuleManager::add(std::unique_ptr<Module> module) {
+    const std::string name(module->name());
+    if (std::ranges::any_of(entries_, [&](const std::unique_ptr<Entry>& entry) {
+            return entry->module->name() == name;
+        })) {
+        errors_.push_back("module " + name + " is registered twice, the first one is used");
+        return;
+    }
+    entries_.push_back(std::make_unique<Entry>(
+        std::move(module),
+        Context{.core = core_, .timers = timers_, .clock = clock_, .config = ModuleConfig{}}));
+}
+
+void ModuleManager::loadPlugins(const std::string& dir) {
+    const auto files = sharedObjectsIn(dir);
+    if (!files) {
+        if (errno != ENOENT) {
+            errors_.push_back("cannot read the plugin directory " + dir + ": ");
+            errors_.back() += std::strerror(errno);
+        }
+        return;
+    }
+    for (const std::string& file : *files) {
+        std::string path = dir;
+        path += "/";
+        path += file;
+        auto library = DynamicLibrary::open(path);
+        if (!library) {
+            errors_.push_back(pluginError(file, library.error()));
+            continue;
+        }
+        const auto entry = (*library)->function<const PluginInfo*()>(kEntryName);
+        if (!entry) {
+            errors_.push_back(pluginError(file, entry.error()));
+            continue;
+        }
+        const PluginInfo* info = (*entry)();
+        if (info == nullptr) {
+            errors_.push_back(pluginError(file, "the entry returned nothing"));
+            continue;
+        }
+        // Nothing but the version is read before it is known to match.
+        if (info->api_version != kPluginApiVersion) {
+            std::string why = "API version ";
+            why += std::to_string(info->api_version);
+            why += ", marmotd has ";
+            why += std::to_string(kPluginApiVersion);
+            errors_.push_back(pluginError(file, why));
+            continue;
+        }
+        for (size_t i = 0; i < info->factory_count; ++i) {
+            if (auto module = info->factories[i]()) {
+                add(std::move(module));
+            } else {
+                errors_.push_back(pluginError(file, "a module could not be created"));
+            }
+        }
+        libraries_.push_back(std::move(*library));
+    }
+}
+
+std::set<AlertType> ModuleManager::alertTypes(const std::vector<ModuleSetting>& settings) const {
+    std::set<AlertType> types;
+    for (const auto& entry : entries_) {
+        if (enabledBy(settings, entry->module->name())) {
+            const std::vector<AlertType> own = entry->module->alertTypes();
+            types.insert(own.begin(), own.end());
+        }
+    }
+    return types;
+}
+
+void ModuleManager::apply(const std::vector<ModuleSetting>& settings) {
+    for (const auto& entry : entries_) {
+        const std::string name(entry->module->name());
+        entry->enabled = enabledBy(settings, name);
+        entry->context.config = configOf(settings, name);
+        if (!entry->enabled) {
+            if (entry->running) {
+                entry->module->stop();
+                entry->running = false;
+            }
+            entry->error.clear();
+        } else if (entry->running) {
+            entry->module->reload(entry->context.config);
+        } else {
+            auto started = entry->module->start(entry->context);
+            entry->running = started.has_value();
+            entry->error = started ? "" : started.error();
+        }
+    }
+}
+
+void ModuleManager::stop() {
+    for (const auto& entry : entries_) {
+        if (entry->running) {
+            entry->module->stop();
+            entry->running = false;
+        }
+    }
+}
+
+ManagerStatus ModuleManager::status() const {
+    ManagerStatus result{.errors = errors_, .modules = {}};
+    for (const auto& entry : entries_) {
+        ModuleReport report{.name = std::string(entry->module->name()),
+                            .enabled = entry->enabled,
+                            .status = entry->module->status()};
+        if (!entry->error.empty()) {
+            report.status.state = ModuleState::kError;
+            report.status.message = entry->error;
+        }
+        result.modules.push_back(std::move(report));
+    }
+    return result;
+}
+
+size_t resolveAlertsOfOtherTypes(AlertManager& alerts, const std::set<AlertType>& types) {
+    return alerts.resolveSilently([&](const Alert& alert) { return !types.contains(alert.type); });
+}
+
+}  // namespace marmot

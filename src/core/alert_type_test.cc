@@ -1,5 +1,6 @@
 #include "core/alert_type.h"
 
+#include <optional>
 #include <set>
 #include <string_view>
 
@@ -25,6 +26,12 @@ TEST_CASE("every alert type has a unique non-empty name", "[alert_type]") {
         CHECK(!name.empty());
         CHECK(names.insert(name).second);
     });
+}
+
+TEST_CASE("every alert type is found by its name", "[alert_type]") {
+    forEachType([](AlertType type) { CHECK(alertTypeFromName(alertTypeInfo(type).name) == type); });
+    CHECK_FALSE(alertTypeFromName("").has_value());
+    CHECK_FALSE(alertTypeFromName("no_such_type").has_value());
 }
 
 TEST_CASE("one-off types have a window and conditions have none", "[alert_type]") {

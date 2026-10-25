@@ -1,6 +1,7 @@
 #include "core/alert_type.h"
 
 #include <chrono>
+#include <optional>
 #include <string_view>
 #include <utility>
 
@@ -89,6 +90,17 @@ const AlertTypeInfo& alertTypeInfo(AlertType type) {
             return kSwitchUnreachable;
     }
     std::unreachable();
+}
+
+std::optional<AlertType> alertTypeFromName(std::string_view name) {
+    // kSwitchUnreachable is the last enumerator.
+    for (int i = 0; i <= static_cast<int>(AlertType::kSwitchUnreachable); ++i) {
+        const auto type = static_cast<AlertType>(i);
+        if (alertTypeInfo(type).name == name) {
+            return type;
+        }
+    }
+    return std::nullopt;
 }
 
 }  // namespace marmot

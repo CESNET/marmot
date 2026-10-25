@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string_view>
 
 #include "core/clock.h"
@@ -50,5 +51,8 @@ struct AlertTypeInfo {
 
 /// Returns the properties of @p type.
 const AlertTypeInfo& alertTypeInfo(AlertType type);
+
+/// Returns the type whose AlertTypeInfo::name is @p name, or std::nullopt if there is none.
+std::optional<AlertType> alertTypeFromName(std::string_view name);
 
 }  // namespace marmot

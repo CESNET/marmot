@@ -7,17 +7,30 @@ set_target_properties(owrt_ubox PROPERTIES
     IMPORTED_LOCATION "${UBOX_LIBRARY}"
     INTERFACE_INCLUDE_DIRECTORIES "${UBOX_INCLUDE_DIR}")
 
+# blobmsg_json turns blobmsg into JSON text and back, with json-c as the parser.
+find_library(BLOBMSG_JSON_LIBRARY NAMES blobmsg_json REQUIRED)
+find_library(JSON_C_LIBRARY NAMES json-c REQUIRED)
+find_path(JSON_C_INCLUDE_DIR json-c/json.h REQUIRED)
+add_library(owrt_blobmsg_json UNKNOWN IMPORTED)
+set_target_properties(owrt_blobmsg_json PROPERTIES
+    IMPORTED_LOCATION "${BLOBMSG_JSON_LIBRARY}"
+    INTERFACE_INCLUDE_DIRECTORIES "${UBOX_INCLUDE_DIR};${JSON_C_INCLUDE_DIR}"
+    INTERFACE_LINK_LIBRARIES "owrt_ubox;${JSON_C_LIBRARY}")
+
 add_library(marmot_openwrt STATIC
+    blob.cc
     uloop.cc
 )
 target_link_libraries(marmot_openwrt
     PUBLIC marmot_core
-    PRIVATE marmot_defaults owrt_ubox)
+    PRIVATE marmot_defaults owrt_ubox owrt_blobmsg_json)
 
 marmot_add_unit_tests(marmot_openwrt_test
     SOURCES
+        blob_test.cc
         uloop_test.cc
     LIBRARIES
         marmot_openwrt
         marmot_test_support
+        owrt_ubox
 )

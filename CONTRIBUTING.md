@@ -7,7 +7,7 @@ clang-format and clang-tidy 21, cppcheck 2.19, CMake 4.2):
 
 ```sh
 sudo apt install build-essential g++-14 clang cmake ninja-build git python3-venv \
-    clang-format clang-tidy cppcheck doxygen
+    clang-format clang-tidy cppcheck doxygen libjson-c-dev
 ```
 
 On Ubuntu 26.04, GCC is 15.2 by default, but OpenWrt toolchain uses GCC 14, so both are used here.
@@ -54,8 +54,9 @@ gcovr --html-details build-coverage/html/
 ```
 
 Unit tests sit next to the code as `<name>_test.cc`. `tests/` holds the shared test support and
-the scenario tests. Each layer (`src/core`, `src/openwrt`, `src/modules`, `plugins`) links only the
-layers before it.
+the scenario tests, the plugin loader test and the test of `marmotd` as a process. Each layer
+(`src/core`, `src/openwrt`, `src/modules`, `src/daemon`) links only the layers before it. A plugin
+links none of them and includes only headers, because `marmotd` exports the core.
 
 ## Host prefix
 
@@ -64,6 +65,35 @@ To run marmotd on a development machine against a private `ubusd`, with no root 
 libnl-tiny, libtrap, libunirec and ipfixprobe into `~/.local/owrt-host` (`PREFIX`), with the
 feed's patches and a host-only ubusd patch that trusts clients of its own user. The presets add
 that prefix to `CMAKE_PREFIX_PATH`. A git-ignored `CMakeUserPresets.json` can point elsewhere.
+
+The build needs the prefix, where CMake looks for libubox, ubus and uci (json-c comes from the
+system package `libjson-c-dev`), and the tests that
+use a private `ubusd` skip themselves without the `ubusd` in it. The script lists the packages that
+it needs. CI builds the prefix once and caches it, and clones the private feed with the SSH deploy
+key in the repository secret `FEED_DEPLOY_KEY`, so a fork without that secret cannot run the CI.
+
+## Run marmotd on the host
+
+With the prefix in `~/.local/owrt-host`, `marmotd` runs as a normal user against a private `ubusd`,
+and `ubus` talks to the same socket:
+
+```sh
+P=~/.local/owrt-host; W=$(mktemp -d)
+mkdir -p "$W"/{conf,state,run,plugins}
+printf "config main 'main'\n\tlist network 'lan'\n" > "$W/conf/marmot"
+$P/sbin/ubusd -s "$W/ubus.sock" &
+build/src/daemon/marmotd --ubus-socket "$W/ubus.sock" --uci-confdir "$W/conf" \
+    --state-dir "$W/state" --run-dir "$W/run" --plugin-dir "$W/plugins" --log-stderr &
+$P/bin/ubus -s "$W/ubus.sock" call marmot status
+```
+
+The options are `--ubus-socket` (default: the one of libubus), `--uci-confdir` (default
+`/etc/config`), `--state-dir` (default: the `storage` option), `--run-dir` (default
+`/var/run/marmot`), `--plugin-dir` (default `/usr/lib/marmot/modules`), `--log-stderr` and `--help`.
+Without an NTP daemon the wall time counts as synced when `$W/run/time-synced` exists, and as usable
+after an hour (see `files/etc/hotplug.d/ntp/25-marmot`). `kill -TERM` stops `marmotd` and writes the
+state. `ubus -s "$W/ubus.sock" -v list marmot` lists the methods, such as `devices`, `alerts`,
+`device_set` and `reload`.
 
 ## Code style
 

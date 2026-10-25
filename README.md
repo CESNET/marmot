@@ -16,7 +16,8 @@ The OpenWrt packages are built from this repository by [feed-the-marmots](https:
 
 ## Quick start
 
-With the tools listed in [CONTRIBUTING.md](CONTRIBUTING.md#development-setup):
+With the tools listed in [CONTRIBUTING.md](CONTRIBUTING.md#development-setup) and the
+[host prefix](CONTRIBUTING.md#host-prefix) with libubox, ubus and uci:
 
 ```sh
 cmake --preset dev

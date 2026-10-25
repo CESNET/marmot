@@ -34,17 +34,20 @@ set_target_properties(owrt_uci PROPERTIES
 
 add_library(marmot_openwrt STATIC
     blob.cc
+    dynamic_library.cc
     uci.cc
     ubus.cc
     uloop.cc
 )
 target_link_libraries(marmot_openwrt
     PUBLIC marmot_core
-    PRIVATE marmot_defaults owrt_ubox owrt_blobmsg_json owrt_ubus owrt_uci)
+    PRIVATE marmot_defaults owrt_ubox owrt_blobmsg_json owrt_ubus owrt_uci
+            ${CMAKE_DL_LIBS})
 
 marmot_add_unit_tests(marmot_openwrt_test
     SOURCES
         blob_test.cc
+        dynamic_library_test.cc
         uci_test.cc
         ubus_test.cc
         uloop_test.cc

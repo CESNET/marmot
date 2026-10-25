@@ -131,7 +131,7 @@ std::vector<UbusObject::Method> testMethods() {
                            return UbusStatus::kOk;
                        }});
     methods.push_back({"missing", [](const BlobView& /*request*/, BlobBuilder& reply) {
-                           reply.addString("dropped", "yes");
+                           reply.addString("explanation", "yes");
                            return UbusStatus::kNotFound;
                        }});
     methods.push_back({"big", [](const BlobView& /*request*/, BlobBuilder& reply) {
@@ -192,7 +192,7 @@ TEST_CASE("UbusObject rejects a request that the handler does not accept", "[ubu
     CHECK((*env)->call("echo", *wrong_type).status == UBUS_STATUS_INVALID_ARGUMENT);
 }
 
-TEST_CASE("UbusObject drops the reply when the handler fails", "[ubus]") {
+TEST_CASE("UbusObject sends the reply of a failed call with its status", "[ubus]") {
     auto env = Env::create();
     if (!env) {
         SKIP(env.error());
@@ -202,7 +202,7 @@ TEST_CASE("UbusObject drops the reply when the handler fails", "[ubus]") {
 
     const Reply missing = (*env)->call("missing", BlobBuilder());
     CHECK(missing.status == UBUS_STATUS_NOT_FOUND);
-    CHECK(missing.json.empty());
+    CHECK(missing.json == R"({"explanation":"yes"})");
 }
 
 TEST_CASE("UbusObject does not send a reply that ubusd would reject", "[ubus]") {

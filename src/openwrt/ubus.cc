@@ -2,6 +2,7 @@
 
 extern "C" {
 #include <libubox/blob.h>
+#include <libubox/blobmsg.h>
 #include <libubus.h>
 #include <ubusmsg.h>
 }
@@ -80,13 +81,18 @@ struct UbusObject::Impl : ubus_object {
             }
             BlobBuilder reply;
             const UbusStatus status = candidate.handler(*view, reply);
-            if (status != UbusStatus::kOk) {
-                return toUbusCode(status);
-            }
             if (blob_pad_len(reply.head()) > kMaxReplyBytes) {
                 return UBUS_STATUS_UNKNOWN_ERROR;
             }
-            return ubus_send_reply(context, request, const_cast<blob_attr*>(reply.head()));
+            // A failed call may still explain itself in its reply, which then comes before the
+            // status.
+            const bool has_reply = blobmsg_data_len(reply.head()) > 0;
+            if (status != UbusStatus::kOk && !has_reply) {
+                return toUbusCode(status);
+            }
+            const int sent =
+                ubus_send_reply(context, request, const_cast<blob_attr*>(reply.head()));
+            return status == UbusStatus::kOk ? sent : toUbusCode(status);
         }
         // Not reached while libubus checks the method name first, kept as a safety net.
         return UBUS_STATUS_METHOD_NOT_FOUND;

@@ -54,8 +54,10 @@ class UbusConnection {
 /// must outlive the object. Destroying the object removes it from the bus.
 class UbusObject {
   public:
-    /// Handles one call. The request is a checked table. When the handler returns kOk, the
-    /// content of @p reply goes to the caller, for any other status it is dropped. A reply of
+    /// Handles one call. The request is a checked table. The content of @p reply goes to the
+    /// caller, with the status after it, so that a failed call can say why: a handler that fails
+    /// fills only an `error` member, informational, because the status code is what counts and
+    /// some transports drop the data of a failed call. A reply of
     /// about 1 MiB or more is not sent, the caller gets kUnknownError, so handlers page their
     /// results.
     ///

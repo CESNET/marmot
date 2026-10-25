@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -14,7 +15,11 @@
 #include <utility>
 #include <vector>
 
+#include "core/clock.h"
+#include "core/core.h"
+#include "core/tuning.h"
 #include "daemon/jsonl.h"
+#include "daemon/persistence.h"
 #include "openwrt/uci.h"
 
 namespace marmot {
@@ -28,6 +33,8 @@ constexpr uint64_t kBigMemoryBytes = uint64_t{192} * 1024 * 1024;
 constexpr size_t kSmallDeviceLimit = 500;                  ///< Default limit below kBigMemoryBytes.
 constexpr size_t kBigDeviceLimit = 1000;                   ///< Default limit from kBigMemoryBytes.
 constexpr uint64_t kBytesPerDevice = uint64_t{32} * 1024;  ///< Memory that a device may cost.
+
+constexpr uint64_t kNoMaximum = UINT64_MAX;  ///< For a number option that has no upper bound.
 
 /// Parses a whole string as an unsigned decimal number.
 std::optional<uint64_t> parseUint(std::string_view text) {
@@ -79,21 +86,57 @@ std::unique_ptr<UciPackage> loadPackage(const std::string& confdir, const std::s
     return std::move(*package);
 }
 
-/// Reads a number option that must be at least @p minimum, into @p target.
+/// Reads a number option from @p minimum to @p maximum, into @p target.
 void readNumber(const UciSection& section, std::string_view option, uint64_t minimum,
-                std::optional<uint64_t>& target, Config& config) {
+                uint64_t maximum, std::optional<uint64_t>& target, Config& config) {
     const auto text = section.option(option);
     if (!text) {
         return;
     }
     const auto value = parseUint(*text);
-    if (!value || *value < minimum) {
-        config.warnings.emplace_back("option " + std::string(option) +
-                                     " must be a number of at least " + std::to_string(minimum) +
-                                     ", ignored");
+    if (!value || *value < minimum || *value > maximum) {
+        const std::string range = maximum == kNoMaximum ? "of at least " + std::to_string(minimum)
+                                                        : "from " + std::to_string(minimum) +
+                                                              " to " + std::to_string(maximum);
+        config.warnings.emplace_back("option " + std::string(option) + " must be a number " +
+                                     range + ", ignored");
         return;
     }
     target = value;
+}
+
+/// Reads a number option from @p minimum to @p maximum, in multiples of @p unit, into @p target.
+void readDuration(const UciSection& section, std::string_view option, uint64_t minimum,
+                  uint64_t maximum, Duration unit, std::optional<Duration>& target,
+                  Config& config) {
+    std::optional<uint64_t> count;
+    readNumber(section, option, minimum, maximum, count, config);
+    if (count) {
+        target = unit * static_cast<int64_t>(*count);
+    }
+}
+
+/// Reads the advanced options of the `marmot` section.
+void readAdvanced(const UciSection& section, Config& config) {
+    using std::chrono::hours;
+    using std::chrono::minutes;
+    using std::chrono::seconds;
+    readDuration(section, "offline_after_min", 2, 1440, minutes{1}, config.offline_after, config);
+    readDuration(section, "forget_after_days", 1, 3650, hours{24}, config.forget_after, config);
+    readDuration(section, "snapshot_interval_min", 15, 10080, minutes{1}, config.snapshot_interval,
+                 config);
+    readDuration(section, "important_snapshot_interval_min", 1, 1440, minutes{1},
+                 config.important_snapshot_interval, config);
+    readDuration(section, "flap_window_min", 0, 60, minutes{1}, config.flap_window, config);
+    readNumber(section, "max_alerts", 100, 10000, config.max_alerts, config);
+    readDuration(section, "mount_wait_s", 0, 3600, seconds{1}, config.mount_wait, config);
+    const Duration snapshot =
+        config.snapshot_interval.value_or(PersistenceConfig{}.snapshot_interval);
+    if (config.important_snapshot_interval && *config.important_snapshot_interval > snapshot) {
+        config.warnings.emplace_back(
+            "option important_snapshot_interval_min is above the snapshot interval, lowered to it");
+        config.important_snapshot_interval = snapshot;
+    }
 }
 
 /// Reads the `marmot` section.
@@ -126,9 +169,10 @@ void readMain(const UciSection& section, Config& config) {
             config.warnings.emplace_back("option sensitivity must be low, medium or high, ignored");
         }
     }
-    readNumber(section, "max_devices", 1, config.max_devices, config);
-    readNumber(section, "inventory_max_kib", 64, config.inventory_max_kib, config);
-    readNumber(section, "alerts_max_kib", 64, config.alerts_max_kib, config);
+    readNumber(section, "max_devices", 1, kNoMaximum, config.max_devices, config);
+    readNumber(section, "inventory_max_kib", 64, kNoMaximum, config.inventory_max_kib, config);
+    readNumber(section, "alerts_max_kib", 64, kNoMaximum, config.alerts_max_kib, config);
+    readAdvanced(section, config);
     if (const auto done = section.option("setup_done")) {
         const auto value = parseBool(*done);
         if (value) {
@@ -260,6 +304,31 @@ std::optional<uint64_t> readMemTotalBytes(const std::string& path) {
 
 std::optional<uint64_t> readRssBytes(const std::string& path) {
     return readKilobytes(path, "VmRSS");
+}
+
+Tuning tuningOf(const Config& config) {
+    const Tuning defaults;
+    return Tuning{.offline_after = config.offline_after.value_or(defaults.offline_after),
+                  .forget_after = config.forget_after.value_or(defaults.forget_after),
+                  .flap_window = config.flap_window.value_or(defaults.flap_window)};
+}
+
+void keepRestartOnly(const Config& running, Config& next) {
+    // An option that is set to its default is not a change.
+    const auto alerts = [](const Config& config) {
+        return config.max_alerts.value_or(Core::kDefaultMaxAlerts);
+    };
+    const auto wait = [](const Config& config) {
+        return config.mount_wait.value_or(PersistenceConfig{}.mount_wait);
+    };
+    if (alerts(next) != alerts(running)) {
+        next.warnings.emplace_back("option max_alerts changed, it applies after a restart");
+        next.max_alerts = running.max_alerts;
+    }
+    if (wait(next) != wait(running)) {
+        next.warnings.emplace_back("option mount_wait_s changed, it applies after a restart");
+        next.mount_wait = running.mount_wait;
+    }
 }
 
 size_t deviceLimit(std::optional<uint64_t> requested, uint64_t mem_total_bytes,

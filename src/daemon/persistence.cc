@@ -367,8 +367,13 @@ void Persistence::start(std::move_only_function<void()> ready) {
     }
     state_ = StorageState::kWaiting;
     health_.storage = state_;
-    wait_deadline_ = clock_.monotonicNow() + kMountWait;
+    wait_deadline_ = clock_.monotonicNow() + config_.mount_wait;
     poll_timer_ = timers_.create([this] { pollMount(); });
+    if (config_.mount_wait <= Duration::zero()) {
+        // No waiting: the deadline is here, so this gives up at once.
+        pollMount();
+        return;
+    }
     poll_timer_->start(kMountPollInterval);
 }
 
@@ -467,6 +472,11 @@ void Persistence::setBudgets(std::optional<uint64_t> inventory_max_kib,
     config_.alerts_max_kib = alerts_max_kib;
     inventory_budget_ = inventoryBudgetBytes(inventory_max_kib, fs_total_bytes_);
     alerts_budget_ = alertsBudgetBytes(alerts_max_kib, fs_total_bytes_);
+}
+
+void Persistence::setIntervals(Duration snapshot_interval, Duration important_interval) {
+    config_.snapshot_interval = snapshot_interval;
+    config_.important_interval = important_interval;
 }
 
 void Persistence::resolveOrphans(const std::set<AlertType>& module_types) {
@@ -687,7 +697,8 @@ void Persistence::tick() {
     }
     if (canWriteTimed()) {
         const Duration since = clock_.monotonicNow() - last_snapshot_;
-        if (since >= kSnapshotInterval || (snapshot_pending_ && since >= kImportantInterval)) {
+        if (since >= config_.snapshot_interval ||
+            (snapshot_pending_ && since >= config_.important_interval)) {
             // The snapshot writes the alerts too.
             snapshot();
         } else if (alerts_dirty_ && saveAlerts()) {

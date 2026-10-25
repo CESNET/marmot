@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -66,12 +67,19 @@ struct PersistenceHealth {
 
 /// The settings of the persistence.
 struct PersistenceConfig {
-    std::string dir;                            ///< Directory of the state files.
-    std::vector<std::string> fstab_targets;     ///< Mount points that the system mounts at boot.
-    std::optional<uint64_t> inventory_max_kib;  ///< Override of the inventory budget.
-    std::optional<uint64_t> alerts_max_kib;     ///< Override of the alerts budget.
-    size_t max_devices = 500;                   ///< Device limit, the file is read up to it.
-    size_t max_alerts = 1000;                   ///< Size of the alert history.
+    std::string dir;                              ///< Directory of the state files.
+    std::vector<std::string> fstab_targets;       ///< Mount points that the system mounts at boot.
+    std::optional<uint64_t> inventory_max_kib;    ///< Override of the inventory budget.
+    std::optional<uint64_t> alerts_max_kib;       ///< Override of the alerts budget.
+    size_t max_devices = 500;                     ///< Device limit, the file is read up to it.
+    size_t max_alerts = Core::kDefaultMaxAlerts;  ///< Size of the alert history.
+    /// How often the inventory and the alerts are written regardless of changes.
+    Duration snapshot_interval = std::chrono::hours{4};
+    /// The shortest time between two writes after important changes, at most the snapshot
+    /// interval.
+    Duration important_interval = std::chrono::minutes{15};
+    /// How long start() waits for the mount point, zero to give up at once.
+    Duration mount_wait = std::chrono::minutes{2};
 };
 
 /// The size of a filesystem, from statvfs.
@@ -106,11 +114,11 @@ bool storageMounted(const std::string& storage, const std::vector<std::string>& 
 /// - `alerts.jsonl`: the counters, the open alerts, then the others newest first, within a budget.
 ///
 /// The last two carry times, so nothing is written before the Core says that the wall time is
-/// usable. They are written every few hours, after important changes at most every 15 minutes,
-/// at once for an acknowledgement and by flush(). A write that cannot happen (no free space,
-/// an error) leaves the old files as they are and is counted in the health. A write needs free
-/// space for a new file as big as the current one (at least 64 KiB) besides the current file,
-/// which stays as the backup until the new one is in place.
+/// usable. They are written every few hours (the snapshot interval), after important changes
+/// sooner (the important interval), at once for an acknowledgement and by flush(). A write that
+/// cannot happen (no free space, an error) leaves the old files as they are and is counted in
+/// the health. A write needs free space for a new file as big as the current one (at least
+/// 64 KiB) besides the current file, which stays as the backup until the new one is in place.
 ///
 /// A record that is longer than a line may be is left out and counted, and does not stop the
 /// others. The API that sets annotations must keep its fields far below that.
@@ -121,14 +129,8 @@ class Persistence {
   public:
     /// How often the housekeeping looks for what to write.
     static constexpr Duration kTickInterval = std::chrono::minutes{1};
-    /// How often the inventory and the alerts are written regardless of changes.
-    static constexpr Duration kSnapshotInterval = std::chrono::hours{4};
-    /// The shortest time between two writes after important changes.
-    static constexpr Duration kImportantInterval = std::chrono::minutes{15};
     /// How often the mount point is checked while waiting.
     static constexpr Duration kMountPollInterval = std::chrono::seconds{5};
-    /// How long start() waits for the mount point.
-    static constexpr Duration kMountWait = std::chrono::minutes{2};
 
     /// Creates the persistence of @p core. Nothing happens before start().
     Persistence(Core& core, const Clock& clock, TimerFactory& timers, PersistenceConfig config,
@@ -149,6 +151,12 @@ class Persistence {
     void setBudgets(std::optional<uint64_t> inventory_max_kib,
                     std::optional<uint64_t> alerts_max_kib);
 
+    /// Changes the two snapshot intervals of PersistenceConfig, for a reload of the configuration.
+    ///
+    /// The housekeeping compares them with the time since the last snapshot, so they apply from
+    /// its next run and a snapshot that is waiting for its time is kept.
+    void setIntervals(Duration snapshot_interval, Duration important_interval);
+
     /// Resolves the open alerts that nothing can close any more, without a message.
     ///
     /// These are alerts of a type that is not in @p module_types and alerts about a device or
@@ -162,7 +170,7 @@ class Persistence {
     void alertAcked();
 
     /// Tells that something important changed, such as a new device or an alert. The next
-    /// snapshot comes within 15 minutes of the last one.
+    /// snapshot comes after the important interval since the last one.
     void importantChange();
 
     /// Writes everything now, for the shutdown.

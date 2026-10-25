@@ -64,6 +64,7 @@ struct Options {
     std::vector<std::string> fstab_targets;               ///< Mount points of the system.
     std::string subdir;     ///< Storage directory below the temp directory.
     bool fs_fails = false;  ///< Makes the filesystem lookup fail.
+    Duration mount_wait = PersistenceConfig{}.mount_wait;  ///< How long to wait for the mount.
 
     /// Returns a copy with the device limit @p count.
     Options withMaxDevices(size_t count) const {
@@ -122,7 +123,8 @@ struct Node {
                                 .inventory_max_kib = options.inventory_kib,
                                 .alerts_max_kib = options.alerts_kib,
                                 .max_devices = options.max_devices,
-                                .max_alerts = 1000},
+                                .max_alerts = 1000,
+                                .mount_wait = options.mount_wait},
               PersistenceSeams{
                   .fs_stat = [this](const std::string&) -> std::expected<FsStats, std::string> {
                       if (options.fs_fails) {
@@ -352,6 +354,28 @@ TEST_CASE("without changes a snapshot comes every four hours", "[persistence]") 
     CHECK(node.persistence.health().writes == 2);
 }
 
+TEST_CASE("changed intervals apply from the next run and keep a pending snapshot",
+          "[persistence]") {
+    const test::TempDir dir;
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    node.core.onWallTimeUsable();
+    node.persistence.importantChange();
+    node.timers.advance(PersistenceConfig{}.important_interval - minutes{3});
+    CHECK_FALSE(exists(dir.file("inventory.jsonl")));
+
+    node.persistence.setIntervals(hours{8}, minutes{2});
+    node.timers.advance(minutes{1});
+    CHECK(exists(dir.file("inventory.jsonl")));
+
+    // The longer snapshot interval holds the next one back.
+    const uint64_t writes = node.persistence.health().writes;
+    node.timers.advance(hours{8} - minutes{1});
+    CHECK(node.persistence.health().writes == writes);
+    node.timers.advance(minutes{1});
+    CHECK(node.persistence.health().writes > writes);
+}
+
 TEST_CASE("a snapshot is not repeated before it is due", "[persistence]") {
     const test::TempDir dir;
     Node node(dir, Options());
@@ -554,6 +578,29 @@ TEST_CASE("a missing mount point holds the start back and then gives up", "[pers
     node.persistence.userChanged();
     node.persistence.flush();
     CHECK_FALSE(exists(dir.file("state/user.jsonl")));
+}
+
+TEST_CASE("the wait for the mount point follows the configured time", "[persistence]") {
+    const test::TempDir dir;
+    dir.write("mounts", "proc /proc proc rw 0 0\n");
+    Options options = Options().withFstab(dir.path()).withSubdir("/state");
+    options.mount_wait = seconds{20};
+    Node node(dir, options);
+    CHECK_FALSE(node.start());
+    node.timers.advance(seconds{15});
+    CHECK(node.ready_calls == 0);
+    node.timers.advance(seconds{5});
+    CHECK(node.ready_calls == 1);
+}
+
+TEST_CASE("a mount wait of zero gives up at once", "[persistence]") {
+    const test::TempDir dir;
+    dir.write("mounts", "proc /proc proc rw 0 0\n");
+    Options options = Options().withFstab(dir.path()).withSubdir("/state");
+    options.mount_wait = Duration::zero();
+    Node node(dir, options);
+    CHECK(node.start());
+    CHECK(node.persistence.health().storage == StorageState::kUnavailable);
 }
 
 TEST_CASE("a mount point that shows up while waiting lets the start go on", "[persistence]") {

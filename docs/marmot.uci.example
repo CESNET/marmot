@@ -31,6 +31,39 @@
 	# Set by the setup in LuCI when it is finished.
 	#option setup_done '0'
 
+	# Advanced options. The defaults suit most networks. An invalid value is skipped.
+
+	# Minutes without a sighting until a device counts as offline. Default: 10, from 2 to 1440.
+	# Applies on reload.
+	#option offline_after_min '10'
+
+	# Days without a sighting until a device, port or interface is forgotten (devices with a
+	# name, a note or the important flag are kept). Default: 30, from 1 to 3650. A lower value
+	# removes the older ones at the next housekeeping once the clock is set.
+	#option forget_after_days '30'
+
+	# Minutes between the writes of the inventory and the alerts. Default: 240, from 15 to
+	# 10080. Applies on reload.
+	#option snapshot_interval_min '240'
+
+	# Minutes between those writes after a new device or an alert, so that they are saved
+	# sooner. Default: 15, from 1 to 1440, and not above snapshot_interval_min (a higher value
+	# is lowered to it, with a warning). Applies on reload.
+	#option important_snapshot_interval_min '15'
+
+	# Minutes that the end of a problem is held back before it is reported as resolved, so
+	# that a problem that comes and goes sends one message. Default: 5, from 0 to 60, where 0
+	# reports it at once. Applies on reload.
+	#option flap_window_min '5'
+
+	# Number of alerts kept in the history. Default: 1000, from 100 to 10000. Takes effect
+	# after a restart of marmotd.
+	#option max_alerts '1000'
+
+	# Seconds to wait at start for a storage on a disk that is not mounted yet. Default: 120,
+	# from 0 to 3600, where 0 does not wait. Takes effect after a restart of marmotd.
+	#option mount_wait_s '120'
+
 # One section per module, named after the module. A module that is installed but has no
 # section runs with its defaults. A section of a module that is not installed is ignored.
 #config module 'flows'

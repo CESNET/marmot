@@ -224,6 +224,19 @@ TEST_CASE("a reload reports what it ignored", "[marmotd]") {
     CHECK(daemon.call("status").toJson().find("sensitivity") != std::string::npos);
 }
 
+TEST_CASE("a reload warns about an option that needs a restart and rejects a bad one",
+          "[marmotd]") {
+    const auto bus = startBus();
+    Marmotd daemon(*bus, kConfig);
+    REQUIRE(daemon.start());
+    daemon.write("conf/marmot", std::string(kConfig) +
+                                    "\toption max_alerts '200'\n"
+                                    "\toption offline_after_min '1'\n");
+    const std::string reloaded = daemon.call("reload").toJson();
+    CHECK(reloaded.find("max_alerts changed, it applies after a restart") != std::string::npos);
+    CHECK(reloaded.find("offline_after_min must be a number from 2 to 1440") != std::string::npos);
+}
+
 TEST_CASE("marmotd exits with an error when there is no ubusd", "[marmotd]") {
     if (kMarmotd[0] == '\0') {
         SKIP("marmotd was not built");

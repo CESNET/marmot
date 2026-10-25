@@ -1,6 +1,7 @@
 #include "daemon/config.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <set>
@@ -9,10 +10,18 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "core/clock.h"
+#include "core/core.h"
+#include "core/tuning.h"
+#include "daemon/persistence.h"
 #include "tests/support/temp_dir.h"
 
 namespace marmot {
 namespace {
+
+using std::chrono::hours;
+using std::chrono::minutes;
+using std::chrono::seconds;
 
 constexpr uint64_t kMiB = uint64_t{1024} * 1024;
 
@@ -86,6 +95,103 @@ TEST_CASE("bad options are skipped and reported", "[config]") {
     CHECK_FALSE(config.alerts_max_kib.has_value());
     CHECK_FALSE(config.setup_done);
     CHECK(config.warnings.size() == 6);
+}
+
+TEST_CASE("the advanced options are unset by default and read when given", "[config]") {
+    const test::TempDir dir;
+    const Config unset = loadConfig(dir.path());
+    CHECK_FALSE(unset.offline_after.has_value());
+    CHECK_FALSE(unset.max_alerts.has_value());
+    CHECK(tuningOf(unset).offline_after == Tuning{}.offline_after);
+    CHECK(tuningOf(unset).forget_after == Tuning{}.forget_after);
+    CHECK(tuningOf(unset).flap_window == Tuning{}.flap_window);
+
+    dir.write("marmot",
+              "config main 'main'\n"
+              "\toption offline_after_min '30'\n"
+              "\toption forget_after_days '7'\n"
+              "\toption snapshot_interval_min '60'\n"
+              "\toption important_snapshot_interval_min '5'\n"
+              "\toption flap_window_min '0'\n"
+              "\toption max_alerts '200'\n"
+              "\toption mount_wait_s '30'\n");
+    const Config config = loadConfig(dir.path());
+    CHECK(config.warnings.empty());
+    CHECK(config.offline_after == minutes{30});
+    CHECK(config.forget_after == hours{24 * 7});
+    CHECK(config.snapshot_interval == minutes{60});
+    CHECK(config.important_snapshot_interval == minutes{5});
+    CHECK(config.flap_window == Duration::zero());
+    CHECK(config.max_alerts == 200);
+    CHECK(config.mount_wait == seconds{30});
+    const Tuning tuning = tuningOf(config);
+    CHECK(tuning.offline_after == minutes{30});
+    CHECK(tuning.forget_after == hours{24 * 7});
+    CHECK(tuning.flap_window == Duration::zero());
+}
+
+TEST_CASE("advanced options out of bounds or not numbers are skipped and reported", "[config]") {
+    const test::TempDir dir;
+    dir.write("marmot",
+              "config main 'main'\n"
+              "\toption offline_after_min '1'\n"
+              "\toption forget_after_days '3651'\n"
+              "\toption snapshot_interval_min '14'\n"
+              "\toption important_snapshot_interval_min '0'\n"
+              "\toption flap_window_min '61'\n"
+              "\toption max_alerts '10001'\n"
+              "\toption mount_wait_s 'soon'\n");
+    const Config config = loadConfig(dir.path());
+    CHECK(config.warnings.size() == 7);
+    CHECK(warned(config, "offline_after_min must be a number from 2 to 1440"));
+    CHECK_FALSE(config.offline_after.has_value());
+    CHECK_FALSE(config.forget_after.has_value());
+    CHECK_FALSE(config.snapshot_interval.has_value());
+    CHECK_FALSE(config.important_snapshot_interval.has_value());
+    CHECK_FALSE(config.flap_window.has_value());
+    CHECK_FALSE(config.max_alerts.has_value());
+    CHECK_FALSE(config.mount_wait.has_value());
+}
+
+TEST_CASE("the important snapshot interval is lowered to the snapshot interval", "[config]") {
+    const test::TempDir dir;
+    dir.write("marmot",
+              "config main 'main'\n"
+              "\toption snapshot_interval_min '30'\n"
+              "\toption important_snapshot_interval_min '45'\n");
+    const Config config = loadConfig(dir.path());
+    CHECK(warned(config, "important_snapshot_interval_min"));
+    CHECK(config.important_snapshot_interval == minutes{30});
+
+    // Without a snapshot interval the default is the limit.
+    dir.write("marmot", "config main 'main'\n\toption important_snapshot_interval_min '1440'\n");
+    const Config defaulted = loadConfig(dir.path());
+    CHECK(warned(defaulted, "important_snapshot_interval_min"));
+    CHECK(defaulted.important_snapshot_interval == PersistenceConfig{}.snapshot_interval);
+}
+
+TEST_CASE("options that need a restart keep the running value and warn on a change", "[config]") {
+    Config running;
+    running.max_alerts = 500;
+    Config same = running;
+    keepRestartOnly(running, same);
+    CHECK(same.warnings.empty());
+
+    // Setting an option to its default changes nothing.
+    Config defaulted;
+    defaulted.max_alerts = Core::kDefaultMaxAlerts;
+    defaulted.mount_wait = PersistenceConfig{}.mount_wait;
+    keepRestartOnly(Config{}, defaulted);
+    CHECK(defaulted.warnings.empty());
+
+    Config next;
+    next.max_alerts = 2000;
+    next.mount_wait = seconds{10};
+    keepRestartOnly(running, next);
+    CHECK(next.max_alerts == 500);
+    CHECK_FALSE(next.mount_wait.has_value());
+    CHECK(warned(next, "max_alerts changed"));
+    CHECK(warned(next, "mount_wait_s changed"));
 }
 
 TEST_CASE("bad network names are skipped and the rest are kept", "[config]") {

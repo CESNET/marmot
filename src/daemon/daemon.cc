@@ -11,9 +11,11 @@
 
 #include "core/alert_manager.h"
 #include "core/clock.h"
+#include "core/core.h"
 #include "core/events.h"
 #include "core/inventory.h"
 #include "core/subject.h"
+#include "core/tuning.h"
 #include "daemon/api.h"
 #include "daemon/config.h"
 #include "daemon/log.h"
@@ -53,15 +55,33 @@ std::vector<NetworkName> networksOf(const Config& config) {
     return networks;
 }
 
+/// Returns the size of the alert history for @p config.
+size_t maxAlertsOf(const Config& config) {
+    return static_cast<size_t>(config.max_alerts.value_or(Core::kDefaultMaxAlerts));
+}
+
 /// Returns the settings of the persistence.
 PersistenceConfig persistenceConfig(const DaemonOptions& options, const Config& config,
                                     size_t device_limit) {
-    return PersistenceConfig{.dir = options.state_dir.value_or(config.storage),
-                             .fstab_targets = config.fstab_targets,
-                             .inventory_max_kib = config.inventory_max_kib,
-                             .alerts_max_kib = config.alerts_max_kib,
-                             .max_devices = device_limit,
-                             .max_alerts = 1000};
+    const PersistenceConfig defaults;
+    return PersistenceConfig{
+        .dir = options.state_dir.value_or(config.storage),
+        .fstab_targets = config.fstab_targets,
+        .inventory_max_kib = config.inventory_max_kib,
+        .alerts_max_kib = config.alerts_max_kib,
+        .max_devices = device_limit,
+        .max_alerts = maxAlertsOf(config),
+        .snapshot_interval = config.snapshot_interval.value_or(defaults.snapshot_interval),
+        .important_interval =
+            config.important_snapshot_interval.value_or(defaults.important_interval),
+        .mount_wait = config.mount_wait.value_or(defaults.mount_wait)};
+}
+
+/// Gives the tuning of @p config to the parts of the Core.
+void applyTuning(Core& core, const Config& config) {
+    const Tuning tuning = tuningOf(config);
+    core.inventory.setTuning(tuning);
+    core.alerts.setTuning(tuning);
 }
 
 }  // namespace
@@ -72,14 +92,16 @@ Daemon::Daemon(DaemonOptions options)
       device_limit_(limitFor(config_)),
       marker_(options_.run_dir + "/time-synced"),
       clock_([this] { return marker_.exists(); }),
-      core_(clock_, timers_, Limits{.max_devices = device_limit_},
-            [this](const Alert&) { persistence_.importantChange(); }),
+      core_(
+          clock_, timers_, Limits{.max_devices = device_limit_},
+          [this](const Alert&) { persistence_.importantChange(); }, maxAlertsOf(config_)),
       persistence_(core_, clock_, timers_, persistenceConfig(options_, config_, device_limit_)),
       device_added_(core_.bus.subscribe<DeviceAdded>(
           [this](const DeviceAdded&) { persistence_.importantChange(); })),
       modules_(core_, timers_, clock_),
       wall_time_(core_, timers_, clock_, marker_, options_.state_dir.value_or(config_.storage)) {
     core_.inventory.setMonitoredNetworks(networksOf(config_));
+    applyTuning(core_, config_);
 }
 
 void Daemon::start() {
@@ -145,9 +167,13 @@ void Daemon::applyConfig(Config& next) {
     // The state is never touched: a lower limit only keeps new devices out, and the files
     // keep their directory until the next start.
     next.storage = config_.storage;
+    keepRestartOnly(config_, next);
     core_.inventory.setLimits(Limits{.max_devices = device_limit_});
     core_.inventory.setMonitoredNetworks(networksOf(next));
+    applyTuning(core_, next);
     persistence_.setBudgets(next.inventory_max_kib, next.alerts_max_kib);
+    const PersistenceConfig settings = persistenceConfig(options_, next, device_limit_);
+    persistence_.setIntervals(settings.snapshot_interval, settings.important_interval);
     modules_.apply(next.modules);
     resolveAlertsOfOtherTypes(core_.alerts, modules_.alertTypes(next.modules));
 }

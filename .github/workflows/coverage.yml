@@ -15,7 +15,7 @@ env:
 jobs:
   coverage:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     container: ubuntu:26.04
     steps:
       - name: Install tools
@@ -25,6 +25,10 @@ jobs:
             build-essential cmake ninja-build git ca-certificates python3 python3-venv
 
       - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/host-deps
+        with:
+          deploy-key: ${{ secrets.FEED_DEPLOY_KEY }}
 
       # actions/setup-python has no builds for this image.
       - name: Install gcovr

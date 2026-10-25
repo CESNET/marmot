@@ -1,0 +1,60 @@
+name: Host dependencies
+description: >-
+  Provides the host prefix with libubox, ubus, uci, libnl-tiny and the rest, in
+  ~/.local/owrt-host, where the CMake presets look for it. It is restored from the cache and built
+  by scripts/build-host-deps.sh when the script, its patches or the feed changed.
+
+inputs:
+  deploy-key:
+    description: SSH key with read access to the private CESNET/feed-the-marmots repository.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # json-c is needed by every job that builds or runs marmotd, the rest only to build the prefix.
+    - name: Install the tools to reach the feed
+      shell: bash
+      run: |
+        apt-get update
+        apt-get install -y --no-install-recommends openssh-client git ca-certificates libjson-c-dev
+
+    - name: Find the feed commit
+      id: feed
+      shell: bash
+      env:
+        DEPLOY_KEY: ${{ inputs.deploy-key }}
+      run: |
+        install -d -m 700 ~/.ssh
+        printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/feed_key
+        chmod 600 ~/.ssh/feed_key
+        # The host keys of GitHub, from https://api.github.com/meta.
+        cat >> ~/.ssh/known_hosts <<'KEYS'
+        github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+        github.com ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg=
+        github.com ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCj7ndNxQowgcQnjshcLrqPEiiphnt+VTTvDP6mHBL9j1aNUkY4Ue1gvwnGLVlOhGeYrnZaMgRK6+PKCUXaDbC7qtbW8gIkhL7aGCsOr/C56SJMy/BCZfxd1nWzAOxSDPgVsmerOBYfNqltV9/hWCqBywINIR+5dIg6JTJ72pcEpEjcYgXkE2YEFXV1JHnsKgbLWNlhScqb2UmyRkQyytRLtL+38TGxkxCflmO+5Z8CSSNY7GidjMIZ7Q4zMjA2n1nGrlTDkzwDCsw+wqFPGQA179cnfGWOWRVruj16z6XyvxvjJwbz0wQZ75XK5tKSb7FNyeIEs4TT4jk+S4dhPeAUC5y+bDYirYgM4GC7uEnztnZyaVWQ7B381AK4Qdrwt51ZqExKbQpTUNn+EjqoTwvqNj4kqx5QUCI0ThS/YkOxJCXmPUWZbhjpCg56i+2aB6CmK2JGhn57K5mj0MNdBXA4/WnwH6XoPWJzK5Nyu2zB3nAZp+S5hpQs+p1vN1/wsjk=
+        KEYS
+        echo "GIT_SSH_COMMAND=ssh -i $HOME/.ssh/feed_key -o IdentitiesOnly=yes" >> "$GITHUB_ENV"
+        commit=$(GIT_SSH_COMMAND="ssh -i $HOME/.ssh/feed_key -o IdentitiesOnly=yes" \
+          git ls-remote git@github.com:CESNET/feed-the-marmots.git HEAD | cut -f1)
+        echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+    # Keep the image name in sync with `container` of the jobs.
+    - uses: actions/cache@v6
+      id: prefix
+      with:
+        path: ~/.local/owrt-host
+        key: owrt-host-ubuntu-26.04-${{ hashFiles('scripts/build-host-deps.sh', 'scripts/host-patches/**') }}-${{ steps.feed.outputs.commit }}
+
+    - name: Build the host prefix
+      if: steps.prefix.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        FEED_COMMIT: ${{ steps.feed.outputs.commit }}
+      run: |
+        apt-get install -y --no-install-recommends \
+          build-essential cmake ninja-build patch autoconf automake libtool pkg-config \
+          libpcap-dev libssl-dev liblz4-dev libfuse3-dev libunwind-dev
+        git clone -q git@github.com:CESNET/feed-the-marmots.git "$RUNNER_TEMP/feed"
+        git -C "$RUNNER_TEMP/feed" checkout -q "$FEED_COMMIT"
+        FEED_DIR="$RUNNER_TEMP/feed" scripts/build-host-deps.sh

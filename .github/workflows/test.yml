@@ -13,8 +13,26 @@ env:
   DEBIAN_FRONTEND: noninteractive
 
 jobs:
+  # Builds the host prefix once, so that the jobs of the matrix only restore it from the cache.
+  host-deps:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    container: ubuntu:26.04
+    steps:
+      - name: Install tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates
+
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/host-deps
+        with:
+          deploy-key: ${{ secrets.FEED_DEPLOY_KEY }}
+
   test:
     name: test (${{ matrix.preset }})
+    needs: host-deps
     runs-on: ubuntu-latest
     timeout-minutes: 30
     container: ubuntu:26.04
@@ -30,6 +48,10 @@ jobs:
             build-essential g++-14 clang cmake ninja-build git ca-certificates
 
       - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/host-deps
+        with:
+          deploy-key: ${{ secrets.FEED_DEPLOY_KEY }}
 
       - name: Configure
         run: cmake --preset ${{ matrix.preset }} -DMARMOT_WERROR=ON

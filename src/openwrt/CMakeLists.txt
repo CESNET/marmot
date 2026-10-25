@@ -58,3 +58,8 @@ marmot_add_unit_tests(marmot_openwrt_test
         owrt_ubox
         owrt_ubus
 )
+
+# Tests of other layers that talk to ubus themselves (the one of the daemon's API) use these.
+foreach(target owrt_ubox owrt_blobmsg_json owrt_ubus)
+    set_target_properties(${target} PROPERTIES IMPORTED_GLOBAL TRUE)
+endforeach()

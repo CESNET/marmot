@@ -120,6 +120,10 @@ class Inventory {
     /// @return False if the annotation is new and half the device limit (at most 500) is reached.
     bool annotate(const MacAddr& mac, UserAnnotation annotation);
 
+    /// Removes the annotation of a device, which stays otherwise.
+    /// @return Whether there was one.
+    bool removeAnnotation(const MacAddr& mac);
+
     /// Removes a device with its annotation and address ownership.
     /// @return Whether anything was removed.
     bool forgetDevice(const MacAddr& mac);

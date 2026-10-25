@@ -386,6 +386,8 @@ void Inventory::restoreAnnotation(const MacAddr& mac, UserAnnotation annotation)
     annotations_.insert_or_assign(mac, std::move(annotation));
 }
 
+bool Inventory::removeAnnotation(const MacAddr& mac) { return annotations_.erase(mac) != 0; }
+
 bool Inventory::forgetDevice(const MacAddr& mac) {
     const bool had_device = devices_.find(mac) != nullptr;
     removeDevice(mac);

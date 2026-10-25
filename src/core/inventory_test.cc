@@ -114,6 +114,16 @@ TEST_CASE("setLimits raises the device limit at once and a lower one removes not
     CHECK(f.inventory.devices().size() == 3);
 }
 
+TEST_CASE("an annotation can be removed without the device", "[inventory]") {
+    Fixture f;
+    f.inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");
+    CHECK(f.inventory.annotate(mac(1), note("Alice")));
+    CHECK(f.inventory.removeAnnotation(mac(1)));
+    CHECK_FALSE(f.inventory.removeAnnotation(mac(1)));
+    CHECK(f.inventory.device(mac(1)) != nullptr);
+    CHECK(f.inventory.annotations().empty());
+}
+
 TEST_CASE("a neighbour entry creates an online device and publishes its events", "[inventory]") {
     Fixture f;
     f.inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");

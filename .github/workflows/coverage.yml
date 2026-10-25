@@ -1,0 +1,52 @@
+name: coverage
+on:
+  push:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DEBIAN_FRONTEND: noninteractive
+
+jobs:
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: ubuntu:26.04
+    steps:
+      - name: Install tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build git ca-certificates python3 python3-venv
+
+      - uses: actions/checkout@v7
+
+      # actions/setup-python has no builds for this image.
+      - name: Install gcovr
+        run: |
+          python3 -m venv /opt/venv
+          /opt/venv/bin/pip install -r requirements.dev.txt
+          echo /opt/venv/bin >> "$GITHUB_PATH"
+
+      - name: Configure
+        run: cmake --preset coverage
+
+      - name: Build
+        run: cmake --build --preset coverage
+
+      - name: Test
+        run: ctest --preset coverage
+
+      # gcovr.cfg sets the sources and prints the summary. No threshold is enforced.
+      - name: Report
+        run: gcovr --txt --html-details coverage/
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: coverage-html
+          path: coverage/

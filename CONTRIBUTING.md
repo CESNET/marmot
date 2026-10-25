@@ -35,11 +35,22 @@ again after adding source files.
 | `release` | `-Os`, like the OpenWrt packages |
 | `gcc14` | GCC 14, the compiler and libstdc++ of OpenWrt 25.12 |
 | `clang` | clang, which rejects some code that GCC accepts |
+| `coverage` | Debug with gcov, for the coverage report |
 
 ```sh
 cmake --preset asan
 cmake --build --preset asan
 ctest --preset asan
+```
+
+Test coverage comes from gcovr (in `requirements.dev.txt`), configured by `gcovr.cfg`. CI prints
+the summary and keeps the HTML report as the `coverage-html` artifact.
+
+```sh
+cmake --preset coverage
+cmake --build --preset coverage
+ctest --preset coverage
+gcovr --html-details build-coverage/html/
 ```
 
 Unit tests sit next to the code as `<name>_test.cc`. `tests/` holds the shared test support and

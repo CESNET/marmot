@@ -1,0 +1,283 @@
+// Runs the real marmotd against a private ubusd and talks to it with the `ubus` command line
+// tool, as an operator would. Skipped when there is no ubusd or no ubus tool.
+
+#include <signal.h>  // NOLINT(modernize-deprecated-headers): kill() is not in <csignal>.
+#include <spawn.h>
+#include <stdio.h>  // NOLINT(modernize-deprecated-headers): popen() is not in <cstdio>.
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <fstream>
+#include <ios>
+#include <iterator>
+#include <memory>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include "openwrt/blob.h"
+#include "tests/support/blob_path.h"
+#include "tests/support/private_ubusd.h"
+#include "tests/support/temp_dir.h"
+
+extern char** environ;  // NOLINT(readability-redundant-declaration)
+
+namespace marmot {
+namespace {
+
+using std::chrono::milliseconds;
+using std::chrono::seconds;
+using test::hasAt;
+using test::numberAt;
+using test::stringAt;
+
+/// Where CMake built marmotd and found the ubus tool (empty if it did not).
+constexpr const char* kMarmotd = MARMOTD_PATH;
+constexpr const char* kUbusTool = UBUS_TOOL_PATH;
+
+constexpr const char* kMac = R"({"mac":"02:00:00:00:00:01"})";
+constexpr const char* kConfig = "config main 'main'\n\tlist network 'lan'\n";
+
+/// Returns the content of the file at @p path, empty if there is none.
+std::string slurp(const std::string& path) {
+    std::ifstream file(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(file), {}};
+}
+
+/// What a command printed and how it ended.
+struct Output {
+    std::string text;  ///< Standard output and error.
+    int status = -1;   ///< The exit status.
+};
+
+/// Runs @p command in a shell.
+Output run(const std::string& command) {
+    Output output;
+    FILE* pipe = popen((command + " 2>&1").c_str(), "r");
+    if (pipe == nullptr) {
+        return output;
+    }
+    std::array<char, 4096> buffer{};
+    while (const size_t got = fread(buffer.data(), 1, buffer.size(), pipe)) {
+        output.text.append(buffer.data(), got);
+    }
+    const int code = pclose(pipe);
+    output.status = WIFEXITED(code) ? WEXITSTATUS(code) : -1;
+    return output;
+}
+
+/// One marmotd process with the directories it works in, which outlive a restart.
+class Marmotd {
+  public:
+    /// Uses the private ubusd @p ubusd and writes the configuration @p config.
+    Marmotd(const test::PrivateUbusd& ubusd, const std::string& config)
+        : socket_(ubusd.socketPath()) {
+        write("conf/marmot", config);
+        mkdir(dir_.file("state").c_str(), 0755);
+    }
+
+    Marmotd(const Marmotd&) = delete;
+    Marmotd& operator=(const Marmotd&) = delete;
+    ~Marmotd() { stop(); }
+
+    /// Writes the file @p name below the work directory, making its directory.
+    void write(const std::string& name, const std::string& content) {
+        mkdir(dir_.file(name.substr(0, name.rfind('/'))).c_str(), 0755);
+        dir_.write(name, content);
+    }
+
+    /// Starts marmotd and waits until it serves the object.
+    bool start() {
+        std::vector<std::string> args = {kMarmotd,           "--ubus-socket",     socket_,
+                                         "--uci-confdir",    dir_.file("conf"),   "--state-dir",
+                                         dir_.file("state"), "--run-dir",         dir_.file("run"),
+                                         "--plugin-dir",     dir_.file("plugins")};
+        std::vector<char*> argv;
+        argv.reserve(args.size() + 1);
+        for (std::string& arg : args) {
+            argv.push_back(arg.data());
+        }
+        argv.push_back(nullptr);
+        if (posix_spawn(&pid_, kMarmotd, nullptr, nullptr, argv.data(), environ) != 0) {
+            pid_ = -1;
+            return false;
+        }
+        const auto deadline = std::chrono::steady_clock::now() + seconds{10};
+        while (std::chrono::steady_clock::now() < deadline) {
+            if (run(std::string(kUbusTool) + " -s " + socket_ + " list marmot").status == 0) {
+                return true;
+            }
+            std::this_thread::sleep_for(milliseconds{50});
+        }
+        return false;
+    }
+
+    /// Calls @p method with the JSON @p arguments and returns the reply.
+    BlobBuilder call(const std::string& method, const std::string& arguments = "{}") const {
+        const std::string command = std::string(kUbusTool) + " -s " + socket_ + " call marmot " +
+                                    method + " '" + arguments + "'";
+        return BlobBuilder::fromJson(run(command).text).value_or(BlobBuilder());
+    }
+
+    /// Sends SIGTERM and returns the exit code, -1 if marmotd did not exit.
+    int stop() {
+        if (pid_ <= 0) {
+            return -1;
+        }
+        kill(pid_, SIGTERM);
+        int status = 0;
+        const pid_t done = waitpid(pid_, &status, 0);
+        pid_ = -1;
+        return done > 0 && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    }
+
+    /// Returns the path of the file @p name in the state directory.
+    std::string state(const std::string& name) const { return dir_.file("state/" + name); }
+
+    /// Returns the path of the state directory.
+    std::string stateDir() const { return dir_.file("state"); }
+
+    /// Calls @p method and returns everything the ubus tool printed, also for a failed call.
+    std::string callRaw(const std::string& method, const std::string& arguments) const {
+        return run(std::string(kUbusTool) + " -s " + socket_ + " call marmot " + method + " '" +
+                   arguments + "'")
+            .text;
+    }
+
+    /// Marks the time as synced, like the hotplug script of ntpd.
+    void markTimeSynced() { write("run/time-synced", ""); }
+
+  private:
+    test::TempDir dir_;   ///< Configuration, state, run and plugin directory.
+    std::string socket_;  ///< The private ubusd.
+    pid_t pid_ = -1;      ///< The process, -1 when it does not run.
+};
+
+/// Returns a private ubusd, or skips the test when there is none or no ubus tool.
+std::unique_ptr<test::PrivateUbusd> startBus() {
+    if (kMarmotd[0] == '\0' || kUbusTool[0] == '\0') {
+        SKIP("the ubus tool was not found at build time");
+    }
+    auto bus = test::PrivateUbusd::start();
+    if (!bus) {
+        SKIP(bus.error());
+    }
+    return std::move(bus).value_or(nullptr);
+}
+
+TEST_CASE("marmotd answers status and says what is wrong with the time", "[marmotd]") {
+    const auto bus = startBus();
+    Marmotd daemon(*bus, kConfig);
+    REQUIRE(daemon.start());
+    const BlobBuilder status = daemon.call("status");
+    CHECK(stringAt(status.view(), {"storage", "state"}) == "ready");
+    CHECK(stringAt(status.view(), {"time", "state"}) == "waiting");
+    CHECK(status.toJson().find("time not synced") != std::string::npos);
+    CHECK(numberAt(status.view(), {"counters", "device_limit"}) > 0);
+    CHECK(hasAt(status.view(), {"api_version"}));
+}
+
+TEST_CASE("an annotation survives a reload", "[marmotd]") {
+    const auto bus = startBus();
+    Marmotd daemon(*bus, kConfig);
+    REQUIRE(daemon.start());
+    daemon.call("device_set", R"({"mac":"02:00:00:00:00:01","name":"Laptop"})");
+    daemon.write("conf/marmot", std::string(kConfig) + "\toption max_devices '200'\n");
+    const BlobBuilder reloaded = daemon.call("reload");
+    CHECK(hasAt(reloaded.view(), {"ok"}));
+    CHECK(stringAt(daemon.call("device", kMac).view(), {"annotation", "name"}) == "Laptop");
+    CHECK(numberAt(daemon.call("status").view(), {"counters", "annotations"}) == 1);
+    CHECK(numberAt(daemon.call("status").view(), {"counters", "device_limit"}) == 200);
+}
+
+TEST_CASE("a SIGTERM writes the state and the next start loads it", "[marmotd]") {
+    const auto bus = startBus();
+    Marmotd daemon(*bus, kConfig);
+    daemon.markTimeSynced();
+    REQUIRE(daemon.start());
+    daemon.call("device_set", R"({"mac":"02:00:00:00:00:01","name":"Laptop"})");
+    CHECK(daemon.stop() == 0);
+    CHECK(slurp(daemon.state("user.jsonl")).find("Laptop") != std::string::npos);
+    CHECK(slurp(daemon.state("inventory.jsonl")).find("\"runtime\"") != std::string::npos);
+    CHECK(slurp(daemon.state("alerts.jsonl")).find("next_id") != std::string::npos);
+
+    REQUIRE(daemon.start());
+    const BlobBuilder status = daemon.call("status");
+    CHECK(stringAt(status.view(), {"persistence", "user", "load"}) == "loaded");
+    CHECK(stringAt(daemon.call("device", kMac).view(), {"annotation", "name"}) == "Laptop");
+}
+
+TEST_CASE("a reload reports what it ignored", "[marmotd]") {
+    const auto bus = startBus();
+    Marmotd daemon(*bus, kConfig);
+    REQUIRE(daemon.start());
+    daemon.write("conf/marmot", std::string(kConfig) + "\toption sensitivity 'extreme'\n");
+    const BlobBuilder reloaded = daemon.call("reload");
+    CHECK(reloaded.toJson().find("sensitivity") != std::string::npos);
+    CHECK(daemon.call("status").toJson().find("sensitivity") != std::string::npos);
+}
+
+TEST_CASE("marmotd exits with an error when there is no ubusd", "[marmotd]") {
+    if (kMarmotd[0] == '\0') {
+        SKIP("marmotd was not built");
+    }
+    const test::TempDir dir;
+    mkdir(dir.file("state").c_str(), 0755);
+    const Output output = run(std::string(kMarmotd) + " --ubus-socket " + dir.file("none") +
+                              " --state-dir " + dir.file("state") + " --run-dir " +
+                              dir.file("run") + " --uci-confdir " + dir.path() + " --log-stderr");
+    CHECK(output.status == 1);
+    CHECK(output.text.find("cannot connect to ubus") != std::string::npos);
+}
+
+TEST_CASE("an ignore rule is kept in the user file", "[marmotd]") {
+    const auto bus = startBus();
+    Marmotd daemon(*bus, kConfig);
+    REQUIRE(daemon.start());
+    CHECK(hasAt(daemon.call("ignore_add", R"({"alert_type":"scan"})").view(), {"id"}));
+    CHECK(slurp(daemon.state("user.jsonl")).find("scan") != std::string::npos);
+}
+
+TEST_CASE("marmotd serves the object while it waits for the storage", "[marmotd]") {
+    const auto bus = startBus();
+    Marmotd daemon(*bus, kConfig);
+    // The state directory is a mount point of the fstab that is not mounted.
+    daemon.write("conf/fstab", "config mount\n\toption target '" + daemon.stateDir() + "'\n");
+    REQUIRE(daemon.start());
+    const BlobBuilder status = daemon.call("status");
+    CHECK(stringAt(status.view(), {"storage", "state"}) == "waiting");
+    CHECK(status.toJson().find("storage unavailable") != std::string::npos);
+    const std::string failed =
+        daemon.callRaw("device_set", R"({"mac":"02:00:00:00:00:01","name":"x"})");
+    CHECK(failed.find("storage unavailable") != std::string::npos);
+    CHECK(daemon.stop() == 0);
+}
+
+TEST_CASE("marmotd refuses a bad command line and prints its usage", "[marmotd]") {
+    if (kMarmotd[0] == '\0') {
+        SKIP("marmotd was not built");
+    }
+    const Output bad = run(std::string(kMarmotd) + " --bogus");
+    CHECK(bad.status == 2);
+    CHECK(bad.text.find("unknown option --bogus") != std::string::npos);
+    CHECK(bad.text.find("Usage:") != std::string::npos);
+}
+
+TEST_CASE("marmotd prints its usage for --help and exits normally", "[marmotd]") {
+    if (kMarmotd[0] == '\0') {
+        SKIP("marmotd was not built");
+    }
+    const Output help = run(std::string(kMarmotd) + " --help");
+    CHECK(help.status == 0);
+    CHECK(help.text.find("--ubus-socket") != std::string::npos);
+}
+
+}  // namespace
+}  // namespace marmot

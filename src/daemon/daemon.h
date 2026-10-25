@@ -1,0 +1,86 @@
+#pragma once
+
+#include <cstddef>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "core/clock.h"
+#include "core/core.h"
+#include "core/event_bus.h"
+#include "core/timer.h"
+#include "daemon/api.h"
+#include "daemon/config.h"
+#include "daemon/module_manager.h"
+#include "daemon/options.h"
+#include "daemon/persistence.h"
+#include "daemon/time_sync.h"
+#include "openwrt/blob.h"
+#include "openwrt/ubus.h"
+#include "openwrt/uloop.h"
+
+namespace marmot {
+
+/// marmotd: the Core with its persistence, the modules, the wall time and the `marmot` ubus
+/// object, wired together.
+///
+/// A Uloop must exist before the daemon and outlive it. Nothing happens in the constructor.
+/// start() schedules the start-up on the loop, so that waiting for the storage and the loading
+/// run on timers and a signal during them is not lost. The order is: the configuration, the
+/// ubus object (so that the status shows the wait for the storage, reads return what there is and
+/// writes fail with `storage unavailable`), the storage with the wait for its mount point, the
+/// load, the cleanup of the alerts that no module can close, and the modules.
+class Daemon {
+  public:
+    /// Reads the configuration and builds the parts, which do not run yet.
+    explicit Daemon(DaemonOptions options);
+
+    Daemon(const Daemon&) = delete;
+    Daemon& operator=(const Daemon&) = delete;
+    ~Daemon() = default;
+
+    /// Schedules the start-up on the loop.
+    void start();
+
+    /// Writes the state, stops the modules and takes the ubus object down. Call it once, after
+    /// the loop ended.
+    void shutdown();
+
+    /// Returns the exit code: 0, or 1 if the start-up failed.
+    int exitCode() const { return exit_code_; }
+
+  private:
+    /// The first step on the loop: serves the ubus object, then starts the persistence.
+    void begin();
+    /// The storage is decided and loaded: cleans up and starts the modules.
+    void onStorageReady();
+    /// Reads the configuration again and applies it. Returns what it ignored.
+    std::vector<std::string> reload();
+    /// Fills the reply of the `status` call.
+    void fillStatus(BlobBuilder& out);
+    /// Applies the settings of @p next that a reload can change.
+    void applyConfig(Config& next);
+    /// Ends the loop with a failure.
+    void fail(const std::string& message);
+
+    DaemonOptions options_;      ///< The command line.
+    Config config_;              ///< The configuration in use.
+    size_t device_limit_ = 0;    ///< The effective device limit.
+    SyncMarker marker_;          ///< The file that the ntpd hotplug script creates.
+    SystemClock clock_;          ///< Time, with the sync state from the marker.
+    UloopTimerFactory timers_;   ///< The timers of everything below.
+    Core core_;                  ///< The state.
+    Persistence persistence_;    ///< Loads and writes the state.
+    Subscription device_added_;  ///< Asks for a snapshot when a device is new.
+    /// The connection and the object come before the modules, which may use ubus later and so
+    /// have to be destroyed before the connection.
+    std::unique_ptr<UbusConnection> connection_;  ///< The connection to ubusd.
+    std::unique_ptr<MarmotApi> api_;              ///< The `marmot` object.
+    /// Declared after what the modules use, so that it is destroyed before it.
+    ModuleManager modules_;
+    WallTimeFallback wall_time_;          ///< Makes the time usable without NTP.
+    std::unique_ptr<Timer> start_timer_;  ///< Runs begin() on the loop.
+    int exit_code_ = 0;                   ///< What main() returns.
+};
+
+}  // namespace marmot

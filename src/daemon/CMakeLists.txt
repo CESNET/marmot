@@ -4,16 +4,25 @@ add_library(marmot_daemon STATIC
     api.cc
     builtin_modules.cc
     config.cc
+    daemon.cc
     jsonl.cc
+    log.cc
     module_manager.cc
+    options.cc
     persistence.cc
     serialize.cc
     status.cc
     time_sync.cc
 )
+target_compile_definitions(marmot_daemon PRIVATE MARMOT_VERSION="${PROJECT_VERSION}")
 target_link_libraries(marmot_daemon
     PUBLIC marmot_openwrt marmot_core
     PRIVATE marmot_defaults)
+# What plugins call is the core and the OpenWrt wrappers, so only they are exported by marmotd.
+# The daemon's own symbols stay hidden, which keeps the dynamic symbol table small.
+set_target_properties(marmot_daemon PROPERTIES
+    CXX_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN ON)
 
 marmot_add_unit_tests(marmot_daemon_test
     SOURCES
@@ -21,6 +30,7 @@ marmot_add_unit_tests(marmot_daemon_test
         config_test.cc
         jsonl_test.cc
         module_manager_test.cc
+        options_test.cc
         persistence_test.cc
         serialize_test.cc
         status_test.cc
@@ -33,5 +43,18 @@ marmot_add_unit_tests(marmot_daemon_test
         owrt_ubus
 )
 
+# marmotd links the core and the OpenWrt wrappers completely and exports them (ENABLE_EXPORTS),
+# so that the plugins, which link none of it, call the functions of the process that loads them.
+add_executable(marmotd main.cc)
+target_compile_definitions(marmotd PRIVATE MARMOT_VERSION="${PROJECT_VERSION}")
+target_link_libraries(marmotd PRIVATE
+    marmot_daemon marmot_defaults
+    "$<LINK_LIBRARY:WHOLE_ARCHIVE,marmot_openwrt>"
+    "$<LINK_LIBRARY:WHOLE_ARCHIVE,marmot_core>")
+set_target_properties(marmotd PROPERTIES
+    ENABLE_EXPORTS ON
+    CXX_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN ON)
+install(TARGETS marmotd RUNTIME DESTINATION "${CMAKE_INSTALL_SBINDIR}")
 install(PROGRAMS "${PROJECT_SOURCE_DIR}/files/etc/hotplug.d/ntp/25-marmot"
     DESTINATION "${CMAKE_INSTALL_SYSCONFDIR}/hotplug.d/ntp")

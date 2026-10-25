@@ -51,6 +51,16 @@ class History {
         return std::move(dropped->value);
     }
 
+    /// Adds a loaded entry as the most recently seen, with the times it was stored with.
+    ///
+    /// Entries are loaded least recently seen first. A value that is already in the history is
+    /// ignored, and a full history drops its least recently seen entry.
+    void restore(const T& value, TimePoint first_seen, TimePoint last_seen) {
+        if (find(value) == nullptr) {
+            entries_.push(Entry{.value = value, .first_seen = first_seen, .last_seen = last_seen});
+        }
+    }
+
     /// Returns the entry of @p value, or nullptr if it is not in the history.
     const Entry* find(const T& value) const {
         const auto it = std::ranges::find(entries_, value, &Entry::value);
@@ -117,6 +127,13 @@ class ChangeLog {
         const bool transition = !known_ || differs;
         known_ = true;
         return transition;
+    }
+
+    /// Adds a loaded entry as the newest one, without making the current value known.
+    ///
+    /// Entries are loaded oldest first. A full log drops its oldest entry.
+    void restore(const T& value, TimePoint since) {
+        entries_.push(Entry{.value = value, .since = since});
     }
 
     /// Forgets that the current value is known (the entries stay).

@@ -93,6 +93,19 @@ TEST_CASE("History::shiftBefore moves only times before the limit", "[history]")
     CHECK(history.find("old")->first_seen == at(10));
 }
 
+TEST_CASE("History::restore keeps the stored times and the order", "[history]") {
+    History<std::string> history(2);
+    history.restore("a", at(1), at(5));
+    history.restore("a", at(2), at(6));
+    history.restore("b", at(3), at(7));
+    CHECK(values(history) == std::vector<std::string>{"a", "b"});
+    CHECK(history.find("a")->first_seen == at(1));
+    CHECK(history.find("a")->last_seen == at(5));
+
+    history.restore("c", at(4), at(8));
+    CHECK(values(history) == std::vector<std::string>{"b", "c"});
+}
+
 TEST_CASE("ChangeLog reports transitions only", "[history]") {
     ChangeLog<bool> log(4);
     CHECK_FALSE(log.current().has_value());
@@ -146,6 +159,20 @@ TEST_CASE("ChangeLog after setUnknown appends only a different value", "[history
         CHECK(log.size() == 3);
     }
     CHECK(log.current().has_value());
+}
+
+TEST_CASE("ChangeLog::restore appends and leaves the current value unknown", "[history]") {
+    ChangeLog<int> log(2);
+    log.restore(1, at(1));
+    log.restore(2, at(2));
+    log.restore(3, at(3));
+    CHECK(log.size() == 2);
+    CHECK(log.newest()->value == 3);
+    CHECK(log.newest()->since == at(3));
+    CHECK_FALSE(log.current().has_value());
+    // The first report is a transition even though it equals the newest entry.
+    CHECK(log.report(3, at(4)));
+    CHECK(log.size() == 2);
 }
 
 TEST_CASE("ChangeLog::shiftBefore moves only times before the limit", "[history]") {

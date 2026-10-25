@@ -8,3 +8,9 @@ struct blob_attr;
 struct blob_buf;
 // NOLINTNEXTLINE(readability-identifier-naming)
 struct ubus_context;
+// NOLINTNEXTLINE(readability-identifier-naming)
+struct uci_context;
+// NOLINTNEXTLINE(readability-identifier-naming)
+struct uci_section;
+// NOLINTNEXTLINE(readability-identifier-naming)
+struct uci_package;

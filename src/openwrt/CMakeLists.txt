@@ -25,18 +25,27 @@ set_target_properties(owrt_ubus PROPERTIES
     INTERFACE_INCLUDE_DIRECTORIES "${UBUS_INCLUDE_DIR}"
     INTERFACE_LINK_LIBRARIES owrt_ubox)
 
+find_library(UCI_LIBRARY NAMES uci REQUIRED)
+find_path(UCI_INCLUDE_DIR uci.h REQUIRED)
+add_library(owrt_uci UNKNOWN IMPORTED)
+set_target_properties(owrt_uci PROPERTIES
+    IMPORTED_LOCATION "${UCI_LIBRARY}"
+    INTERFACE_INCLUDE_DIRECTORIES "${UCI_INCLUDE_DIR}")
+
 add_library(marmot_openwrt STATIC
     blob.cc
+    uci.cc
     ubus.cc
     uloop.cc
 )
 target_link_libraries(marmot_openwrt
     PUBLIC marmot_core
-    PRIVATE marmot_defaults owrt_ubox owrt_blobmsg_json owrt_ubus)
+    PRIVATE marmot_defaults owrt_ubox owrt_blobmsg_json owrt_ubus owrt_uci)
 
 marmot_add_unit_tests(marmot_openwrt_test
     SOURCES
         blob_test.cc
+        uci_test.cc
         ubus_test.cc
         uloop_test.cc
     LIBRARIES

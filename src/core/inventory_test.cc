@@ -316,7 +316,9 @@ TEST_CASE("untrusted strings are cut at a UTF-8 character boundary", "[inventory
 
     const std::string banner = std::string(127, 'b') + "\xE2\x82\xAC";
     f.inventory.serviceSeen(mac(1), 22, banner);
-    CHECK(device->services.find(22)->banner == std::string(127, 'b'));
+    const ServiceInfo* service = device->services.find(22);
+    REQUIRE(service != nullptr);
+    CHECK(service->banner == std::string(127, 'b'));
 
     f.inventory.wifiStation(mac(1), station("lan1", name));
     CHECK(device->wifi.value_or(WifiStation{}).ssid == std::string(63, 'a'));
@@ -688,9 +690,13 @@ TEST_CASE("correcting times moves only times before the process start", "[invent
     const Device* corrected = f.inventory.device(mac(1));
     CHECK(corrected->first_seen == loaded - seconds{100});
     CHECK(corrected->last_seen == loaded - seconds{100});
-    CHECK(corrected->addrs.find(ip("192.168.1.10"))->last_seen == loaded - seconds{100});
+    const auto* addr = corrected->addrs.find(ip("192.168.1.10"));
+    REQUIRE(addr != nullptr);
+    CHECK(addr->last_seen == loaded - seconds{100});
     CHECK(corrected->online.begin()->since == loaded - seconds{100});
-    CHECK(corrected->services.find(22)->first_seen == loaded - seconds{100});
+    const ServiceInfo* service = corrected->services.find(22);
+    REQUIRE(service != nullptr);
+    CHECK(service->first_seen == loaded - seconds{100});
     CHECK(f.inventory.device(mac(2))->last_seen == since_boot);
 }
 
@@ -855,7 +861,9 @@ TEST_CASE("restored strings are cut like the ones the mutators are given", "[inv
     REQUIRE(stored->attached.size() == 1);
     CHECK(stored->attached.newest()->value.switch_id == std::string(64, 'x'));
     CHECK(stored->attached.newest()->value.name == std::string(64, 'x'));
-    CHECK(stored->services.find(80)->banner == std::string(128, 'x'));
+    const ServiceInfo* service = stored->services.find(80);
+    REQUIRE(service != nullptr);
+    CHECK(service->banner == std::string(128, 'x'));
     const PortRef cut{.switch_id = std::string(64, 'x'), .name = std::string(64, 'x')};
     CHECK(f.inventory.ports().find(cut) != nullptr);
 }

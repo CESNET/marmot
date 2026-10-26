@@ -44,6 +44,7 @@ extern "C" {
 #include "tests/support/counting_ids.h"
 #include "tests/support/manual_clock.h"
 #include "tests/support/private_ubusd.h"
+#include "tests/support/stored_alert.h"
 #include "tests/support/temp_dir.h"
 
 namespace marmot {
@@ -656,7 +657,7 @@ TEST_CASE("alert_ack that cannot write says the change is not saved", "[api]") {
     const Reply reply = env->callWith("alert_ack", R"({"id":998})");
     CHECK(reply.status == UBUS_STATUS_UNKNOWN_ERROR);
     CHECK(stringAt(reply.view(), {"error"}).starts_with("changed in memory, not saved: "));
-    CHECK(env->core.alerts.find(998)->acked.has_value());
+    CHECK(test::storedAlert(env->core.alerts, 998).acked.has_value());
 }
 
 TEST_CASE("the ignore rule and forget calls say when the change is not saved", "[api]") {

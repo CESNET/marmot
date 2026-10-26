@@ -12,6 +12,7 @@
 #include "tests/scenarios/scenario.h"
 #include "tests/support/counting_ids.h"
 #include "tests/support/manual_clock.h"
+#include "tests/support/stored_alert.h"
 
 namespace marmot::test {
 namespace {
@@ -31,7 +32,7 @@ TEST_CASE("a condition that stays active folds into one alert and sends one mess
 
     CHECK(s.notified.size() == 1);
     CHECK(s.core->alerts.alerts().size() == 1);
-    CHECK(s.core->alerts.find(1)->count == 4);
+    CHECK(test::storedAlert(s.core->alerts, 1).count == 4);
 }
 
 TEST_CASE("a flap inside the window produces no notification", "[alerts]") {
@@ -64,7 +65,7 @@ TEST_CASE("a resolution on hold is sent after 5 minutes with the time it was put
     s.advance(minutes{1});
     REQUIRE(s.notified.size() == 2);
     CHECK(s.notified[1].resolved == held);
-    CHECK_FALSE(isOpen(*s.core->alerts.find(1)));
+    CHECK_FALSE(isOpen(test::storedAlert(s.core->alerts, 1)));
 }
 
 TEST_CASE(
@@ -76,7 +77,7 @@ TEST_CASE(
     s.advance(minutes{10});
     s.core->alerts.fire(kOneOff, mac(1), "22");
     CHECK(s.notified.size() == 1);
-    CHECK(s.core->alerts.find(1)->count == 2);
+    CHECK(test::storedAlert(s.core->alerts, 1).count == 2);
 
     s.core->alerts.acknowledge(1);
     s.core->alerts.fire(kOneOff, mac(1), "22");
@@ -96,7 +97,7 @@ TEST_CASE("an ignore rule added while an alert is open resolves it silently and 
     const std::optional<uint32_t> rule = s.core->alerts.addIgnore(std::nullopt, mac(1));
     REQUIRE(rule.has_value());
     CHECK(s.notified.empty());
-    CHECK_FALSE(isOpen(*s.core->alerts.find(1)));
+    CHECK_FALSE(isOpen(test::storedAlert(s.core->alerts, 1)));
 
     s.core->alerts.set(kCondition, mac(1), "", true);
     s.core->alerts.fire(kOneOff, mac(1), "22");
@@ -121,7 +122,7 @@ TEST_CASE("forgetting a device with an open alert resolves the alert and notifie
     REQUIRE(s.notified.size() == 1);
     CHECK(s.notified[0].resolved.has_value());
     CHECK(s.notified[0].subject == Subject{mac(1)});
-    CHECK_FALSE(isOpen(*s.core->alerts.find(1)));
+    CHECK_FALSE(isOpen(test::storedAlert(s.core->alerts, 1)));
 }
 
 TEST_CASE("the history is bounded: closed alerts go oldest first, open ones stay", "[alerts]") {
@@ -157,8 +158,8 @@ TEST_CASE("every kind of change bumps the sequence number of the alert", "[alert
     AlertManager& alerts = s.core->alerts;
     uint64_t seq = 0;
     const auto bumped = [&] {
-        const bool result = alerts.find(1)->seq > seq;
-        seq = alerts.find(1)->seq;
+        const bool result = test::storedAlert(alerts, 1).seq > seq;
+        seq = test::storedAlert(alerts, 1).seq;
         return result;
     };
     alerts.set(kCondition, mac(1), "", true);
@@ -175,7 +176,7 @@ TEST_CASE("every kind of change bumps the sequence number of the alert", "[alert
     CHECK(bumped());
     s.advance(minutes{6});
     CHECK(bumped());
-    CHECK_FALSE(isOpen(*alerts.find(1)));
+    CHECK_FALSE(isOpen(test::storedAlert(alerts, 1)));
 }
 
 TEST_CASE("a silent resolution and a one-off repeat also bump the sequence number", "[alerts]") {
@@ -183,16 +184,16 @@ TEST_CASE("a silent resolution and a one-off repeat also bump the sequence numbe
     AlertManager& alerts = s.core->alerts;
     alerts.set(kCondition, mac(1), "", true);
     alerts.fire(kOneOff, mac(2), "22");
-    const uint64_t condition_seq = alerts.find(1)->seq;
-    const uint64_t one_off_seq = alerts.find(2)->seq;
+    const uint64_t condition_seq = test::storedAlert(alerts, 1).seq;
+    const uint64_t one_off_seq = test::storedAlert(alerts, 2).seq;
 
     alerts.fire(kOneOff, mac(2), "22");
-    CHECK(alerts.find(2)->seq > one_off_seq);
-    CHECK(alerts.find(2)->count == 2);
+    CHECK(test::storedAlert(alerts, 2).seq > one_off_seq);
+    CHECK(test::storedAlert(alerts, 2).count == 2);
 
     REQUIRE(alerts.addIgnore(kCondition, mac(1)).has_value());
-    CHECK(alerts.find(1)->seq > condition_seq);
-    CHECK(alerts.find(1)->resolved.has_value());
+    CHECK(test::storedAlert(alerts, 1).seq > condition_seq);
+    CHECK(test::storedAlert(alerts, 1).resolved.has_value());
 }
 
 TEST_CASE("after a restart the alerts keep their ids and a new run starts", "[alerts]") {
@@ -204,7 +205,7 @@ TEST_CASE("after a restart the alerts keep their ids and a new run starts", "[al
 
     CHECK(s.core->alerts.run() != run);
     CHECK(s.core->alerts.nextSeq() == 1);
-    CHECK(s.core->alerts.find(1)->seq == 0);
+    CHECK(test::storedAlert(s.core->alerts, 1).seq == 0);
     // The source of the new Core counts from 1 again, and the id of the loaded alert is skipped.
     s.core->alerts.set(kCondition, mac(2), "", true);
     REQUIRE(s.notified.size() == 1);
@@ -221,10 +222,10 @@ TEST_CASE("an important device that is offline after a restart folds into the lo
                                UserAnnotation{.name = "NAS", .important = true, .description = ""});
     s.advance(minutes{10});
     REQUIRE(s.notified.size() == 1);
-    REQUIRE(isOpen(*s.core->alerts.find(1)));
+    REQUIRE(isOpen(test::storedAlert(s.core->alerts, 1)));
 
     s.restart();
-    CHECK(isOpen(*s.core->alerts.find(1)));
+    CHECK(isOpen(test::storedAlert(s.core->alerts, 1)));
 
     // Silent: the device is unknown until it reports or is declared offline after 10 minutes.
     s.advance(minutes{9});
@@ -248,7 +249,7 @@ TEST_CASE(
     s.core->inventory.annotate(mac(1),
                                UserAnnotation{.name = "NAS", .important = true, .description = ""});
     s.advance(minutes{10});
-    REQUIRE(isOpen(*s.core->alerts.find(1)));
+    REQUIRE(isOpen(test::storedAlert(s.core->alerts, 1)));
 
     s.restart();
     s.advance(minutes{1});
@@ -256,7 +257,7 @@ TEST_CASE(
 
     // Held, still open, nothing sent.
     CHECK(s.notified.empty());
-    CHECK(isOpen(*s.core->alerts.find(1)));
+    CHECK(isOpen(test::storedAlert(s.core->alerts, 1)));
     s.advance(minutes{4});
     CHECK(s.notified.empty());
     s.advance(minutes{1});

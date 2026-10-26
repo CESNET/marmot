@@ -67,6 +67,7 @@ TEST_CASE("CappedMap finds, erases and counts entries", "[capped]") {
     CHECK(*map.find("b") == 2);
     CHECK(map.find("x") == nullptr);
 
+    REQUIRE(map.find("a") != nullptr);
     *map.find("a") = 10;
     const StringMap& const_map = map;
     REQUIRE(const_map.find("a") != nullptr);

@@ -216,8 +216,12 @@ TEST_CASE("module sections give the settings of the modules", "[config]") {
     const ModuleSetting snmp = moduleNamed(config, "snmp");
     CHECK(snmp.enabled);
     CHECK(snmp.options.size() == 2);
-    CHECK(snmp.options.find("interval")->second == std::vector<std::string>{"30"});
-    CHECK(snmp.options.find("target")->second == std::vector<std::string>{"a", "b"});
+    const auto interval = snmp.options.find("interval");
+    const auto target = snmp.options.find("target");
+    REQUIRE(interval != snmp.options.end());
+    REQUIRE(target != snmp.options.end());
+    CHECK(interval->second == std::vector<std::string>{"30"});
+    CHECK(target->second == std::vector<std::string>{"a", "b"});
     CHECK(config.warnings.empty());
 }
 

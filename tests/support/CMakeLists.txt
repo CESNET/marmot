@@ -6,7 +6,8 @@ add_library(marmot_test_support STATIC
     temp_dir.cc
 )
 target_include_directories(marmot_test_support PUBLIC "${PROJECT_SOURCE_DIR}")
-target_link_libraries(marmot_test_support PUBLIC marmot_core)
+# Catch2 (without its main) for the helpers that check what they look up.
+target_link_libraries(marmot_test_support PUBLIC marmot_core Catch2::Catch2)
 target_link_libraries(marmot_test_support PRIVATE marmot_warnings)
 
 # The tests run a private ubusd from the host prefix.

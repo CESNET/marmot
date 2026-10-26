@@ -21,6 +21,7 @@
 #include "tests/support/counting_ids.h"
 #include "tests/support/manual_clock.h"
 #include "tests/support/manual_timer.h"
+#include "tests/support/stored_alert.h"
 
 namespace marmot {
 namespace {
@@ -201,8 +202,8 @@ TEST_CASE("forgetting an address without a device still resolves the alerts abou
     REQUIRE(f.notified.size() == 2);
     CHECK(f.notified[0].resolved.has_value());
     CHECK(f.notified[1].resolved.has_value());
-    CHECK_FALSE(isOpen(*f.core.alerts.find(1)));
-    CHECK_FALSE(isOpen(*f.core.alerts.find(2)));
+    CHECK_FALSE(isOpen(test::storedAlert(f.core.alerts, 1)));
+    CHECK_FALSE(isOpen(test::storedAlert(f.core.alerts, 2)));
 }
 
 TEST_CASE("removing a switch resolves the alerts about it and its ports", "[core]") {
@@ -222,7 +223,7 @@ TEST_CASE("removing a switch resolves the alerts about it and its ports", "[core
     CHECK(f.core.inventory.switches().empty());
     CHECK(f.core.inventory.ports().size() == 0);
     CHECK(f.notified.size() == 2);
-    CHECK(isOpen(*f.core.alerts.find(3)));
+    CHECK(isOpen(test::storedAlert(f.core.alerts, 3)));
 }
 
 TEST_CASE("evicting a device for a new one resolves the alerts about it and notifies", "[core]") {

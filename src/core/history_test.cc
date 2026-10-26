@@ -90,7 +90,7 @@ TEST_CASE("History::shiftBefore moves only times before the limit", "[history]")
 
     // A negative correction moves times forward.
     history.shiftBefore(at(100), -seconds{7});
-    CHECK(history.find("old")->first_seen == at(10));
+    CHECK(old_entry->first_seen == at(10));
 }
 
 TEST_CASE("History::restore keeps the stored times and the order", "[history]") {
@@ -99,8 +99,10 @@ TEST_CASE("History::restore keeps the stored times and the order", "[history]") 
     history.restore("a", at(2), at(6));
     history.restore("b", at(3), at(7));
     CHECK(values(history) == std::vector<std::string>{"a", "b"});
-    CHECK(history.find("a")->first_seen == at(1));
-    CHECK(history.find("a")->last_seen == at(5));
+    const auto* a = history.find("a");
+    REQUIRE(a != nullptr);
+    CHECK(a->first_seen == at(1));
+    CHECK(a->last_seen == at(5));
 
     history.restore("c", at(4), at(8));
     CHECK(values(history) == std::vector<std::string>{"b", "c"});

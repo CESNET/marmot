@@ -17,6 +17,7 @@
 #include "core/tuning.h"
 #include "tests/support/counting_ids.h"
 #include "tests/support/manual_clock.h"
+#include "tests/support/stored_alert.h"
 
 namespace marmot {
 namespace {
@@ -137,8 +138,8 @@ TEST_CASE("a flap window of zero resolves without a hold and leaves other holds 
     REQUIRE(f.notified.size() == 3);
     CHECK(f.notified[2].resolved == f.clock.monotonicNow());
     // The hold that started under the old window is still running.
-    CHECK(isOpen(*f.manager.find(1)));
-    CHECK(f.manager.find(1)->resolving_since.has_value());
+    CHECK(isOpen(test::storedAlert(f.manager, 1)));
+    CHECK(test::storedAlert(f.manager, 1).resolving_since.has_value());
 }
 
 TEST_CASE("a held resolution is sent after the flap window with the time it was put on hold",
@@ -283,9 +284,9 @@ TEST_CASE("resolving a subject resolves its open alerts at once and notifies", "
         CHECK(alert.subject == device(1));
         CHECK(alert.resolved == f.clock.monotonicNow());
     }
-    CHECK(isOpen(*f.manager.find(3)));
+    CHECK(isOpen(test::storedAlert(f.manager, 3)));
     // The one-off alert has no resolution.
-    CHECK_FALSE(f.manager.find(4)->resolved.has_value());
+    CHECK_FALSE(test::storedAlert(f.manager, 4).resolved.has_value());
 }
 
 TEST_CASE("resolving silently resolves the alerts the predicate accepts", "[alerts]") {
@@ -299,8 +300,8 @@ TEST_CASE("resolving silently resolves the alerts the predicate accepts", "[aler
 
     CHECK(count == 1);
     CHECK(f.notified.empty());
-    CHECK(isOpen(*f.manager.find(1)));
-    CHECK_FALSE(isOpen(*f.manager.find(2)));
+    CHECK(isOpen(test::storedAlert(f.manager, 1)));
+    CHECK_FALSE(isOpen(test::storedAlert(f.manager, 2)));
 }
 
 TEST_CASE("acknowledging works on any alert and counts as a change", "[alerts]") {
@@ -310,8 +311,8 @@ TEST_CASE("acknowledging works on any alert and counts as a change", "[alerts]")
     const uint64_t seq = f.manager.nextSeq();
 
     CHECK(f.manager.acknowledge(2));
-    CHECK(f.manager.find(2)->acked.has_value());
-    CHECK(f.manager.find(2)->seq == seq);
+    CHECK(test::storedAlert(f.manager, 2).acked.has_value());
+    CHECK(test::storedAlert(f.manager, 2).seq == seq);
     CHECK_FALSE(f.manager.acknowledge(99));
     CHECK(f.notified.size() == 2);
 }
@@ -456,7 +457,7 @@ TEST_CASE("after a restore the same condition folds into the loaded alert", "[al
 
     CHECK(f.notified.empty());
     CHECK(f.manager.alerts().size() == 1);
-    CHECK(f.manager.find(7)->count == 2);
+    CHECK(test::storedAlert(f.manager, 7).count == 2);
 }
 
 TEST_CASE("restoring stops at the limits", "[alerts]") {
@@ -491,7 +492,7 @@ TEST_CASE("correcting times moves only times before the construction", "[alerts]
     CHECK(corrected->first == loaded - seconds{100});
     CHECK(corrected->last == loaded - seconds{100});
     CHECK(corrected->acked == loaded - seconds{100});
-    CHECK(f.manager.find(2)->first == now);
+    CHECK(test::storedAlert(f.manager, 2).first == now);
 }
 
 }  // namespace

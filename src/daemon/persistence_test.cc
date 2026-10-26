@@ -38,6 +38,7 @@
 #include "tests/support/counting_ids.h"
 #include "tests/support/manual_clock.h"
 #include "tests/support/manual_timer.h"
+#include "tests/support/stored_alert.h"
 #include "tests/support/temp_dir.h"
 
 namespace marmot {
@@ -222,11 +223,11 @@ TEST_CASE("the state survives a restart", "[persistence]") {
     CHECK(node.core.alerts.alerts().size() == 1);
     CHECK(node.core.alerts.ignoreRules().size() == 1);
     // The loaded alert keeps its id and has not changed in this run, a new one has another id.
-    CHECK(node.core.alerts.find(1)->seq == 0);
+    CHECK(test::storedAlert(node.core.alerts, 1).seq == 0);
     CHECK(node.core.alerts.run() != run);
     node.core.alerts.set(AlertType::kDeviceGone, mac(2), "", true);
     CHECK(node.core.alerts.alerts().size() == 2);
-    CHECK(node.core.alerts.find(2)->seq == 1);
+    CHECK(test::storedAlert(node.core.alerts, 2).seq == 1);
 }
 
 TEST_CASE("alerts are stored without sequence numbers and counters", "[persistence]") {
@@ -270,8 +271,8 @@ TEST_CASE("an alert with an id out of range is skipped, and old counters are ign
 
     CHECK(node.persistence.health().alerts.records_skipped == 3);
     CHECK(node.core.alerts.alerts().size() == 2);
-    CHECK(node.core.alerts.find(6)->seq == 0);
-    CHECK(node.core.alerts.find(kIdEnd - 1)->seq == 0);
+    CHECK(test::storedAlert(node.core.alerts, 6).seq == 0);
+    CHECK(test::storedAlert(node.core.alerts, kIdEnd - 1).seq == 0);
     CHECK(node.core.alerts.nextSeq() == 1);
 }
 
@@ -351,8 +352,9 @@ std::vector<std::string> timedRecords(const test::TempDir& dir) {
 bool loadedBeforeStart(const Node& node) {
     const TimePoint start = node.clock.monotonicNow();
     const Port* port = node.core.inventory.ports().find(PortRef{.switch_id = "sw", .name = "p1"});
+    REQUIRE(port != nullptr);
     return node.core.inventory.device(mac(1))->last_seen < start && port->last_seen < start &&
-           node.core.alerts.find(1)->first < start;
+           test::storedAlert(node.core.alerts, 1).first < start;
 }
 
 TEST_CASE("times loaded while the clock is behind the state are right after the sync",
@@ -506,7 +508,9 @@ TEST_CASE("a valid file with strings that are too long is cut like live input", 
     REQUIRE(device != nullptr);
     CHECK(device->client_id.size() == kMaxTextBytes);
     CHECK(device->names.begin()->value.text.size() == kMaxTextBytes);
-    CHECK(device->services.find(80)->banner.size() == 128);
+    const ServiceInfo* service = device->services.find(80);
+    REQUIRE(service != nullptr);
+    CHECK(service->banner.size() == 128);
 }
 
 TEST_CASE("the previous run is reported from the runtime record", "[persistence]") {

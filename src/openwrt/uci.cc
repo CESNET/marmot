@@ -41,10 +41,13 @@ uci_section* toSection(uci_element* element) { return reinterpret_cast<uci_secti
 /// Returns the option @p name of @p section, or null. Looks at the list itself, not at libuci's
 /// lookup, which needs the context and treats names as C strings.
 uci_option* findOption(uci_section* section, std::string_view name) {
-    const std::vector<uci_element*> elements = elementsOf(&section->options);
-    const auto found = std::ranges::find_if(
-        elements, [name](const uci_element* element) { return name == element->name; });
-    return found == elements.end() ? nullptr : toOption(*found);
+    for (uci_list* node = section->options.next; node != &section->options; node = node->next) {
+        auto* element = reinterpret_cast<uci_element*>(node);
+        if (name == element->name) {
+            return toOption(element);
+        }
+    }
+    return nullptr;
 }
 
 /// Returns why the last call on @p context failed.

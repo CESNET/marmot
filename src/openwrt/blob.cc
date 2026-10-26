@@ -110,9 +110,11 @@ std::optional<BlobView> BlobView::find(std::string_view name) const {
     if (!isTable()) {
         return std::nullopt;
     }
-    for (const auto& [child_name, child] : children()) {
-        if (child_name == name) {
-            return child;
+    const blob_attr* child = nullptr;
+    size_t rem = 0;
+    blobmsg_for_each_attr(child, attr_, rem) {
+        if (name == blobmsg_name(child)) {
+            return BlobView(child, false);
         }
     }
     return std::nullopt;

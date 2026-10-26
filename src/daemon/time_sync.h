@@ -65,7 +65,7 @@ class WallTimeFallback {
     /// Returns where the wall time stands.
     TimeState state() const;
 
-    /// Returns the warning for the status, std::nullopt if the time is usable.
+    /// Returns the warning for the status, std::nullopt once a sync set the time.
     std::optional<std::string> warning() const;
 
   private:

@@ -61,8 +61,9 @@ TimeState WallTimeFallback::state() const {
 std::optional<std::string> WallTimeFallback::warning() const {
     switch (state()) {
         case TimeState::kSynced:
-        case TimeState::kFallback:
             return std::nullopt;
+        case TimeState::kFallback:
+            return "time not synced, timestamps use the system clock";
         case TimeState::kWaiting:
             return "time not synced yet, nothing with times is stored";
         case TimeState::kUnusable:

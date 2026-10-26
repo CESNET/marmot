@@ -74,7 +74,7 @@ TEST_CASE("after an hour without a sync the time counts if no state is newer", "
     f.timers.advance(hours{1});
     CHECK(f.core.wallTimeUsable());
     CHECK(f.fallback.state() == TimeState::kFallback);
-    CHECK_FALSE(f.fallback.warning().has_value());
+    CHECK(f.fallback.warning() == "time not synced, timestamps use the system clock");
 }
 
 TEST_CASE("a state file that is older than the time lets the fallback through", "[time_sync]") {

@@ -117,8 +117,9 @@ class AlertManager {
     /// @return The number of alerts resolved.
     size_t resolveSilently(std::move_only_function<bool(const Alert&)> matches);
 
-    /// Adds an ignore rule and silently resolves the open alerts it matches.
-    /// @return The rule id, or nullopt if there are already kMaxIgnoreRules rules.
+    /// Adds an ignore rule and silently resolves the open alerts it matches. A rule with the
+    /// same type and subject is not added again (its id is returned), so a retry is safe.
+    /// @return The rule id, or nullopt if a new rule would exceed kMaxIgnoreRules.
     std::optional<uint32_t> addIgnore(std::optional<AlertType> type,
                                       std::optional<Subject> subject);
 

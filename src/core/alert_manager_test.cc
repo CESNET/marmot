@@ -262,10 +262,21 @@ TEST_CASE("an ignore rule added while an alert is open resolves it silently", "[
 TEST_CASE("there are at most 100 ignore rules", "[alerts]") {
     Fixture f;
     for (uint32_t i = 0; i < AlertManager::kMaxIgnoreRules; ++i) {
-        CHECK(f.manager.addIgnore(AlertType::kScan, std::nullopt).has_value());
+        CHECK(f.manager.addIgnore(AlertType::kScan, device(static_cast<uint8_t>(i))).has_value());
     }
     CHECK_FALSE(f.manager.addIgnore(AlertType::kScan, std::nullopt).has_value());
+    CHECK(f.manager.addIgnore(AlertType::kScan, device(0)) == f.manager.ignoreRules().front().id);
     CHECK(f.manager.ignoreRules().size() == AlertManager::kMaxIgnoreRules);
+}
+
+TEST_CASE("an equal ignore rule is not added again", "[alerts]") {
+    Fixture f;
+    const auto first = f.manager.addIgnore(AlertType::kScan, device(1));
+    REQUIRE(first.has_value());
+    CHECK(f.manager.addIgnore(AlertType::kScan, device(1)) == first);
+    CHECK(f.manager.addIgnore(AlertType::kScan, std::nullopt) != first);
+    CHECK(f.manager.addIgnore(std::nullopt, device(1)) != first);
+    CHECK(f.manager.ignoreRules().size() == 3);
 }
 
 TEST_CASE("resolving a subject resolves its open alerts at once and notifies", "[alerts]") {

@@ -205,6 +205,12 @@ size_t AlertManager::resolveSilently(std::move_only_function<bool(const Alert&)>
 
 std::optional<uint32_t> AlertManager::addIgnore(std::optional<AlertType> type,
                                                 std::optional<Subject> subject) {
+    const auto equal = std::ranges::find_if(rules_, [&](const IgnoreRule& rule) {
+        return rule.type == type && rule.subject == subject;
+    });
+    if (equal != rules_.end()) {
+        return equal->id;
+    }
     if (rules_.size() >= kMaxIgnoreRules) {
         return std::nullopt;
     }

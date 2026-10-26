@@ -680,6 +680,20 @@ TEST_CASE("the ignore rule and forget calls say when the change is not saved", "
     CHECK(env->core.alerts.ignoreRules().size() == 1);
 }
 
+TEST_CASE("ignore_add can be retried after a failed save", "[api]") {
+    const auto env = startEnv();
+    breakWritesOf(*env, "user.jsonl");
+    const Reply failed = env->callWith("ignore_add", R"({"alert_type":"scan"})");
+    CHECK(failed.status == UBUS_STATUS_UNKNOWN_ERROR);
+    REQUIRE(rmdir(env->dir.file("user.jsonl.tmp").c_str()) == 0);
+
+    const Reply retried = env->callWith("ignore_add", R"({"alert_type":"scan"})");
+    CHECK(retried.status == UBUS_STATUS_OK);
+    CHECK(env->core.alerts.ignoreRules().size() == 1);
+    CHECK(numberAt(retried.view(), {"id"}) == env->core.alerts.ignoreRules().front().id);
+    CHECK(slurp(env->dir.file("user.jsonl")).find("scan") != std::string::npos);
+}
+
 TEST_CASE("alert_ack refuses an unknown alert and a missing id", "[api]") {
     const auto env = startEnv();
     CHECK(env->callWith("alert_ack", R"({"id":999999})").status == UBUS_STATUS_NOT_FOUND);

@@ -12,7 +12,6 @@
 #include "core/address.h"
 #include "core/alert_type.h"
 #include "core/clock.h"
-#include "core/random_id.h"
 #include "core/subject.h"
 #include "core/tuning.h"
 #include "tests/support/counting_ids.h"
@@ -54,7 +53,6 @@ TEST_CASE("an active condition opens an alert and notifies", "[alerts]") {
     REQUIRE(f.notified.size() == 1);
     const Alert& alert = f.notified[0];
     CHECK(alert.id == 1);
-    CHECK(alert.seq == 1);
     CHECK(alert.type == AlertType::kDeviceGone);
     CHECK(alert.severity == Severity::kWarning);
     CHECK(alert.subject == device(1));
@@ -74,7 +72,6 @@ TEST_CASE("a repeated active condition folds into the open alert without a messa
     const Alert& alert = f.only();
     CHECK(alert.count == 2);
     CHECK(alert.last == f.clock.monotonicNow());
-    CHECK(alert.seq == 2);
 }
 
 TEST_CASE("conditions with another subject or key are separate alerts", "[alerts]") {
@@ -91,7 +88,6 @@ TEST_CASE("an inactive condition without an alert does nothing", "[alerts]") {
     Fixture f;
     f.manager.set(AlertType::kDeviceGone, device(1), "", false);
     CHECK(f.manager.alerts().size() == 0);
-    CHECK(f.manager.nextSeq() == 1);
 }
 
 TEST_CASE("a flap inside the window sends no message and clears the acknowledgement", "[alerts]") {
@@ -244,7 +240,6 @@ TEST_CASE("an ignore rule added while an alert is open resolves it silently", "[
     const Alert* alert = f.manager.find(1);
     REQUIRE(alert != nullptr);
     CHECK(alert->resolved == f.clock.monotonicNow());
-    CHECK(alert->seq > 1);
 
     // Later reports are not recorded, folds included.
     f.manager.set(AlertType::kDeviceGone, device(1), "", true);
@@ -315,37 +310,15 @@ TEST_CASE("resolving silently resolves the alerts the predicate accepts", "[aler
     CHECK_FALSE(isOpen(test::storedAlert(f.manager, 2)));
 }
 
-TEST_CASE("acknowledging works on any alert and counts as a change", "[alerts]") {
+TEST_CASE("acknowledging works on any alert", "[alerts]") {
     Fixture f;
     f.manager.set(AlertType::kDeviceGone, device(1), "", true);
     f.manager.fire(AlertType::kNewDevice, device(1), "");
-    const uint64_t seq = f.manager.nextSeq();
 
     CHECK(f.manager.acknowledge(2));
     CHECK(test::storedAlert(f.manager, 2).acked.has_value());
-    CHECK(test::storedAlert(f.manager, 2).seq == seq);
     CHECK_FALSE(f.manager.acknowledge(99));
     CHECK(f.notified.size() == 2);
-}
-
-TEST_CASE("every kind of change gets the next sequence number", "[alerts]") {
-    Fixture f;
-    const Subject subject = device(1);
-    f.manager.set(AlertType::kDeviceGone, subject, "", true);  // new
-    CHECK(f.only().seq == 1);
-    f.manager.set(AlertType::kDeviceGone, subject, "", true);  // fold
-    CHECK(f.only().seq == 2);
-    f.manager.set(AlertType::kDeviceGone, subject, "", false);  // hold
-    CHECK(f.only().seq == 3);
-    f.manager.set(AlertType::kDeviceGone, subject, "", true);  // cancelled hold
-    CHECK(f.only().seq == 4);
-    f.manager.acknowledge(1);
-    CHECK(f.only().seq == 5);
-    f.manager.set(AlertType::kDeviceGone, subject, "", false);
-    f.clock.advance(minutes{5});
-    f.manager.expire();  // resolve
-    CHECK(f.only().seq == 7);
-    CHECK(f.manager.nextSeq() == 8);
 }
 
 TEST_CASE("the history evicts the oldest closed alert and never an open one", "[alerts]") {
@@ -376,12 +349,11 @@ TEST_CASE("a new alert is dropped and counted when the history is full of open o
     CHECK(f.notified.empty());
 }
 
-TEST_CASE("restoring keeps open alerts open, as not changed, and notifies nothing", "[alerts]") {
+TEST_CASE("restoring keeps open alerts open and notifies nothing", "[alerts]") {
     Fixture f;
     const TimePoint t0 = f.clock.monotonicNow() - hours{5};
     Alert open;
     open.id = 7;
-    open.seq = 40;
     open.type = AlertType::kDeviceGone;
     open.subject = device(1);
     open.first = t0;
@@ -392,11 +364,9 @@ TEST_CASE("restoring keeps open alerts open, as not changed, and notifies nothin
     CHECK(f.manager.restore(AlertSnapshot{.alerts = {open}, .rules = {rule}}));
 
     CHECK(f.notified.empty());
-    CHECK(f.manager.nextSeq() == 1);
     const Alert* restored = f.manager.find(7);
     REQUIRE(restored != nullptr);
     CHECK(isOpen(*restored));
-    CHECK(restored->seq == 0);
     CHECK_FALSE(restored->resolving_since.has_value());
     CHECK(f.manager.ignoreRules().size() == 1);
     CHECK(f.manager.addIgnore(std::nullopt, device(9)) == 4);
@@ -450,14 +420,6 @@ TEST_CASE("a new alert after a restore does not take an id of the history", "[al
     REQUIRE(f.notified.size() == 1);
     CHECK(f.notified[0].id == 3);
     CHECK(f.manager.alerts().size() == 3);
-}
-
-TEST_CASE("every run has a run number of its own", "[alerts]") {
-    const Fixture a;
-    const Fixture b;
-    CHECK(a.manager.run() >= 1);
-    CHECK(a.manager.run() < kIdEnd);
-    CHECK(a.manager.run() != b.manager.run());
 }
 
 TEST_CASE("the history evicts the closed alert that opened longest ago, not the lowest id",

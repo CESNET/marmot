@@ -19,9 +19,6 @@ namespace marmot {
 /// A problem or an event worth the user's attention.
 struct Alert {
     uint64_t id = 0;  ///< Identifies the alert, random and unique in the history.
-    /// Number of the latest change in this run, for clients that poll for changes. 0 for an alert
-    /// that was loaded and has not changed since.
-    uint64_t seq = 0;
     AlertType type = AlertType::kNewDevice;    ///< What happened.
     Severity severity = Severity::kInfo;       ///< Copied from the type when the alert opens.
     Subject subject;                           ///< What it is about.
@@ -79,7 +76,7 @@ class AlertManager {
     /// and silent resolutions.
     /// @param max_alerts Size of the history, at least 1.
     /// @param ids Source of the alert ids. A number that is already in the history is not used,
-    /// the next one is taken. The run id (see run()) always comes from randomId(), not from this.
+    /// the next one is taken.
     AlertManager(const Clock& clock, std::move_only_function<void(const Alert&)> notify,
                  size_t max_alerts, IdSource ids);
 
@@ -133,7 +130,7 @@ class AlertManager {
 
     /// Loads saved state, without notifying. Call it on a fresh manager.
     ///
-    /// Open alerts stay open. The alerts count as not changed in this run (sequence number 0).
+    /// Open alerts stay open.
     /// @return False if the alerts or rules did not all fit.
     bool restore(AlertSnapshot snapshot);
 
@@ -145,13 +142,6 @@ class AlertManager {
     const Alert* find(uint64_t id) const { return alerts_.find(id); }
     /// Returns the history by id.
     const CappedMap<uint64_t, Alert>& alerts() const { return alerts_; }
-    /// Returns the random number that tells this run from the others, in [1, kIdEnd).
-    ///
-    /// Sequence numbers start at 1 in every run, so a client that polls for changes starts over
-    /// when the run changes.
-    uint64_t run() const { return run_; }
-    /// Returns the sequence number the next change gets.
-    uint64_t nextSeq() const { return next_seq_; }
     /// Returns the ignore rules.
     const std::vector<IgnoreRule>& ignoreRules() const { return rules_; }
     /// Returns how many new alerts were dropped because all history entries were open.
@@ -168,8 +158,6 @@ class AlertManager {
     /// @return The number of alerts resolved.
     template <typename Pred>
     size_t resolveMatching(Pred matches, bool notify_sinks);
-    /// Gives @p alert the next change number.
-    void bump(Alert& alert);
 
     const Clock& clock_;                                  ///< Source of the alert times.
     std::move_only_function<void(const Alert&)> notify_;  ///< Hand-off to the sinks.
@@ -178,8 +166,6 @@ class AlertManager {
     CappedMap<uint64_t, Alert> alerts_;  ///< The history (evicts the oldest closed alert).
     std::vector<IgnoreRule> rules_;      ///< Applied when an alert would open.
     IdSource ids_;                       ///< Source of the alert ids.
-    uint64_t run_;                       ///< See run().
-    uint64_t next_seq_ = 1;              ///< Next change number.
     uint32_t next_rule_id_ = 1;          ///< Next rule id.
     uint64_t alerts_dropped_ = 0;        ///< For the health report.
 };

@@ -153,64 +153,16 @@ TEST_CASE("a new alert is dropped and counted when the history is full of open o
     CHECK(manager.find(2) != nullptr);
 }
 
-TEST_CASE("every kind of change bumps the sequence number of the alert", "[alerts]") {
-    Scenario s;
-    AlertManager& alerts = s.core->alerts;
-    uint64_t seq = 0;
-    const auto bumped = [&] {
-        const bool result = test::storedAlert(alerts, 1).seq > seq;
-        seq = test::storedAlert(alerts, 1).seq;
-        return result;
-    };
-    alerts.set(kCondition, mac(1), "", true);
-    CHECK(bumped());
-    alerts.set(kCondition, mac(1), "", true);
-    CHECK(bumped());
-    alerts.set(kCondition, mac(1), "", false);
-    CHECK(bumped());
-    alerts.set(kCondition, mac(1), "", true);
-    CHECK(bumped());
-    alerts.acknowledge(1);
-    CHECK(bumped());
-    alerts.set(kCondition, mac(1), "", false);
-    CHECK(bumped());
-    s.advance(minutes{6});
-    CHECK(bumped());
-    CHECK_FALSE(isOpen(test::storedAlert(alerts, 1)));
-}
-
-TEST_CASE("a silent resolution and a one-off repeat also bump the sequence number", "[alerts]") {
-    Scenario s;
-    AlertManager& alerts = s.core->alerts;
-    alerts.set(kCondition, mac(1), "", true);
-    alerts.fire(kOneOff, mac(2), "22");
-    const uint64_t condition_seq = test::storedAlert(alerts, 1).seq;
-    const uint64_t one_off_seq = test::storedAlert(alerts, 2).seq;
-
-    alerts.fire(kOneOff, mac(2), "22");
-    CHECK(test::storedAlert(alerts, 2).seq > one_off_seq);
-    CHECK(test::storedAlert(alerts, 2).count == 2);
-
-    REQUIRE(alerts.addIgnore(kCondition, mac(1)).has_value());
-    CHECK(test::storedAlert(alerts, 1).seq > condition_seq);
-    CHECK(test::storedAlert(alerts, 1).resolved.has_value());
-}
-
-TEST_CASE("after a restart the alerts keep their ids and a new run starts", "[alerts]") {
+TEST_CASE("after a restart the alerts keep their ids", "[alerts]") {
     Scenario s;
     s.core->alerts.set(kCondition, mac(1), "", true);
-    const uint64_t run = s.core->alerts.run();
 
     s.restart();
 
-    CHECK(s.core->alerts.run() != run);
-    CHECK(s.core->alerts.nextSeq() == 1);
-    CHECK(test::storedAlert(s.core->alerts, 1).seq == 0);
     // The source of the new Core counts from 1 again, and the id of the loaded alert is skipped.
     s.core->alerts.set(kCondition, mac(2), "", true);
     REQUIRE(s.notified.size() == 1);
     CHECK(s.notified[0].id == 2);
-    CHECK(s.notified[0].seq == 1);
     CHECK(s.core->alerts.alerts().size() == 2);
 }
 

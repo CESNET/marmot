@@ -16,7 +16,6 @@ extern "C" {
 #include <cstdlib>
 #include <expected>
 #include <fstream>
-#include <functional>
 #include <ios>
 #include <iterator>
 #include <memory>
@@ -439,102 +438,6 @@ TEST_CASE("alerts filters by state", "[api]") {
     CHECK(numberAt(env->callWith("alerts", R"({"state":"open"})").view(), {"total"}) == 1);
     CHECK(numberAt(env->callWith("alerts", R"({"state":"resolved"})").view(), {"total"}) == 2);
     CHECK(env->callWith("alerts", R"({"state":"other"})").status == UBUS_STATUS_INVALID_ARGUMENT);
-}
-
-TEST_CASE("alerts since a sequence number returns only the news", "[api]") {
-    const auto env = startEnv();
-    openAlerts(*env);
-    const Reply first = env->call("alerts");
-    const int64_t latest = numberAt(first.view(), {"seq"});
-    const std::string run = ",\"run\":" + std::to_string(numberAt(first.view(), {"run"}));
-    CHECK(latest > 0);
-    CHECK(numberAt(env->callWith("alerts", "{\"since\":1000000" + run + "}").view(), {"total"}) ==
-          0);
-    const Reply news =
-        env->callWith("alerts", "{\"since\":" + std::to_string(latest - 1) + run + "}");
-    CHECK(numberAt(news.view(), {"total"}) == 1);
-    CHECK_FALSE(flagAt(news.view(), {"reset"}));
-}
-
-TEST_CASE("alerts says which run it is", "[api]") {
-    const auto env = startEnv();
-    openAlerts(*env);
-    const Reply reply = env->call("alerts");
-    CHECK(numberAt(reply.view(), {"run"}) == static_cast<int64_t>(env->core.alerts.run()));
-    CHECK_FALSE(flagAt(reply.view(), {"reset"}));
-}
-
-/// Checks that the reply to @p args is a reset: the full listing, newest first.
-void checkReset(Env& env, const std::string& args) {
-    const Reply reply = env.callWith("alerts", args);
-    CHECK(flagAt(reply.view(), {"reset"}));
-    CHECK(numberAt(reply.view(), {"total"}) == 3);
-    CHECK(numberAt(reply.view(), {"run"}) == static_cast<int64_t>(env.core.alerts.run()));
-    const auto items = itemsAt(reply.view(), {"alerts"});
-    REQUIRE(items.size() == 3);
-    CHECK(numberAt(items[0], {"id"}) == 998);
-}
-
-TEST_CASE("alerts since a missing or another run starts the client over", "[api]") {
-    const auto env = startEnv();
-    openAlerts(*env);
-    const std::string other = std::to_string(env->core.alerts.run() + 1);
-
-    checkReset(*env, R"({"since":1000})");
-    checkReset(*env, R"({"since":1000,"run":)" + other + "}");
-    // Without `since` there is nothing to start over.
-    CHECK_FALSE(flagAt(env->callWith("alerts", R"({"run":)" + other + "}").view(), {"reset"}));
-}
-
-TEST_CASE("alerts loaded at the start are in a full listing and not in the changes", "[api]") {
-    const auto env = startEnv();
-    Alert loaded;
-    loaded.id = 7;
-    loaded.type = AlertType::kScan;
-    REQUIRE(env->core.alerts.restore(AlertSnapshot{.alerts = {loaded}, .rules = {}}));
-    const std::string run = std::to_string(env->core.alerts.run());
-
-    CHECK(numberAt(env->call("alerts").view(), {"total"}) == 1);
-    const Reply reset = env->callWith("alerts", R"({"since":0})");
-    CHECK(flagAt(reset.view(), {"reset"}));
-    CHECK(numberAt(reset.view(), {"total"}) == 1);
-    const Reply poll = env->callWith("alerts", R"({"since":0,"run":)" + run + "}");
-    CHECK_FALSE(flagAt(poll.view(), {"reset"}));
-    CHECK(numberAt(poll.view(), {"total"}) == 0);
-}
-
-TEST_CASE("alerts rejects a run that is not a count", "[api]") {
-    const auto env = startEnv();
-    CHECK(env->callWith("alerts", R"({"since":1,"run":-1})").status ==
-          UBUS_STATUS_INVALID_ARGUMENT);
-    CHECK(env->callWith("alerts", R"({"since":1,"run":"x"})").status ==
-          UBUS_STATUS_INVALID_ARGUMENT);
-}
-
-TEST_CASE("alerts since a cursor pages the changes oldest first without skipping one", "[api]") {
-    const auto env = startEnv();
-    for (uint8_t i = 1; i <= 5; ++i) {
-        env->core.alerts.set(AlertType::kDeviceGone, mac(i), "", true);
-    }
-    const std::string run = std::to_string(env->core.alerts.run());
-    std::vector<int64_t> ids;
-    int64_t cursor = 0;
-    for (int round = 0; round < 10; ++round) {
-        const Reply reply = env->callWith(
-            "alerts", "{\"since\":" + std::to_string(cursor) + ",\"run\":" + run + ",\"limit\":2}");
-        const auto items = itemsAt(reply.view(), {"alerts"});
-        for (const BlobView& item : items) {
-            ids.push_back(numberAt(item, {"id"}));
-        }
-        cursor = numberAt(reply.view(), {"seq"});
-        if (items.size() < 2) {
-            break;
-        }
-    }
-    REQUIRE(ids.size() == 5);
-    // The oldest change first, and the ids fall with time.
-    CHECK(std::ranges::is_sorted(ids, std::greater<>()));
-    CHECK(cursor == static_cast<int64_t>(env->core.alerts.nextSeq() - 1));
 }
 
 TEST_CASE("device_set annotates a device and persists it at once", "[api]") {

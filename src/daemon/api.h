@@ -51,15 +51,7 @@ struct ApiServices {
 /// the address. Filtering and sorting of the lists are not implemented yet. Every credential stays
 /// out of the replies, nothing here reads one.
 ///
-/// `alerts` lists the newest alerts first, by when they opened. Its reply has `run`, a number that
-/// tells this run of the daemon from the others, and `seq`, the number of the latest change. An
-/// alert has a `seq` too, the number of its latest change in this run (0 if it has not changed
-/// since the daemon loaded it). A client that polls for changes passes the `run` and `seq` of the
-/// previous reply as `run` and `since`, and gets the alerts that changed after `since`, oldest
-/// change first. A request with `since` whose `run` is missing or is not the current one gets
-/// `reset: true` and the full listing, as without `since`, and the client starts over with the
-/// `run` and `seq` of the reply. Otherwise `reset` is false. Alerts loaded at the start have
-/// `seq` 0, so they show up only in a full listing.
+/// `alerts` lists the newest alerts first, by when they opened.
 class MarmotApi {
   public:
     /// Registers the object on @p connection, or returns why ubusd refused it.

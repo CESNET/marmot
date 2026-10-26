@@ -194,7 +194,6 @@ std::string inventoryText(const test::TempDir& dir) { return slurp(dir.file("inv
 TEST_CASE("the state survives a restart", "[persistence]") {
     const test::TempDir dir;
     TimePoint last_seen;
-    uint64_t run = 0;
     {
         Node node(dir, Options());
         REQUIRE(node.start());
@@ -206,7 +205,6 @@ TEST_CASE("the state survives a restart", "[persistence]") {
         node.core.alerts.set(AlertType::kDeviceGone, mac(1), "", true);
         node.core.alerts.addIgnore(AlertType::kScan, std::nullopt);
         node.core.onWallTimeUsable();
-        run = node.core.alerts.run();
         CHECK(node.persistence.userChanged().has_value());
         node.persistence.flush();
     }
@@ -222,15 +220,12 @@ TEST_CASE("the state survives a restart", "[persistence]") {
     CHECK(node.core.inventory.important(mac(2)));
     CHECK(node.core.alerts.alerts().size() == 1);
     CHECK(node.core.alerts.ignoreRules().size() == 1);
-    // The loaded alert keeps its id and has not changed in this run, a new one has another id.
-    CHECK(test::storedAlert(node.core.alerts, 1).seq == 0);
-    CHECK(node.core.alerts.run() != run);
+    // The loaded alert keeps its id, a new one has another id.
     node.core.alerts.set(AlertType::kDeviceGone, mac(2), "", true);
     CHECK(node.core.alerts.alerts().size() == 2);
-    CHECK(test::storedAlert(node.core.alerts, 2).seq == 1);
 }
 
-TEST_CASE("alerts are stored without sequence numbers and counters", "[persistence]") {
+TEST_CASE("alerts are stored without counters", "[persistence]") {
     const test::TempDir dir;
     Node node(dir, Options());
     REQUIRE(node.start());
@@ -240,7 +235,6 @@ TEST_CASE("alerts are stored without sequence numbers and counters", "[persisten
 
     const std::string text = slurp(dir.file("alerts.jsonl"));
     CHECK(text.find("\"id\":1") != std::string::npos);
-    CHECK(text.find("seq") == std::string::npos);
     CHECK(text.find("next_id") == std::string::npos);
     CHECK_FALSE(exists(dir.file("counters.jsonl")));
 }
@@ -271,9 +265,8 @@ TEST_CASE("an alert with an id out of range is skipped, and old counters are ign
 
     CHECK(node.persistence.health().alerts.records_skipped == 3);
     CHECK(node.core.alerts.alerts().size() == 2);
-    CHECK(test::storedAlert(node.core.alerts, 6).seq == 0);
-    CHECK(test::storedAlert(node.core.alerts, kIdEnd - 1).seq == 0);
-    CHECK(node.core.alerts.nextSeq() == 1);
+    CHECK(node.core.alerts.find(6) != nullptr);
+    CHECK(node.core.alerts.find(kIdEnd - 1) != nullptr);
 }
 
 TEST_CASE("a shutdown does not rewrite the user file when nothing changed", "[persistence]") {

@@ -14,7 +14,6 @@
 #include "core/capped.h"
 #include "core/clock.h"
 #include "core/contract.h"
-#include "core/random_id.h"
 #include "core/subject.h"
 
 namespace marmot {
@@ -47,10 +46,7 @@ AlertManager::AlertManager(const Clock& clock, std::move_only_function<void(cons
       notify_(std::move(notify)),
       start_(clock.monotonicNow()),
       alerts_(max_alerts),
-      ids_(std::move(ids)),
-      run_(randomId()) {}
-
-void AlertManager::bump(Alert& alert) { alert.seq = next_seq_++; }
+      ids_(std::move(ids)) {}
 
 Alert* AlertManager::findOpen(AlertType type, const Subject& subject, std::string_view key) {
     Alert* found = nullptr;
@@ -87,7 +83,6 @@ void AlertManager::openAlert(AlertType type, const Subject& subject, std::string
         id = ids_();
     }
     Alert* alert = alerts_.insert(id, Alert{.id = id,
-                                            .seq = 0,
                                             .type = type,
                                             .severity = alertTypeInfo(type).severity,
                                             .subject = subject,
@@ -98,7 +93,6 @@ void AlertManager::openAlert(AlertType type, const Subject& subject, std::string
                                             .resolved = std::nullopt,
                                             .resolving_since = std::nullopt,
                                             .acked = std::nullopt});
-    bump(*alert);
     notify_(*alert);
 }
 
@@ -117,18 +111,15 @@ void AlertManager::set(AlertType type, const Subject& subject, std::string_view 
             }
             ++open->count;
             open->last = now;
-            bump(*open);
         } else if (!ignored(type, subject)) {
             openAlert(type, subject, key);
         }
     } else if (open != nullptr && !open->resolving_since) {
         if (flap_window_ <= Duration::zero()) {
             open->resolved = now;
-            bump(*open);
             notify_(*open);
         } else {
             open->resolving_since = now;
-            bump(*open);
         }
     }
 }
@@ -150,7 +141,6 @@ void AlertManager::fire(AlertType type, const Subject& subject, std::string_view
     if (recent != nullptr) {
         ++recent->count;
         recent->last = now;
-        bump(*recent);
     } else if (!ignored(type, subject)) {
         openAlert(type, subject, key);
     }
@@ -169,7 +159,6 @@ size_t AlertManager::resolveMatching(Pred matches, bool notify_sinks) {
         Alert* alert = alerts_.find(id);
         alert->resolved = now;
         alert->resolving_since.reset();
-        bump(*alert);
         if (notify_sinks) {
             notify_(*alert);
         }
@@ -190,7 +179,6 @@ void AlertManager::expire() {
         Alert* alert = alerts_.find(id);
         alert->resolved = alert->resolving_since;
         alert->resolving_since.reset();
-        bump(*alert);
         notify_(*alert);
     }
 }
@@ -232,7 +220,6 @@ bool AlertManager::acknowledge(uint64_t id) {
         return false;
     }
     alert->acked = clock_.monotonicNow();
-    bump(*alert);
     return true;
 }
 
@@ -240,7 +227,6 @@ bool AlertManager::restore(AlertSnapshot snapshot) {
     bool complete = true;
     for (Alert& alert : snapshot.alerts) {
         alert.resolving_since.reset();
-        alert.seq = 0;
         if (alerts_.find(alert.id) == nullptr && !alerts_.full()) {
             const uint64_t id = alert.id;
             alerts_.insert(id, std::move(alert));

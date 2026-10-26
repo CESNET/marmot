@@ -386,7 +386,6 @@ TEST_CASE("an alert survives the blob and the JSON line", "[serialize]") {
     const Fixture f;
     Alert alert;
     alert.id = 42;
-    alert.seq = 77;
     alert.type = AlertType::kDeviceGone;
     alert.severity = Severity::kCritical;
     alert.subject = mac(3);
@@ -396,7 +395,6 @@ TEST_CASE("an alert survives the blob and the JSON line", "[serialize]") {
 
     const Alert restored = alertOf(line, f);
     CHECK(restored.id == 42);
-    CHECK(restored.seq == 0);  // not stored
     CHECK(restored.type == AlertType::kDeviceGone);
     CHECK(restored.severity == Severity::kCritical);
     CHECK(restored.subject == Subject{mac(3)});

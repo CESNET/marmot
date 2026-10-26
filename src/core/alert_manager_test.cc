@@ -391,6 +391,28 @@ TEST_CASE("restoring keeps open alerts open, as not changed, and notifies nothin
     CHECK(f.manager.addIgnore(std::nullopt, device(9)) == 4);
 }
 
+TEST_CASE("restoring resolves the open alerts that a restored rule matches", "[alerts]") {
+    Fixture f;
+    Alert matched;
+    matched.id = 7;
+    matched.type = AlertType::kDeviceGone;
+    matched.subject = device(1);
+    Alert other = matched;
+    other.id = 8;
+    other.subject = device(2);
+    const IgnoreRule rule{.id = 3, .type = AlertType::kDeviceGone, .subject = device(1)};
+
+    CHECK(f.manager.restore(AlertSnapshot{.alerts = {matched, other}, .rules = {rule}}));
+
+    CHECK(f.notified.empty());
+    CHECK_FALSE(isOpen(*f.manager.find(7)));
+    CHECK(isOpen(*f.manager.find(8)));
+    f.manager.set(AlertType::kDeviceGone, device(1), "", true);
+    CHECK(f.manager.alerts().size() == 2);
+    CHECK(f.manager.find(7)->count == 1);
+    CHECK_FALSE(isOpen(*f.manager.find(7)));
+}
+
 TEST_CASE("an id that is in the history is drawn again", "[alerts]") {
     const std::vector<uint64_t> drawn{5, 5, 5, 6};
     Fixture f(1000, [&drawn, i = size_t{0}]() mutable { return drawn[i++]; });

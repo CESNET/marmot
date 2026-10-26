@@ -1095,5 +1095,28 @@ TEST_CASE("orphan alerts are resolved after the load, the others stay open", "[p
     CHECK(node.persistence.health().orphan_alerts_resolved == 3);
 }
 
+TEST_CASE("an alert that a saved rule matches is resolved after the load", "[persistence]") {
+    const test::TempDir dir;
+    {
+        Node node(dir, Options());
+        REQUIRE(node.start());
+        node.core.alerts.set(AlertType::kDeviceGone, mac(1), "", true);
+        node.core.onWallTimeUsable();
+        node.persistence.flush();
+        // The rule is saved at once, the alerts only at the next snapshot, which a crash misses.
+        node.core.alerts.addIgnore(AlertType::kDeviceGone, mac(1));
+        REQUIRE(node.persistence.userChanged().has_value());
+    }
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    const Alert& alert = test::storedAlert(node.core.alerts, 1);
+    CHECK_FALSE(isOpen(alert));
+    const uint32_t count = alert.count;
+    node.core.alerts.set(AlertType::kDeviceGone, mac(1), "", true);
+    CHECK(node.core.alerts.alerts().size() == 1);
+    CHECK(test::storedAlert(node.core.alerts, 1).count == count);
+    CHECK_FALSE(isOpen(test::storedAlert(node.core.alerts, 1)));
+}
+
 }  // namespace
 }  // namespace marmot

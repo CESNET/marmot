@@ -250,6 +250,8 @@ bool AlertManager::restore(AlertSnapshot snapshot) {
             complete = false;
         }
     }
+    // The alerts may be older than the rules, which are saved as soon as they are added.
+    resolveMatching([&](const Alert& alert) { return ignored(alert.type, alert.subject); }, false);
     return complete;
 }
 

@@ -537,7 +537,7 @@ UbusStatus MarmotApi::forgetDevice(const BlobView& request, BlobBuilder& reply) 
     if (!services_.persistence.storageAvailable()) {
         return storageUnavailable(reply);
     }
-    if (!services_.core.forgetDevice(*mac)) {
+    if (!services_.core.inventory.forgetDevice(*mac)) {
         return fail(reply, UbusStatus::kNotFound, "no such device");
     }
     services_.persistence.importantChange();

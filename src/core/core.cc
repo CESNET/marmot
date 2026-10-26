@@ -3,9 +3,7 @@
 #include <cstddef>
 #include <functional>
 #include <utility>
-#include <vector>
 
-#include "core/address.h"
 #include "core/alert_manager.h"
 #include "core/clock.h"
 #include "core/inventory.h"
@@ -22,6 +20,7 @@ Core::Core(const Clock& clock, TimerFactory& timers, Limits limits,
       offset_at_correction_(clock.wallOffset()),
       timer_(timers.create([this] { housekeeping(); })) {
     timer_->start(kHousekeepingInterval);
+    inventory.setRemovalHook([this](const Subject& subject) { alerts.resolveSubject(subject); });
 }
 
 void Core::onWallTimeUsable() {
@@ -31,20 +30,6 @@ void Core::onWallTimeUsable() {
     alerts.correctTimes(correction);
     offset_at_correction_ = offset;
     wall_time_usable_ = true;
-}
-
-bool Core::forgetDevice(const MacAddr& mac) {
-    const bool removed = inventory.forgetDevice(mac);
-    alerts.resolveSubject(mac);
-    return removed;
-}
-
-void Core::removeSwitch(const SwitchId& id) {
-    const std::vector<PortRef> ports = inventory.switchRemoved(id);
-    alerts.resolveSubject(id);
-    for (const PortRef& port : ports) {
-        alerts.resolveSubject(port);
-    }
 }
 
 void Core::housekeeping() {
@@ -57,9 +42,7 @@ void Core::housekeeping() {
     inventory.expire();
     alerts.expire();
     if (wall_time_usable_) {
-        for (const Subject& subject : inventory.age()) {
-            alerts.resolveSubject(subject);
-        }
+        inventory.age();
     }
     timer_->start(kHousekeepingInterval);
 }

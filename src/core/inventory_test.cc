@@ -74,6 +74,7 @@ PortRef switchPort(std::string name) {
 struct Fixture {
     explicit Fixture(size_t max_devices = 100)
         : inventory(clock, bus, Limits{.max_devices = max_devices}), events(bus) {
+        inventory.setRemovalHook([this](const Subject& subject) { removed.push_back(subject); });
         inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
         InterfaceState lan = interfaceState("lan", true, "192.168.1.1/24");
         lan.device = "br-lan";
@@ -88,6 +89,7 @@ struct Fixture {
     EventBus bus;
     Inventory inventory;
     EventRecorder events;
+    std::vector<Subject> removed;  ///< What the removal hook was told, in order.
 };
 
 /// A lease that expires in an hour, without client ID.
@@ -455,7 +457,8 @@ TEST_CASE("a changed tuning applies to the devices that are already stored", "[i
 
     f.advance(Tuning{}.forget_after);
     f.inventory.setTuning(Tuning{.forget_after = days(1)});
-    CHECK(f.inventory.age().size() == 1);
+    f.inventory.age();
+    CHECK(f.removed == std::vector<Subject>{mac(1)});
     CHECK(f.inventory.device(mac(1)) == nullptr);
 }
 
@@ -534,7 +537,8 @@ TEST_CASE("an interface remembers the prefixes it had", "[inventory]") {
     CHECK(wan->prefixes.size() == 1);
 }
 
-TEST_CASE("removing a switch drops its ports and returns them", "[inventory]") {
+TEST_CASE("removing a switch drops its ports and tells the hook about them and the switch",
+          "[inventory]") {
     Fixture f;
     const LinkState up_link = link(true);
     f.inventory.switchState(Switch{.id = "sw1", .addr = ip("192.168.1.2"), .sys_name = "core"});
@@ -543,9 +547,12 @@ TEST_CASE("removing a switch drops its ports and returns them", "[inventory]") {
     f.inventory.portState(PortRef{.switch_id = "sw2", .name = "Gi1/0/1"}, up_link, Counters64{});
     f.inventory.portState(routerPort("lan1"), up_link, Counters64{});
 
-    const std::vector<PortRef> removed = f.inventory.switchRemoved(SwitchId{.id = "sw1"});
+    f.inventory.switchRemoved(SwitchId{.id = "sw1"});
 
-    CHECK(removed.size() == 2);
+    CHECK(f.removed.size() == 3);
+    CHECK(std::ranges::find(f.removed, Subject{switchPort("Gi1/0/1")}) != f.removed.end());
+    CHECK(std::ranges::find(f.removed, Subject{switchPort("Gi1/0/2")}) != f.removed.end());
+    CHECK(std::ranges::find(f.removed, Subject{SwitchId{.id = "sw1"}}) != f.removed.end());
     CHECK(f.inventory.switches().empty());
     CHECK(f.inventory.ports().size() == 2);
     CHECK(f.inventory.ports().find(routerPort("lan1")) != nullptr);
@@ -568,6 +575,7 @@ TEST_CASE("a full inventory evicts the least recently seen offline device withou
     f.inventory.neighborSeen(mac(4), ip("192.168.1.14"), "br-lan");
 
     CHECK(f.inventory.device(mac(2)) == nullptr);
+    CHECK(f.removed == std::vector<Subject>{mac(2)});
     CHECK_FALSE(f.inventory.owner(ip("192.168.1.12")).has_value());
     CHECK(f.inventory.device(mac(4)) != nullptr);
     CHECK(f.inventory.devices().size() == 3);
@@ -635,14 +643,15 @@ TEST_CASE(
     f.advance(days(29));
     f.inventory.neighborSeen(mac(3), ip("192.168.1.13"), "br-lan");
     f.inventory.interfaceState(interfaceState("wan", true, ""));
-    CHECK(f.inventory.age().empty());
+    f.inventory.age();
+    CHECK(f.removed.empty());
 
     f.advance(days(2));
-    const std::vector<Subject> removed = f.inventory.age();
+    f.inventory.age();
 
     // Device 1 and the port are old. The wan interface was reported 2 days ago, and `lan` is
     // old but monitored.
-    CHECK(removed.size() == 2);
+    CHECK(f.removed.size() == 2);
     CHECK(f.inventory.device(mac(1)) == nullptr);
     CHECK_FALSE(f.inventory.owner(ip("192.168.1.11")).has_value());
     CHECK(f.inventory.device(mac(2)) != nullptr);
@@ -651,8 +660,9 @@ TEST_CASE(
     CHECK(f.inventory.interfaces().find("lan") != nullptr);
 
     f.advance(days(29));
-    const std::vector<Subject> later = f.inventory.age();
-    CHECK(std::ranges::find(later, Subject{NetworkName{.name = "wan"}}) != later.end());
+    f.removed.clear();
+    f.inventory.age();
+    CHECK(std::ranges::find(f.removed, Subject{NetworkName{.name = "wan"}}) != f.removed.end());
     CHECK(f.inventory.interfaces().find("wan") == nullptr);
     CHECK(f.inventory.interfaces().find("lan") != nullptr);
 }
@@ -818,10 +828,11 @@ TEST_CASE("names of ports and switches from the network are cut", "[inventory]")
     CHECK(f.events.link[0].port == stored);
     CHECK(f.inventory.device(mac(1))->attached.newest()->value == stored);
 
-    const std::vector<PortRef> removed = f.inventory.switchRemoved(SwitchId{.id = longer});
-    CHECK(removed == std::vector<PortRef>{stored});
+    f.removed.clear();
+    f.inventory.switchRemoved(SwitchId{.id = longer});
     CHECK(f.inventory.switches().empty());
     CHECK(f.inventory.ports().find(stored) == nullptr);
+    CHECK(f.removed.size() == 2);
 }
 
 TEST_CASE("restored strings are cut like the ones the mutators are given", "[inventory]") {
@@ -876,6 +887,7 @@ TEST_CASE("a full port table evicts the port with the oldest report", "[inventor
     CHECK(f.inventory.ports().size() == Inventory::kMaxPorts);
     CHECK(f.inventory.ports().find(routerPort("p0")) == nullptr);
     CHECK(f.inventory.ports().find(routerPort("p1")) != nullptr);
+    CHECK(f.removed == std::vector<Subject>{routerPort("p0")});
 }
 
 TEST_CASE("a full service table evicts the service seen longest ago", "[inventory]") {

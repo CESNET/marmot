@@ -1,7 +1,9 @@
 #include "core/core.h"
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -33,8 +35,8 @@ constexpr Duration kDay = hours{24};
 MacAddr mac(uint8_t last) { return MacAddr{.bytes = {0, 0, 0, 0, 0, last}}; }
 
 struct Fixture {
-    Fixture()
-        : core(clock, timers, Limits{.max_devices = 100},
+    explicit Fixture(size_t max_devices = 100)
+        : core(clock, timers, Limits{.max_devices = max_devices},
                [this](const Alert& alert) { notified.push_back(alert); }) {
         core.inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
         InterfaceState lan{
@@ -158,12 +160,31 @@ TEST_CASE("forgetting a device resolves the alerts about it and notifies", "[cor
     f.core.alerts.set(AlertType::kDeviceGone, mac(2), "", true);
     f.notified.clear();
 
-    CHECK(f.core.forgetDevice(mac(1)));
+    CHECK(f.core.inventory.forgetDevice(mac(1)));
 
     CHECK(f.core.inventory.device(mac(1)) == nullptr);
     REQUIRE(f.notified.size() == 1);
     CHECK(f.notified[0].subject == Subject{mac(1)});
     CHECK(f.notified[0].resolved.has_value());
+}
+
+TEST_CASE("forgetting an address without a device still resolves the alerts about it", "[core]") {
+    Fixture f;
+    // An annotation without a device, and an address that is not known at all.
+    REQUIRE(f.core.inventory.annotate(
+        mac(1), UserAnnotation{.name = "x", .important = false, .description = ""}));
+    f.core.alerts.set(AlertType::kDeviceGone, mac(1), "", true);
+    f.core.alerts.set(AlertType::kDeviceGone, mac(2), "", true);
+    f.notified.clear();
+
+    CHECK(f.core.inventory.forgetDevice(mac(1)));
+    CHECK_FALSE(f.core.inventory.forgetDevice(mac(2)));
+
+    REQUIRE(f.notified.size() == 2);
+    CHECK(f.notified[0].resolved.has_value());
+    CHECK(f.notified[1].resolved.has_value());
+    CHECK_FALSE(isOpen(*f.core.alerts.find(1)));
+    CHECK_FALSE(isOpen(*f.core.alerts.find(2)));
 }
 
 TEST_CASE("removing a switch resolves the alerts about it and its ports", "[core]") {
@@ -178,12 +199,70 @@ TEST_CASE("removing a switch resolves the alerts about it and its ports", "[core
     f.core.alerts.set(AlertType::kPortDown, other, "", true);
     f.notified.clear();
 
-    f.core.removeSwitch(SwitchId{.id = "sw1"});
+    f.core.inventory.switchRemoved(SwitchId{.id = "sw1"});
 
     CHECK(f.core.inventory.switches().empty());
     CHECK(f.core.inventory.ports().size() == 0);
     CHECK(f.notified.size() == 2);
     CHECK(isOpen(*f.core.alerts.find(3)));
+}
+
+TEST_CASE("evicting a device for a new one resolves the alerts about it and notifies", "[core]") {
+    Fixture f(1);
+    f.seen(1);
+    f.core.alerts.set(AlertType::kDeviceGone, mac(1), "", true);
+    f.timers.advance(minutes{11});
+    f.notified.clear();
+
+    f.seen(2);
+
+    CHECK(f.core.inventory.device(mac(1)) == nullptr);
+    REQUIRE(f.notified.size() == 1);
+    CHECK(f.notified[0].subject == Subject{mac(1)});
+    CHECK(f.notified[0].resolved.has_value());
+}
+
+TEST_CASE("evicting a port for a new one resolves the alerts about it and notifies", "[core]") {
+    Fixture f;
+    const LinkState link{.carrier = false, .speed_mbps = 0, .duplex = Duplex::kUnknown};
+    const PortRef first{.switch_id = "", .name = "p0"};
+    for (size_t i = 0; i <= Inventory::kMaxPorts; ++i) {
+        f.clock.advance(seconds{1});
+        if (i == 1) {
+            f.core.alerts.set(AlertType::kPortDown, first, "", true);
+            f.notified.clear();
+        }
+        f.core.inventory.portState(PortRef{.switch_id = "", .name = "p" + std::to_string(i)}, link,
+                                   Counters64{});
+    }
+
+    CHECK(f.core.inventory.ports().find(first) == nullptr);
+    REQUIRE(f.notified.size() == 1);
+    CHECK(f.notified[0].subject == Subject{first});
+    CHECK(f.notified[0].resolved.has_value());
+}
+
+TEST_CASE("evicting an interface for a new one resolves the alerts about it and notifies",
+          "[core]") {
+    Fixture f;
+    const NetworkName oldest{.name = "n0"};
+    for (size_t i = 0; i < Inventory::kMaxInterfaces; ++i) {
+        f.clock.advance(seconds{1});
+        f.core.inventory.interfaceState(InterfaceState{.network = "n" + std::to_string(i),
+                                                       .device = "",
+                                                       .up = true,
+                                                       .prefixes = {},
+                                                       .members = {}});
+        if (i == 0) {
+            f.core.alerts.set(AlertType::kWanDown, oldest, "", true);
+            f.notified.clear();
+        }
+    }
+
+    CHECK(f.core.inventory.interfaces().find("n0") == nullptr);
+    REQUIRE(f.notified.size() == 1);
+    CHECK(f.notified[0].subject == Subject{oldest});
+    CHECK(f.notified[0].resolved.has_value());
 }
 
 }  // namespace

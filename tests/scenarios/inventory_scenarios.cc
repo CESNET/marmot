@@ -329,7 +329,7 @@ TEST_CASE("forgetting a device removes its annotation and its addresses", "[inve
     inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");
     inventory.annotate(mac(1), UserAnnotation{.name = "x", .important = true, .description = ""});
 
-    CHECK(s.core->forgetDevice(mac(1)));
+    CHECK(s.core->inventory.forgetDevice(mac(1)));
 
     CHECK(inventory.device(mac(1)) == nullptr);
     CHECK_FALSE(inventory.annotations().contains(mac(1)));

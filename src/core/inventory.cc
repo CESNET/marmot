@@ -197,12 +197,21 @@ void Inventory::rebuildOwner(const Device& dev, const std::vector<IpAddr>& owned
 }
 
 void Inventory::removeDevice(const MacAddr& mac) {
-    if (const Device* dev = devices_.find(mac)) {
-        for (const auto& entry : dev->addrs) {
-            dropOwnership(entry.value, mac);
-        }
+    const Device* dev = devices_.find(mac);
+    if (dev == nullptr) {
+        return;
+    }
+    for (const auto& entry : dev->addrs) {
+        dropOwnership(entry.value, mac);
     }
     devices_.erase(mac);
+    notifyRemoved(mac);
+}
+
+void Inventory::notifyRemoved(const Subject& subject) {
+    if (on_removed_) {
+        on_removed_(subject);
+    }
 }
 
 void Inventory::addName(Device& dev, const Name& name) {
@@ -353,6 +362,7 @@ void Inventory::interfaceState(const InterfaceState& state) {
                 return;
             }
             interfaces_.erase(*oldest);
+            notifyRemoved(NetworkName{.name = *oldest});
         }
         interface = interfaces_.insert(state.network, Interface(state.network));
         if (interface == nullptr) {
@@ -382,7 +392,10 @@ void Inventory::portState(const PortRef& reported, const LinkState& link,
         if (ports_.full()) {
             const std::optional<PortRef> oldest = ports_.victim(
                 [](const PortRef&, const Port& other) { return std::optional(other.last_seen); });
-            ports_.erase(oldest.value_or(PortRef{}));
+            if (oldest) {
+                ports_.erase(*oldest);
+                notifyRemoved(*oldest);
+            }
         }
         stored = ports_.insert(port, Port(port));
         if (stored == nullptr) {
@@ -404,7 +417,7 @@ void Inventory::switchState(const Switch& sw) {
     switches_.insert_or_assign(stored.id, std::move(stored));
 }
 
-std::vector<PortRef> Inventory::switchRemoved(const SwitchId& requested) {
+void Inventory::switchRemoved(const SwitchId& requested) {
     const SwitchId id{.id = cutUtf8(requested.id, kMaxTextBytes)};
     switches_.erase(id.id);
     std::vector<PortRef> removed;
@@ -415,8 +428,9 @@ std::vector<PortRef> Inventory::switchRemoved(const SwitchId& requested) {
     });
     for (const PortRef& ref : removed) {
         ports_.erase(ref);
+        notifyRemoved(ref);
     }
-    return removed;
+    notifyRemoved(id);
 }
 
 bool Inventory::annotate(const MacAddr& mac, UserAnnotation annotation) {
@@ -440,6 +454,11 @@ bool Inventory::removeAnnotation(const MacAddr& mac) { return annotations_.erase
 bool Inventory::forgetDevice(const MacAddr& mac) {
     const bool had_device = devices_.find(mac) != nullptr;
     removeDevice(mac);
+    if (!had_device) {
+        // The request is about the MAC address, so alerts about it end even if only an
+        // annotation or nothing is left of it.
+        notifyRemoved(mac);
+    }
     const bool had_annotation = annotations_.erase(mac) != 0;
     return had_device || had_annotation;
 }
@@ -464,9 +483,8 @@ void Inventory::expire() {
     }
 }
 
-std::vector<Subject> Inventory::age() {
+void Inventory::age() {
     const TimePoint now = clock_.monotonicNow();
-    std::vector<Subject> removed;
 
     std::vector<MacAddr> old_devices;
     devices_.forEach([&](const MacAddr& mac, const Device& dev) {
@@ -476,7 +494,6 @@ std::vector<Subject> Inventory::age() {
     });
     for (const MacAddr& mac : old_devices) {
         removeDevice(mac);
-        removed.emplace_back(mac);
     }
 
     std::vector<PortRef> old_ports;
@@ -487,7 +504,7 @@ std::vector<Subject> Inventory::age() {
     });
     for (const PortRef& ref : old_ports) {
         ports_.erase(ref);
-        removed.emplace_back(ref);
+        notifyRemoved(ref);
     }
 
     std::vector<std::string> old_interfaces;
@@ -498,9 +515,8 @@ std::vector<Subject> Inventory::age() {
     });
     for (const std::string& network : old_interfaces) {
         interfaces_.erase(network);
-        removed.emplace_back(NetworkName{.name = network});
+        notifyRemoved(NetworkName{.name = network});
     }
-    return removed;
 }
 
 void Inventory::correctTimes(Duration correction) {

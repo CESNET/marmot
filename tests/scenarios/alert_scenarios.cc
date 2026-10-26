@@ -115,7 +115,7 @@ TEST_CASE("forgetting a device with an open alert resolves the alert and notifie
     s.core->alerts.set(kCondition, mac(1), "", true);
     s.notified.clear();
 
-    CHECK(s.core->forgetDevice(mac(1)));
+    CHECK(s.core->inventory.forgetDevice(mac(1)));
 
     REQUIRE(s.notified.size() == 1);
     CHECK(s.notified[0].resolved.has_value());

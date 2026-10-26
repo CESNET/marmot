@@ -2,10 +2,12 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "core/address.h"
@@ -68,12 +70,23 @@ class Inventory {
     /// Changes the size limits, for a reload of the configuration.
     ///
     /// Nothing is removed: with a lower device limit the devices that are there stay, and new
-    /// ones are refused (or evict, as at the limit) until there are fewer.
+    /// ones are refused (and counted) until there are fewer than the limit, and evict as usual
+    /// once there are exactly as many.
     void setLimits(Limits limits);
 
     /// Changes the timing, for a reload of the configuration. It applies from the next expire()
     /// and age(), so a shorter time can take effect on what is already stored.
     void setTuning(const Tuning& tuning) { tuning_ = tuning; }
+
+    /// Sets the function that is told about every subject that leaves the Inventory.
+    ///
+    /// It is called for each removal: a capacity eviction, ageing, forgetDevice() (also for an
+    /// address that has no device) and switchRemoved() (for the switch and each of its ports),
+    /// right after the subject is gone.
+    /// The Core uses it to resolve the alerts about the subject. It must not call mutators.
+    void setRemovalHook(std::move_only_function<void(const Subject&)> hook) {
+        on_removed_ = std::move(hook);
+    }
 
     /// Sets the networks whose devices are tracked, from the configuration.
     void setMonitoredNetworks(std::vector<NetworkName> networks);
@@ -119,8 +132,7 @@ class Inventory {
     void switchState(const Switch& sw);
 
     /// Removes a switch and its ports.
-    /// @return The removed ports, whose alerts the caller must resolve.
-    std::vector<PortRef> switchRemoved(const SwitchId& requested);
+    void switchRemoved(const SwitchId& requested);
 
     /// Sets the user's annotation of a device, which may not exist (yet).
     /// @return False if the annotation is new and half the device limit (at most 500) is reached.
@@ -131,7 +143,10 @@ class Inventory {
     bool removeAnnotation(const MacAddr& mac);
 
     /// Removes a device with its annotation and address ownership.
-    /// @return Whether anything was removed.
+    ///
+    /// The removal hook is told about @p mac in any case, so the alerts about an address that has
+    /// only an annotation or nothing left are resolved too.
+    /// @return Whether the device or its annotation was there.
     bool forgetDevice(const MacAddr& mac);
 
     /// Marks devices offline that were not seen for 10 minutes. Call it every minute.
@@ -142,9 +157,8 @@ class Inventory {
     /// Removes devices without annotation, ports and interfaces unseen for 30 days.
     ///
     /// Monitored interfaces are never removed: without them the monitored filter would drop
-    /// everything. Call only when the wall time is usable. Does not resolve alerts.
-    /// @return What was removed, whose alerts the caller must resolve.
-    std::vector<Subject> age();
+    /// everything. Call only when the wall time is usable.
+    void age();
 
     /// Moves every stored time earlier than the process start back by @p correction.
     ///
@@ -216,8 +230,10 @@ class Inventory {
     Device* observeAttachment(const MacAddr& mac, const PortRef& reported);
     /// Adds a name to @p dev.
     void addName(Device& dev, const Name& name);
-    /// Removes a device and the ownership of its addresses.
+    /// Removes a device and the ownership of its addresses, and tells the removal hook.
     void removeDevice(const MacAddr& mac);
+    /// Calls the removal hook, if there is one.
+    void notifyRemoved(const Subject& subject);
     /// Records that an address left the history of @p mac.
     void dropOwnership(const IpAddr& ip, const MacAddr& mac);
     /// Makes the loaded @p dev the owner of its addresses unless another loaded device has the
@@ -241,9 +257,10 @@ class Inventory {
         bool saved = false;  ///< The owner was marked in the file that was loaded.
     };
 
-    std::map<IpAddr, Owner> owners_;      ///< Current owner of each address.
-    std::vector<NetworkName> monitored_;  ///< From the configuration.
-    uint64_t devices_dropped_ = 0;        ///< For the health report.
+    std::map<IpAddr, Owner> owners_;                            ///< Current owner of each address.
+    std::vector<NetworkName> monitored_;                        ///< From the configuration.
+    uint64_t devices_dropped_ = 0;                              ///< For the health report.
+    std::move_only_function<void(const Subject&)> on_removed_;  ///< Told about every removal.
 };
 
 }  // namespace marmot

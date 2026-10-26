@@ -5,12 +5,10 @@
 #include <functional>
 #include <memory>
 
-#include "core/address.h"
 #include "core/alert_manager.h"
 #include "core/clock.h"
 #include "core/event_bus.h"
 #include "core/inventory.h"
-#include "core/subject.h"
 #include "core/timer.h"
 
 namespace marmot {
@@ -18,7 +16,8 @@ namespace marmot {
 /// Owns the event bus, the Inventory and the AlertManager and runs their housekeeping.
 ///
 /// A small composition root: the daemon and the scenario tests build one and feed observations
-/// into the Inventory and conditions into the AlertManager.
+/// into the Inventory and conditions into the AlertManager. Whatever leaves the Inventory, for
+/// whatever reason, has the alerts about it resolved (and notified) at that moment.
 class Core {
   public:
     /// How often the housekeeping runs.
@@ -55,13 +54,6 @@ class Core {
 
     /// Tells whether onWallTimeUsable() has run.
     bool wallTimeUsable() const { return wall_time_usable_; }
-
-    /// Removes a device and resolves the alerts about it.
-    /// @return Whether the Inventory knew the device or its annotation.
-    bool forgetDevice(const MacAddr& mac);
-
-    /// Removes a switch and its ports and resolves the alerts about them.
-    void removeSwitch(const SwitchId& id);
 
   private:
     /// Expires presence and alert holds and, once the wall time is usable, ages out.

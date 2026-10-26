@@ -97,6 +97,19 @@ TEST_CASE("bad options are skipped and reported", "[config]") {
     CHECK(config.warnings.size() == 6);
 }
 
+TEST_CASE("the size options stop where their value in bytes still fits", "[config]") {
+    constexpr uint64_t kMaxKib = UINT64_MAX / 1024;
+    const test::TempDir dir;
+    const std::string accepted = "\toption inventory_max_kib '" + std::to_string(kMaxKib) + "'\n";
+    const std::string rejected = "\toption alerts_max_kib '" + std::to_string(kMaxKib + 1) + "'\n";
+    dir.write("marmot", "config main 'main'\n" + accepted + rejected);
+    const Config config = loadConfig(dir.path());
+    CHECK(config.inventory_max_kib == kMaxKib);
+    CHECK(inventoryBudgetBytes(config.inventory_max_kib, 0) == kMaxKib * 1024);
+    CHECK_FALSE(config.alerts_max_kib.has_value());
+    CHECK(config.warnings.size() == 1);
+}
+
 TEST_CASE("the advanced options are unset by default and read when given", "[config]") {
     const test::TempDir dir;
     const Config unset = loadConfig(dir.path());

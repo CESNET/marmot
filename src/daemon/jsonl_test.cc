@@ -3,7 +3,7 @@
 #include <signal.h>  // NOLINT(modernize-deprecated-headers): SIGXFSZ is not in <csignal>.
 #include <sys/resource.h>
 
-#include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <fstream>
 #include <ios>
@@ -215,9 +215,9 @@ TEST_CASE("appendWithin keeps the file inside the budget", "[jsonl]") {
     auto writer = JsonlWriter::create(f.path());
     REQUIRE(writer.has_value());
     REQUIRE((*writer)->append(newJsonlHeader()).has_value());
-    const size_t header_bytes = (*writer)->bytes();
-    const size_t line_bytes = item(1).toJson().size() + 1;
-    const size_t budget = header_bytes + (2 * line_bytes);
+    const uint64_t header_bytes = (*writer)->bytes();
+    const uint64_t line_bytes = item(1).toJson().size() + 1;
+    const uint64_t budget = header_bytes + (2 * line_bytes);
 
     using Result = std::expected<AppendResult, std::string>;
     CHECK((*writer)->appendWithin(item(1), budget) == Result(AppendResult::kWritten));
@@ -226,6 +226,15 @@ TEST_CASE("appendWithin keeps the file inside the budget", "[jsonl]") {
     CHECK((*writer)->bytes() == budget);
     REQUIRE((*writer)->commit().has_value());
     CHECK(f.read(kName).size() == budget);
+}
+
+TEST_CASE("appendWithin keeps a budget above 4 GiB as it is", "[jsonl]") {
+    const Fixture f;
+    auto writer = JsonlWriter::create(f.path());
+    REQUIRE(writer.has_value());
+    const uint64_t budget = (uint64_t{1} << 32) + 1;
+    CHECK((*writer)->appendWithin(item(1), budget) ==
+          std::expected<AppendResult, std::string>(AppendResult::kWritten));
 }
 
 TEST_CASE("a record over the line limit is refused", "[jsonl]") {

@@ -35,6 +35,8 @@ constexpr size_t kBigDeviceLimit = 1000;                   ///< Default limit fr
 constexpr uint64_t kBytesPerDevice = uint64_t{32} * 1024;  ///< Memory that a device may cost.
 
 constexpr uint64_t kNoMaximum = UINT64_MAX;  ///< For a number option that has no upper bound.
+/// The most that a size option in KiB may be, so that its value in bytes fits in 64 bits.
+constexpr uint64_t kMaxKib = UINT64_MAX / 1024;
 
 /// Parses a whole string as an unsigned decimal number.
 std::optional<uint64_t> parseUint(std::string_view text) {
@@ -170,8 +172,8 @@ void readMain(const UciSection& section, Config& config) {
         }
     }
     readNumber(section, "max_devices", 1, kNoMaximum, config.max_devices, config);
-    readNumber(section, "inventory_max_kib", 64, kNoMaximum, config.inventory_max_kib, config);
-    readNumber(section, "alerts_max_kib", 64, kNoMaximum, config.alerts_max_kib, config);
+    readNumber(section, "inventory_max_kib", 64, kMaxKib, config.inventory_max_kib, config);
+    readNumber(section, "alerts_max_kib", 64, kMaxKib, config.alerts_max_kib, config);
     readAdvanced(section, config);
     if (const auto done = section.option("setup_done")) {
         const auto value = parseBool(*done);

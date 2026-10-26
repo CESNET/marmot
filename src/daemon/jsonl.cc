@@ -242,7 +242,7 @@ std::expected<void, std::string> JsonlWriter::append(const BlobBuilder& record) 
 }
 
 std::expected<AppendResult, std::string> JsonlWriter::appendWithin(const BlobBuilder& record,
-                                                                   size_t budget) {
+                                                                   uint64_t budget) {
     std::string line = record.toJson();
     line.push_back('\n');
     if (line.size() >= kMaxJsonlLineBytes) {

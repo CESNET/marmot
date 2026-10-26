@@ -333,7 +333,7 @@ class BudgetedWriter {
 
   private:
     JsonlWriter& writer_;    ///< The file.
-    size_t limit_;           ///< Total size of the file that must not be exceeded.
+    uint64_t limit_;         ///< Total size of the file that must not be exceeded.
     bool full_ = false;      ///< Set when a record did not fit.
     uint64_t too_long_ = 0;  ///< Records skipped for their length.
 };
@@ -617,7 +617,7 @@ bool Persistence::saveUser() {
         // it could not be read back and would make the file corrupt.
         uint64_t too_long = 0;
         const auto add = [&](const BlobBuilder& record) -> std::expected<void, std::string> {
-            const auto written = writer.appendWithin(record, std::numeric_limits<size_t>::max());
+            const auto written = writer.appendWithin(record, std::numeric_limits<uint64_t>::max());
             if (!written) {
                 return std::unexpected(written.error());
             }

@@ -79,10 +79,11 @@ class JsonlWriter {
     /// and go on with the next, while a full budget ends the file.
     ///
     /// An error is a failed write.
-    std::expected<AppendResult, std::string> appendWithin(const BlobBuilder& record, size_t budget);
+    std::expected<AppendResult, std::string> appendWithin(const BlobBuilder& record,
+                                                          uint64_t budget);
 
     /// Returns the bytes appended so far, including what is still buffered.
-    size_t bytes() const { return bytes_; }
+    uint64_t bytes() const { return bytes_; }
 
     /// Makes the new file the current one, and the previous one the backup.
     std::expected<void, std::string> commit();
@@ -100,7 +101,7 @@ class JsonlWriter {
     std::string path_;        ///< The final path, the temporary one adds `.tmp`.
     int fd_;                  ///< The temporary file, -1 once closed.
     std::string buffer_;      ///< Lines that are not written yet.
-    size_t bytes_ = 0;        ///< Bytes appended, written or not.
+    uint64_t bytes_ = 0;      ///< Bytes appended, written or not.
     bool committed_ = false;  ///< Set when commit() renamed the file.
 };
 

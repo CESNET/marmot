@@ -16,6 +16,7 @@ extern "C" {
 #include <cstdlib>
 #include <expected>
 #include <fstream>
+#include <functional>
 #include <ios>
 #include <iterator>
 #include <memory>
@@ -40,6 +41,7 @@ extern "C" {
 #include "openwrt/ubus.h"
 #include "openwrt/uloop.h"
 #include "tests/support/blob_path.h"
+#include "tests/support/counting_ids.h"
 #include "tests/support/manual_clock.h"
 #include "tests/support/private_ubusd.h"
 #include "tests/support/temp_dir.h"
@@ -181,7 +183,7 @@ struct Env {
     std::unique_ptr<Uloop> loop;                ///< Lives longest of the loop users.
     std::unique_ptr<test::PrivateUbusd> ubusd;  ///< The bus.
     UloopTimerFactory timers;                   ///< Timers of the core and persistence.
-    Core core{clock, timers, Limits{.max_devices = 100}, [](const Alert&) {}};
+    Core core{clock, timers, Limits{.max_devices = 100}, [](const Alert&) {}, test::fallingIds()};
     Persistence persistence{core, clock, timers, storageIn(dir.path())};
     std::unique_ptr<UbusConnection> server;  ///< Serves the object.
     std::unique_ptr<UbusConnection> client;  ///< Makes the calls.
@@ -403,24 +405,29 @@ TEST_CASE("ports lists the ports with their counters", "[api]") {
     CHECK(hasAt(items[0], {"counters"}));
 }
 
-/// Opens an alert for device 1 and resolves it, opens one for device 2 and fires a one-off one.
+/// Opens an alert for device 1 (id 1000) and resolves it, opens one for device 2 (id 999) and fires
+/// a one-off one (id 998), a second apart. The ids fall, so the order by age is not the id order.
 void openAlerts(Env& env) {
     env.core.alerts.set(AlertType::kDeviceGone, mac(1), "", true);
+    env.clock.advance(seconds{1});
     env.core.alerts.set(AlertType::kDeviceGone, mac(2), "", true);
+    env.clock.advance(seconds{1});
     env.core.alerts.fire(AlertType::kScan, mac(3), "");
     env.core.alerts.set(AlertType::kDeviceGone, mac(1), "", false);
     env.clock.advance(Tuning{}.flap_window + seconds{1});
     env.core.alerts.expire();
 }
 
-TEST_CASE("alerts lists the newest change first", "[api]") {
+TEST_CASE("alerts lists the alert that opened last first", "[api]") {
     const auto env = startEnv();
     openAlerts(*env);
     const Reply all = env->call("alerts");
     CHECK(numberAt(all.view(), {"total"}) == 3);
     const auto items = itemsAt(all.view(), {"alerts"});
     REQUIRE(items.size() == 3);
-    CHECK(numberAt(items[0], {"seq"}) > numberAt(items[2], {"seq"}));
+    CHECK(numberAt(items[0], {"id"}) == 998);
+    CHECK(numberAt(items[1], {"id"}) == 999);
+    CHECK(numberAt(items[2], {"id"}) == 1000);
     CHECK(std::ranges::count_if(items,
                                 [](const BlobView& item) { return flagAt(item, {"open"}); }) == 1);
 }
@@ -436,11 +443,71 @@ TEST_CASE("alerts filters by state", "[api]") {
 TEST_CASE("alerts since a sequence number returns only the news", "[api]") {
     const auto env = startEnv();
     openAlerts(*env);
-    const int64_t latest = numberAt(env->call("alerts").view(), {"seq"});
+    const Reply first = env->call("alerts");
+    const int64_t latest = numberAt(first.view(), {"seq"});
+    const std::string run = ",\"run\":" + std::to_string(numberAt(first.view(), {"run"}));
     CHECK(latest > 0);
-    CHECK(numberAt(env->callWith("alerts", R"({"since":1000000})").view(), {"total"}) == 0);
-    const Reply news = env->callWith("alerts", "{\"since\":" + std::to_string(latest - 1) + "}");
+    CHECK(numberAt(env->callWith("alerts", "{\"since\":1000000" + run + "}").view(), {"total"}) ==
+          0);
+    const Reply news =
+        env->callWith("alerts", "{\"since\":" + std::to_string(latest - 1) + run + "}");
     CHECK(numberAt(news.view(), {"total"}) == 1);
+    CHECK_FALSE(flagAt(news.view(), {"reset"}));
+}
+
+TEST_CASE("alerts says which run it is", "[api]") {
+    const auto env = startEnv();
+    openAlerts(*env);
+    const Reply reply = env->call("alerts");
+    CHECK(numberAt(reply.view(), {"run"}) == static_cast<int64_t>(env->core.alerts.run()));
+    CHECK_FALSE(flagAt(reply.view(), {"reset"}));
+}
+
+/// Checks that the reply to @p args is a reset: the full listing, newest first.
+void checkReset(Env& env, const std::string& args) {
+    const Reply reply = env.callWith("alerts", args);
+    CHECK(flagAt(reply.view(), {"reset"}));
+    CHECK(numberAt(reply.view(), {"total"}) == 3);
+    CHECK(numberAt(reply.view(), {"run"}) == static_cast<int64_t>(env.core.alerts.run()));
+    const auto items = itemsAt(reply.view(), {"alerts"});
+    REQUIRE(items.size() == 3);
+    CHECK(numberAt(items[0], {"id"}) == 998);
+}
+
+TEST_CASE("alerts since a missing or another run starts the client over", "[api]") {
+    const auto env = startEnv();
+    openAlerts(*env);
+    const std::string other = std::to_string(env->core.alerts.run() + 1);
+
+    checkReset(*env, R"({"since":1000})");
+    checkReset(*env, R"({"since":1000,"run":)" + other + "}");
+    // Without `since` there is nothing to start over.
+    CHECK_FALSE(flagAt(env->callWith("alerts", R"({"run":)" + other + "}").view(), {"reset"}));
+}
+
+TEST_CASE("alerts loaded at the start are in a full listing and not in the changes", "[api]") {
+    const auto env = startEnv();
+    Alert loaded;
+    loaded.id = 7;
+    loaded.type = AlertType::kScan;
+    REQUIRE(env->core.alerts.restore(AlertSnapshot{.alerts = {loaded}, .rules = {}}));
+    const std::string run = std::to_string(env->core.alerts.run());
+
+    CHECK(numberAt(env->call("alerts").view(), {"total"}) == 1);
+    const Reply reset = env->callWith("alerts", R"({"since":0})");
+    CHECK(flagAt(reset.view(), {"reset"}));
+    CHECK(numberAt(reset.view(), {"total"}) == 1);
+    const Reply poll = env->callWith("alerts", R"({"since":0,"run":)" + run + "}");
+    CHECK_FALSE(flagAt(poll.view(), {"reset"}));
+    CHECK(numberAt(poll.view(), {"total"}) == 0);
+}
+
+TEST_CASE("alerts rejects a run that is not a count", "[api]") {
+    const auto env = startEnv();
+    CHECK(env->callWith("alerts", R"({"since":1,"run":-1})").status ==
+          UBUS_STATUS_INVALID_ARGUMENT);
+    CHECK(env->callWith("alerts", R"({"since":1,"run":"x"})").status ==
+          UBUS_STATUS_INVALID_ARGUMENT);
 }
 
 TEST_CASE("alerts since a cursor pages the changes oldest first without skipping one", "[api]") {
@@ -448,11 +515,12 @@ TEST_CASE("alerts since a cursor pages the changes oldest first without skipping
     for (uint8_t i = 1; i <= 5; ++i) {
         env->core.alerts.set(AlertType::kDeviceGone, mac(i), "", true);
     }
+    const std::string run = std::to_string(env->core.alerts.run());
     std::vector<int64_t> ids;
     int64_t cursor = 0;
     for (int round = 0; round < 10; ++round) {
-        const Reply reply =
-            env->callWith("alerts", "{\"since\":" + std::to_string(cursor) + ",\"limit\":2}");
+        const Reply reply = env->callWith(
+            "alerts", "{\"since\":" + std::to_string(cursor) + ",\"run\":" + run + ",\"limit\":2}");
         const auto items = itemsAt(reply.view(), {"alerts"});
         for (const BlobView& item : items) {
             ids.push_back(numberAt(item, {"id"}));
@@ -463,7 +531,8 @@ TEST_CASE("alerts since a cursor pages the changes oldest first without skipping
         }
     }
     REQUIRE(ids.size() == 5);
-    CHECK(std::ranges::is_sorted(ids));
+    // The oldest change first, and the ids fall with time.
+    CHECK(std::ranges::is_sorted(ids, std::greater<>()));
     CHECK(cursor == static_cast<int64_t>(env->core.alerts.nextSeq() - 1));
 }
 
@@ -555,8 +624,7 @@ TEST_CASE("alert_ack acknowledges an alert and persists it", "[api]") {
     const auto env = startEnv();
     env->core.onWallTimeUsable();
     openAlerts(*env);
-    const std::string args = "{\"id\":" + std::to_string(env->core.alerts.nextId() - 1) + "}";
-    CHECK(env->callWith("alert_ack", args).status == UBUS_STATUS_OK);
+    CHECK(env->callWith("alert_ack", R"({"id":998})").status == UBUS_STATUS_OK);
     CHECK(slurp(env->dir.file("alerts.jsonl")).find("\"acked\"") != std::string::npos);
 }
 
@@ -585,11 +653,10 @@ TEST_CASE("alert_ack that cannot write says the change is not saved", "[api]") {
     env->core.onWallTimeUsable();
     openAlerts(*env);
     breakWritesOf(*env, "alerts.jsonl");
-    const std::string args = "{\"id\":" + std::to_string(env->core.alerts.nextId() - 1) + "}";
-    const Reply reply = env->callWith("alert_ack", args);
+    const Reply reply = env->callWith("alert_ack", R"({"id":998})");
     CHECK(reply.status == UBUS_STATUS_UNKNOWN_ERROR);
     CHECK(stringAt(reply.view(), {"error"}).starts_with("changed in memory, not saved: "));
-    CHECK(env->core.alerts.find(env->core.alerts.nextId() - 1)->acked.has_value());
+    CHECK(env->core.alerts.find(998)->acked.has_value());
 }
 
 TEST_CASE("the ignore rule and forget calls say when the change is not saved", "[api]") {

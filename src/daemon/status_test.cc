@@ -21,6 +21,7 @@
 #include "daemon/time_sync.h"
 #include "openwrt/blob.h"
 #include "tests/support/blob_path.h"
+#include "tests/support/counting_ids.h"
 #include "tests/support/manual_clock.h"
 #include "tests/support/manual_timer.h"
 
@@ -72,7 +73,7 @@ struct Fixture {
 
     test::ManualClock clock;
     test::ManualTimerFactory timers{clock};
-    Core core{clock, timers, Limits{.max_devices = 10}, [](const Alert&) {}};
+    Core core{clock, timers, Limits{.max_devices = 10}, [](const Alert&) {}, test::countingIds()};
     Config config;
     PersistenceHealth health;
     ManagerStatus modules;

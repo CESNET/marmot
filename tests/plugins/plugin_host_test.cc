@@ -15,6 +15,7 @@
 #include "core/module.h"
 #include "daemon/config.h"
 #include "daemon/module_manager.h"
+#include "tests/support/counting_ids.h"
 #include "tests/support/manual_clock.h"
 #include "tests/support/manual_timer.h"
 
@@ -27,7 +28,7 @@ constexpr const char* kPluginDir = MARMOT_TEST_PLUGIN_DIR;
 struct Fixture {
     test::ManualClock clock;
     test::ManualTimerFactory timers{clock};
-    Core core{clock, timers, Limits{.max_devices = 10}, [](const Alert&) {}};
+    Core core{clock, timers, Limits{.max_devices = 10}, [](const Alert&) {}, test::countingIds()};
     ModuleManager manager{core, timers, clock};
 };
 

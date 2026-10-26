@@ -19,6 +19,7 @@
 #include "core/inventory.h"
 #include "core/inventory_types.h"
 #include "core/subject.h"
+#include "tests/support/counting_ids.h"
 #include "tests/support/event_recorder.h"
 #include "tests/support/manual_clock.h"
 #include "tests/support/manual_timer.h"
@@ -84,10 +85,7 @@ class Scenario {
             interfaces.push_back(interface);
         });
         const auto annotations = core->inventory.annotations();
-        AlertSnapshot snapshot{.alerts = {},
-                               .next_id = core->alerts.nextId(),
-                               .next_seq = core->alerts.nextSeq(),
-                               .rules = core->alerts.ignoreRules()};
+        AlertSnapshot snapshot{.alerts = {}, .rules = core->alerts.ignoreRules()};
         core->alerts.alerts().forEach(
             [&](uint64_t, const Alert& alert) { snapshot.alerts.push_back(alert); });
 
@@ -122,8 +120,9 @@ class Scenario {
   private:
     /// Creates the Core, the recorder and the stub analyzer.
     void start() {
-        core = std::make_unique<Core>(clock, timers, Limits{.max_devices = max_devices_},
-                                      [this](const Alert& alert) { notified.push_back(alert); });
+        core = std::make_unique<Core>(
+            clock, timers, Limits{.max_devices = max_devices_},
+            [this](const Alert& alert) { notified.push_back(alert); }, countingIds());
         events = std::make_unique<EventRecorder>(core->bus);
         stub_ = core->bus.subscribe<PresenceChanged>([this](const PresenceChanged& change) {
             if (core->inventory.important(change.mac)) {

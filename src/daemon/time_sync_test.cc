@@ -15,6 +15,7 @@
 #include "core/clock.h"
 #include "core/core.h"
 #include "core/inventory.h"
+#include "tests/support/counting_ids.h"
 #include "tests/support/manual_clock.h"
 #include "tests/support/manual_timer.h"
 #include "tests/support/temp_dir.h"
@@ -38,7 +39,8 @@ void setMtime(const std::string& path, int64_t epoch_seconds) {
 struct Fixture {
     Fixture()
         : clock(TimePoint{hours{10}}, Clock::WallTime{seconds{kWallStart}}),
-          core(clock, timers, Limits{.max_devices = 10}, [](const Alert&) {}),
+          core(
+              clock, timers, Limits{.max_devices = 10}, [](const Alert&) {}, test::countingIds()),
           fallback(core, timers, clock, SyncMarker(dir.file("time-synced")), dir.file("state")) {
         mkdir(dir.file("state").c_str(), 0755);
     }

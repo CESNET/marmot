@@ -13,9 +13,9 @@
 namespace marmot {
 
 Core::Core(const Clock& clock, TimerFactory& timers, Limits limits,
-           std::move_only_function<void(const Alert&)> notify, size_t max_alerts)
+           std::move_only_function<void(const Alert&)> notify, IdSource ids, size_t max_alerts)
     : inventory(clock, bus, limits),
-      alerts(clock, std::move(notify), max_alerts),
+      alerts(clock, std::move(notify), max_alerts, std::move(ids)),
       clock_(clock),
       offset_at_correction_(clock.wallOffset()),
       timer_(timers.create([this] { housekeeping(); })) {

@@ -18,8 +18,10 @@ namespace marmot {
 
 /// A problem or an event worth the user's attention.
 struct Alert {
-    uint64_t id = 0;   ///< Identifies the alert, never reused.
-    uint64_t seq = 0;  ///< Number of the latest change, for clients that poll for changes.
+    uint64_t id = 0;  ///< Identifies the alert, random and unique in the history.
+    /// Number of the latest change in this run, for clients that poll for changes. 0 for an alert
+    /// that was loaded and has not changed since.
+    uint64_t seq = 0;
     AlertType type = AlertType::kNewDevice;    ///< What happened.
     Severity severity = Severity::kInfo;       ///< Copied from the type when the alert opens.
     Subject subject;                           ///< What it is about.
@@ -46,15 +48,19 @@ struct IgnoreRule {
     std::optional<Subject> subject;  ///< Subject to ignore.
 };
 
+/// Tells whether @p a opened later than @p b, with the higher id deciding a tie.
+///
+/// Ids are random, so the age of an alert is told by when it opened.
+bool openedLater(const Alert& a, const Alert& b);
+
 /// The saved state of an AlertManager.
 struct AlertSnapshot {
-    std::vector<Alert> alerts;  ///< The history.
-    /// Id of the next alert, absent when there is no saved state of the alerts.
-    std::optional<uint64_t> next_id;
-    /// Number of the next change, absent when there is no saved state of the alerts.
-    std::optional<uint64_t> next_seq;
+    std::vector<Alert> alerts;      ///< The history.
     std::vector<IgnoreRule> rules;  ///< The ignore rules.
 };
+
+/// Hands out the ids of new alerts, each in [1, kIdEnd). randomId() is the real one.
+using IdSource = std::move_only_function<uint64_t()>;
 
 /// Owns the lifecycle of alerts.
 ///
@@ -72,8 +78,10 @@ class AlertManager {
     /// resolution is sent (@c resolved tells which), not for folds, holds, acknowledgements
     /// and silent resolutions.
     /// @param max_alerts Size of the history, at least 1.
+    /// @param ids Source of the alert ids. A number that is already in the history is not used,
+    /// the next one is taken. The run id (see run()) always comes from randomId(), not from this.
     AlertManager(const Clock& clock, std::move_only_function<void(const Alert&)> notify,
-                 size_t max_alerts);
+                 size_t max_alerts, IdSource ids);
 
     AlertManager(const AlertManager&) = delete;
     AlertManager& operator=(const AlertManager&) = delete;
@@ -124,9 +132,7 @@ class AlertManager {
 
     /// Loads saved state, without notifying. Call it on a fresh manager.
     ///
-    /// Open alerts stay open. A counter that the snapshot has skips ahead by 2^20, so numbers
-    /// handed out after the last save are never reused. Without one the counter stays as it is,
-    /// so a first start, which has nothing saved, hands out id 1 first.
+    /// Open alerts stay open. The alerts count as not changed in this run (sequence number 0).
     /// @return False if the alerts or rules did not all fit.
     bool restore(AlertSnapshot snapshot);
 
@@ -136,10 +142,13 @@ class AlertManager {
 
     /// Returns the alert, or nullptr.
     const Alert* find(uint64_t id) const { return alerts_.find(id); }
-    /// Returns the history by id, which grows with time.
+    /// Returns the history by id.
     const CappedMap<uint64_t, Alert>& alerts() const { return alerts_; }
-    /// Returns the id the next alert gets.
-    uint64_t nextId() const { return next_id_; }
+    /// Returns the random number that tells this run from the others, in [1, kIdEnd).
+    ///
+    /// Sequence numbers start at 1 in every run, so a client that polls for changes starts over
+    /// when the run changes.
+    uint64_t run() const { return run_; }
     /// Returns the sequence number the next change gets.
     uint64_t nextSeq() const { return next_seq_; }
     /// Returns the ignore rules.
@@ -167,7 +176,8 @@ class AlertManager {
     Duration flap_window_ = Tuning{}.flap_window;         ///< How long a resolution is held back.
     CappedMap<uint64_t, Alert> alerts_;  ///< The history (evicts the oldest closed alert).
     std::vector<IgnoreRule> rules_;      ///< Applied when an alert would open.
-    uint64_t next_id_ = 1;               ///< Next alert id.
+    IdSource ids_;                       ///< Source of the alert ids.
+    uint64_t run_;                       ///< See run().
     uint64_t next_seq_ = 1;              ///< Next change number.
     uint32_t next_rule_id_ = 1;          ///< Next rule id.
     uint64_t alerts_dropped_ = 0;        ///< For the health report.

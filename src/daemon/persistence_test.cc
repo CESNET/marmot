@@ -16,6 +16,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -30,9 +31,11 @@
 #include "core/inventory.h"
 #include "core/inventory_types.h"
 #include "core/link_state.h"
+#include "core/random_id.h"
 #include "core/subject.h"
 #include "daemon/jsonl.h"
 #include "daemon/serialize.h"
+#include "tests/support/counting_ids.h"
 #include "tests/support/manual_clock.h"
 #include "tests/support/manual_timer.h"
 #include "tests/support/temp_dir.h"
@@ -67,8 +70,9 @@ struct Options {
     bool synced = true;                                   ///< Whether the wall clock is set.
     int64_t wall_start = kWallStart;                      ///< Epoch seconds of the clock at start.
     std::vector<std::string> fstab_targets;               ///< Mount points of the system.
-    std::string subdir;     ///< Storage directory below the temp directory.
-    bool fs_fails = false;  ///< Makes the filesystem lookup fail.
+    std::string subdir;        ///< Storage directory below the temp directory.
+    bool fs_fails = false;     ///< Makes the filesystem lookup fail.
+    bool falling_ids = false;  ///< Gives later alerts lower ids.
     Duration mount_wait = PersistenceConfig{}.mount_wait;  ///< How long to wait for the mount.
 
     /// Returns a copy with the device limit @p count.
@@ -93,6 +97,12 @@ struct Options {
     Options withFailingFsStat() const {
         Options copy = *this;
         copy.fs_fails = true;
+        return copy;
+    }
+    /// Returns a copy whose alerts get falling ids, so that the id order is not the age order.
+    Options withFallingIds() const {
+        Options copy = *this;
+        copy.falling_ids = true;
         return copy;
     }
     /// Returns a copy whose wall clock starts at @p epoch_seconds after the epoch and is not set.
@@ -127,7 +137,9 @@ struct Node {
     Node(const test::TempDir& dir, Options opts)
         : options(std::move(opts)),
           clock(TimePoint{hours{10}}, Clock::WallTime{seconds{options.wall_start}}),
-          core(clock, timers, Limits{.max_devices = options.max_devices}, [](const Alert&) {}),
+          core(
+              clock, timers, Limits{.max_devices = options.max_devices}, [](const Alert&) {},
+              options.falling_ids ? test::fallingIds() : test::countingIds()),
           persistence(
               core, clock, timers,
               PersistenceConfig{.dir = dir.path() + options.subdir,
@@ -181,7 +193,7 @@ std::string inventoryText(const test::TempDir& dir) { return slurp(dir.file("inv
 TEST_CASE("the state survives a restart", "[persistence]") {
     const test::TempDir dir;
     TimePoint last_seen;
-    uint64_t next_id = 0;
+    uint64_t run = 0;
     {
         Node node(dir, Options());
         REQUIRE(node.start());
@@ -193,7 +205,7 @@ TEST_CASE("the state survives a restart", "[persistence]") {
         node.core.alerts.set(AlertType::kDeviceGone, mac(1), "", true);
         node.core.alerts.addIgnore(AlertType::kScan, std::nullopt);
         node.core.onWallTimeUsable();
-        next_id = node.core.alerts.nextId();
+        run = node.core.alerts.run();
         CHECK(node.persistence.userChanged().has_value());
         node.persistence.flush();
     }
@@ -209,29 +221,58 @@ TEST_CASE("the state survives a restart", "[persistence]") {
     CHECK(node.core.inventory.important(mac(2)));
     CHECK(node.core.alerts.alerts().size() == 1);
     CHECK(node.core.alerts.ignoreRules().size() == 1);
-    // The counters moved on, so no number from the last run comes up again.
-    CHECK(node.core.alerts.nextId() > next_id);
+    // The loaded alert keeps its id and has not changed in this run, a new one has another id.
+    CHECK(node.core.alerts.find(1)->seq == 0);
+    CHECK(node.core.alerts.run() != run);
+    node.core.alerts.set(AlertType::kDeviceGone, mac(2), "", true);
+    CHECK(node.core.alerts.alerts().size() == 2);
+    CHECK(node.core.alerts.find(2)->seq == 1);
 }
 
-TEST_CASE("the first alert of a fresh installation has id 1", "[persistence]") {
+TEST_CASE("alerts are stored without sequence numbers and counters", "[persistence]") {
     const test::TempDir dir;
     Node node(dir, Options());
     REQUIRE(node.start());
+    node.core.onWallTimeUsable();
     node.core.alerts.set(AlertType::kDeviceGone, mac(1), "", true);
-    CHECK(node.core.alerts.nextId() == 2);
-    CHECK(node.core.alerts.find(1) != nullptr);
+    node.persistence.flush();
+
+    const std::string text = slurp(dir.file("alerts.jsonl"));
+    CHECK(text.find("\"id\":1") != std::string::npos);
+    CHECK(text.find("seq") == std::string::npos);
+    CHECK(text.find("next_id") == std::string::npos);
+    CHECK_FALSE(exists(dir.file("counters.jsonl")));
 }
 
-TEST_CASE("a saved ignore rule does not move the counters of a first start", "[persistence]") {
+TEST_CASE("an alert with an id out of range is skipped, and old counters are ignored",
+          "[persistence]") {
     const test::TempDir dir;
-    dir.write("user.jsonl",
-              "{\"type\":\"header\",\"version\":1}\n{\"type\":\"ignore\",\"id\":4,"
-              "\"alert_type\":\"scan\"}\n");
+    const std::string alert = R"({"type":"alert","alert_type":"scan","subject":{"kind":"none"},)";
+    dir.write("alerts.jsonl", R"({"type":"header","version":1,"next_id":50,"next_seq":9})"
+                              "\n" +
+                                  alert +
+                                  R"("id":-3})"
+                                  "\n" +
+                                  alert +
+                                  R"("id":0})"
+                                  "\n" +
+                                  alert +
+                                  R"("id":9007199254740992})"
+                                  "\n" +
+                                  alert +
+                                  R"("id":9007199254740991,"seq":7})"
+                                  "\n" +
+                                  alert +
+                                  R"("id":6,"seq":7})"
+                                  "\n");
     Node node(dir, Options());
     REQUIRE(node.start());
-    CHECK(node.core.alerts.ignoreRules().size() == 1);
-    node.core.alerts.set(AlertType::kDeviceGone, mac(1), "", true);
-    CHECK(node.core.alerts.find(1) != nullptr);
+
+    CHECK(node.persistence.health().alerts.records_skipped == 3);
+    CHECK(node.core.alerts.alerts().size() == 2);
+    CHECK(node.core.alerts.find(6)->seq == 0);
+    CHECK(node.core.alerts.find(kIdEnd - 1)->seq == 0);
+    CHECK(node.core.alerts.nextSeq() == 1);
 }
 
 TEST_CASE("a shutdown does not rewrite the user file when nothing changed", "[persistence]") {
@@ -530,7 +571,7 @@ TEST_CASE("an acknowledgement is written at once", "[persistence]") {
     node.core.onWallTimeUsable();
     node.core.alerts.set(AlertType::kDeviceGone, mac(1), "", true);
     CHECK_FALSE(exists(dir.file("alerts.jsonl")));
-    node.core.alerts.acknowledge(node.core.alerts.nextId() - 1);
+    node.core.alerts.acknowledge(1);
     CHECK(node.persistence.alertAcked().has_value());
     CHECK(slurp(dir.file("alerts.jsonl")).find("\"acked\"") != std::string::npos);
 }
@@ -632,10 +673,11 @@ TEST_CASE("a full budget keeps the most important records", "[persistence]") {
 TEST_CASE("a full alerts budget keeps the open alerts and leaves out the oldest others",
           "[persistence]") {
     const test::TempDir dir;
-    Node node(dir, Options().withAlertsKib(1));
+    Node node(dir, Options().withAlertsKib(1).withFallingIds());
     REQUIRE(node.start());
     for (uint8_t i = 1; i <= 20; ++i) {
         node.core.alerts.fire(AlertType::kNewDevice, mac(i), "");
+        node.clock.advance(seconds{1});
     }
     node.core.alerts.set(AlertType::kDeviceGone, mac(1), "", true);
     node.core.onWallTimeUsable();
@@ -646,8 +688,8 @@ TEST_CASE("a full alerts budget keeps the open alerts and leaves out the oldest 
     CHECK(text.find("02:00:00:00:00:14") != std::string::npos);
     CHECK(text.find("02:00:00:00:00:02") == std::string::npos);
     CHECK(node.persistence.health().alerts_left_out > 0);
-    // The counters are in the header, outside the budget.
-    CHECK(text.find("next_id") != std::string::npos);
+    // The header is outside the budget.
+    CHECK(text.find("\"header\"") != std::string::npos);
 }
 
 TEST_CASE("a device limit lower than before cuts the inventory and keeps the annotations",

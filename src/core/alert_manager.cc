@@ -14,14 +14,11 @@
 #include "core/capped.h"
 #include "core/clock.h"
 #include "core/contract.h"
+#include "core/random_id.h"
 #include "core/subject.h"
 
 namespace marmot {
 namespace {
-
-// Restored counters skip this far ahead of the saved ones, so numbers handed out after the last
-// save are not reused after a crash.
-constexpr uint64_t kRestoreSkip = uint64_t{1} << 20;
 
 void shift(std::optional<TimePoint>& time, TimePoint limit, Duration correction) {
     if (time && *time < limit) {
@@ -36,16 +33,22 @@ bool ruleMatches(const IgnoreRule& rule, AlertType type, const Subject& subject)
 
 }  // namespace
 
+bool openedLater(const Alert& a, const Alert& b) {
+    return a.first != b.first ? a.first > b.first : a.id > b.id;
+}
+
 bool isOpen(const Alert& alert) {
     return alertTypeInfo(alert.type).kind == AlertKind::kCondition && !alert.resolved;
 }
 
 AlertManager::AlertManager(const Clock& clock, std::move_only_function<void(const Alert&)> notify,
-                           size_t max_alerts)
+                           size_t max_alerts, IdSource ids)
     : clock_(clock),
       notify_(std::move(notify)),
       start_(clock.monotonicNow()),
-      alerts_(max_alerts) {}
+      alerts_(max_alerts),
+      ids_(std::move(ids)),
+      run_(randomId()) {}
 
 void AlertManager::bump(Alert& alert) { alert.seq = next_seq_++; }
 
@@ -67,10 +70,10 @@ bool AlertManager::ignored(AlertType type, const Subject& subject) const {
 
 void AlertManager::openAlert(AlertType type, const Subject& subject, std::string_view key) {
     if (alerts_.full()) {
-        // Open alerts are never evicted.
-        // The oldest closed alert: ids grow with time.
-        const std::optional<uint64_t> victim = alerts_.victim([](uint64_t id, const Alert& alert) {
-            return isOpen(alert) ? std::nullopt : std::optional(id);
+        // Open alerts are never evicted. The victim is the closed alert that opened longest ago
+        // (ties go to the lowest id).
+        const std::optional<uint64_t> victim = alerts_.victim([](uint64_t, const Alert& alert) {
+            return isOpen(alert) ? std::nullopt : std::optional(alert.first);
         });
         if (!victim) {
             ++alerts_dropped_;
@@ -79,7 +82,10 @@ void AlertManager::openAlert(AlertType type, const Subject& subject, std::string
         alerts_.erase(*victim);
     }
     const TimePoint now = clock_.monotonicNow();
-    const uint64_t id = next_id_++;
+    uint64_t id = ids_();
+    while (alerts_.find(id) != nullptr) {
+        id = ids_();
+    }
     Alert* alert = alerts_.insert(id, Alert{.id = id,
                                             .seq = 0,
                                             .type = type,
@@ -137,7 +143,7 @@ void AlertManager::fire(AlertType type, const Subject& subject, std::string_view
     Alert* recent = nullptr;
     alerts_.forEach([&](uint64_t, Alert& alert) {
         if (alert.type == type && alert.subject == subject && alert.key == key && !alert.acked &&
-            now - alert.first < info.window) {
+            now - alert.first < info.window && (recent == nullptr || openedLater(alert, *recent))) {
             recent = &alert;
         }
     });
@@ -228,6 +234,7 @@ bool AlertManager::restore(AlertSnapshot snapshot) {
     bool complete = true;
     for (Alert& alert : snapshot.alerts) {
         alert.resolving_since.reset();
+        alert.seq = 0;
         if (alerts_.find(alert.id) == nullptr && !alerts_.full()) {
             const uint64_t id = alert.id;
             alerts_.insert(id, std::move(alert));
@@ -242,12 +249,6 @@ bool AlertManager::restore(AlertSnapshot snapshot) {
         } else {
             complete = false;
         }
-    }
-    if (snapshot.next_id) {
-        next_id_ = *snapshot.next_id + kRestoreSkip;
-    }
-    if (snapshot.next_seq) {
-        next_seq_ = *snapshot.next_seq + kRestoreSkip;
     }
     return complete;
 }

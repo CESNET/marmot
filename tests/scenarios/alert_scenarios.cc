@@ -10,6 +10,7 @@
 #include "core/inventory_types.h"
 #include "core/subject.h"
 #include "tests/scenarios/scenario.h"
+#include "tests/support/counting_ids.h"
 #include "tests/support/manual_clock.h"
 
 namespace marmot::test {
@@ -125,7 +126,7 @@ TEST_CASE("forgetting a device with an open alert resolves the alert and notifie
 
 TEST_CASE("the history is bounded: closed alerts go oldest first, open ones stay", "[alerts]") {
     ManualClock clock;
-    AlertManager manager(clock, [](const Alert&) {}, 3);
+    AlertManager manager(clock, [](const Alert&) {}, 3, countingIds());
     manager.set(kCondition, mac(1), "", true);
     manager.fire(kOneOff, mac(1), "a");
     manager.fire(kOneOff, mac(1), "b");
@@ -139,7 +140,7 @@ TEST_CASE("the history is bounded: closed alerts go oldest first, open ones stay
 
 TEST_CASE("a new alert is dropped and counted when the history is full of open ones", "[alerts]") {
     ManualClock clock;
-    AlertManager manager(clock, [](const Alert&) {}, 2);
+    AlertManager manager(clock, [](const Alert&) {}, 2, countingIds());
     manager.set(kCondition, mac(1), "", true);
     manager.set(kCondition, mac(2), "", true);
     manager.set(kCondition, mac(3), "", true);
@@ -194,17 +195,22 @@ TEST_CASE("a silent resolution and a one-off repeat also bump the sequence numbe
     CHECK(alerts.find(1)->resolved.has_value());
 }
 
-TEST_CASE("after a restart the counters skip ahead by 2^20", "[alerts]") {
+TEST_CASE("after a restart the alerts keep their ids and a new run starts", "[alerts]") {
     Scenario s;
     s.core->alerts.set(kCondition, mac(1), "", true);
-    const uint64_t id = s.core->alerts.nextId();
-    const uint64_t seq = s.core->alerts.nextSeq();
+    const uint64_t run = s.core->alerts.run();
 
     s.restart();
 
-    CHECK(s.core->alerts.nextId() == id + (uint64_t{1} << 20));
-    CHECK(s.core->alerts.nextSeq() == seq + (uint64_t{1} << 20));
-    CHECK(s.core->alerts.find(1) != nullptr);
+    CHECK(s.core->alerts.run() != run);
+    CHECK(s.core->alerts.nextSeq() == 1);
+    CHECK(s.core->alerts.find(1)->seq == 0);
+    // The source of the new Core counts from 1 again, and the id of the loaded alert is skipped.
+    s.core->alerts.set(kCondition, mac(2), "", true);
+    REQUIRE(s.notified.size() == 1);
+    CHECK(s.notified[0].id == 2);
+    CHECK(s.notified[0].seq == 1);
+    CHECK(s.core->alerts.alerts().size() == 2);
 }
 
 TEST_CASE("an important device that is offline after a restart folds into the loaded alert",

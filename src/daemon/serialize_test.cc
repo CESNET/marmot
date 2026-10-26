@@ -17,6 +17,7 @@
 #include "core/inventory.h"
 #include "core/inventory_types.h"
 #include "core/link_state.h"
+#include "core/random_id.h"
 #include "core/subject.h"
 #include "openwrt/blob.h"
 #include "tests/support/manual_clock.h"
@@ -395,7 +396,7 @@ TEST_CASE("an alert survives the blob and the JSON line", "[serialize]") {
 
     const Alert restored = alertOf(line, f);
     CHECK(restored.id == 42);
-    CHECK(restored.seq == 77);
+    CHECK(restored.seq == 0);  // not stored
     CHECK(restored.type == AlertType::kDeviceGone);
     CHECK(restored.severity == Severity::kCritical);
     CHECK(restored.subject == Subject{mac(3)});
@@ -444,6 +445,20 @@ TEST_CASE("an alert without a valid id, type or subject is rejected", "[serializ
         const BlobBuilder line = json(bad);
         CHECK_FALSE(alertFromBlob(line.view(), f.clock).has_value());
     }
+}
+
+TEST_CASE("an alert with an id outside [1, 2^53) is rejected", "[serialize]") {
+    const Fixture f;
+    for (const char* bad :
+         {R"({"id":-1,"alert_type":"scan","subject":{"kind":"none"}})",
+          R"({"id":9007199254740992,"alert_type":"scan","subject":{"kind":"none"}})",
+          R"({"id":1.5,"alert_type":"scan","subject":{"kind":"none"}})"}) {
+        const BlobBuilder line = json(bad);
+        CHECK_FALSE(alertFromBlob(line.view(), f.clock).has_value());
+    }
+    const BlobBuilder last =
+        json(R"({"id":9007199254740991,"alert_type":"scan","subject":{"kind":"none"}})");
+    CHECK(alertOf(last, f).id == kIdEnd - 1);
 }
 
 }  // namespace

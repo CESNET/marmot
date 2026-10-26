@@ -65,10 +65,11 @@ void toBlob(const IgnoreRule& rule, BlobBuilder& out);
 /// Reads an ignore rule, or returns std::nullopt if its type or subject is not valid.
 std::optional<IgnoreRule> ignoreRuleFromBlob(const BlobView& in);
 
-/// Adds the members of @p alert, without its RAM-only hold.
+/// Adds the members of @p alert, without its RAM-only hold and its sequence number.
 void toBlob(const Alert& alert, const Clock& clock, BlobBuilder& out);
 
-/// Reads an alert, or returns std::nullopt if its id, type or subject is not valid.
+/// Reads an alert, or returns std::nullopt if its id, type or subject is not valid. The id must be
+/// in [1, kIdEnd). The sequence number is not stored, so it is 0.
 std::optional<Alert> alertFromBlob(const BlobView& in, const Clock& clock);
 
 }  // namespace marmot

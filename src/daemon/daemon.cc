@@ -14,6 +14,7 @@
 #include "core/core.h"
 #include "core/events.h"
 #include "core/inventory.h"
+#include "core/random_id.h"
 #include "core/subject.h"
 #include "core/tuning.h"
 #include "daemon/api.h"
@@ -94,7 +95,7 @@ Daemon::Daemon(DaemonOptions options)
       clock_([this] { return marker_.exists(); }),
       core_(
           clock_, timers_, Limits{.max_devices = device_limit_},
-          [this](const Alert&) { persistence_.importantChange(); }, maxAlertsOf(config_)),
+          [this](const Alert&) { persistence_.importantChange(); }, randomId, maxAlertsOf(config_)),
       persistence_(core_, clock_, timers_, persistenceConfig(options_, config_, device_limit_)),
       device_added_(core_.bus.subscribe<DeviceAdded>(
           [this](const DeviceAdded&) { persistence_.importantChange(); })),

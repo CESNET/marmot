@@ -120,7 +120,7 @@ bool storageMounted(const std::string& storage, const std::vector<std::string>& 
 ///   the storage is ready.
 /// - `inventory.jsonl`: interfaces, ports and devices, most important first, within a byte
 ///   budget, with a record of when the process ran.
-/// - `alerts.jsonl`: the counters, the open alerts, then the others newest first, within a budget.
+/// - `alerts.jsonl`: the open alerts, then the others newest first, within a budget.
 ///
 /// The last two carry times, so nothing is written before the Core says that the wall time is
 /// usable. They are written every few hours (the snapshot interval), after important changes

@@ -21,6 +21,7 @@
 #include "core/inventory.h"
 #include "core/inventory_types.h"
 #include "core/link_state.h"
+#include "core/random_id.h"
 #include "core/subject.h"
 #include "openwrt/blob.h"
 
@@ -74,6 +75,17 @@ int64_t getInt(const BlobView& in, std::string_view key, int64_t fallback = 0) {
 uint32_t getUint(const BlobView& in, std::string_view key, uint32_t max, uint32_t fallback) {
     const int64_t value = getInt(in, key, -1);
     return value >= 0 && std::cmp_less_equal(value, max) ? static_cast<uint32_t>(value) : fallback;
+}
+
+/// Returns the alert id in the member "id", or std::nullopt if it is missing or not a whole number
+/// in [1, kIdEnd).
+std::optional<uint64_t> getAlertId(const BlobView& in) {
+    const auto member = in.find("id");
+    const auto number = member ? member->asInt64() : std::nullopt;
+    if (!number || *number < 1 || std::cmp_greater_equal(*number, kIdEnd)) {
+        return std::nullopt;
+    }
+    return static_cast<uint64_t>(*number);
 }
 
 /// Returns the boolean member @p key, or @p fallback.
@@ -411,7 +423,6 @@ std::optional<IgnoreRule> ignoreRuleFromBlob(const BlobView& in) {
 
 void toBlob(const Alert& alert, const Clock& clock, BlobBuilder& out) {
     out.addInt64("id", static_cast<int64_t>(alert.id));
-    out.addInt64("seq", static_cast<int64_t>(alert.seq));
     out.addString("alert_type", alertTypeInfo(alert.type).name);
     out.addString("severity", enumName(kSeverities, alert.severity));
     {
@@ -432,16 +443,16 @@ void toBlob(const Alert& alert, const Clock& clock, BlobBuilder& out) {
 
 std::optional<Alert> alertFromBlob(const BlobView& in, const Clock& clock) {
     Alert alert;
-    alert.id = static_cast<uint64_t>(std::max<int64_t>(getInt(in, "id"), 0));
+    const auto id = getAlertId(in);
     const auto type = alertTypeFromName(getString(in, "alert_type"));
     const auto member = in.find("subject");
     const auto subject = member ? subjectFromBlob(*member) : std::nullopt;
-    if (alert.id == 0 || !type || !subject) {
+    if (!id || !type || !subject) {
         return std::nullopt;
     }
+    alert.id = *id;
     alert.type = *type;
     alert.subject = *subject;
-    alert.seq = static_cast<uint64_t>(std::max<int64_t>(getInt(in, "seq"), 0));
     alert.severity = enumFromName<Severity>(kSeverities, getString(in, "severity"))
                          .value_or(alertTypeInfo(*type).severity);
     alert.key = getString(in, "key");

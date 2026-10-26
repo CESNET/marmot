@@ -355,37 +355,48 @@ UbusStatus MarmotApi::ports(const BlobView& request, BlobBuilder& reply) const {
 UbusStatus MarmotApi::alerts(const BlobView& request, BlobBuilder& reply) const {
     const auto page = readPage(request);
     std::optional<uint64_t> since;
+    std::optional<uint64_t> run;
     std::optional<std::string> state;
-    if (!page || !readCount(request, "since", since) || !readString(request, "state", state) ||
+    if (!page || !readCount(request, "since", since) || !readCount(request, "run", run) ||
+        !readString(request, "state", state) ||
         (state && *state != "open" && *state != "resolved" && *state != "all")) {
         return fail(reply, UbusStatus::kInvalidArgument,
-                    "offset, limit and since must be counts, state open, resolved or all");
+                    "offset, limit, since and run must be counts, state open, resolved or all");
+    }
+    const AlertManager& manager = services_.core.alerts;
+    // The numbers of another run mean nothing, so the client gets the full listing and starts over.
+    const bool reset = since.has_value() && run != manager.run();
+    if (reset) {
+        since.reset();
     }
     std::vector<const Alert*> matching;
-    services_.core.alerts.alerts().forEach([&](uint64_t, const Alert& alert) {
+    manager.alerts().forEach([&](uint64_t, const Alert& alert) {
         const bool wanted = !state || *state == "all" || (*state == "open") == isOpen(alert);
-        if (alert.seq > since.value_or(0) && wanted) {
+        if ((!since || alert.seq > *since) && wanted) {
             matching.push_back(&alert);
         }
     });
     // A client that polls with `since` gets the changes oldest first, so that it never skips one
-    // when there are more than a page. Without `since` the newest change comes first.
+    // when there are more than a page. Without `since` the newest alert comes first.
     const bool polling = since.has_value();
     std::ranges::sort(matching, [polling](const Alert* a, const Alert* b) {
-        return polling ? a->seq < b->seq : a->seq > b->seq;
+        return polling ? a->seq < b->seq : openedLater(*a, *b);
     });
     const std::vector<const Alert*> shown = slice(matching, *page);
     // The cursor to poll with next: the last change of a page that leaves some behind, else the
     // latest change there is.
     const bool more = page->offset + shown.size() < matching.size();
     const uint64_t cursor =
-        polling && more && !shown.empty() ? shown.back()->seq : services_.core.alerts.nextSeq() - 1;
+        polling && more && !shown.empty() ? shown.back()->seq : manager.nextSeq() - 1;
     addPage(reply, *page, matching.size());
+    reply.addInt64("run", static_cast<int64_t>(manager.run()));
     reply.addInt64("seq", static_cast<int64_t>(cursor));
+    reply.addBool("reset", reset);
     const auto list = reply.openArray("alerts");
     for (const Alert* alert : shown) {
         const auto entry = reply.openTable("");
         toBlob(*alert, services_.clock, reply);
+        reply.addInt64("seq", static_cast<int64_t>(alert->seq));
         reply.addBool("open", isOpen(*alert));
         reply.addBool("resolution_pending", alert->resolving_since.has_value());
     }

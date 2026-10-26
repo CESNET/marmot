@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -11,8 +12,10 @@
 #include "core/address.h"
 #include "core/alert_type.h"
 #include "core/clock.h"
+#include "core/random_id.h"
 #include "core/subject.h"
 #include "core/tuning.h"
+#include "tests/support/counting_ids.h"
 #include "tests/support/manual_clock.h"
 
 namespace marmot {
@@ -26,8 +29,10 @@ using test::ManualClock;
 Subject device(uint8_t last) { return MacAddr{.bytes = {0, 0, 0, 0, 0, last}}; }
 
 struct Fixture {
-    explicit Fixture(size_t max_alerts = 1000)
-        : manager(clock, [this](const Alert& alert) { notified.push_back(alert); }, max_alerts) {}
+    explicit Fixture(size_t max_alerts = 1000, IdSource ids = test::countingIds())
+        : manager(
+              clock, [this](const Alert& alert) { notified.push_back(alert); }, max_alerts,
+              std::move(ids)) {}
 
     /// A copy of the first alert in the history, for tests that have exactly one.
     Alert only() const {
@@ -357,10 +362,9 @@ TEST_CASE("a new alert is dropped and counted when the history is full of open o
     CHECK(f.manager.alerts().size() == 2);
     CHECK(f.manager.alertsDropped() == 2);
     CHECK(f.notified.empty());
-    CHECK(f.manager.nextId() == 3);
 }
 
-TEST_CASE("restoring keeps open alerts open, skips the counters and notifies nothing", "[alerts]") {
+TEST_CASE("restoring keeps open alerts open, as not changed, and notifies nothing", "[alerts]") {
     Fixture f;
     const TimePoint t0 = f.clock.monotonicNow() - hours{5};
     Alert open;
@@ -373,31 +377,69 @@ TEST_CASE("restoring keeps open alerts open, skips the counters and notifies not
     open.resolving_since = t0;
     const IgnoreRule rule{.id = 3, .type = AlertType::kScan, .subject = std::nullopt};
 
-    CHECK(f.manager.restore(
-        AlertSnapshot{.alerts = {open}, .next_id = 8, .next_seq = 41, .rules = {rule}}));
+    CHECK(f.manager.restore(AlertSnapshot{.alerts = {open}, .rules = {rule}}));
 
     CHECK(f.notified.empty());
-    CHECK(f.manager.nextId() == 8 + (uint64_t{1} << 20));
-    CHECK(f.manager.nextSeq() == 41 + (uint64_t{1} << 20));
+    CHECK(f.manager.nextSeq() == 1);
     const Alert* restored = f.manager.find(7);
     REQUIRE(restored != nullptr);
     CHECK(isOpen(*restored));
+    CHECK(restored->seq == 0);
     CHECK_FALSE(restored->resolving_since.has_value());
     CHECK(f.manager.ignoreRules().size() == 1);
     CHECK(f.manager.addIgnore(std::nullopt, device(9)) == 4);
 }
 
-TEST_CASE("a snapshot without counters leaves them alone, so a first start begins at 1",
-          "[alerts]") {
+TEST_CASE("an id that is in the history is drawn again", "[alerts]") {
+    const std::vector<uint64_t> drawn{5, 5, 5, 6};
+    Fixture f(1000, [&drawn, i = size_t{0}]() mutable { return drawn[i++]; });
+    f.manager.fire(AlertType::kScan, device(1), "a");
+    f.manager.fire(AlertType::kScan, device(1), "b");
+
+    REQUIRE(f.notified.size() == 2);
+    CHECK(f.notified[0].id == 5);
+    CHECK(f.notified[1].id == 6);
+}
+
+TEST_CASE("a new alert after a restore does not take an id of the history", "[alerts]") {
     Fixture f;
-    IgnoreRule rule{.id = 3, .type = AlertType::kScan, .subject = std::nullopt};
-    REQUIRE(f.manager.restore(AlertSnapshot{
-        .alerts = {}, .next_id = std::nullopt, .next_seq = std::nullopt, .rules = {rule}}));
-    CHECK(f.manager.nextId() == 1);
-    CHECK(f.manager.nextSeq() == 1);
-    CHECK(f.manager.ignoreRules().size() == 1);
-    f.manager.set(AlertType::kDeviceGone, device(1), "", true);
-    CHECK(f.only().id == 1);
+    Alert old;
+    old.type = AlertType::kScan;
+    old.subject = device(1);
+    old.id = 1;
+    Alert older = old;
+    older.id = 2;
+    REQUIRE(f.manager.restore(AlertSnapshot{.alerts = {old, older}, .rules = {}}));
+
+    f.manager.fire(AlertType::kScan, device(2), "");
+
+    REQUIRE(f.notified.size() == 1);
+    CHECK(f.notified[0].id == 3);
+    CHECK(f.manager.alerts().size() == 3);
+}
+
+TEST_CASE("every run has a run number of its own", "[alerts]") {
+    const Fixture a;
+    const Fixture b;
+    CHECK(a.manager.run() >= 1);
+    CHECK(a.manager.run() < kIdEnd);
+    CHECK(a.manager.run() != b.manager.run());
+}
+
+TEST_CASE("the history evicts the closed alert that opened longest ago, not the lowest id",
+          "[alerts]") {
+    const std::vector<uint64_t> drawn{90, 30, 50};
+    Fixture f(2, [&drawn, i = size_t{0}]() mutable { return drawn[i++]; });
+    f.manager.fire(AlertType::kScan, device(1), "a");  // 90, the oldest
+    f.clock.advance(seconds{1});
+    f.manager.fire(AlertType::kScan, device(1), "b");  // 30
+    f.clock.advance(seconds{1});
+
+    f.manager.fire(AlertType::kScan, device(1), "c");  // evicts 90, not the lowest id
+
+    CHECK(f.manager.find(90) == nullptr);
+    CHECK(f.manager.find(30) != nullptr);
+    CHECK(f.manager.find(50) != nullptr);
 }
 
 TEST_CASE("after a restore the same condition folds into the loaded alert", "[alerts]") {
@@ -408,8 +450,7 @@ TEST_CASE("after a restore the same condition folds into the loaded alert", "[al
     open.subject = device(1);
     open.first = f.clock.monotonicNow() - hours{5};
     open.last = open.first;
-    REQUIRE(f.manager.restore(
-        AlertSnapshot{.alerts = {open}, .next_id = 8, .next_seq = 41, .rules = {}}));
+    REQUIRE(f.manager.restore(AlertSnapshot{.alerts = {open}, .rules = {}}));
 
     f.manager.set(AlertType::kDeviceGone, device(1), "", true);
 
@@ -425,8 +466,7 @@ TEST_CASE("restoring stops at the limits", "[alerts]") {
     first.type = AlertType::kScan;
     Alert second = first;
     second.id = 2;
-    CHECK_FALSE(f.manager.restore(
-        AlertSnapshot{.alerts = {first, second}, .next_id = 3, .next_seq = 1, .rules = {}}));
+    CHECK_FALSE(f.manager.restore(AlertSnapshot{.alerts = {first, second}, .rules = {}}));
     CHECK(f.manager.alerts().size() == 1);
 }
 
@@ -440,8 +480,7 @@ TEST_CASE("correcting times moves only times before the construction", "[alerts]
     old_alert.first = loaded;
     old_alert.last = loaded;
     old_alert.acked = loaded;
-    REQUIRE(f.manager.restore(
-        AlertSnapshot{.alerts = {old_alert}, .next_id = 2, .next_seq = 1, .rules = {}}));
+    REQUIRE(f.manager.restore(AlertSnapshot{.alerts = {old_alert}, .rules = {}}));
     f.clock.advance(seconds{10});
     f.manager.set(AlertType::kDeviceGone, device(2), "", true);
     const TimePoint now = f.clock.monotonicNow();
@@ -452,7 +491,7 @@ TEST_CASE("correcting times moves only times before the construction", "[alerts]
     CHECK(corrected->first == loaded - seconds{100});
     CHECK(corrected->last == loaded - seconds{100});
     CHECK(corrected->acked == loaded - seconds{100});
-    CHECK(f.manager.find(f.manager.nextId() - 1)->first == now);
+    CHECK(f.manager.find(2)->first == now);
 }
 
 }  // namespace

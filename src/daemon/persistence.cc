@@ -146,8 +146,6 @@ struct InventoryStage {
 /// What `alerts.jsonl` held.
 struct AlertStage {
     std::vector<Alert> alerts;  ///< The alerts, up to the limit.
-    uint64_t next_id = 1;       ///< Counter from the header.
-    uint64_t next_seq = 1;      ///< Counter from the header.
     uint64_t skipped = 0;       ///< Invalid records.
 };
 
@@ -279,22 +277,12 @@ FileHealth loadInventory(const std::string& dir, const Clock& clock, size_t max_
     return health;
 }
 
-/// Reads a counter of the alerts header, at least 1.
-uint64_t counterOf(const BlobView& header, std::string_view key) {
-    const auto member = header.find(key);
-    return static_cast<uint64_t>(std::max<int64_t>(1, member ? member->asInt64().value_or(1) : 1));
-}
-
 /// Loads `alerts.jsonl` from @p dir into @p alerts, reading at most @p max_alerts alerts.
 FileHealth loadAlerts(const std::string& dir, const Clock& clock, size_t max_alerts,
                       AlertStage& alerts) {
     FileHealth health = loadWithBackup(
         dir + "/alerts.jsonl", alerts, [&](AlertStage& stage, const BlobView& record) {
-            const std::string type = typeOf(record);
-            if (type == "header") {
-                stage.next_id = counterOf(record, "next_id");
-                stage.next_seq = counterOf(record, "next_seq");
-            } else if (type == "alert") {
+            if (typeOf(record) == "alert") {
                 if (stage.alerts.size() >= max_alerts) {
                     return false;
                 }
@@ -546,14 +534,8 @@ void Persistence::loadAll() {
     for (Device& device : inventory.devices) {
         core_.inventory.restoreDevice(std::move(device));
     }
-    // A first start has nothing saved, so the counters stay and the first alert has id 1. When
-    // the file is damaged in every copy, starting from 1 is the safer guess.
-    const bool saved = health_.alerts.load != LoadState::kNew;
     core_.alerts.restore(
-        AlertSnapshot{.alerts = std::move(alerts.alerts),
-                      .next_id = saved ? std::optional<uint64_t>(alerts.next_id) : std::nullopt,
-                      .next_seq = saved ? std::optional<uint64_t>(alerts.next_seq) : std::nullopt,
-                      .rules = std::move(user.rules)});
+        AlertSnapshot{.alerts = std::move(alerts.alerts), .rules = std::move(user.rules)});
     if (inventory.started) {
         health_.previous_started = wallTimeOf(*inventory.started);
     }
@@ -734,19 +716,16 @@ bool Persistence::saveAlerts() {
     }
     return writeFile("alerts.jsonl", [&](JsonlWriter& writer) -> std::expected<void, std::string> {
         health_.alerts_left_out = 0;
-        // The counters are in the header, which no budget applies to.
         BlobBuilder header = newJsonlHeader();
-        header.addInt64("next_id", static_cast<int64_t>(core_.alerts.nextId()));
-        header.addInt64("next_seq", static_cast<int64_t>(core_.alerts.nextSeq()));
         if (auto done = writer.append(header); !done) {
             return done;
         }
-        // Open alerts first, then the others, newest first. Ids grow with time.
+        // Open alerts first, then the others, newest first.
         std::vector<const Alert*> alerts;
         core_.alerts.alerts().forEach(
             [&](uint64_t, const Alert& alert) { alerts.push_back(&alert); });
         std::ranges::stable_sort(alerts, [](const Alert* a, const Alert* b) {
-            return isOpen(*a) != isOpen(*b) ? isOpen(*a) : a->id > b->id;
+            return isOpen(*a) != isOpen(*b) ? isOpen(*a) : openedLater(*a, *b);
         });
         BudgetedWriter out(writer, alerts_budget_);
         const auto fill = [&](const Alert& item, BlobBuilder& record) {

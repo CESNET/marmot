@@ -20,6 +20,7 @@
 #include "core/module.h"
 #include "core/subject.h"
 #include "daemon/config.h"
+#include "tests/support/counting_ids.h"
 #include "tests/support/manual_clock.h"
 #include "tests/support/manual_timer.h"
 #include "tests/support/temp_dir.h"
@@ -92,7 +93,7 @@ struct Fixture {
 
     test::ManualClock clock;
     test::ManualTimerFactory timers{clock};
-    Core core{clock, timers, Limits{.max_devices = 10}, [](const Alert&) {}};
+    Core core{clock, timers, Limits{.max_devices = 10}, [](const Alert&) {}, test::countingIds()};
     ModuleManager manager{core, timers, clock};
     RecordingModule* alpha = nullptr;  ///< Owned by the manager.
     RecordingModule* beta = nullptr;   ///< Owned by the manager.

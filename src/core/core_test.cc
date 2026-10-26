@@ -18,6 +18,7 @@
 #include "core/inventory_types.h"
 #include "core/link_state.h"
 #include "core/subject.h"
+#include "tests/support/counting_ids.h"
 #include "tests/support/manual_clock.h"
 #include "tests/support/manual_timer.h"
 
@@ -36,8 +37,9 @@ MacAddr mac(uint8_t last) { return MacAddr{.bytes = {0, 0, 0, 0, 0, last}}; }
 
 struct Fixture {
     explicit Fixture(size_t max_devices = 100)
-        : core(clock, timers, Limits{.max_devices = max_devices},
-               [this](const Alert& alert) { notified.push_back(alert); }) {
+        : core(
+              clock, timers, Limits{.max_devices = max_devices},
+              [this](const Alert& alert) { notified.push_back(alert); }, test::countingIds()) {
         core.inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
         InterfaceState lan{
             .network = "lan", .device = "br-lan", .up = true, .prefixes = {}, .members = {}};

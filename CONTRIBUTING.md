@@ -68,10 +68,10 @@ feed's patches and a host-only ubusd patch that trusts clients of its own user. 
 that prefix to `CMAKE_PREFIX_PATH`. A git-ignored `CMakeUserPresets.json` can point elsewhere.
 
 The build needs the prefix, where CMake looks for libubox, ubus and uci (json-c comes from the
-system package `libjson-c-dev`), and the tests that
-use a private `ubusd` skip themselves without the `ubusd` in it. The script lists the packages that
-it needs. CI builds the prefix once and caches it, and clones the private feed with the SSH deploy
-key in the repository secret `FEED_DEPLOY_KEY`, so a fork without that secret cannot run the CI.
+system package `libjson-c-dev`). With the tests on, it also requires `ubusd` and the `ubus` tool
+from the prefix, and the configuration fails without them. `-DMARMOT_BUILD_TESTS=OFF` or the
+`daemon` preset builds without them. The script lists the packages that it needs. CI builds the
+prefix once and caches it.
 
 ## Run marmotd on the host
 

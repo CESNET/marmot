@@ -9,11 +9,8 @@ target_include_directories(marmot_test_support PUBLIC "${PROJECT_SOURCE_DIR}")
 target_link_libraries(marmot_test_support PUBLIC marmot_core)
 target_link_libraries(marmot_test_support PRIVATE marmot_warnings)
 
-# Tests that need a ubusd are skipped when there is none.
-find_program(UBUSD_PROGRAM ubusd)
-if(NOT UBUSD_PROGRAM)
-    set(UBUSD_PROGRAM "")
-endif()
+# The tests run a private ubusd from the host prefix.
+find_program(UBUSD_PROGRAM ubusd REQUIRED)
 target_compile_definitions(marmot_test_support PRIVATE MARMOT_UBUSD_PATH="${UBUSD_PROGRAM}")
 
 marmot_add_unit_tests(marmot_test_support_test

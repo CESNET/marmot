@@ -13,14 +13,13 @@ namespace marmot::test {
 /// A `ubusd` of its own, for tests of the ubus wrappers and of the daemon.
 ///
 /// It listens on a socket in a private directory, so that tests need neither root nor the ubusd of
-/// the system, and are skipped where CMake finds no ubusd. The process is stopped and the socket
-/// removed when the object is destroyed.
+/// the system. CMake requires ubusd when the tests are built, so a test whose ubusd does not start
+/// fails. The process is stopped and the socket removed when the object is destroyed.
 class PrivateUbusd {
   public:
     /// Starts ubusd and waits until its socket accepts connections.
     ///
-    /// Returns the reason (no ubusd found, not ready in time) as the error, which a test can
-    /// give to SKIP().
+    /// Returns the reason (cannot start, not ready in time) as the error.
     static std::expected<std::unique_ptr<PrivateUbusd>, std::string> start();
 
     PrivateUbusd(const PrivateUbusd&) = delete;

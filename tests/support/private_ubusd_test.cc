@@ -18,7 +18,7 @@ bool exists(const std::string& path) {
 TEST_CASE("PrivateUbusd listens on its socket until it is destroyed", "[ubusd]") {
     auto ubusd = PrivateUbusd::start();
     if (!ubusd) {
-        SKIP(ubusd.error());
+        FAIL(ubusd.error());
     }
     const std::string path = (*ubusd)->socketPath();
     CHECK(exists(path));

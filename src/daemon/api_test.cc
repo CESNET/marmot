@@ -95,7 +95,7 @@ void onComplete(ubus_request* request, int status) {
 
 /// The API on a private ubusd, with a client that calls it, all on one loop.
 struct Env {
-    /// Starts everything, or returns why the test has to be skipped.
+    /// Starts everything, or returns why it failed. Call only if ubusd is available.
     static std::expected<std::unique_ptr<Env>, std::string> create() {
         auto env = std::make_unique<Env>();
         auto loop = Uloop::create();
@@ -186,11 +186,11 @@ struct Env {
     int reloads = 0;                         ///< How often reload was called.
 };
 
-/// Starts the environment of a test, or skips the test.
+/// Starts the environment of a test, and fails the test if ubusd does not work.
 std::unique_ptr<Env> startEnv() {
     auto env = Env::create();
     if (!env) {
-        SKIP(env.error());
+        FAIL(env.error());
     }
     return std::move(env).value_or(nullptr);
 }

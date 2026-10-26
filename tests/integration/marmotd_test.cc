@@ -160,14 +160,11 @@ class Marmotd {
     pid_t pid_ = -1;      ///< The process, -1 when it does not run.
 };
 
-/// Returns a private ubusd, or skips the test when there is none or no ubus tool.
+/// Returns a private ubusd, and fails the test when it does not start.
 std::unique_ptr<test::PrivateUbusd> startBus() {
-    if (kMarmotd[0] == '\0' || kUbusTool[0] == '\0') {
-        SKIP("the ubus tool was not found at build time");
-    }
     auto bus = test::PrivateUbusd::start();
     if (!bus) {
-        SKIP(bus.error());
+        FAIL(bus.error());
     }
     return std::move(bus).value_or(nullptr);
 }
@@ -238,9 +235,6 @@ TEST_CASE("a reload warns about an option that needs a restart and rejects a bad
 }
 
 TEST_CASE("marmotd exits with an error when there is no ubusd", "[marmotd]") {
-    if (kMarmotd[0] == '\0') {
-        SKIP("marmotd was not built");
-    }
     const test::TempDir dir;
     mkdir(dir.file("state").c_str(), 0755);
     const Output output = run(std::string(kMarmotd) + " --ubus-socket " + dir.file("none") +
@@ -274,9 +268,6 @@ TEST_CASE("marmotd serves the object while it waits for the storage", "[marmotd]
 }
 
 TEST_CASE("marmotd refuses a bad command line and prints its usage", "[marmotd]") {
-    if (kMarmotd[0] == '\0') {
-        SKIP("marmotd was not built");
-    }
     const Output bad = run(std::string(kMarmotd) + " --bogus");
     CHECK(bad.status == 2);
     CHECK(bad.text.find("unknown option --bogus") != std::string::npos);
@@ -284,9 +275,6 @@ TEST_CASE("marmotd refuses a bad command line and prints its usage", "[marmotd]"
 }
 
 TEST_CASE("marmotd prints its usage for --help and exits normally", "[marmotd]") {
-    if (kMarmotd[0] == '\0') {
-        SKIP("marmotd was not built");
-    }
     const Output help = run(std::string(kMarmotd) + " --help");
     CHECK(help.status == 0);
     CHECK(help.text.find("--ubus-socket") != std::string::npos);

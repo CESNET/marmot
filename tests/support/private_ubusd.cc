@@ -47,9 +47,6 @@ constexpr std::chrono::seconds kStartTimeout{5};
 }  // namespace
 
 std::expected<std::unique_ptr<PrivateUbusd>, std::string> PrivateUbusd::start() {
-    if (kUbusdPath[0] == '\0') {
-        return std::unexpected("ubusd was not found at build time");
-    }
     std::unique_ptr<PrivateUbusd> ubusd(new PrivateUbusd());
 
     std::string program = kUbusdPath;

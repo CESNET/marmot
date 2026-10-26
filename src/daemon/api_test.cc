@@ -7,6 +7,9 @@ extern "C" {
 #include <ubusmsg.h>
 }
 
+#include <sys/stat.h>
+#include <unistd.h>
+
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
@@ -555,6 +558,58 @@ TEST_CASE("alert_ack acknowledges an alert and persists it", "[api]") {
     const std::string args = "{\"id\":" + std::to_string(env->core.alerts.nextId() - 1) + "}";
     CHECK(env->callWith("alert_ack", args).status == UBUS_STATUS_OK);
     CHECK(slurp(env->dir.file("alerts.jsonl")).find("\"acked\"") != std::string::npos);
+}
+
+/// Makes the next write of the file @p name fail, by putting a directory where its temporary
+/// file goes.
+void breakWritesOf(const Env& env, const std::string& name) {
+    REQUIRE(mkdir(env.dir.file(name + ".tmp").c_str(), 0755) == 0);
+}
+
+TEST_CASE("device_set that cannot write says the change is not saved", "[api]") {
+    const auto env = startEnv();
+    breakWritesOf(*env, "user.jsonl");
+    const Reply reply =
+        env->callWith("device_set", R"({"mac":"02:00:00:00:00:01","name":"Laptop"})");
+    CHECK(reply.status == UBUS_STATUS_UNKNOWN_ERROR);
+    CHECK(stringAt(reply.view(), {"error"}).starts_with("changed in memory, not saved: "));
+    // The change stays in RAM and is written by the next try.
+    CHECK(env->core.inventory.displayName(mac(1)) == "Laptop");
+    REQUIRE(rmdir(env->dir.file("user.jsonl.tmp").c_str()) == 0);
+    env->persistence.flush();
+    CHECK(slurp(env->dir.file("user.jsonl")).find("Laptop") != std::string::npos);
+}
+
+TEST_CASE("alert_ack that cannot write says the change is not saved", "[api]") {
+    const auto env = startEnv();
+    env->core.onWallTimeUsable();
+    openAlerts(*env);
+    breakWritesOf(*env, "alerts.jsonl");
+    const std::string args = "{\"id\":" + std::to_string(env->core.alerts.nextId() - 1) + "}";
+    const Reply reply = env->callWith("alert_ack", args);
+    CHECK(reply.status == UBUS_STATUS_UNKNOWN_ERROR);
+    CHECK(stringAt(reply.view(), {"error"}).starts_with("changed in memory, not saved: "));
+    CHECK(env->core.alerts.find(env->core.alerts.nextId() - 1)->acked.has_value());
+}
+
+TEST_CASE("the ignore rule and forget calls say when the change is not saved", "[api]") {
+    const auto env = startEnv();
+    addDevices(*env, 1);
+    const Reply added = env->callWith("ignore_add", R"({"alert_type":"scan"})");
+    REQUIRE(added.status == UBUS_STATUS_OK);
+    breakWritesOf(*env, "user.jsonl");
+
+    const Reply forgotten = env->callWith("forget_device", R"({"mac":"02:00:00:00:00:01"})");
+    CHECK(forgotten.status == UBUS_STATUS_UNKNOWN_ERROR);
+    CHECK(env->core.inventory.device(mac(1)) == nullptr);
+    const Reply removed = env->callWith(
+        "ignore_del", "{\"id\":" + std::to_string(numberAt(added.view(), {"id"})) + "}");
+    CHECK(removed.status == UBUS_STATUS_UNKNOWN_ERROR);
+    CHECK(env->core.alerts.ignoreRules().empty());
+    const Reply more = env->callWith("ignore_add", R"({"alert_type":"scan"})");
+    CHECK(more.status == UBUS_STATUS_UNKNOWN_ERROR);
+    CHECK(stringAt(more.view(), {"error"}).starts_with("changed in memory, not saved: "));
+    CHECK(env->core.alerts.ignoreRules().size() == 1);
 }
 
 TEST_CASE("alert_ack refuses an unknown alert and a missing id", "[api]") {

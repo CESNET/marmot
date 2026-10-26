@@ -680,18 +680,31 @@ void Persistence::snapshot() {
     }
 }
 
-void Persistence::userChanged() {
+std::expected<void, std::string> Persistence::userChanged() {
     user_dirty_ = true;
-    if (saveUser()) {
-        user_dirty_ = false;
+    if (state_ != StorageState::kReady) {
+        return std::unexpected("storage unavailable");
     }
+    if (!saveUser()) {
+        return std::unexpected(health_.last_error);
+    }
+    user_dirty_ = false;
+    return {};
 }
 
-void Persistence::alertAcked() {
+std::expected<void, std::string> Persistence::alertAcked() {
     alerts_dirty_ = true;
-    if (saveAlerts()) {
-        alerts_dirty_ = false;
+    if (state_ != StorageState::kReady) {
+        return std::unexpected("storage unavailable");
     }
+    if (!canWriteTimed()) {
+        return {};
+    }
+    if (!saveAlerts()) {
+        return std::unexpected(health_.last_error);
+    }
+    alerts_dirty_ = false;
+    return {};
 }
 
 void Persistence::importantChange() { snapshot_pending_ = true; }

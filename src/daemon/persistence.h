@@ -167,10 +167,18 @@ class Persistence {
     void resolveOrphans(const std::set<AlertType>& module_types);
 
     /// Tells that an annotation or an ignore rule changed. Writes `user.jsonl` at once.
-    void userChanged();
+    ///
+    /// The change stays in RAM if the write fails, and the next write or flush() tries again.
+    /// @return Why the write failed, for the caller to tell the client.
+    std::expected<void, std::string> userChanged();
 
     /// Tells that an alert was acknowledged. Writes `alerts.jsonl` at once.
-    void alertAcked();
+    ///
+    /// The change stays in RAM if the write fails, and the next write or flush() tries again.
+    /// Before the wall time is usable nothing with times is written, which is not a failure, and
+    /// the next snapshot saves the acknowledgement.
+    /// @return Why the write failed, for the caller to tell the client.
+    std::expected<void, std::string> alertAcked();
 
     /// Tells that something important changed, such as a new device or an alert. The next
     /// snapshot comes after the important interval since the last one.

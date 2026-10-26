@@ -182,7 +182,7 @@ TEST_CASE("the state survives a restart", "[persistence]") {
         node.core.alerts.addIgnore(AlertType::kScan, std::nullopt);
         node.core.onWallTimeUsable();
         next_id = node.core.alerts.nextId();
-        node.persistence.userChanged();
+        CHECK(node.persistence.userChanged().has_value());
         node.persistence.flush();
     }
     Node node(dir, Options());
@@ -227,7 +227,7 @@ TEST_CASE("a shutdown does not rewrite the user file when nothing changed", "[pe
     Node node(dir, Options());
     REQUIRE(node.start());
     node.core.inventory.annotate(mac(1), {.name = "A", .important = false, .description = ""});
-    node.persistence.userChanged();
+    CHECK(node.persistence.userChanged().has_value());
     node.core.onWallTimeUsable();
     const uint64_t writes = node.persistence.health().writes;
     node.persistence.flush();
@@ -297,12 +297,12 @@ TEST_CASE("user data is written at once but files with times wait for the wall t
     Node node(dir, Options().unsynced());
     REQUIRE(node.start());
     node.core.inventory.annotate(mac(1), {.name = "A", .important = false, .description = ""});
-    node.persistence.userChanged();
+    CHECK(node.persistence.userChanged().has_value());
     CHECK(exists(dir.file("user.jsonl")));
 
     node.addDevice(1, minutes{1});
     node.core.alerts.set(AlertType::kDeviceGone, mac(1), "", true);
-    node.persistence.alertAcked();
+    CHECK(node.persistence.alertAcked().has_value());
     node.persistence.importantChange();
     node.persistence.flush();
     node.timers.advance(hours{5});
@@ -324,7 +324,7 @@ TEST_CASE("an acknowledgement is written at once", "[persistence]") {
     node.core.alerts.set(AlertType::kDeviceGone, mac(1), "", true);
     CHECK_FALSE(exists(dir.file("alerts.jsonl")));
     node.core.alerts.acknowledge(node.core.alerts.nextId() - 1);
-    node.persistence.alertAcked();
+    CHECK(node.persistence.alertAcked().has_value());
     CHECK(slurp(dir.file("alerts.jsonl")).find("\"acked\"") != std::string::npos);
 }
 
@@ -458,7 +458,7 @@ TEST_CASE("a device limit lower than before cuts the inventory and keeps the ann
         node.core.inventory.annotate(mac(5),
                                      {.name = "Five", .important = false, .description = ""});
         node.core.onWallTimeUsable();
-        node.persistence.userChanged();
+        CHECK(node.persistence.userChanged().has_value());
         node.persistence.flush();
     }
     Node node(dir, Options().withMaxDevices(2));
@@ -479,7 +479,7 @@ TEST_CASE("annotations load completely even for devices that did not fit", "[per
             node.core.inventory.annotate(mac(i),
                                          {.name = "N", .important = false, .description = ""});
         }
-        node.persistence.userChanged();
+        CHECK(node.persistence.userChanged().has_value());
     }
     Node node(dir, Options().withMaxDevices(1));
     REQUIRE(node.start());
@@ -575,7 +575,7 @@ TEST_CASE("a missing mount point holds the start back and then gives up", "[pers
     CHECK_FALSE(node.persistence.health().last_error.empty());
 
     node.core.inventory.annotate(mac(1), {.name = "A", .important = false, .description = ""});
-    node.persistence.userChanged();
+    CHECK_FALSE(node.persistence.userChanged().has_value());
     node.persistence.flush();
     CHECK_FALSE(exists(dir.file("state/user.jsonl")));
 }
@@ -746,7 +746,7 @@ TEST_CASE("a damaged user file is put aside and not overwritten", "[persistence]
     CHECK_FALSE(exists(dir.file("user.jsonl")));
 
     node.core.inventory.annotate(mac(1), {.name = "A", .important = false, .description = ""});
-    node.persistence.userChanged();
+    CHECK(node.persistence.userChanged().has_value());
     CHECK(slurp(dir.file("user.jsonl.corrupt")).find("broken") != std::string::npos);
     CHECK(slurp(dir.file("user.jsonl")).find("\"A\"") != std::string::npos);
 }

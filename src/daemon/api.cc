@@ -41,6 +41,12 @@ UbusStatus storageUnavailable(BlobBuilder& reply) {
     return fail(reply, UbusStatus::kNotSupported, "storage unavailable");
 }
 
+/// Answers a call whose change is made in RAM but could not be written.
+UbusStatus notSaved(BlobBuilder& reply, std::string_view reason) {
+    return fail(reply, UbusStatus::kUnknownError,
+                "changed in memory, not saved: " + std::string(reason));
+}
+
 /// Reads the optional string argument @p key. Returns false if it has another type.
 bool readString(const BlobView& request, std::string_view key, std::optional<std::string>& out) {
     const auto member = request.find(key);
@@ -441,8 +447,10 @@ UbusStatus MarmotApi::deviceSet(const BlobView& request, BlobBuilder& reply) con
     } else if (!inventory.annotate(*mac, std::move(annotation))) {
         return fail(reply, UbusStatus::kNotSupported, "too many annotated devices");
     }
-    services_.persistence.userChanged();
     services_.persistence.importantChange();
+    if (const auto saved = services_.persistence.userChanged(); !saved) {
+        return notSaved(reply, saved.error());
+    }
     reply.addBool("ok", true);
     return UbusStatus::kOk;
 }
@@ -458,7 +466,9 @@ UbusStatus MarmotApi::alertAck(const BlobView& request, BlobBuilder& reply) cons
     if (!services_.core.alerts.acknowledge(*id)) {
         return fail(reply, UbusStatus::kNotFound, "no such alert");
     }
-    services_.persistence.alertAcked();
+    if (const auto saved = services_.persistence.alertAcked(); !saved) {
+        return notSaved(reply, saved.error());
+    }
     reply.addBool("ok", true);
     return UbusStatus::kOk;
 }
@@ -492,8 +502,10 @@ UbusStatus MarmotApi::ignoreAdd(const BlobView& request, BlobBuilder& reply) con
     if (!id) {
         return fail(reply, UbusStatus::kNotSupported, "too many ignore rules");
     }
-    services_.persistence.userChanged();
     services_.persistence.importantChange();
+    if (const auto saved = services_.persistence.userChanged(); !saved) {
+        return notSaved(reply, saved.error());
+    }
     reply.addInt64("id", *id);
     return UbusStatus::kOk;
 }
@@ -509,7 +521,9 @@ UbusStatus MarmotApi::ignoreDel(const BlobView& request, BlobBuilder& reply) con
     if (!services_.core.alerts.removeIgnore(static_cast<uint32_t>(*id))) {
         return fail(reply, UbusStatus::kNotFound, "no such rule");
     }
-    services_.persistence.userChanged();
+    if (const auto saved = services_.persistence.userChanged(); !saved) {
+        return notSaved(reply, saved.error());
+    }
     reply.addBool("ok", true);
     return UbusStatus::kOk;
 }
@@ -526,8 +540,10 @@ UbusStatus MarmotApi::forgetDevice(const BlobView& request, BlobBuilder& reply) 
     if (!services_.core.forgetDevice(*mac)) {
         return fail(reply, UbusStatus::kNotFound, "no such device");
     }
-    services_.persistence.userChanged();
     services_.persistence.importantChange();
+    if (const auto saved = services_.persistence.userChanged(); !saved) {
+        return notSaved(reply, saved.error());
+    }
     reply.addBool("ok", true);
     return UbusStatus::kOk;
 }

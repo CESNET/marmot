@@ -13,6 +13,8 @@
 #include "core/alert_manager.h"
 #include "core/alert_type.h"
 #include "core/clock.h"
+#include "core/event_bus.h"
+#include "core/inventory.h"
 #include "core/inventory_types.h"
 #include "core/link_state.h"
 #include "core/subject.h"
@@ -38,6 +40,8 @@ struct Fixture {
     TimePoint at(int secs) const { return clock.monotonicNow() + seconds{secs}; }
 
     test::ManualClock clock;
+    EventBus bus;
+    Inventory inventory{clock, bus, Limits{.max_devices = 10}};  ///< Names the owners of addresses.
 };
 
 /// Parses a JSON object that the test knows to be valid.
@@ -106,18 +110,19 @@ Device fullDevice(const Fixture& f) {
 TEST_CASE("a device survives the blob and the JSON line unchanged", "[serialize]") {
     const Fixture f;
     const Device device = fullDevice(f);
-    const BlobBuilder line = roundTrip([&](BlobBuilder& out) { toBlob(device, f.clock, out); });
+    const BlobBuilder line =
+        roundTrip([&](BlobBuilder& out) { toBlob(device, f.inventory, f.clock, out); });
 
     const Device restored = deviceOf(line, f);
     BlobBuilder again;
-    toBlob(restored, f.clock, again);
+    toBlob(restored, f.inventory, f.clock, again);
     CHECK(again.toJson() == line.toJson());
 }
 
 TEST_CASE("a restored device has the values and times that were stored", "[serialize]") {
     const Fixture f;
     const BlobBuilder line =
-        roundTrip([&](BlobBuilder& out) { toBlob(fullDevice(f), f.clock, out); });
+        roundTrip([&](BlobBuilder& out) { toBlob(fullDevice(f), f.inventory, f.clock, out); });
     const Device restored = deviceOf(line, f);
 
     CHECK(restored.mac == mac(1));
@@ -131,7 +136,7 @@ TEST_CASE("a restored device has the values and times that were stored", "[seria
 TEST_CASE("the names and addresses of a device keep their times", "[serialize]") {
     const Fixture f;
     const BlobBuilder line =
-        roundTrip([&](BlobBuilder& out) { toBlob(fullDevice(f), f.clock, out); });
+        roundTrip([&](BlobBuilder& out) { toBlob(fullDevice(f), f.inventory, f.clock, out); });
     const Device restored = deviceOf(line, f);
 
     const Name utf8_name{.source = NameSource::kDhcp, .text = "caf\xC3\xA9 \"x\""};
@@ -146,7 +151,7 @@ TEST_CASE("the names and addresses of a device keep their times", "[serialize]")
 TEST_CASE("the newest entries and the services of a device are kept", "[serialize]") {
     const Fixture f;
     const BlobBuilder line =
-        roundTrip([&](BlobBuilder& out) { toBlob(fullDevice(f), f.clock, out); });
+        roundTrip([&](BlobBuilder& out) { toBlob(fullDevice(f), f.inventory, f.clock, out); });
     const Device restored = deviceOf(line, f);
 
     const auto* online = restored.online.newest();
@@ -163,8 +168,30 @@ TEST_CASE("times are stored as epoch seconds of the wall clock", "[serialize]") 
     Device device(mac(2));
     device.first_seen = f.at(-100);
     BlobBuilder out;
-    toBlob(device, f.clock, out);
+    toBlob(device, f.inventory, f.clock, out);
     CHECK(intAt(out, "first_seen") == kWallStart - 100);
+}
+
+TEST_CASE("the address that a device owns is marked, and read back as owned", "[serialize]") {
+    Fixture f;
+    Device first(mac(1));
+    first.addrs.restore(ip("192.168.1.20"), f.at(-50), f.at(-10));
+    first.addrs.restore(ip("192.168.1.21"), f.at(-50), f.at(-10));
+    Device second(mac(2));
+    second.addrs.restore(ip("192.168.1.21"), f.at(-50), f.at(-10));
+    // The first one loaded owns an address when the times tie.
+    REQUIRE(f.inventory.restoreDevice(first));
+    REQUIRE(f.inventory.restoreDevice(second));
+
+    const BlobBuilder owner =
+        roundTrip([&](BlobBuilder& out) { toBlob(first, f.inventory, f.clock, out); });
+    CHECK(owner.toJson().find(R"("owner":true)") != std::string::npos);
+    CHECK(deviceOf(owner, f).owned.size() == 2);
+
+    const BlobBuilder other =
+        roundTrip([&](BlobBuilder& out) { toBlob(second, f.inventory, f.clock, out); });
+    CHECK(other.toJson().find("owner") == std::string::npos);
+    CHECK(deviceOf(other, f).owned.empty());
 }
 
 TEST_CASE("RAM-only state of a device is not stored", "[serialize]") {
@@ -173,7 +200,7 @@ TEST_CASE("RAM-only state of a device is not stored", "[serialize]") {
     device.lease = Lease{.ip = ip("192.168.1.20"), .expires = f.at(100)};
     device.wifi = WifiStation{.ap_iface = "phy0-ap0", .ssid = "home", .signal_dbm = -50};
     BlobBuilder out;
-    toBlob(device, f.clock, out);
+    toBlob(device, f.inventory, f.clock, out);
     const std::string text = out.toJson();
     CHECK(text.find("lease\"") == std::string::npos);
     CHECK(text.find("phy0-ap0") == std::string::npos);
@@ -219,7 +246,7 @@ TEST_CASE("times far outside the usable range are clamped", "[serialize]") {
         json(R"({"mac":"02:00:00:00:00:01","first_seen":-5,"last_seen":9000000000000000})");
     const Device device = deviceOf(line, f);
     BlobBuilder out;
-    toBlob(device, f.clock, out);
+    toBlob(device, f.inventory, f.clock, out);
     CHECK(intAt(out, "first_seen") == 0);
     CHECK(intAt(out, "last_seen") == 4102444800);
 }
@@ -342,7 +369,7 @@ TEST_CASE("a time that is missing is read as the oldest one", "[serialize]") {
     const BlobBuilder line = json(R"({"mac":"02:00:00:00:00:01"})");
     const Device device = deviceOf(line, f);
     BlobBuilder out;
-    toBlob(device, f.clock, out);
+    toBlob(device, f.inventory, f.clock, out);
     CHECK(intAt(out, "first_seen") == 0);
     CHECK(intAt(out, "last_seen") == 0);
 }

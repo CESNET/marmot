@@ -18,6 +18,7 @@
 #include "core/alert_type.h"
 #include "core/clock.h"
 #include "core/history.h"
+#include "core/inventory.h"
 #include "core/inventory_types.h"
 #include "core/link_state.h"
 #include "core/subject.h"
@@ -220,7 +221,8 @@ std::optional<Subject> subjectFromBlob(const BlobView& in) {
     return std::nullopt;
 }
 
-void toBlob(const Device& device, const Clock& clock, BlobBuilder& out) {
+void toBlob(const Device& device, const Inventory& inventory, const Clock& clock,
+            BlobBuilder& out) {
     out.addString("mac", device.mac.toString());
     addTime(out, "first_seen", clock, device.first_seen);
     addTime(out, "last_seen", clock, device.last_seen);
@@ -230,8 +232,12 @@ void toBlob(const Device& device, const Clock& clock, BlobBuilder& out) {
         out.addString("source", enumName(kNameSources, name.source));
         out.addString("text", name.text);
     });
-    addHistory(out, "addrs", device.addrs, clock,
-               [&](const IpAddr& ip) { out.addString("ip", ip.toString()); });
+    addHistory(out, "addrs", device.addrs, clock, [&](const IpAddr& ip) {
+        out.addString("ip", ip.toString());
+        if (inventory.owner(ip) == device.mac) {
+            out.addBool("owner", true);
+        }
+    });
     addHistory(out, "leases", device.leases, clock,
                [&](const IpAddr& ip) { out.addString("ip", ip.toString()); });
     out.addString("client_id", device.client_id);
@@ -269,6 +275,11 @@ std::optional<Device> deviceFromBlob(const BlobView& in, const Clock& clock) {
         }
     }
     readIpHistory(in, "addrs", clock, device.addrs);
+    for (const BlobView& item : getItems(in, "addrs")) {
+        if (const auto address = getIp(item, "ip"); address && getBool(item, "owner")) {
+            device.owned.push_back(*address);
+        }
+    }
     readIpHistory(in, "leases", clock, device.leases);
     device.client_id = getString(in, "client_id");
     for (const BlobView& item : getItems(in, "attached")) {

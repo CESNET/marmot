@@ -47,8 +47,9 @@ struct ApiServices {
 /// `changed in memory, not saved: <reason>` (the next write or the shutdown tries again). List
 /// calls take `offset` and `limit` (at most kMaxListLimit) and answer with the `total`. `devices`
 /// lists a summary of each device (at most about 0.5 KB, so a page stays far below 1 MiB) and
-/// `device` has the whole record. Filtering and sorting of the lists are not implemented yet. Every
-/// credential stays out of the replies, nothing here reads one.
+/// `device` has the whole record, where an entry of `addrs` has `"owner": true` if the device owns
+/// the address. Filtering and sorting of the lists are not implemented yet. Every credential stays
+/// out of the replies, nothing here reads one.
 class MarmotApi {
   public:
     /// Registers the object on @p connection, or returns why ubusd refused it.

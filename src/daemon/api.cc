@@ -324,7 +324,7 @@ UbusStatus MarmotApi::device(const BlobView& request, BlobBuilder& reply) const 
         return fail(reply, UbusStatus::kNotFound, "no such device");
     }
     if (found != nullptr) {
-        toBlob(*found, services_.clock, reply);
+        toBlob(*found, inventory, services_.clock, reply);
         addDeviceExtras(reply, inventory, *found);
         addCurrentState(reply, *found, services_.clock);
     } else {

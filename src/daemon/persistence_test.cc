@@ -235,6 +235,44 @@ TEST_CASE("a shutdown does not rewrite the user file when nothing changed", "[pe
     CHECK(node.persistence.health().writes == writes + 2);
 }
 
+/// Runs a process in which the devices 1 and 2 take the same address in the same second, device
+/// @p last the later of the two, and saves. The devices are then loaded again.
+void checkOwnerSurvives(uint8_t last, bool annotate_first) {
+    const test::TempDir dir;
+    const IpAddr address = IpAddr::parse("192.168.1.10").value_or(IpAddr{});
+    {
+        Node node(dir, Options());
+        REQUIRE(node.start());
+        node.core.inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
+        node.core.inventory.interfaceState(
+            InterfaceState{.network = "lan",
+                           .device = "br-lan",
+                           .up = true,
+                           .prefixes = {IpPrefix::parse("192.168.1.1/24").value_or(IpPrefix{})},
+                           .members = {}});
+        node.core.inventory.neighborSeen(mac(3 - last), address, "br-lan");
+        node.core.inventory.neighborSeen(mac(last), address, "br-lan");
+        REQUIRE(node.core.inventory.owner(address) == mac(last));
+        if (annotate_first) {
+            node.core.inventory.annotate(mac(1),
+                                         {.name = "A", .important = false, .description = ""});
+        }
+        node.core.onWallTimeUsable();
+        node.persistence.flush();
+    }
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    CHECK(node.core.inventory.owner(address) == mac(last));
+}
+
+TEST_CASE("the owner of an address is the same after a restart, whatever the order of loading",
+          "[persistence]") {
+    checkOwnerSurvives(1, false);
+    checkOwnerSurvives(2, false);
+    checkOwnerSurvives(1, true);
+    checkOwnerSurvives(2, true);
+}
+
 TEST_CASE("ports and interfaces are stored too", "[persistence]") {
     const test::TempDir dir;
     {

@@ -326,15 +326,17 @@ class BudgetedWriter {
 };
 
 /// Appends a record of kind @p type for each of @p items, within the budget.
-template <typename Item>
+///
+/// @p fill is called as `fill(const Item&, BlobBuilder&)` and adds the members of the item.
+template <typename Item, typename Fill>
 std::expected<void, std::string> addRecords(BudgetedWriter& out,
                                             const std::vector<const Item*>& items,
-                                            std::string_view type, const Clock& clock,
+                                            std::string_view type, const Fill& fill,
                                             uint64_t& left_out) {
     for (const Item* item : items) {
         BlobBuilder record;
         record.addString("type", type);
-        toBlob(*item, clock, record);
+        fill(*item, record);
         if (auto done = out.add(record, left_out); !done) {
             return done;
         }
@@ -638,15 +640,21 @@ bool Persistence::saveInventory() {
                 return a_annotated != b_annotated ? a_annotated : a->last_seen > b->last_seen;
             });
 
+            const auto fill = [&](const auto& item, BlobBuilder& record) {
+                toBlob(item, clock_, record);
+            };
+            const auto fill_device = [&](const Device& item, BlobBuilder& record) {
+                toBlob(item, inventory, clock_, record);
+            };
             if (auto done =
-                    addRecords(out, interfaces, "interface", clock_, health_.interfaces_left_out);
+                    addRecords(out, interfaces, "interface", fill, health_.interfaces_left_out);
                 !done) {
                 return done;
             }
-            if (auto done = addRecords(out, ports, "port", clock_, health_.ports_left_out); !done) {
+            if (auto done = addRecords(out, ports, "port", fill, health_.ports_left_out); !done) {
                 return done;
             }
-            auto done = addRecords(out, devices, "device", clock_, health_.devices_left_out);
+            auto done = addRecords(out, devices, "device", fill_device, health_.devices_left_out);
             too_long_inventory_ = out.tooLong();
             health_.records_too_long = too_long_user_ + too_long_inventory_ + too_long_alerts_;
             return done;
@@ -674,7 +682,10 @@ bool Persistence::saveAlerts() {
             return isOpen(*a) != isOpen(*b) ? isOpen(*a) : a->id > b->id;
         });
         BudgetedWriter out(writer, alerts_budget_);
-        auto done = addRecords(out, alerts, "alert", clock_, health_.alerts_left_out);
+        const auto fill = [&](const Alert& item, BlobBuilder& record) {
+            toBlob(item, clock_, record);
+        };
+        auto done = addRecords(out, alerts, "alert", fill, health_.alerts_left_out);
         too_long_alerts_ = out.tooLong();
         health_.records_too_long = too_long_user_ + too_long_inventory_ + too_long_alerts_;
         return done;

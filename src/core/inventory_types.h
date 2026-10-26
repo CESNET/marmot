@@ -103,6 +103,9 @@ struct Device {
     TimePoint attached_seen;                           ///< Last confirmation of the current port.
     std::optional<WifiStation> wifi;                   ///< Current association (RAM only).
     CappedMap<uint16_t, ServiceInfo> services{kMaxServices};  ///< Open TCP ports by number.
+    /// Addresses that the device owned when it was saved, read by Inventory::restoreDevice() to
+    /// settle two devices that claim the same address. Empty everywhere else.
+    std::vector<IpAddr> owned;
 };
 
 /// A router netdev or a switch port.

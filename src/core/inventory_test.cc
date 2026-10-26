@@ -709,6 +709,44 @@ TEST_CASE("restoring publishes nothing and rebuilds the address owners", "[inven
     CHECK_FALSE(f.inventory.device(mac(2))->online.current().has_value());
 }
 
+/// Restores two devices that took an address at the same time, the one the file names the owner
+/// of the address being the first one loaded or not.
+void checkSavedOwnerKeeps(bool owner_first) {
+    Fixture f;
+    const TimePoint t0 = f.clock.monotonicNow() - days(2);
+    Device first(mac(1));
+    first.addrs.observe(ip("192.168.1.10"), t0);
+    Device second(mac(2));
+    second.addrs.observe(ip("192.168.1.10"), t0);
+    (owner_first ? first : second).owned = {ip("192.168.1.10")};
+
+    REQUIRE(f.inventory.restoreDevice(first));
+    REQUIRE(f.inventory.restoreDevice(second));
+
+    CHECK(f.inventory.owner(ip("192.168.1.10")) == (owner_first ? mac(1) : mac(2)));
+    // Only restoring reads the marks.
+    CHECK(f.inventory.device(mac(1))->owned.empty());
+    CHECK(f.inventory.device(mac(2))->owned.empty());
+}
+
+TEST_CASE("a saved owner keeps the address when the times tie, in any order of loading",
+          "[inventory]") {
+    checkSavedOwnerKeeps(true);
+    checkSavedOwnerKeeps(false);
+}
+
+TEST_CASE("without a saved owner a tie goes to the device loaded first", "[inventory]") {
+    Fixture f;
+    const TimePoint t0 = f.clock.monotonicNow() - days(2);
+    Device first(mac(1));
+    first.addrs.observe(ip("192.168.1.10"), t0);
+    Device second(mac(2));
+    second.addrs.observe(ip("192.168.1.10"), t0);
+    REQUIRE(f.inventory.restoreDevice(first));
+    REQUIRE(f.inventory.restoreDevice(second));
+    CHECK(f.inventory.owner(ip("192.168.1.10")) == mac(1));
+}
+
 TEST_CASE("restoring refuses known keys and stops at the limits without changing anything",
           "[inventory]") {
     Fixture f(2);

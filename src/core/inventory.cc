@@ -93,6 +93,11 @@ Device* Inventory::findOrCreate(const MacAddr& mac) {
     if (Device* known = devices_.find(mac)) {
         return known;
     }
+    if (devices_.overfull()) {
+        // The limit was lowered: nothing is evicted, and new devices wait until there are fewer.
+        ++devices_dropped_;
+        return nullptr;
+    }
     if (devices_.full()) {
         // The device seen longest ago among those that are offline or unknown and unannotated.
         const std::optional<MacAddr> victim = devices_.victim(
@@ -109,6 +114,9 @@ Device* Inventory::findOrCreate(const MacAddr& mac) {
         removeDevice(*victim);
     }
     Device* dev = devices_.insert(mac, Device(mac));
+    if (dev == nullptr) {
+        return nullptr;
+    }
     dev->first_seen = clock_.monotonicNow();
     dev->last_seen = dev->first_seen;
     bus_.publish(DeviceAdded{.mac = mac});
@@ -274,8 +282,11 @@ void Inventory::serviceSeen(const MacAddr& mac, uint16_t tcp_port, std::string_v
             [](uint16_t, const ServiceInfo& service) { return std::optional(service.last_seen); });
         dev->services.erase(oldest.value_or(0));
     }
-    dev->services.insert(
-        tcp_port, ServiceInfo{.first_seen = now, .last_seen = now, .banner = std::move(text)});
+    if (dev->services.insert(tcp_port, ServiceInfo{.first_seen = now,
+                                                   .last_seen = now,
+                                                   .banner = std::move(text)}) == nullptr) {
+        return;
+    }
     bus_.publish(ServiceOpened{.mac = mac, .tcp_port = tcp_port});
 }
 
@@ -313,6 +324,9 @@ void Inventory::interfaceState(const InterfaceState& state) {
             interfaces_.erase(*oldest);
         }
         interface = interfaces_.insert(state.network, Interface(state.network));
+        if (interface == nullptr) {
+            return;
+        }
     }
     interface->device = state.device;
     interface->prefixes = state.prefixes;
@@ -338,6 +352,9 @@ void Inventory::portState(const PortRef& port, const LinkState& link, const Coun
             ports_.erase(oldest.value_or(PortRef{}));
         }
         stored = ports_.insert(port, Port(port));
+        if (stored == nullptr) {
+            return;
+        }
     }
     stored->counters = counters;
     stored->last_seen = now;

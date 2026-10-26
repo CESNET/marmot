@@ -139,6 +139,8 @@ class CappedMap {
     size_t size() const { return map_.size(); }
     /// Tells whether the next insert of a new key fails.
     bool full() const { return map_.size() >= capacity_; }
+    /// Tells whether there are more entries than the capacity, after it was lowered.
+    bool overfull() const { return map_.size() > capacity_; }
 
     /// Calls @p fn(key, value) for every entry in key order. @p fn may change the value.
     ///

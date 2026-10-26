@@ -138,7 +138,11 @@ TEST_CASE("CappedMap::setCapacity changes what fits and removes nothing", "[capp
     map.setCapacity(1);
     CHECK(map.size() == 3);
     CHECK(map.full());
+    CHECK(map.overfull());
     CHECK(map.find("c") != nullptr);
+    map.erase("c");
+    map.erase("b");
+    CHECK_FALSE(map.overfull());
 }
 
 TEST_CASE("CappedMap::forEach visits entries in key order and can change values", "[capped]") {

@@ -115,6 +115,28 @@ TEST_CASE("setLimits raises the device limit at once and a lower one removes not
     CHECK(f.inventory.devices().size() == 3);
 }
 
+TEST_CASE("new devices are refused, not evicted, while above a lowered limit", "[inventory]") {
+    Fixture f(3);
+    for (uint8_t last = 1; last <= 3; ++last) {
+        f.inventory.neighborSeen(mac(last), ip("192.168.1.10"), "br-lan");
+        f.advance(minutes{20});
+        f.inventory.expire();
+    }
+    f.inventory.setLimits(Limits{.max_devices = 1});
+    f.inventory.neighborSeen(mac(4), ip("192.168.1.14"), "br-lan");
+    CHECK(f.inventory.devices().size() == 3);
+    CHECK(f.inventory.device(mac(4)) == nullptr);
+    CHECK(f.inventory.devicesDropped() == 1);
+
+    // At exactly the limit the usual eviction applies again.
+    REQUIRE(f.inventory.forgetDevice(mac(1)));
+    REQUIRE(f.inventory.forgetDevice(mac(2)));
+    f.inventory.neighborSeen(mac(4), ip("192.168.1.14"), "br-lan");
+    CHECK(f.inventory.device(mac(3)) == nullptr);
+    CHECK(f.inventory.device(mac(4)) != nullptr);
+    CHECK(f.inventory.devices().size() == 1);
+}
+
 TEST_CASE("an annotation can be removed without the device", "[inventory]") {
     Fixture f;
     f.inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");

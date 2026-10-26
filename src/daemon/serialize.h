@@ -35,7 +35,7 @@ std::optional<Subject> subjectFromBlob(const BlobView& in);
 /// Adds the members of @p device with its timelines and open services.
 ///
 /// An address that @p inventory names @p device as the owner of is marked `"owner": true`, so
-/// that a restore gives it back to the same device even if times tie.
+/// that a restore gives it back to the same device.
 void toBlob(const Device& device, const Inventory& inventory, const Clock& clock, BlobBuilder& out);
 
 /// Reads a device, or returns std::nullopt without a valid `mac`.

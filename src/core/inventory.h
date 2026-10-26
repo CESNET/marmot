@@ -236,10 +236,9 @@ class Inventory {
     void notifyRemoved(const Subject& subject);
     /// Records that an address left the history of @p mac.
     void dropOwnership(const IpAddr& ip, const MacAddr& mac);
-    /// Makes the loaded @p dev the owner of its addresses unless another loaded device has the
-    /// better claim: one that the file marked as the owner of the address (@p owned for @p dev),
-    /// else the one with the newest sighting.
-    void rebuildOwner(const Device& dev, const std::vector<IpAddr>& owned);
+    /// Makes the loaded @p dev the owner of the addresses in @p owned that are in its history,
+    /// unless another device owns them already. Publishes nothing.
+    void restoreOwnership(const Device& dev, const std::vector<IpAddr>& owned);
 
     const Clock& clock_;                             ///< Source of the observation times.
     EventBus& bus_;                                  ///< Receives the domain events.
@@ -251,15 +250,9 @@ class Inventory {
     CappedMap<PortRef, Port> ports_;                 ///< Evicts the oldest report when full.
     CappedMap<std::string, Interface> interfaces_;   ///< Evicts the oldest unmonitored report.
     std::map<std::string, Switch> switches_;         ///< Switches from the configuration.
-    /// The owner of an address.
-    struct Owner {
-        MacAddr mac;         ///< The owning device.
-        bool saved = false;  ///< The owner was marked in the file that was loaded.
-    };
-
-    std::map<IpAddr, Owner> owners_;                            ///< Current owner of each address.
-    std::vector<NetworkName> monitored_;                        ///< From the configuration.
-    uint64_t devices_dropped_ = 0;                              ///< For the health report.
+    std::map<IpAddr, MacAddr> owners_;               ///< Current owner of each address.
+    std::vector<NetworkName> monitored_;             ///< From the configuration.
+    uint64_t devices_dropped_ = 0;                   ///< For the health report.
     std::move_only_function<void(const Subject&)> on_removed_;  ///< Told about every removal.
 };
 

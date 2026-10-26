@@ -75,8 +75,15 @@ class Scenario {
     /// running.
     void restart() {
         std::vector<Device> devices;
-        core->inventory.devices().forEach(
-            [&](const MacAddr&, const Device& device) { devices.push_back(device); });
+        core->inventory.devices().forEach([&](const MacAddr&, const Device& device) {
+            devices.push_back(device);
+            // The addresses that the saved file marks as owned.
+            for (const auto& entry : device.addrs) {
+                if (core->inventory.owner(entry.value) == device.mac) {
+                    devices.back().owned.push_back(entry.value);
+                }
+            }
+        });
         std::vector<Port> ports;
         core->inventory.ports().forEach(
             [&](const PortRef&, const Port& port) { ports.push_back(port); });

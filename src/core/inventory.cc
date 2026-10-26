@@ -160,38 +160,24 @@ void Inventory::observeAddress(Device& dev, const IpAddr& ip) {
         dropOwnership(*evicted, dev.mac);
     }
     const auto it = owners_.find(ip);
-    if (it != owners_.end() && it->second.mac == dev.mac) {
+    if (it != owners_.end() && it->second == dev.mac) {
         return;
     }
-    owners_.insert_or_assign(ip, Owner{.mac = dev.mac, .saved = false});
+    owners_.insert_or_assign(ip, dev.mac);
     bus_.publish(AddressAssigned{.mac = dev.mac, .ip = ip});
 }
 
 void Inventory::dropOwnership(const IpAddr& ip, const MacAddr& mac) {
     const auto it = owners_.find(ip);
-    if (it != owners_.end() && it->second.mac == mac) {
+    if (it != owners_.end() && it->second == mac) {
         owners_.erase(it);
     }
 }
 
-void Inventory::rebuildOwner(const Device& dev, const std::vector<IpAddr>& owned) {
-    for (const auto& entry : dev.addrs) {
-        const bool saved = std::ranges::find(owned, entry.value) != owned.end();
-        const auto [it, inserted] =
-            owners_.try_emplace(entry.value, Owner{.mac = dev.mac, .saved = saved});
-        if (inserted || it->second.mac == dev.mac) {
-            continue;
-        }
-        // The owner that the file names keeps the address. Times are whole seconds and can tie,
-        // so they decide only between devices that the file does not settle: the one with the
-        // newest sighting owns the address.
-        const Device* other = devices_.find(it->second.mac);
-        const auto* theirs = other == nullptr ? nullptr : other->addrs.find(entry.value);
-        const bool wins = it->second.saved != saved
-                              ? saved
-                              : theirs == nullptr || theirs->last_seen < entry.last_seen;
-        if (wins) {
-            it->second = Owner{.mac = dev.mac, .saved = saved};
+void Inventory::restoreOwnership(const Device& dev, const std::vector<IpAddr>& owned) {
+    for (const IpAddr& ip : owned) {
+        if (dev.addrs.find(ip) != nullptr) {
+            owners_.try_emplace(ip, dev.mac);
         }
     }
 }
@@ -561,7 +547,7 @@ bool Inventory::restoreDevice(Device dev) {
     dev.lease.reset();
     dev.wifi.reset();
     const Device* stored = devices_.insert(mac, std::move(dev));
-    rebuildOwner(*stored, owned);
+    restoreOwnership(*stored, owned);
     return true;
 }
 
@@ -595,7 +581,7 @@ std::optional<MacAddr> Inventory::owner(const IpAddr& ip) const {
     if (it == owners_.end()) {
         return std::nullopt;
     }
-    return it->second.mac;
+    return it->second;
 }
 
 std::string Inventory::displayName(const MacAddr& mac) const {

@@ -435,6 +435,31 @@ TEST_CASE("the owner of an address is the same after a restart, whatever the ord
     checkOwnerSurvives(2, true);
 }
 
+TEST_CASE("an address whose owner was forgotten has no owner after a restart", "[persistence]") {
+    const test::TempDir dir;
+    const IpAddr address = IpAddr::parse("192.168.1.10").value_or(IpAddr{});
+    {
+        Node node(dir, Options());
+        REQUIRE(node.start());
+        node.core.inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
+        node.core.inventory.interfaceState(
+            InterfaceState{.network = "lan",
+                           .device = "br-lan",
+                           .up = true,
+                           .prefixes = {IpPrefix::parse("192.168.1.1/24").value_or(IpPrefix{})},
+                           .members = {}});
+        node.core.inventory.neighborSeen(mac(1), address, "br-lan");
+        node.core.inventory.neighborSeen(mac(2), address, "br-lan");
+        REQUIRE(node.core.inventory.forgetDevice(mac(2)));
+        node.core.onWallTimeUsable();
+        node.persistence.flush();
+    }
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    REQUIRE(node.core.inventory.device(mac(1)) != nullptr);
+    CHECK_FALSE(node.core.inventory.owner(address).has_value());
+}
+
 TEST_CASE("ports and interfaces are stored too", "[persistence]") {
     const test::TempDir dir;
     {

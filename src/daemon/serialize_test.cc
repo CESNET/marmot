@@ -180,7 +180,9 @@ TEST_CASE("the address that a device owns is marked, and read back as owned", "[
     first.addrs.restore(ip("192.168.1.21"), f.at(-50), f.at(-10));
     Device second(mac(2));
     second.addrs.restore(ip("192.168.1.21"), f.at(-50), f.at(-10));
-    // The first one loaded owns an address when the times tie.
+    first.owned = {ip("192.168.1.20"), ip("192.168.1.21")};
+    second.owned = {ip("192.168.1.21")};
+    // The first one loaded owns an address that both flag.
     REQUIRE(f.inventory.restoreDevice(first));
     REQUIRE(f.inventory.restoreDevice(second));
 

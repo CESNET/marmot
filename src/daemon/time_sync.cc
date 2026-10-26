@@ -2,29 +2,17 @@
 
 #include <sys/stat.h>
 
-#include <algorithm>
-#include <array>
-#include <chrono>
 #include <memory>
 #include <optional>
 #include <string>
-#include <string_view>
 #include <utility>
 
 #include "core/clock.h"
 #include "core/core.h"
 #include "core/timer.h"
+#include "daemon/persistence.h"
 
 namespace marmot {
-
-namespace {
-
-/// The state files that count for the check, and their backups. `user.jsonl` does not, because
-/// it is written before the wall time is usable and so says nothing about it.
-constexpr std::array<std::string_view, 4> kStateFiles = {"inventory.jsonl", "inventory.jsonl.bak",
-                                                         "alerts.jsonl", "alerts.jsonl.bak"};
-
-}  // namespace
 
 bool SyncMarker::exists() const {
     struct stat info{};
@@ -72,30 +60,12 @@ std::optional<std::string> WallTimeFallback::warning() const {
     return std::nullopt;
 }
 
-std::optional<Clock::WallTime> WallTimeFallback::newestStateFile() const {
-    std::optional<Clock::WallTime> newest;
-    for (const std::string_view name : kStateFiles) {
-        std::string path = state_dir_;
-        path += "/";
-        path += name;
-        struct stat info{};
-        if (stat(path.c_str(), &info) != 0) {
-            continue;
-        }
-        const Clock::WallTime modified =
-            Clock::WallTime{std::chrono::duration_cast<Clock::WallTime::duration>(
-                std::chrono::seconds{info.st_mtime})};
-        newest = newest ? std::max(*newest, modified) : modified;
-    }
-    return newest;
-}
-
 void WallTimeFallback::check() {
     if (marker_.exists()) {
         return;
     }
     waited_ = true;
-    const auto newest = newestStateFile();
+    const auto newest = newestStateFileTime(state_dir_);
     if (!newest || clock_.wallNow() >= *newest) {
         fallback_ = true;
         core_.onWallTimeUsable();

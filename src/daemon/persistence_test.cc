@@ -1,11 +1,14 @@
 #include "daemon/persistence.h"
 
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <ctime>
 #include <expected>
 #include <fstream>
 #include <ios>
@@ -29,6 +32,7 @@
 #include "core/link_state.h"
 #include "core/subject.h"
 #include "daemon/jsonl.h"
+#include "daemon/serialize.h"
 #include "tests/support/manual_clock.h"
 #include "tests/support/manual_timer.h"
 #include "tests/support/temp_dir.h"
@@ -61,6 +65,7 @@ struct Options {
     std::optional<uint64_t> alerts_kib;     ///< Budget override of the alerts file.
     FsStats fs{.total_bytes = kGiB, .free_bytes = kGiB};  ///< What the filesystem reports.
     bool synced = true;                                   ///< Whether the wall clock is set.
+    int64_t wall_start = kWallStart;                      ///< Epoch seconds of the clock at start.
     std::vector<std::string> fstab_targets;               ///< Mount points of the system.
     std::string subdir;     ///< Storage directory below the temp directory.
     bool fs_fails = false;  ///< Makes the filesystem lookup fail.
@@ -90,6 +95,13 @@ struct Options {
         copy.fs_fails = true;
         return copy;
     }
+    /// Returns a copy whose wall clock starts at @p epoch_seconds after the epoch and is not set.
+    Options behind(int64_t epoch_seconds) const {
+        Options copy = *this;
+        copy.wall_start = epoch_seconds;
+        copy.synced = false;
+        return copy;
+    }
     /// Returns a copy whose wall clock is not set.
     Options unsynced() const {
         Options copy = *this;
@@ -114,7 +126,7 @@ struct Options {
 struct Node {
     Node(const test::TempDir& dir, Options opts)
         : options(std::move(opts)),
-          clock(TimePoint{hours{10}}, Clock::WallTime{seconds{kWallStart}}),
+          clock(TimePoint{hours{10}}, Clock::WallTime{seconds{options.wall_start}}),
           core(clock, timers, Limits{.max_devices = options.max_devices}, [](const Alert&) {}),
           persistence(
               core, clock, timers,
@@ -233,6 +245,120 @@ TEST_CASE("a shutdown does not rewrite the user file when nothing changed", "[pe
     node.persistence.flush();
     // The inventory and the alerts, not the user file.
     CHECK(node.persistence.health().writes == writes + 2);
+}
+
+/// Returns the lines of @p text that are records of one of the @p types.
+std::vector<std::string> recordsOf(const std::string& text, const std::vector<std::string>& types) {
+    std::vector<std::string> records;
+    size_t begin = 0;
+    while (begin < text.size()) {
+        const size_t end = text.find('\n', begin);
+        const std::string line = text.substr(begin, end - begin);
+        for (const std::string& type : types) {
+            if (line.starts_with(R"({"type":")" + type + R"(")")) {
+                records.push_back(line);
+            }
+        }
+        begin = end == std::string::npos ? text.size() : end + 1;
+    }
+    return records;
+}
+
+/// Sets the modification time of the file @p path to @p epoch_seconds.
+void setMtime(const std::string& path, int64_t epoch_seconds) {
+    const timespec stamp{.tv_sec = epoch_seconds, .tv_nsec = 0};
+    const std::array<timespec, 2> times = {stamp, stamp};
+    REQUIRE(utimensat(AT_FDCWD, path.c_str(), times.data(), 0) == 0);
+}
+
+/// Fills a process with devices, a port, an interface and alerts of every state, and saves.
+void saveAllKinds(const test::TempDir& dir) {
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    node.addDevice(1, minutes{5});
+    node.addDevice(2, hours{2});
+    Interface lan("lan");
+    lan.last_seen = node.clock.monotonicNow() - minutes{3};
+    lan.up.restore(true, lan.last_seen);
+    REQUIRE(node.core.inventory.restoreInterface(lan));
+    Port port(PortRef{.switch_id = "sw", .name = "p1"});
+    port.last_seen = node.clock.monotonicNow() - minutes{4};
+    port.link.restore(LinkState{.carrier = true, .speed_mbps = 1000, .duplex = Duplex::kFull},
+                      port.last_seen);
+    REQUIRE(node.core.inventory.restorePort(port));
+    node.core.alerts.set(AlertType::kDeviceGone, mac(1), "", true);
+    node.core.alerts.set(AlertType::kDeviceGone, mac(2), "", true);
+    node.core.alerts.acknowledge(1);
+    node.timers.advance(minutes{1});
+    node.core.alerts.set(AlertType::kDeviceGone, mac(2), "", false);
+    node.timers.advance(minutes{6});
+    node.core.onWallTimeUsable();
+    node.persistence.flush();
+}
+
+/// Returns the records of the devices, ports, interfaces and alerts that the files in @p dir hold.
+std::vector<std::string> timedRecords(const test::TempDir& dir) {
+    std::vector<std::string> records =
+        recordsOf(inventoryText(dir), {"device", "port", "interface"});
+    for (std::string& alert : recordsOf(slurp(dir.file("alerts.jsonl")), {"alert"})) {
+        records.push_back(std::move(alert));
+    }
+    return records;
+}
+
+/// Tells whether the loaded device, port and alert lie before the start of @p node.
+bool loadedBeforeStart(const Node& node) {
+    const TimePoint start = node.clock.monotonicNow();
+    const Port* port = node.core.inventory.ports().find(PortRef{.switch_id = "sw", .name = "p1"});
+    return node.core.inventory.device(mac(1))->last_seen < start && port->last_seen < start &&
+           node.core.alerts.find(1)->first < start;
+}
+
+TEST_CASE("times loaded while the clock is behind the state are right after the sync",
+          "[persistence]") {
+    const test::TempDir dir;
+    saveAllKinds(dir);
+    const std::vector<std::string> saved = timedRecords(dir);
+    REQUIRE(saved.size() == 6);
+    // The run saved a few minutes after kWallStart. The next one starts with a clock that is
+    // far behind that, as a router without a battery clock does.
+    for (const char* name : {"inventory.jsonl", "inventory.jsonl.bak", "alerts.jsonl"}) {
+        if (exists(dir.file(name))) {
+            setMtime(dir.file(name), kWallStart + 3600);
+        }
+    }
+
+    Node node(dir, Options().behind(kWallStart - 5000));
+    REQUIRE(node.start());
+    // Whatever the clock says, what was loaded is in the past.
+    CHECK(loadedBeforeStart(node));
+
+    // The sync steps the clock forward, and the housekeeping corrects what was loaded.
+    node.clock.setWallTime(Clock::WallTime{seconds{kWallStart + 7200}});
+    node.timers.advance(minutes{1});
+    REQUIRE(node.core.wallTimeUsable());
+    node.persistence.flush();
+
+    CHECK(timedRecords(dir) == saved);
+}
+
+TEST_CASE("state loaded after the time became usable is converted with the clock as it is",
+          "[persistence]") {
+    const test::TempDir dir;
+    saveAllKinds(dir);
+    for (const char* name : {"inventory.jsonl", "inventory.jsonl.bak", "alerts.jsonl"}) {
+        if (exists(dir.file(name))) {
+            setMtime(dir.file(name), kWallStart + 3600);
+        }
+    }
+    Node node(dir, Options().behind(kWallStart - 5000));
+    // The mount wait was long enough for the housekeeping to correct nothing yet.
+    node.core.onWallTimeUsable();
+    REQUIRE(node.start());
+
+    // Device 1 was last seen 5 minutes before the first wall time of the saved run.
+    CHECK(toEpochSeconds(node.clock, node.core.inventory.device(mac(1))->last_seen) ==
+          kWallStart - 300);
 }
 
 /// Runs a process in which the devices 1 and 2 take the same address in the same second, device

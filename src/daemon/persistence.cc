@@ -4,6 +4,7 @@
 #include <sys/statvfs.h>
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <chrono>
 #include <cstddef>
@@ -97,6 +98,30 @@ int64_t epochSeconds(const Clock& clock, TimePoint time) {
 Clock::WallTime wallTimeOf(int64_t seconds) {
     return Clock::WallTime{std::chrono::seconds{seconds}};
 }
+
+/// A clock with a fixed wall offset, to convert the times of the files that are loaded.
+///
+/// The monotonic time is the one of the clock it wraps. It is never synced.
+class LoadClock final : public Clock {
+  public:
+    /// Wraps @p base, with the wall time that lies @p offset after its monotonic time.
+    LoadClock(const Clock& base, Duration offset) : base_(base), offset_(offset) {}
+
+    MonotonicTime monotonicNow() const noexcept override { return base_.monotonicNow(); }
+    WallTime wallNow() const noexcept override {
+        return WallTime{std::chrono::duration_cast<WallTime::duration>(
+            base_.monotonicNow().time_since_epoch() + offset_)};
+    }
+    bool wallSynced() const noexcept override { return false; }
+
+  private:
+    const Clock& base_;  ///< Provides the monotonic time.
+    Duration offset_;    ///< Wall time minus monotonic time.
+};
+
+/// The state files that count for the newest modification time, with their backups.
+constexpr std::array<std::string_view, 4> kTimedFiles = {"inventory.jsonl", "inventory.jsonl.bak",
+                                                         "alerts.jsonl", "alerts.jsonl.bak"};
 
 /// What `user.jsonl` held.
 struct UserStage {
@@ -356,6 +381,22 @@ std::expected<FsStats, std::string> statFilesystem(const std::string& path) {
                    .free_bytes = static_cast<uint64_t>(info.f_bavail) * info.f_frsize};
 }
 
+std::optional<Clock::WallTime> newestStateFileTime(const std::string& dir) {
+    std::optional<Clock::WallTime> newest;
+    for (const std::string_view name : kTimedFiles) {
+        const std::string path = dir + "/" + std::string(name);
+        struct stat info{};
+        if (stat(path.c_str(), &info) != 0) {
+            continue;
+        }
+        const Clock::WallTime modified =
+            Clock::WallTime{std::chrono::duration_cast<Clock::WallTime::duration>(
+                std::chrono::seconds{info.st_mtime})};
+        newest = newest ? std::max(*newest, modified) : modified;
+    }
+    return newest;
+}
+
 bool storageMounted(const std::string& storage, const std::vector<std::string>& fstab_targets,
                     const std::string& mounts_text) {
     const std::set<std::string> mounted = mountPoints(mounts_text);
@@ -455,16 +496,42 @@ void Persistence::becomeReady() {
     ready_();
 }
 
+Duration Persistence::loadOffset() const {
+    // The files were saved at or before their modification time. A clock that is behind them
+    // (not set yet) would put their times after the start, where no correction reaches them.
+    // The offset is raised until the newest time lies before the start, with a margin for the
+    // whole seconds of the files.
+    // The margin is measured from the start of the persistence, which is a little later than the
+    // start of the Core whose correction limit counts, so it must stay well above that gap.
+    constexpr Duration kMargin = std::chrono::seconds{1};
+    Duration offset = clock_.wallOffset();
+    if (core_.wallTimeUsable()) {
+        // A correction already ran (the mount wait outlasted a housekeeping), so the clock is
+        // trusted as it is and the times are converted with its offset.
+        return offset;
+    }
+    if (const auto newest = newestStateFileTime(config_.dir)) {
+        offset =
+            std::max(offset, newest->time_since_epoch() - started_.time_since_epoch() + kMargin);
+    }
+    return offset;
+}
+
 void Persistence::loadAll() {
+    // The times are converted with an offset of their own, which the Core corrects from when the
+    // wall time is usable. The files are written with the real clock.
+    const Duration load_offset = loadOffset();
+    core_.setLoadOffset(load_offset);
+    const LoadClock load_clock(clock_, load_offset);
     UserStage user;
     health_.user = loadUser(config_.dir, user);
     InventoryStage inventory;
-    health_.inventory = loadInventory(config_.dir, clock_, config_.max_devices, inventory);
+    health_.inventory = loadInventory(config_.dir, load_clock, config_.max_devices, inventory);
     health_.devices_truncated = inventory.device_limit_hit;
     health_.ports_truncated = inventory.port_limit_hit;
     health_.interfaces_truncated = inventory.interface_limit_hit;
     AlertStage alerts;
-    health_.alerts = loadAlerts(config_.dir, clock_, config_.max_alerts, alerts);
+    health_.alerts = loadAlerts(config_.dir, load_clock, config_.max_alerts, alerts);
 
     // Everything was read and checked, now it goes into the Core.
     for (auto& [mac, annotation] : user.annotations) {

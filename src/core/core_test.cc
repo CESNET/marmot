@@ -153,6 +153,22 @@ TEST_CASE("a sync after the fallback is corrected too", "[core]") {
     CHECK(f.core.inventory.device(mac(1))->last_seen == loaded - step);
 }
 
+TEST_CASE("the first correction counts from the load offset", "[core]") {
+    Fixture f;
+    const TimePoint loaded = f.clock.monotonicNow() - hours{1};
+    // The state was loaded with an offset that is 1000 s ahead of the clock.
+    const Duration load_offset = f.clock.wallOffset() + seconds{1000};
+    f.core.setLoadOffset(load_offset);
+    Device old_device(mac(1));
+    old_device.last_seen = loaded;
+    REQUIRE(f.core.inventory.restoreDevice(old_device));
+
+    f.clock.setWallTime(f.clock.wallNow() + seconds{1500});
+    f.core.onWallTimeUsable();
+
+    CHECK(f.core.inventory.device(mac(1))->last_seen == loaded - seconds{500});
+}
+
 TEST_CASE("forgetting a device resolves the alerts about it and notifies", "[core]") {
     Fixture f;
     f.seen(1);

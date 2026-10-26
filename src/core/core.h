@@ -43,13 +43,22 @@ class Core {
     Inventory inventory;  ///< What is known about the network.
     AlertManager alerts;  ///< The alert lifecycle.
 
+    /// Tells the wall offset that the times about to be loaded are converted with.
+    ///
+    /// Call it before loading saved state with a clock that has that offset, so that the first
+    /// correction is the change of the wall offset since the load, not since the construction.
+    /// The offset must be such that every loaded time lies before the process start. It only
+    /// matters before the first correction (see onWallTimeUsable()): after that, the offset to
+    /// use for loading is the current wall offset of the clock.
+    void setLoadOffset(Duration offset) { offset_at_correction_ = offset; }
+
     /// Corrects the times loaded before the wall clock was usable.
     ///
     /// Called by the housekeeping once, when the clock first reports a sync, and by whatever
     /// else decides the wall time is usable, such as a fallback. A sync after a fallback is
     /// still corrected: the correction is the change of the wall offset since the previous
-    /// correction, or since construction for the first one. Until the first call devices are not
-    /// aged out.
+    /// correction, or since setLoadOffset() or the construction for the first one. Until the
+    /// first call devices are not aged out.
     void onWallTimeUsable();
 
     /// Tells whether onWallTimeUsable() has run.
@@ -60,7 +69,7 @@ class Core {
     void housekeeping();
 
     const Clock& clock_;             ///< Reads the wall offset and the sync state.
-    Duration offset_at_correction_;  ///< Wall offset at the last correction or at start.
+    Duration offset_at_correction_;  ///< Wall offset at the last correction, the load or start.
     bool wall_time_usable_ = false;  ///< Set by onWallTimeUsable().
     bool sync_seen_ = false;         ///< Set when the housekeeping first sees a sync.
     std::unique_ptr<Timer> timer_;   ///< Fires every kHousekeepingInterval.

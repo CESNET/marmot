@@ -102,6 +102,13 @@ struct PersistenceSeams {
     std::string mounts_path = "/proc/mounts";  ///< The list of mounted filesystems.
 };
 
+/// Returns the newest modification time of the state files with times in @p dir and their
+/// backups, std::nullopt if there is none.
+///
+/// `user.jsonl` does not count, because it is written before the wall time is usable and so
+/// says nothing about it.
+std::optional<Clock::WallTime> newestStateFileTime(const std::string& dir);
+
 /// Tells whether @p storage is not under a mount point of @p fstab_targets that is missing from
 /// @p mounts_text, the content of /proc/mounts.
 bool storageMounted(const std::string& storage, const std::vector<std::string>& fstab_targets,
@@ -207,6 +214,8 @@ class Persistence {
     void becomeReady();
     /// Loads the three files and gives the state to the Core.
     void loadAll();
+    /// Returns the wall offset to convert the loaded times with, so that all lie before the start.
+    Duration loadOffset() const;
     /// Tells whether files with times may be written.
     bool canWriteTimed() const { return state_ == StorageState::kReady && core_.wallTimeUsable(); }
     /// Writes one file through @p fill, with the checks and the bookkeeping.

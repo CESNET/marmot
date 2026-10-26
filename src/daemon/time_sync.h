@@ -72,9 +72,6 @@ class WallTimeFallback {
     /// Looks at the state files when the waiting is over.
     void check();
 
-    /// Returns the newest modification time of the state files, std::nullopt if there is none.
-    std::optional<Clock::WallTime> newestStateFile() const;
-
     Core& core_;                    ///< Told when the wall time is usable.
     const Clock& clock_;            ///< The wall time to compare.
     SyncMarker marker_;             ///< Tells about a sync.

@@ -102,7 +102,8 @@ class EventBus {
         }
         --dispatching_;
         if (dispatching_ == 0) {
-            eraseRemoved(slots);
+            // A handler may have dropped subscriptions of any type.
+            std::apply([](auto&... all) { (eraseRemoved(all), ...); }, slots_);
         }
     }
 
@@ -136,7 +137,8 @@ class EventBus {
     }
 
     // Deques: adding a slot does not move the ones whose handlers are running. Slots are only
-    // erased when no dispatch is running, so a handler may drop its own subscription.
+    // erased when no dispatch is running (then of all types), so a handler may drop its own
+    // subscription and one of another type is destroyed when the dispatch ends.
     std::tuple<std::deque<Slot<DeviceAdded>>, std::deque<Slot<PresenceChanged>>,
                std::deque<Slot<AddressAssigned>>, std::deque<Slot<AttachmentChanged>>,
                std::deque<Slot<LinkChanged>>, std::deque<Slot<InterfaceChanged>>,

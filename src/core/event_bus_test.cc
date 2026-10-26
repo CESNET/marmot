@@ -1,6 +1,7 @@
 #include "core/event_bus.h"
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -191,6 +192,45 @@ TEST_CASE("A handler may publish the same type and drop a subscriber meanwhile",
     f.bus.publish(added(3));
 
     CHECK(f.log == std::vector<std::string>{"recursive 0", "recursive 1", "recursive 1"});
+}
+
+TEST_CASE("A subscription of another type dropped by a handler is destroyed after the dispatch",
+          "[event_bus]") {
+    Fixture f;
+    const auto token = std::make_shared<int>(0);
+    Subscription victim =
+        f.bus.subscribe<LinkChanged>([token](const LinkChanged&) { *token += 1; });
+    const Subscription killer = f.bus.subscribe<DeviceAdded>([&](const DeviceAdded&) {
+        victim.reset();
+        // Still held while the dispatch runs, since a handler of it could be running.
+        f.log.push_back("use count " + std::to_string(token.use_count()));
+    });
+    REQUIRE(token.use_count() == 2);
+
+    f.bus.publish(added(1));
+
+    CHECK(f.log == std::vector<std::string>{"use count 2"});
+    CHECK(token.use_count() == 1);
+}
+
+TEST_CASE("Subscriptions dropped in nested dispatches are destroyed when the outer one ends",
+          "[event_bus]") {
+    Fixture f;
+    const auto token = std::make_shared<int>(0);
+    Subscription victim =
+        f.bus.subscribe<LinkChanged>([token](const LinkChanged&) { *token += 1; });
+    const Subscription inner =
+        f.bus.subscribe<AddressAssigned>([&](const AddressAssigned&) { victim.reset(); });
+    const Subscription outer = f.bus.subscribe<DeviceAdded>([&](const DeviceAdded& event) {
+        f.bus.publish(AddressAssigned{.mac = event.mac, .ip = IpAddr{}});
+        // The nested dispatch ended, the outer one has not.
+        f.log.push_back("use count " + std::to_string(token.use_count()));
+    });
+
+    f.bus.publish(added(1));
+
+    CHECK(f.log == std::vector<std::string>{"use count 2"});
+    CHECK(token.use_count() == 1);
 }
 
 }  // namespace

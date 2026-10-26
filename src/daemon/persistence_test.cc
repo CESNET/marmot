@@ -669,6 +669,31 @@ TEST_CASE("a damaged file is replaced by the backup and says so", "[persistence]
     const FileHealth& health = node.persistence.health().inventory;
     CHECK(health.load == LoadState::kLoadedFromBackup);
     CHECK(health.detail.find("line 2") != std::string::npos);
+    CHECK(health.detail.find("inventory.jsonl.corrupt") != std::string::npos);
+    CHECK(node.core.inventory.devices().size() == 2);
+    CHECK(exists(dir.file("inventory.jsonl.corrupt")));
+    CHECK_FALSE(exists(dir.file("inventory.jsonl")));
+}
+
+TEST_CASE("a write after a recovery from the backup keeps the good backup", "[persistence]") {
+    const test::TempDir dir;
+    saveTwice(dir);
+    dir.write("inventory.jsonl", "{\"type\":\"header\",\"version\":1}\nbroken\n");
+    {
+        Node node(dir, Options());
+        REQUIRE(node.start());
+        node.core.onWallTimeUsable();
+        node.persistence.flush();
+    }
+    // The damaged file did not become the backup.
+    CHECK(slurp(dir.file("inventory.jsonl.bak")).find("02:00:00:00:00:01") != std::string::npos);
+    CHECK(slurp(dir.file("inventory.jsonl.corrupt")).find("broken") != std::string::npos);
+
+    // Were the new file lost too, the backup is still read.
+    REQUIRE(unlink(dir.file("inventory.jsonl").c_str()) == 0);
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    CHECK(node.persistence.health().inventory.load == LoadState::kLoadedFromBackup);
     CHECK(node.core.inventory.devices().size() == 2);
 }
 
@@ -692,6 +717,7 @@ TEST_CASE("a missing file is replaced by the backup", "[persistence]") {
     REQUIRE(node.start());
     CHECK(node.persistence.health().inventory.load == LoadState::kLoadedFromBackup);
     CHECK(node.core.inventory.devices().size() == 2);
+    CHECK_FALSE(exists(dir.file("inventory.jsonl.corrupt")));
 }
 
 TEST_CASE("a file and a backup that are both damaged are reported, not taken for empty",

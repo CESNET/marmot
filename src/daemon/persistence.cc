@@ -130,7 +130,22 @@ std::string typeOf(const BlobView& record) {
     return std::string(type ? type->asString().value_or("") : "");
 }
 
+/// Moves the damaged file @p path to `<path>.corrupt` and says so in @p health.
+///
+/// The next write would turn the damaged file into the backup, and overwrite the only copy that
+/// is good or that a repair could start from. An earlier `<path>.corrupt` is replaced, there is
+/// only ever the latest one.
+void putAside(const std::string& path, FileHealth& health) {
+    const std::string moved = path + ".corrupt";
+    if (rename(path.c_str(), moved.c_str()) == 0) {
+        health.detail += ", the file was moved to " + moved.substr(moved.rfind('/') + 1);
+    }
+}
+
 /// Reads a file with the fallback to its backup into a fresh stage per attempt.
+///
+/// A file that is damaged is put aside, so that the backup, which may be the only good copy,
+/// survives the next write.
 ///
 /// @param path The file. The backup is `<path>.bak`.
 /// @param stage Receives the records, reset before each attempt.
@@ -141,6 +156,7 @@ template <typename Stage, typename Handle>
 FileHealth loadWithBackup(const std::string& path, Stage& stage, const Handle& handle) {
     FileHealth health;
     bool any_damaged = false;
+    bool file_damaged = false;
     for (const bool backup : {false, true}) {
         stage = Stage{};
         const JsonlResult result =
@@ -148,10 +164,14 @@ FileHealth loadWithBackup(const std::string& path, Stage& stage, const Handle& h
                       [&](const BlobView& record) { return handle(stage, record); });
         if (result.status == JsonlStatus::kOk) {
             health.load = backup ? LoadState::kLoadedFromBackup : LoadState::kLoaded;
+            if (file_damaged) {
+                putAside(path, health);
+            }
             return health;
         }
         if (result.status == JsonlStatus::kCorrupt) {
             any_damaged = true;
+            file_damaged = file_damaged || !backup;
             health.detail += (health.detail.empty() ? "" : ", ") +
                              std::string(backup ? "backup: " : "file: ") + result.detail;
         } else if (!backup) {
@@ -160,6 +180,9 @@ FileHealth loadWithBackup(const std::string& path, Stage& stage, const Handle& h
     }
     stage = Stage{};
     health.load = any_damaged ? LoadState::kCorrupt : LoadState::kNew;
+    if (file_damaged) {
+        putAside(path, health);
+    }
     return health;
 }
 
@@ -423,14 +446,6 @@ void Persistence::becomeReady() {
 void Persistence::loadAll() {
     UserStage user;
     health_.user = loadUser(config_.dir, user);
-    if (health_.user.load == LoadState::kCorrupt) {
-        // The next write would turn the damaged file into the backup and overwrite the only copy
-        // that a repair could start from, so it is put aside.
-        const std::string path = config_.dir + "/user.jsonl";
-        if (rename(path.c_str(), (path + ".corrupt").c_str()) == 0) {
-            health_.user.detail += ", the file was moved to user.jsonl.corrupt";
-        }
-    }
     InventoryStage inventory;
     health_.inventory = loadInventory(config_.dir, clock_, config_.max_devices, inventory);
     health_.devices_truncated = inventory.device_limit_hit;

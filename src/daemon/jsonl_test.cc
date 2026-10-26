@@ -188,6 +188,14 @@ TEST_CASE("JsonlWriter keeps the previous file as the backup", "[jsonl]") {
     CHECK(f.read("state.jsonl.bak").find("\"n\":1") != std::string::npos);
 }
 
+TEST_CASE("a commit without a current file leaves the backup alone", "[jsonl]") {
+    const Fixture f;
+    f.dir.write("state.jsonl.bak", "good\n");
+    writeItemFile(f, 1);
+    CHECK(f.read("state.jsonl.bak") == "good\n");
+    CHECK(f.read(kName).find("\"n\":1") != std::string::npos);
+}
+
 TEST_CASE("a writer that is dropped without commit changes nothing", "[jsonl]") {
     const Fixture f;
     f.dir.write(kName, "old\n");

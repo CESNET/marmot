@@ -120,6 +120,9 @@ bool storageMounted(const std::string& storage, const std::vector<std::string>& 
 /// the health. A write needs free space for a new file as big as the current one (at least
 /// 64 KiB) besides the current file, which stays as the backup until the new one is in place.
 ///
+/// A file that is damaged when loaded is moved to `<name>.corrupt` and reported, so that the next
+/// write cannot turn it into the backup over a good one.
+///
 /// A record that is longer than a line may be is left out and counted, and does not stop the
 /// others. The API that sets annotations must keep its fields far below that.
 ///

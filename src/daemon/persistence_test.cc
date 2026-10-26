@@ -261,6 +261,49 @@ TEST_CASE("ports and interfaces are stored too", "[persistence]") {
     CHECK((port != nullptr && port->link.size() == 1));
 }
 
+/// Returns an inventory file with more interfaces and ports than fit, and a device whose
+/// strings are far longer than the live state allows.
+std::string oversizedInventory() {
+    const std::string longer(300, 'x');
+    std::string text = R"({"type":"header","version":1})"
+                       "\n";
+    for (size_t i = 0; i < Inventory::kMaxInterfaces + 3; ++i) {
+        text += R"({"type":"interface","network":"net)" + std::to_string(i) + "\"}\n";
+    }
+    for (size_t i = 0; i < Inventory::kMaxPorts + 5; ++i) {
+        text += R"({"type":"port","port":"p)" + std::to_string(i) + "\"}\n";
+    }
+    text += R"({"type":"device","mac":"02:00:00:00:00:01","client_id":")" + longer +
+            R"(","names":[{"source":"dhcp","text":")" + longer +
+            R"("}],"services":[{"port":80,"banner":")" + longer + "\"}]}\n";
+    return text;
+}
+
+TEST_CASE("a valid file with more ports and interfaces than fit is cut and says so",
+          "[persistence]") {
+    const test::TempDir dir;
+    dir.write("inventory.jsonl", oversizedInventory());
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    CHECK(node.core.inventory.interfaces().size() == Inventory::kMaxInterfaces);
+    CHECK(node.core.inventory.ports().size() == Inventory::kMaxPorts);
+    CHECK(node.persistence.health().interfaces_truncated);
+    CHECK(node.persistence.health().ports_truncated);
+    CHECK_FALSE(node.persistence.health().devices_truncated);
+}
+
+TEST_CASE("a valid file with strings that are too long is cut like live input", "[persistence]") {
+    const test::TempDir dir;
+    dir.write("inventory.jsonl", oversizedInventory());
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    const Device* device = node.core.inventory.device(mac(1));
+    REQUIRE(device != nullptr);
+    CHECK(device->client_id.size() == kMaxTextBytes);
+    CHECK(device->names.begin()->value.text.size() == kMaxTextBytes);
+    CHECK(device->services.find(80)->banner.size() == 128);
+}
+
 TEST_CASE("the previous run is reported from the runtime record", "[persistence]") {
     const test::TempDir dir;
     {
@@ -756,19 +799,16 @@ TEST_CASE("a record that is too long for a line is left out and the others are w
     const test::TempDir dir;
     Node node(dir, Options());
     REQUIRE(node.start());
-    node.addDevice(1, minutes{1});
-    Device huge(mac(2));
-    huge.last_seen = node.clock.monotonicNow();
-    huge.client_id = std::string(70000, 'x');
-    const bool added = node.core.inventory.restoreDevice(huge);
-    REQUIRE(added);
-    node.addDevice(3, minutes{2});
+    node.core.alerts.set(AlertType::kDeviceGone, mac(1), "first", true);
+    // The key of an alert is not cut.
+    node.core.alerts.set(AlertType::kDeviceGone, mac(2), std::string(70000, 'x'), true);
+    node.core.alerts.set(AlertType::kDeviceGone, mac(3), "third", true);
     node.core.onWallTimeUsable();
     node.persistence.flush();
 
     CHECK(node.persistence.health().records_too_long == 1);
-    CHECK(node.persistence.health().devices_left_out == 0);
-    const std::string text = inventoryText(dir);
+    CHECK(node.persistence.health().alerts_left_out == 0);
+    const std::string text = slurp(dir.file("alerts.jsonl"));
     CHECK(text.find("02:00:00:00:00:01") != std::string::npos);
     CHECK(text.find("02:00:00:00:00:02") == std::string::npos);
     CHECK(text.find("02:00:00:00:00:03") != std::string::npos);

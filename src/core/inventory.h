@@ -46,7 +46,8 @@ struct InterfaceState {
 /// Sources report observations through the mutators. Each mutator records what changed and
 /// publishes a domain event on a transition, never while loading with the restore functions.
 /// Event handlers must not call mutators. Strings that come from the network are cut to a safe
-/// length. Observations from networks that are not monitored are dropped.
+/// length (names of ports and switches included, see cutPort()). Observations from networks that
+/// are not monitored are dropped.
 class Inventory {
   public:
     /// Maximum number of ports. A new one evicts the port with the oldest report.
@@ -112,14 +113,14 @@ class Inventory {
     void interfaceState(const InterfaceState& state);
 
     /// Creates or updates a port, reports its link state and replaces its counters.
-    void portState(const PortRef& port, const LinkState& link, const Counters64& counters);
+    void portState(const PortRef& reported, const LinkState& link, const Counters64& counters);
 
     /// Creates or updates a switch.
     void switchState(const Switch& sw);
 
     /// Removes a switch and its ports.
     /// @return The removed ports, whose alerts the caller must resolve.
-    std::vector<PortRef> switchRemoved(const SwitchId& id);
+    std::vector<PortRef> switchRemoved(const SwitchId& requested);
 
     /// Sets the user's annotation of a device, which may not exist (yet).
     /// @return False if the annotation is new and half the device limit (at most 500) is reached.
@@ -153,7 +154,8 @@ class Inventory {
     /// Adds a loaded device with unknown presence and no RAM-only state.
     ///
     /// Restore functions publish no events. Eviction order comes from the stored times, so the
-    /// order of loading does not matter.
+    /// order of loading does not matter. The strings are cut like the ones that the mutators
+    /// are given, so a file cannot hold more than the live state could.
     /// @return False, with no change, if the MAC address is known or the limit is reached.
     bool restoreDevice(Device dev);
     /// Adds a loaded port with unknown link state and no counters.
@@ -210,8 +212,8 @@ class Inventory {
     void markSeen(Device& dev);
     /// Records an address of @p dev and gives it the address if it had another owner.
     void observeAddress(Device& dev, const IpAddr& ip);
-    /// Observes @p port as the attachment of @p mac, for fdbEntry() and wifiStation().
-    Device* observeAttachment(const MacAddr& mac, const PortRef& port);
+    /// Observes @p reported, cut, as the attachment of @p mac, for fdbEntry() and wifiStation().
+    Device* observeAttachment(const MacAddr& mac, const PortRef& reported);
     /// Adds a name to @p dev.
     void addName(Device& dev, const Name& name);
     /// Removes a device and the ownership of its addresses.

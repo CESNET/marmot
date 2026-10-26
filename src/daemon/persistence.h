@@ -50,6 +50,8 @@ struct PersistenceHealth {
     FileHealth inventory;                        ///< Loading of `inventory.jsonl`.
     FileHealth alerts;                           ///< Loading of `alerts.jsonl`.
     bool devices_truncated = false;              ///< The inventory file had more devices than fit.
+    bool ports_truncated = false;                ///< The inventory file had more ports than fit.
+    bool interfaces_truncated = false;           ///< The inventory file had more interfaces.
     uint64_t orphan_alerts_resolved = 0;         ///< Open alerts resolved after the load.
     uint64_t devices_left_out = 0;               ///< Devices the last write left out (budget).
     uint64_t ports_left_out = 0;                 ///< Ports the last write left out (budget).

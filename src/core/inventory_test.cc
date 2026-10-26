@@ -763,6 +763,54 @@ TEST_CASE("restored ports and interfaces start unknown without RAM-only state", 
     CHECK(restored->up.size() == 1);
 }
 
+TEST_CASE("names of ports and switches from the network are cut", "[inventory]") {
+    Fixture f;
+    const std::string longer(200, 'x');
+    const std::string cut(64, 'x');
+    const LinkState up_link = link(true);
+    const PortRef raw{.switch_id = longer, .name = longer};
+    f.inventory.switchState(Switch{.id = longer, .addr = ip("192.168.1.2"), .sys_name = ""});
+    f.inventory.portState(raw, up_link, Counters64{});
+    f.inventory.fdbEntry(mac(1), raw);
+
+    const PortRef stored{.switch_id = cut, .name = cut};
+    CHECK(f.inventory.switches().contains(cut));
+    CHECK(f.inventory.ports().find(stored) != nullptr);
+    REQUIRE(f.events.link.size() == 1);
+    CHECK(f.events.link[0].port == stored);
+    CHECK(f.inventory.device(mac(1))->attached.newest()->value == stored);
+
+    const std::vector<PortRef> removed = f.inventory.switchRemoved(SwitchId{.id = longer});
+    CHECK(removed == std::vector<PortRef>{stored});
+    CHECK(f.inventory.switches().empty());
+    CHECK(f.inventory.ports().find(stored) == nullptr);
+}
+
+TEST_CASE("restored strings are cut like the ones the mutators are given", "[inventory]") {
+    Fixture f;
+    const TimePoint now = f.clock.monotonicNow();
+    const std::string longer(200, 'x');
+    Device loaded(mac(1));
+    loaded.client_id = longer;
+    loaded.names.restore(Name{.source = NameSource::kDhcp, .text = longer}, now, now);
+    loaded.names.restore(Name{.source = NameSource::kMdns, .text = ""}, now, now);
+    loaded.attached.restore(PortRef{.switch_id = longer, .name = longer}, now);
+    loaded.services.insert(80, ServiceInfo{.first_seen = now, .last_seen = now, .banner = longer});
+    REQUIRE(f.inventory.restoreDevice(loaded));
+    REQUIRE(f.inventory.restorePort(Port(PortRef{.switch_id = longer, .name = longer})));
+
+    const Device* stored = f.inventory.device(mac(1));
+    CHECK(stored->client_id == std::string(64, 'x'));
+    REQUIRE(stored->names.size() == 1);
+    CHECK(stored->names.begin()->value.text == std::string(64, 'x'));
+    REQUIRE(stored->attached.size() == 1);
+    CHECK(stored->attached.newest()->value.switch_id == std::string(64, 'x'));
+    CHECK(stored->attached.newest()->value.name == std::string(64, 'x'));
+    CHECK(stored->services.find(80)->banner == std::string(128, 'x'));
+    const PortRef cut{.switch_id = std::string(64, 'x'), .name = std::string(64, 'x')};
+    CHECK(f.inventory.ports().find(cut) != nullptr);
+}
+
 TEST_CASE("eviction follows the stored last-seen times, not the order of loading", "[inventory]") {
     Fixture f(3);
     const TimePoint now = f.clock.monotonicNow();

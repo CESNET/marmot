@@ -17,6 +17,7 @@
 #include "core/clock.h"
 #include "core/event_bus.h"
 #include "core/events.h"
+#include "core/history.h"
 #include "core/inventory_types.h"
 #include "core/link_state.h"
 #include "core/subject.h"
@@ -36,6 +37,28 @@ void shift(TimePoint& time, TimePoint limit, Duration correction) {
     if (time < limit) {
         time -= correction;
     }
+}
+
+/// Cuts the strings of a loaded device like the mutators cut what they are given.
+void cutStrings(Device& dev) {
+    dev.client_id = cutUtf8(dev.client_id, kMaxTextBytes);
+    History<Name> names(kMaxNames);
+    for (const auto& entry : dev.names) {
+        std::string text = cutUtf8(entry.value.text, kMaxTextBytes);
+        if (!text.empty()) {
+            names.restore(Name{.source = entry.value.source, .text = std::move(text)},
+                          entry.first_seen, entry.last_seen);
+        }
+    }
+    dev.names = std::move(names);
+    ChangeLog<PortRef> attached(kMaxAttachedEntries);
+    for (const auto& entry : dev.attached) {
+        attached.restore(cutPort(entry.value), entry.since);
+    }
+    dev.attached = std::move(attached);
+    dev.services.forEach([](uint16_t, ServiceInfo& service) {
+        service.banner = cutUtf8(service.banner, kMaxBannerBytes);
+    });
 }
 
 size_t annotationLimit(size_t max_devices) {
@@ -211,7 +234,8 @@ void Inventory::leaseSeen(const MacAddr& mac, const LeaseObservation& lease) {
     addName(*dev, Name{.source = NameSource::kDhcp, .text = std::string(lease.hostname)});
 }
 
-Device* Inventory::observeAttachment(const MacAddr& mac, const PortRef& port) {
+Device* Inventory::observeAttachment(const MacAddr& mac, const PortRef& reported) {
+    const PortRef port = cutPort(reported);
     if (!monitoredPort(port)) {
         return nullptr;
     }
@@ -342,7 +366,9 @@ void Inventory::interfaceState(const InterfaceState& state) {
     }
 }
 
-void Inventory::portState(const PortRef& port, const LinkState& link, const Counters64& counters) {
+void Inventory::portState(const PortRef& reported, const LinkState& link,
+                          const Counters64& counters) {
+    const PortRef port = cutPort(reported);
     const TimePoint now = clock_.monotonicNow();
     Port* stored = ports_.find(port);
     if (stored == nullptr) {
@@ -366,11 +392,13 @@ void Inventory::portState(const PortRef& port, const LinkState& link, const Coun
 
 void Inventory::switchState(const Switch& sw) {
     Switch stored = sw;
+    stored.id = cutUtf8(sw.id, kMaxTextBytes);
     stored.sys_name = cutUtf8(sw.sys_name, kMaxTextBytes);
-    switches_.insert_or_assign(sw.id, std::move(stored));
+    switches_.insert_or_assign(stored.id, std::move(stored));
 }
 
-std::vector<PortRef> Inventory::switchRemoved(const SwitchId& id) {
+std::vector<PortRef> Inventory::switchRemoved(const SwitchId& requested) {
+    const SwitchId id{.id = cutUtf8(requested.id, kMaxTextBytes)};
     switches_.erase(id.id);
     std::vector<PortRef> removed;
     ports_.forEach([&](const PortRef& ref, const Port&) {
@@ -503,6 +531,7 @@ bool Inventory::restoreDevice(Device dev) {
     if (devices_.find(mac) != nullptr || devices_.full()) {
         return false;
     }
+    cutStrings(dev);
     dev.online.setUnknown();
     dev.attached.setUnknown();
     dev.lease.reset();
@@ -513,6 +542,7 @@ bool Inventory::restoreDevice(Device dev) {
 }
 
 bool Inventory::restorePort(Port port) {
+    port.ref = cutPort(port.ref);
     const PortRef ref = port.ref;
     if (ports_.find(ref) != nullptr || ports_.full()) {
         return false;

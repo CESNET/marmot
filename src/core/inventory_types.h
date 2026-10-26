@@ -13,6 +13,7 @@
 #include "core/history.h"
 #include "core/link_state.h"
 #include "core/subject.h"
+#include "core/utf8.h"
 
 namespace marmot {
 
@@ -26,6 +27,15 @@ inline constexpr size_t kMaxOnlineEntries = 16;      ///< Presence changes kept 
 inline constexpr size_t kMaxAttachedEntries = 8;     ///< Port changes kept per device.
 inline constexpr size_t kMaxLinkEntries = 32;        ///< Link state changes kept per port.
 inline constexpr size_t kMaxUpEntries = 32;          ///< Up/down changes kept per interface.
+
+/// Returns @p ref with its names cut to a safe length, like every string from the network.
+///
+/// The Inventory keys its ports and switches by the cut names, so whoever raises an alert about
+/// a port or switch uses the same rule.
+inline PortRef cutPort(const PortRef& ref) {
+    return PortRef{.switch_id = cutUtf8(ref.switch_id, kMaxTextBytes),
+                   .name = cutUtf8(ref.name, kMaxTextBytes)};
+}
 
 /// Where a device name came from. The order is the display-name priority.
 enum class NameSource : uint8_t {

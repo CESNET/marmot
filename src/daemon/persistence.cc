@@ -113,6 +113,8 @@ struct InventoryStage {
     std::optional<int64_t> started;     ///< Epoch seconds of the start of the previous run.
     std::optional<int64_t> saved;       ///< Epoch seconds of its last save.
     bool device_limit_hit = false;      ///< Reading stopped at the device limit.
+    bool port_limit_hit = false;        ///< Ports were left out beyond Inventory::kMaxPorts.
+    bool interface_limit_hit = false;   ///< Interfaces were left out beyond the limit.
     uint64_t skipped = 0;               ///< Invalid records.
 };
 
@@ -227,9 +229,17 @@ FileHealth loadInventory(const std::string& dir, const Clock& clock, size_t max_
                 collect(stage.devices, stage.skipped, record,
                         [&](const BlobView& in) { return deviceFromBlob(in, clock); });
             } else if (type == "port") {
+                if (stage.ports.size() >= Inventory::kMaxPorts) {
+                    stage.port_limit_hit = true;
+                    return true;
+                }
                 collect(stage.ports, stage.skipped, record,
                         [&](const BlobView& in) { return portFromBlob(in, clock); });
             } else if (type == "interface") {
+                if (stage.interfaces.size() >= Inventory::kMaxInterfaces) {
+                    stage.interface_limit_hit = true;
+                    return true;
+                }
                 collect(stage.interfaces, stage.skipped, record,
                         [&](const BlobView& in) { return interfaceFromBlob(in, clock); });
             } else if (type == "runtime") {
@@ -449,6 +459,8 @@ void Persistence::loadAll() {
     InventoryStage inventory;
     health_.inventory = loadInventory(config_.dir, clock_, config_.max_devices, inventory);
     health_.devices_truncated = inventory.device_limit_hit;
+    health_.ports_truncated = inventory.port_limit_hit;
+    health_.interfaces_truncated = inventory.interface_limit_hit;
     AlertStage alerts;
     health_.alerts = loadAlerts(config_.dir, clock_, config_.max_alerts, alerts);
 

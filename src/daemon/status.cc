@@ -104,6 +104,8 @@ void addPersistence(BlobBuilder& out, const PersistenceHealth& health) {
     addFileHealth(out, "inventory", health.inventory);
     addFileHealth(out, "alerts", health.alerts);
     out.addBool("devices_truncated", health.devices_truncated);
+    out.addBool("ports_truncated", health.ports_truncated);
+    out.addBool("interfaces_truncated", health.interfaces_truncated);
     out.addInt64("orphan_alerts_resolved", static_cast<int64_t>(health.orphan_alerts_resolved));
     out.addInt64("devices_left_out", static_cast<int64_t>(health.devices_left_out));
     out.addInt64("ports_left_out", static_cast<int64_t>(health.ports_left_out));

@@ -269,18 +269,8 @@ std::expected<void, std::string> JsonlWriter::commit() {
         return std::unexpected(errnoText("cannot sync " + path_ + ".tmp"));
     }
     closeFile();
-    const std::string backup = path_ + ".bak";
-    const bool had_file = rename(path_.c_str(), backup.c_str()) == 0;
-    if (!had_file && errno != ENOENT) {
-        return std::unexpected(errnoText("cannot back up " + path_));
-    }
     if (rename((path_ + ".tmp").c_str(), path_.c_str()) != 0) {
-        const std::string error = errnoText("cannot replace " + path_);
-        if (had_file) {
-            // Put the old file back, so that the next start finds it where it expects it.
-            rename(backup.c_str(), path_.c_str());
-        }
-        return std::unexpected(error);
+        return std::unexpected(errnoText("cannot replace " + path_));
     }
     committed_ = true;
     const Fd directory(open(directoryOf(path_).c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));

@@ -44,12 +44,14 @@ struct ApiServices {
 /// failed call, and a LuCI client has to declare the call with `reject: true` or look for `error`.
 /// A call that changes what is persisted fails with the error `storage unavailable` while the
 /// persistence cannot write. If the change is made but the write fails, the call fails with
-/// `changed in memory, not saved: <reason>` (the next write or the shutdown tries again). List
-/// calls take `offset` and `limit` (at most kMaxListLimit) and answer with the `total`. `devices`
-/// lists a summary of each device (at most about 0.5 KB, so a page stays far below 1 MiB) and
-/// `device` has the whole record, where an entry of `addrs` has `"owner": true` if the device owns
-/// the address. Filtering and sorting of the lists are not implemented yet. Every credential stays
-/// out of the replies, nothing here reads one.
+/// `changed in memory, not saved: <reason>` (the next write or the shutdown tries again). While a
+/// damaged `user.jsonl` is kept for recovery, `device_set`, `ignore_add`, `ignore_del` and
+/// `forget_device` fail up front and change nothing. List calls take `offset` and `limit` (at most
+/// kMaxListLimit) and answer with the `total`. `devices` lists a summary of each device (at most
+/// about 0.5 KB, so a page stays far below 1 MiB) and `device` has the whole record, where an entry
+/// of `addrs` has `"owner": true` if the device owns the address. Filtering and sorting of the
+/// lists are not implemented yet. Every credential stays out of the replies, nothing here reads
+/// one.
 ///
 /// `alerts` lists the newest alerts first, by when they opened.
 class MarmotApi {

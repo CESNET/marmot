@@ -91,8 +91,8 @@ TEST_CASE("a state file that is older than the time lets the fallback through", 
 TEST_CASE("a state file from the future keeps the time unusable and the check repeats",
           "[time_sync]") {
     Fixture f;
-    f.dir.write("state/alerts.jsonl.bak", "x");
-    setMtime(f.dir.file("state/alerts.jsonl.bak"), kWallStart + 100000);
+    f.dir.write("state/alerts.jsonl", "x");
+    setMtime(f.dir.file("state/alerts.jsonl"), kWallStart + 100000);
     f.fallback.start();
     f.timers.advance(hours{1});
     CHECK_FALSE(f.core.wallTimeUsable());
@@ -103,7 +103,7 @@ TEST_CASE("a state file from the future keeps the time unusable and the check re
     CHECK(f.fallback.state() == TimeState::kUnusable);
 
     // The clock was set meanwhile, to a time that is later than the file.
-    setMtime(f.dir.file("state/alerts.jsonl.bak"), kWallStart - 10);
+    setMtime(f.dir.file("state/alerts.jsonl"), kWallStart - 10);
     f.timers.advance(hours{1});
     CHECK(f.core.wallTimeUsable());
     CHECK(f.fallback.state() == TimeState::kFallback);

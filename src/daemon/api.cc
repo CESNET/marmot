@@ -41,6 +41,13 @@ UbusStatus storageUnavailable(BlobBuilder& reply) {
     return fail(reply, UbusStatus::kNotSupported, "storage unavailable");
 }
 
+/// Answers a call that changes user data while `user.jsonl` is damaged and not written.
+UbusStatus userFileDamaged(BlobBuilder& reply) {
+    return fail(reply, UbusStatus::kNotSupported,
+                "user.jsonl is damaged and kept for recovery: fix or remove it, then restart "
+                "marmotd");
+}
+
 /// Answers a call whose change is made in RAM but could not be written.
 UbusStatus notSaved(BlobBuilder& reply, std::string_view reason) {
     return fail(reply, UbusStatus::kUnknownError,
@@ -418,6 +425,9 @@ UbusStatus MarmotApi::deviceSet(const BlobView& request, BlobBuilder& reply) con
     if (!services_.persistence.storageAvailable()) {
         return storageUnavailable(reply);
     }
+    if (!services_.persistence.userWritable()) {
+        return userFileDamaged(reply);
+    }
     Inventory& inventory = services_.core.inventory;
     UserAnnotation annotation;
     if (const auto existing = inventory.annotations().find(*mac);
@@ -484,6 +494,9 @@ UbusStatus MarmotApi::ignoreAdd(const BlobView& request, BlobBuilder& reply) con
     if (!services_.persistence.storageAvailable()) {
         return storageUnavailable(reply);
     }
+    if (!services_.persistence.userWritable()) {
+        return userFileDamaged(reply);
+    }
     const auto id = services_.core.alerts.addIgnore(type, std::move(subject));
     if (!id) {
         return fail(reply, UbusStatus::kNotSupported, "too many ignore rules");
@@ -504,6 +517,9 @@ UbusStatus MarmotApi::ignoreDel(const BlobView& request, BlobBuilder& reply) con
     if (!services_.persistence.storageAvailable()) {
         return storageUnavailable(reply);
     }
+    if (!services_.persistence.userWritable()) {
+        return userFileDamaged(reply);
+    }
     if (!services_.core.alerts.removeIgnore(static_cast<uint32_t>(*id))) {
         return fail(reply, UbusStatus::kNotFound, "no such rule");
     }
@@ -522,6 +538,9 @@ UbusStatus MarmotApi::forgetDevice(const BlobView& request, BlobBuilder& reply) 
     }
     if (!services_.persistence.storageAvailable()) {
         return storageUnavailable(reply);
+    }
+    if (!services_.persistence.userWritable()) {
+        return userFileDamaged(reply);
     }
     if (!services_.core.inventory.forgetDevice(*mac)) {
         return fail(reply, UbusStatus::kNotFound, "no such device");

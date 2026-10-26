@@ -60,8 +60,6 @@ std::string_view loadStateName(LoadState state) {
             return "new";
         case LoadState::kLoaded:
             return "loaded";
-        case LoadState::kLoadedFromBackup:
-            return "loaded_from_backup";
         case LoadState::kCorrupt:
             return "corrupt";
     }

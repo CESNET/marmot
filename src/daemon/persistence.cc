@@ -9,7 +9,6 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <cstring>
 #include <expected>
 #include <functional>
@@ -34,6 +33,7 @@
 #include "core/timer.h"
 #include "daemon/config.h"
 #include "daemon/jsonl.h"
+#include "daemon/log.h"
 #include "daemon/serialize.h"
 #include "openwrt/blob.h"
 
@@ -119,9 +119,8 @@ class LoadClock final : public Clock {
     Duration offset_;    ///< Wall time minus monotonic time.
 };
 
-/// The state files that count for the newest modification time, with their backups.
-constexpr std::array<std::string_view, 4> kTimedFiles = {"inventory.jsonl", "inventory.jsonl.bak",
-                                                         "alerts.jsonl", "alerts.jsonl.bak"};
+/// The state files that count for the newest modification time.
+constexpr std::array<std::string_view, 2> kTimedFiles = {"inventory.jsonl", "alerts.jsonl"};
 
 /// What `user.jsonl` held.
 struct UserStage {
@@ -155,58 +154,27 @@ std::string typeOf(const BlobView& record) {
     return std::string(type ? type->asString().value_or("") : "");
 }
 
-/// Moves the damaged file @p path to `<path>.corrupt` and says so in @p health.
+/// Reads a file into @p stage, which is left empty if the file is missing or damaged.
 ///
-/// The next write would turn the damaged file into the backup, and overwrite the only copy that
-/// is good or that a repair could start from. An earlier `<path>.corrupt` is replaced, there is
-/// only ever the latest one.
-void putAside(const std::string& path, FileHealth& health) {
-    const std::string moved = path + ".corrupt";
-    if (rename(path.c_str(), moved.c_str()) == 0) {
-        health.detail += ", the file was moved to " + moved.substr(moved.rfind('/') + 1);
-    }
-}
-
-/// Reads a file with the fallback to its backup into a fresh stage per attempt.
-///
-/// A file that is damaged is put aside, so that the backup, which may be the only good copy,
-/// survives the next write.
-///
-/// @param path The file. The backup is `<path>.bak`.
-/// @param stage Receives the records, reset before each attempt.
+/// @param path The file.
+/// @param stage Receives the records.
 /// @param handle Called with the stage and each record, returns false to stop reading.
-/// @return How it went, with @p stage holding the records of the file that was used (empty if
-/// none was).
+/// @return How it went.
 template <typename Stage, typename Handle>
-FileHealth loadWithBackup(const std::string& path, Stage& stage, const Handle& handle) {
+FileHealth loadFile(const std::string& path, Stage& stage, const Handle& handle) {
     FileHealth health;
-    bool any_damaged = false;
-    bool file_damaged = false;
-    for (const bool backup : {false, true}) {
-        stage = Stage{};
-        const JsonlResult result =
-            readJsonl(backup ? path + ".bak" : path,
-                      [&](const BlobView& record) { return handle(stage, record); });
-        if (result.status == JsonlStatus::kOk) {
-            health.load = backup ? LoadState::kLoadedFromBackup : LoadState::kLoaded;
-            if (file_damaged) {
-                putAside(path, health);
-            }
-            return health;
-        }
-        if (result.status == JsonlStatus::kCorrupt) {
-            any_damaged = true;
-            file_damaged = file_damaged || !backup;
-            health.detail += (health.detail.empty() ? "" : ", ") +
-                             std::string(backup ? "backup: " : "file: ") + result.detail;
-        } else if (!backup) {
-            health.detail = "";
-        }
+    const JsonlResult result =
+        readJsonl(path, [&](const BlobView& record) { return handle(stage, record); });
+    if (result.status == JsonlStatus::kOk) {
+        health.load = LoadState::kLoaded;
+        return health;
     }
     stage = Stage{};
-    health.load = any_damaged ? LoadState::kCorrupt : LoadState::kNew;
-    if (file_damaged) {
-        putAside(path, health);
+    if (result.status == JsonlStatus::kCorrupt) {
+        health.load = LoadState::kCorrupt;
+        health.detail = result.detail;
+    } else {
+        health.load = LoadState::kNew;
     }
     return health;
 }
@@ -224,7 +192,7 @@ void collect(std::vector<Item>& out, uint64_t& skipped, const BlobView& record, 
 /// Loads `user.jsonl` from @p dir into @p user.
 FileHealth loadUser(const std::string& dir, UserStage& user) {
     FileHealth health =
-        loadWithBackup(dir + "/user.jsonl", user, [](UserStage& stage, const BlobView& record) {
+        loadFile(dir + "/user.jsonl", user, [](UserStage& stage, const BlobView& record) {
             const std::string type = typeOf(record);
             if (type == "annotation") {
                 collect(stage.annotations, stage.skipped, record, annotationFromBlob);
@@ -241,7 +209,7 @@ FileHealth loadUser(const std::string& dir, UserStage& user) {
 /// devices.
 FileHealth loadInventory(const std::string& dir, const Clock& clock, size_t max_devices,
                          InventoryStage& inventory) {
-    FileHealth health = loadWithBackup(
+    FileHealth health = loadFile(
         dir + "/inventory.jsonl", inventory, [&](InventoryStage& stage, const BlobView& record) {
             const std::string type = typeOf(record);
             if (type == "device") {
@@ -280,8 +248,8 @@ FileHealth loadInventory(const std::string& dir, const Clock& clock, size_t max_
 /// Loads `alerts.jsonl` from @p dir into @p alerts, reading at most @p max_alerts alerts.
 FileHealth loadAlerts(const std::string& dir, const Clock& clock, size_t max_alerts,
                       AlertStage& alerts) {
-    FileHealth health = loadWithBackup(
-        dir + "/alerts.jsonl", alerts, [&](AlertStage& stage, const BlobView& record) {
+    FileHealth health =
+        loadFile(dir + "/alerts.jsonl", alerts, [&](AlertStage& stage, const BlobView& record) {
             if (typeOf(record) == "alert") {
                 if (stage.alerts.size() >= max_alerts) {
                     return false;
@@ -520,6 +488,15 @@ void Persistence::loadAll() {
     health_.interfaces_truncated = inventory.interface_limit_hit;
     AlertStage alerts;
     health_.alerts = loadAlerts(config_.dir, load_clock, config_.max_alerts, alerts);
+    if (health_.user.load == LoadState::kCorrupt) {
+        logError("user.jsonl is damaged and kept for recovery: " + health_.user.detail);
+    }
+    if (health_.inventory.load == LoadState::kCorrupt) {
+        logError("inventory.jsonl is damaged, starting empty: " + health_.inventory.detail);
+    }
+    if (health_.alerts.load == LoadState::kCorrupt) {
+        logError("alerts.jsonl is damaged, starting empty: " + health_.alerts.detail);
+    }
 
     // Everything was read and checked, now it goes into the Core.
     for (auto& [mac, annotation] : user.annotations) {
@@ -575,8 +552,9 @@ void Persistence::resolveOrphans(const std::set<AlertType>& module_types) {
 
 bool Persistence::writeFile(const std::string& name, const WriteFn& fill) {
     const std::string path = config_.dir + "/" + name;
-    // The new file is assumed to be about as big as the old one, and the old one stays as the
-    // backup meanwhile.
+    // The new file is assumed to be about as big as the old one. The free space does not count the
+    // old one, so what is added is a reserve, because some filesystems (jffs2) report the free
+    // space only approximately.
     const uint64_t existing = fileSize(path);
     const uint64_t required = std::max(existing, kMinWriteBytes) + existing;
     const auto stats = seams_.fs_stat(config_.dir);
@@ -606,7 +584,7 @@ bool Persistence::writeFile(const std::string& name, const WriteFn& fill) {
 }
 
 bool Persistence::saveUser() {
-    if (state_ != StorageState::kReady) {
+    if (!userWritable()) {
         return false;
     }
     return writeFile("user.jsonl", [&](JsonlWriter& writer) -> std::expected<void, std::string> {
@@ -753,6 +731,9 @@ std::expected<void, std::string> Persistence::userChanged() {
     user_dirty_ = true;
     if (state_ != StorageState::kReady) {
         return std::unexpected("storage unavailable");
+    }
+    if (!userWritable()) {
+        return std::unexpected("user.jsonl is damaged and kept for recovery");
     }
     if (!saveUser()) {
         return std::unexpected(health_.last_error);

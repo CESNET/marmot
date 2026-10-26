@@ -56,9 +56,9 @@ enum class AppendResult : uint8_t {
 
 /// Writes a JSON Lines file so that readers never see a half-written one.
 ///
-/// The records go to `<path>.tmp`. commit() syncs it, renames the current file to `<path>.bak`,
-/// renames the new one into place and syncs the directory. Dropping a writer that did not commit
-/// removes the temporary file, so a failure leaves the old files as they were.
+/// The records go to `<path>.tmp`. commit() syncs it, renames it over the current file, which
+/// replaces that atomically, and syncs the directory. Dropping a writer that did not commit
+/// removes the temporary file, so a failure leaves the old file as it was.
 class JsonlWriter {
   public:
     /// Opens `<path>.tmp` for writing, or returns why it failed.
@@ -85,7 +85,7 @@ class JsonlWriter {
     /// Returns the bytes appended so far, including what is still buffered.
     uint64_t bytes() const { return bytes_; }
 
-    /// Makes the new file the current one, and the previous one the backup.
+    /// Makes the new file the current one, replacing the previous one.
     std::expected<void, std::string> commit();
 
   private:

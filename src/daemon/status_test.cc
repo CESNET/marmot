@@ -163,14 +163,14 @@ TEST_CASE("every load state and module state has a name", "[status]") {
 
 TEST_CASE("the status shows how the files were loaded", "[status]") {
     Fixture f;
-    f.health.inventory.load = LoadState::kLoadedFromBackup;
-    f.health.inventory.detail = "file: line 2: bad";
-    f.health.alerts.load = LoadState::kCorrupt;
+    f.health.inventory.load = LoadState::kCorrupt;
+    f.health.inventory.detail = "line 2: bad";
+    f.health.alerts.load = LoadState::kLoaded;
     const BlobBuilder built = f.build();
     const BlobView status = built.view();
-    CHECK(stringAt(status, {"persistence", "inventory", "load"}) == "loaded_from_backup");
-    CHECK(stringAt(status, {"persistence", "inventory", "detail"}) == "file: line 2: bad");
-    CHECK(stringAt(status, {"persistence", "alerts", "load"}) == "corrupt");
+    CHECK(stringAt(status, {"persistence", "inventory", "load"}) == "corrupt");
+    CHECK(stringAt(status, {"persistence", "inventory", "detail"}) == "line 2: bad");
+    CHECK(stringAt(status, {"persistence", "alerts", "load"}) == "loaded");
     CHECK(stringAt(status, {"persistence", "user", "load"}) == "not_loaded");
 }
 

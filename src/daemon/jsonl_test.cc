@@ -2,6 +2,7 @@
 
 #include <signal.h>  // NOLINT(modernize-deprecated-headers): SIGXFSZ is not in <csignal>.
 #include <sys/resource.h>
+#include <sys/stat.h>
 
 #include <cstdint>
 #include <expected>
@@ -180,20 +181,13 @@ TEST_CASE("JsonlWriter writes a file that readJsonl reads", "[jsonl]") {
     CHECK_FALSE(f.exists("state.jsonl.tmp"));
 }
 
-TEST_CASE("JsonlWriter keeps the previous file as the backup", "[jsonl]") {
+TEST_CASE("JsonlWriter replaces the previous file and leaves no backup", "[jsonl]") {
     const Fixture f;
     writeItemFile(f, 1);
     writeItemFile(f, 2);
     CHECK(f.read(kName).find("\"n\":2") != std::string::npos);
-    CHECK(f.read("state.jsonl.bak").find("\"n\":1") != std::string::npos);
-}
-
-TEST_CASE("a commit without a current file leaves the backup alone", "[jsonl]") {
-    const Fixture f;
-    f.dir.write("state.jsonl.bak", "good\n");
-    writeItemFile(f, 1);
-    CHECK(f.read("state.jsonl.bak") == "good\n");
-    CHECK(f.read(kName).find("\"n\":1") != std::string::npos);
+    CHECK_FALSE(f.exists("state.jsonl.bak"));
+    CHECK_FALSE(f.exists("state.jsonl.tmp"));
 }
 
 TEST_CASE("a writer that is dropped without commit changes nothing", "[jsonl]") {
@@ -274,10 +268,9 @@ class FileSizeLimit {
     void (*previous_)(int) = SIG_DFL;  ///< The handler of the signal before.
 };
 
-TEST_CASE("a failed write removes the temporary file and keeps the old ones", "[jsonl]") {
+TEST_CASE("a failed write removes the temporary file and keeps the old one", "[jsonl]") {
     const Fixture f;
     f.dir.write(kName, "old\n");
-    f.dir.write("state.jsonl.bak", "older\n");
     std::expected<void, std::string> result;
     {
         const FileSizeLimit limit(2048);
@@ -293,7 +286,19 @@ TEST_CASE("a failed write removes the temporary file and keeps the old ones", "[
     CHECK_FALSE(result.has_value());
     CHECK_FALSE(f.exists("state.jsonl.tmp"));
     CHECK(f.read(kName) == "old\n");
-    CHECK(f.read("state.jsonl.bak") == "older\n");
+}
+
+TEST_CASE("a commit that cannot replace the file fails and leaves no temporary file", "[jsonl]") {
+    const Fixture f;
+    // A directory is in the way.
+    REQUIRE(mkdir(f.path().c_str(), 0755) == 0);
+    {
+        auto writer = JsonlWriter::create(f.path());
+        REQUIRE(writer.has_value());
+        REQUIRE((*writer)->append(item(1)).has_value());
+        CHECK_FALSE((*writer)->commit().has_value());
+    }
+    CHECK_FALSE(f.exists("state.jsonl.tmp"));
 }
 
 TEST_CASE("a writer cannot be created in a directory that does not exist", "[jsonl]") {

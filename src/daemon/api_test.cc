@@ -101,7 +101,8 @@ void onComplete(ubus_request* request, int status) {
 /// The API on a private ubusd, with a client that calls it, all on one loop.
 struct Env {
     /// Starts everything, or returns why it failed. Call only if ubusd is available.
-    static std::expected<std::unique_ptr<Env>, std::string> create() {
+    static std::expected<std::unique_ptr<Env>, std::string> create(
+        const std::string& user_file = "") {
         auto env = std::make_unique<Env>();
         auto loop = Uloop::create();
         auto ubusd = test::PrivateUbusd::start();
@@ -117,6 +118,9 @@ struct Env {
         }
         env->server = std::move(*server);
         env->client = std::move(*client);
+        if (!user_file.empty()) {
+            env->dir.write("user.jsonl", user_file);
+        }
         env->persistence.start([] {});
         auto api = MarmotApi::create(*env->server, env->services());
         if (!api) {
@@ -192,8 +196,8 @@ struct Env {
 };
 
 /// Starts the environment of a test, and fails the test if ubusd does not work.
-std::unique_ptr<Env> startEnv() {
-    auto env = Env::create();
+std::unique_ptr<Env> startEnv(const std::string& user_file = "") {
+    auto env = Env::create(user_file);
     if (!env) {
         FAIL(env.error());
     }
@@ -595,6 +599,35 @@ TEST_CASE("ignore_add can be retried after a failed save", "[api]") {
     CHECK(env->core.alerts.ignoreRules().size() == 1);
     CHECK(numberAt(retried.view(), {"id"}) == env->core.alerts.ignoreRules().front().id);
     CHECK(slurp(env->dir.file("user.jsonl")).find("scan") != std::string::npos);
+}
+
+TEST_CASE("a damaged user file blocks the calls that change user data", "[api]") {
+    const std::string damaged = "{\"type\":\"header\",\"version\":1}\nbroken\n";
+    const auto env = startEnv(damaged);
+    addDevices(*env, 1);
+    env->core.onWallTimeUsable();
+    openAlerts(*env);
+    REQUIRE(env->persistence.health().user.load == LoadState::kCorrupt);
+
+    const Reply set = env->callWith("device_set", R"({"mac":"02:00:00:00:00:01","name":"x"})");
+    CHECK(set.status == UBUS_STATUS_NOT_SUPPORTED);
+    CHECK(
+        stringAt(set.view(), {"error"}).starts_with("user.jsonl is damaged and kept for recovery"));
+    CHECK(env->callWith("ignore_add", R"({"alert_type":"scan"})").status ==
+          UBUS_STATUS_NOT_SUPPORTED);
+    CHECK(env->callWith("ignore_del", R"({"id":1})").status == UBUS_STATUS_NOT_SUPPORTED);
+    CHECK(env->callWith("forget_device", R"({"mac":"02:00:00:00:00:01"})").status ==
+          UBUS_STATUS_NOT_SUPPORTED);
+    // Nothing changed, in memory or in the file.
+    CHECK(env->core.inventory.annotations().empty());
+    CHECK(env->core.alerts.ignoreRules().empty());
+    CHECK(env->core.inventory.device(mac(1)) != nullptr);
+    CHECK(slurp(env->dir.file("user.jsonl")) == damaged);
+
+    // An acknowledgement goes to another file.
+    CHECK(env->callWith("alert_ack", R"({"id":998})").status == UBUS_STATUS_OK);
+    env->persistence.flush();
+    CHECK(slurp(env->dir.file("user.jsonl")) == damaged);
 }
 
 TEST_CASE("alert_ack refuses an unknown alert and a missing id", "[api]") {

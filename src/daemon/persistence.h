@@ -29,11 +29,10 @@ enum class StorageState : uint8_t {
 
 /// How a state file was loaded.
 enum class LoadState : uint8_t {
-    kNotLoaded,         ///< Nothing was loaded yet.
-    kNew,               ///< Neither the file nor its backup exists.
-    kLoaded,            ///< Loaded from the file.
-    kLoadedFromBackup,  ///< The file was missing or damaged and the backup was loaded.
-    kCorrupt,           ///< The file and the backup are damaged, so the state started empty.
+    kNotLoaded,  ///< Nothing was loaded yet.
+    kNew,        ///< The file does not exist.
+    kLoaded,     ///< Loaded from the file.
+    kCorrupt,    ///< The file is damaged, so the state started empty.
 };
 
 /// What loading one file did.
@@ -102,8 +101,8 @@ struct PersistenceSeams {
     std::string mounts_path = "/proc/mounts";  ///< The list of mounted filesystems.
 };
 
-/// Returns the newest modification time of the state files with times in @p dir and their
-/// backups, std::nullopt if there is none.
+/// Returns the newest modification time of the state files with times in @p dir, std::nullopt if
+/// there is none.
 ///
 /// `user.jsonl` does not count, because it is written before the wall time is usable and so
 /// says nothing about it.
@@ -127,10 +126,13 @@ bool storageMounted(const std::string& storage, const std::vector<std::string>& 
 /// sooner (the important interval), at once for an acknowledgement and by flush(). A write that
 /// cannot happen (no free space, an error) leaves the old files as they are and is counted in
 /// the health. A write needs free space for a new file as big as the current one (at least
-/// 64 KiB) besides the current file, which stays as the backup until the new one is in place.
+/// 64 KiB), plus a reserve of the same size, because some filesystems report free space only
+/// approximately.
 ///
-/// A file that is damaged when loaded is moved to `<name>.corrupt` and reported, so that the next
-/// write cannot turn it into the backup over a good one.
+/// A damaged `inventory.jsonl` or `alerts.jsonl` is reported and the state starts empty, the next
+/// write replaces the file. What they hold is gathered again. A damaged `user.jsonl` holds what
+/// cannot be gathered again, so it is kept for a repair by hand: it is reported and never
+/// written, and userWritable() is false, so the calls of the API that change user data refuse.
 ///
 /// A record that is longer than a line may be is left out and counted, and does not stop the
 /// others. The API that sets annotations must keep its fields far below that.
@@ -198,6 +200,12 @@ class Persistence {
 
     /// Tells whether files can be written. Write calls of the API fail while it is false.
     bool storageAvailable() const { return state_ == StorageState::kReady; }
+
+    /// Tells whether `user.jsonl` can be written: the storage is ready and the file was not found
+    /// damaged when it was loaded.
+    bool userWritable() const {
+        return storageAvailable() && health_.user.load != LoadState::kCorrupt;
+    }
 
     /// Returns the state and what loading and writing did.
     const PersistenceHealth& health() const { return health_; }

@@ -358,7 +358,7 @@ TEST_CASE("times loaded while the clock is behind the state are right after the 
     REQUIRE(saved.size() == 6);
     // The run saved a few minutes after kWallStart. The next one starts with a clock that is
     // far behind that, as a router without a battery clock does.
-    for (const char* name : {"inventory.jsonl", "inventory.jsonl.bak", "alerts.jsonl"}) {
+    for (const char* name : {"inventory.jsonl", "alerts.jsonl"}) {
         if (exists(dir.file(name))) {
             setMtime(dir.file(name), kWallStart + 3600);
         }
@@ -382,7 +382,7 @@ TEST_CASE("state loaded after the time became usable is converted with the clock
           "[persistence]") {
     const test::TempDir dir;
     saveAllKinds(dir);
-    for (const char* name : {"inventory.jsonl", "inventory.jsonl.bak", "alerts.jsonl"}) {
+    for (const char* name : {"inventory.jsonl", "alerts.jsonl"}) {
         if (exists(dir.file(name))) {
             setMtime(dir.file(name), kWallStart + 3600);
         }
@@ -777,7 +777,7 @@ TEST_CASE("a full disk skips the write and keeps the files", "[persistence]") {
     CHECK_FALSE(exists(dir.file("inventory.jsonl.tmp")));
 }
 
-TEST_CASE("room for the new file and the backup is needed, not for the whole budget",
+TEST_CASE("room for the new file and the current one is needed, not for the whole budget",
           "[persistence]") {
     const test::TempDir dir;
     Node node(dir, Options());
@@ -920,106 +920,70 @@ TEST_CASE("storageMounted compares paths by component and decodes spaces", "[per
     CHECK(storageMounted("/etc/marmot", {}, mounts));
 }
 
-/// Writes a state file, then a second one so that the first becomes the backup.
-void saveTwice(const test::TempDir& dir) {
+/// Saves an inventory of two devices.
+void saveDevices(const test::TempDir& dir) {
     Node node(dir, Options());
     REQUIRE(node.start());
     node.addDevice(1, minutes{1});
     node.addDevice(2, minutes{2});
     node.core.onWallTimeUsable();
     node.persistence.flush();
-    node.persistence.flush();
 }
 
-TEST_CASE("a damaged file is replaced by the backup and says so", "[persistence]") {
+TEST_CASE("a damaged inventory file is reported and the next write replaces it", "[persistence]") {
     const test::TempDir dir;
-    saveTwice(dir);
+    saveDevices(dir);
     dir.write("inventory.jsonl", "{\"type\":\"header\",\"version\":1}\n{\"type\":\"device\"\n");
-    Node node(dir, Options());
-    REQUIRE(node.start());
-    const FileHealth& health = node.persistence.health().inventory;
-    CHECK(health.load == LoadState::kLoadedFromBackup);
-    CHECK(health.detail.find("line 2") != std::string::npos);
-    CHECK(health.detail.find("inventory.jsonl.corrupt") != std::string::npos);
-    CHECK(node.core.inventory.devices().size() == 2);
-    CHECK(exists(dir.file("inventory.jsonl.corrupt")));
-    CHECK_FALSE(exists(dir.file("inventory.jsonl")));
-}
-
-TEST_CASE("a write after a recovery from the backup keeps the good backup", "[persistence]") {
-    const test::TempDir dir;
-    saveTwice(dir);
-    dir.write("inventory.jsonl", "{\"type\":\"header\",\"version\":1}\nbroken\n");
     {
         Node node(dir, Options());
         REQUIRE(node.start());
+        const FileHealth& health = node.persistence.health().inventory;
+        CHECK(health.load == LoadState::kCorrupt);
+        CHECK(health.detail.find("line 2") != std::string::npos);
+        CHECK(node.core.inventory.devices().size() == 0);
+        // The other files are not affected.
+        CHECK(node.persistence.health().alerts.load == LoadState::kLoaded);
         node.core.onWallTimeUsable();
         node.persistence.flush();
     }
-    // The damaged file did not become the backup.
-    CHECK(slurp(dir.file("inventory.jsonl.bak")).find("02:00:00:00:00:01") != std::string::npos);
-    CHECK(slurp(dir.file("inventory.jsonl.corrupt")).find("broken") != std::string::npos);
-
-    // Were the new file lost too, the backup is still read.
-    REQUIRE(unlink(dir.file("inventory.jsonl").c_str()) == 0);
     Node node(dir, Options());
     REQUIRE(node.start());
-    CHECK(node.persistence.health().inventory.load == LoadState::kLoadedFromBackup);
-    CHECK(node.core.inventory.devices().size() == 2);
+    CHECK(node.persistence.health().inventory.load == LoadState::kLoaded);
+    CHECK_FALSE(exists(dir.file("inventory.jsonl.corrupt")));
+    CHECK_FALSE(exists(dir.file("inventory.jsonl.bak")));
 }
 
 TEST_CASE("a line over the limit is damage too", "[persistence]") {
     const test::TempDir dir;
-    saveTwice(dir);
     const std::string big(kMaxJsonlLineBytes, 'x');
-    dir.write("inventory.jsonl",
-              "{\"type\":\"header\",\"version\":1}\n{\"type\":\"device\",\"x\":\"" + big + "\"}\n");
+    dir.write("alerts.jsonl",
+              "{\"type\":\"header\",\"version\":1}\n{\"type\":\"alert\",\"x\":\"" + big + "\"}\n");
     Node node(dir, Options());
     REQUIRE(node.start());
-    CHECK(node.persistence.health().inventory.load == LoadState::kLoadedFromBackup);
-    CHECK(node.core.inventory.devices().size() == 2);
+    CHECK(node.persistence.health().alerts.load == LoadState::kCorrupt);
+    CHECK(node.core.alerts.alerts().size() == 0);
 }
 
-TEST_CASE("a missing file is replaced by the backup", "[persistence]") {
+TEST_CASE("a damaged user file is kept as it is and never written", "[persistence]") {
     const test::TempDir dir;
-    saveTwice(dir);
-    REQUIRE(unlink(dir.file("inventory.jsonl").c_str()) == 0);
-    Node node(dir, Options());
-    REQUIRE(node.start());
-    CHECK(node.persistence.health().inventory.load == LoadState::kLoadedFromBackup);
-    CHECK(node.core.inventory.devices().size() == 2);
-    CHECK_FALSE(exists(dir.file("inventory.jsonl.corrupt")));
-}
-
-TEST_CASE("a file and a backup that are both damaged are reported, not taken for empty",
-          "[persistence]") {
-    const test::TempDir dir;
-    saveTwice(dir);
-    dir.write("inventory.jsonl", "garbage\n");
-    dir.write("inventory.jsonl.bak", "{\"type\":\"header\",\"version\":1}\nbroken");
-    Node node(dir, Options());
-    REQUIRE(node.start());
-    const FileHealth& health = node.persistence.health().inventory;
-    CHECK(health.load == LoadState::kCorrupt);
-    CHECK_FALSE(health.detail.empty());
-    CHECK(node.core.inventory.devices().size() == 0);
-    // The other files are not affected.
-    CHECK(node.persistence.health().alerts.load == LoadState::kLoaded);
-}
-
-TEST_CASE("a damaged user file is put aside and not overwritten", "[persistence]") {
-    const test::TempDir dir;
-    dir.write("user.jsonl", "{\"type\":\"header\",\"version\":1}\nbroken\n");
+    const std::string damaged = "{\"type\":\"header\",\"version\":1}\nbroken\n";
+    dir.write("user.jsonl", damaged);
     Node node(dir, Options());
     REQUIRE(node.start());
     CHECK(node.persistence.health().user.load == LoadState::kCorrupt);
-    CHECK(exists(dir.file("user.jsonl.corrupt")));
-    CHECK_FALSE(exists(dir.file("user.jsonl")));
+    CHECK(node.persistence.storageAvailable());
+    CHECK_FALSE(node.persistence.userWritable());
 
     node.core.inventory.annotate(mac(1), {.name = "A", .important = false, .description = ""});
-    CHECK(node.persistence.userChanged().has_value());
-    CHECK(slurp(dir.file("user.jsonl.corrupt")).find("broken") != std::string::npos);
-    CHECK(slurp(dir.file("user.jsonl")).find("\"A\"") != std::string::npos);
+    CHECK_FALSE(node.persistence.userChanged().has_value());
+    node.core.onWallTimeUsable();
+    node.persistence.flush();
+    node.timers.advance(minutes{2});
+    CHECK(slurp(dir.file("user.jsonl")) == damaged);
+    CHECK_FALSE(exists(dir.file("user.jsonl.corrupt")));
+    CHECK_FALSE(exists(dir.file("user.jsonl.tmp")));
+    // The other files are still written.
+    CHECK(exists(dir.file("inventory.jsonl")));
 }
 
 TEST_CASE("a record that is too long for a line is left out and the others are written",

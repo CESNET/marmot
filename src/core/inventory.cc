@@ -30,7 +30,6 @@ using std::chrono::minutes;
 
 constexpr Duration kAttachmentHold = minutes{5};
 constexpr size_t kMaxBannerBytes = 128;
-constexpr size_t kMaxAnnotations = 500;
 
 /// Moves @p time back by @p correction if it is earlier than @p limit.
 void shift(TimePoint& time, TimePoint limit, Duration correction) {
@@ -62,7 +61,7 @@ void cutStrings(Device& dev) {
 }
 
 size_t annotationLimit(size_t max_devices) {
-    return std::max<size_t>(1, std::min(kMaxAnnotations, max_devices / 2));
+    return std::max<size_t>(1, std::min(Inventory::kMaxAnnotations, max_devices / 2));
 }
 
 }  // namespace
@@ -429,10 +428,14 @@ bool Inventory::annotate(const MacAddr& mac, UserAnnotation annotation) {
     return true;
 }
 
-void Inventory::restoreAnnotation(const MacAddr& mac, UserAnnotation annotation) {
+bool Inventory::restoreAnnotation(const MacAddr& mac, UserAnnotation annotation) {
+    if (!annotations_.contains(mac) && annotations_.size() >= kMaxAnnotations) {
+        return false;
+    }
     annotation.name = cutUtf8(annotation.name, kMaxTextBytes);
     annotation.description = cutUtf8(annotation.description, kMaxDescriptionBytes);
     annotations_.insert_or_assign(mac, std::move(annotation));
+    return true;
 }
 
 bool Inventory::removeAnnotation(const MacAddr& mac) { return annotations_.erase(mac) != 0; }

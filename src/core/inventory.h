@@ -52,6 +52,8 @@ struct InterfaceState {
 /// are not monitored are dropped.
 class Inventory {
   public:
+    /// Maximum number of annotations, whatever the device limit.
+    static constexpr size_t kMaxAnnotations = 500;
     /// Maximum number of ports. A new one evicts the port with the oldest report.
     static constexpr size_t kMaxPorts = 1024;
     /// Maximum number of interfaces.
@@ -180,8 +182,10 @@ class Inventory {
     bool restoreInterface(Interface interface);
     /// Adds or replaces a loaded annotation, cutting its strings.
     ///
-    /// Never limited: user data always loads completely, even if the device limit was lowered.
-    void restoreAnnotation(const MacAddr& mac, UserAnnotation annotation);
+    /// Not limited by the device limit, so that lowering it keeps the user's data, but by
+    /// kMaxAnnotations.
+    /// @return False, with no change, if the annotation is new and that limit is reached.
+    bool restoreAnnotation(const MacAddr& mac, UserAnnotation annotation);
 
     /// Returns the device, or nullptr.
     const Device* device(const MacAddr& mac) const { return devices_.find(mac); }

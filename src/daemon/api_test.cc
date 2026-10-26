@@ -65,7 +65,6 @@ PersistenceConfig storageIn(const std::string& dir) {
                              .fstab_targets = {},
                              .inventory_max_kib = std::nullopt,
                              .alerts_max_kib = std::nullopt,
-                             .max_devices = 100,
                              .max_alerts = 1000};
 }
 

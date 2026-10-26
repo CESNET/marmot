@@ -122,45 +122,75 @@ TEST_CASE("readJsonl accepts a file that holds only a header", "[jsonl]") {
     CHECK(f.readContent(std::string(kHeader) + "\n").status == JsonlStatus::kOk);
 }
 
-TEST_CASE("readJsonl finds a damaged line corrupt and names it", "[jsonl]") {
+TEST_CASE("readJsonl skips a damaged line, counts it and names the first", "[jsonl]") {
     const Fixture f;
-    const JsonlResult result = f.readContent(std::string(kHeader) + "\n{\"a\":1}\n{\"a\":\n");
+    f.dir.write(kName,
+                std::string(kHeader) + "\n{\"n\":1}\n{\"n\":\n{\"n\":3}\ngibberish\n{\"n\":5}\n");
+    std::vector<std::string> records;
+    const JsonlResult result = f.readAll(records);
     CHECK(result.status == JsonlStatus::kCorrupt);
     CHECK(result.detail.find("line 3") != std::string::npos);
+    CHECK(result.lines_skipped == 2);
+    CHECK(records.size() == 4);
 }
 
-TEST_CASE("readJsonl finds lines that are not objects or have trailing text corrupt", "[jsonl]") {
+TEST_CASE("readJsonl skips lines that are not objects or have trailing text", "[jsonl]") {
     const Fixture f;
     const std::string head = std::string(kHeader) + "\n";
-    CHECK(f.readContent(head + "[1]\n").status == JsonlStatus::kCorrupt);
-    CHECK(f.readContent(head + "{\"a\":1}garbage\n").status == JsonlStatus::kCorrupt);
-    CHECK(f.readContent(head + "\n").status == JsonlStatus::kCorrupt);
+    for (const char* line : {"[1]\n", "{\"a\":1}garbage\n", "\n"}) {
+        const JsonlResult result = f.readContent(head + line + "{\"a\":2}\n");
+        CHECK(result.status == JsonlStatus::kCorrupt);
+        CHECK(result.lines_skipped == 1);
+    }
 }
 
-TEST_CASE("readJsonl finds a line over the limit corrupt", "[jsonl]") {
+TEST_CASE("readJsonl drops a line over the limit and goes on", "[jsonl]") {
     const Fixture f;
     const std::string filler(kMaxJsonlLineBytes, 'x');
     const std::string line = R"({"a":")" + filler + "\"}\n";
-    CHECK(f.readContent(std::string(kHeader) + "\n" + line).status == JsonlStatus::kCorrupt);
+    std::vector<std::string> records;
+    f.dir.write(kName, std::string(kHeader) + "\n" + line + "{\"a\":2}\n");
+    const JsonlResult result = f.readAll(records);
+    CHECK(result.status == JsonlStatus::kCorrupt);
+    CHECK(result.detail.find("line 2") != std::string::npos);
+    CHECK(result.lines_skipped == 1);
+    CHECK(records.size() == 2);
     // A line just under the limit is fine.
     const std::string shorter(kMaxJsonlLineBytes - 100, 'x');
     CHECK(f.readContent(std::string(kHeader) + "\n{\"a\":\"" + shorter + "\"}\n").status ==
           JsonlStatus::kOk);
+    // A last line over the limit has no newline to wait for.
+    CHECK(f.readContent(std::string(kHeader) + "\n" + line.substr(0, line.size() - 1))
+              .lines_skipped == 1);
 }
 
-TEST_CASE("readJsonl finds a truncated file corrupt", "[jsonl]") {
+TEST_CASE("readJsonl keeps a last line without a newline if it parses", "[jsonl]") {
     const Fixture f;
-    CHECK(f.readContent(std::string(kHeader) + "\n{\"a\":1}").status == JsonlStatus::kCorrupt);
+    std::vector<std::string> records;
+    f.dir.write(kName, std::string(kHeader) + "\n{\"a\":1}");
+    CHECK(f.readAll(records).status == JsonlStatus::kOk);
+    CHECK(records.size() == 2);
+
+    const JsonlResult cut = f.readContent(std::string(kHeader) + "\n{\"a\":1}\n{\"a\":");
+    CHECK(cut.status == JsonlStatus::kCorrupt);
+    CHECK(cut.detail.find("line 3") != std::string::npos);
+    CHECK(cut.lines_skipped == 1);
+}
+
+TEST_CASE("readJsonl stops at an empty file or a bad header", "[jsonl]") {
+    const Fixture f;
     CHECK(f.readContent("").status == JsonlStatus::kCorrupt);
-}
-
-TEST_CASE("readJsonl needs a header of a version that it can read", "[jsonl]") {
-    const Fixture f;
-    CHECK(f.readContent("{\"a\":1}\n").status == JsonlStatus::kCorrupt);
-    CHECK(f.readContent("{\"type\":\"header\"}\n").status == JsonlStatus::kCorrupt);
-    CHECK(f.readContent("{\"type\":\"header\",\"version\":0}\n").status == JsonlStatus::kCorrupt);
+    for (const char* content :
+         {"{\"a\":1}\n", "{\"type\":\"header\"}\n", "{\"type\":\"header\",\"version\":0}\n",
+          "garbage\n", "{\"type\":\"header\",\"version\":2}\n"}) {
+        std::vector<std::string> records;
+        f.dir.write(kName, std::string(content) + "{\"a\":2}\n");
+        const JsonlResult result = f.readAll(records);
+        CHECK(result.status == JsonlStatus::kCorrupt);
+        CHECK(result.detail.find("line 1") != std::string::npos);
+        CHECK(records.empty());
+    }
     const JsonlResult newer = f.readContent("{\"type\":\"header\",\"version\":2}\n");
-    CHECK(newer.status == JsonlStatus::kCorrupt);
     CHECK(newer.detail.find("newer") != std::string::npos);
 }
 

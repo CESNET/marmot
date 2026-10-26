@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <ctime>
 #include <expected>
+#include <format>
 #include <fstream>
 #include <ios>
 #include <iterator>
@@ -35,6 +36,7 @@
 #include "core/subject.h"
 #include "daemon/jsonl.h"
 #include "daemon/serialize.h"
+#include "openwrt/blob.h"
 #include "tests/support/counting_ids.h"
 #include "tests/support/manual_clock.h"
 #include "tests/support/manual_timer.h"
@@ -75,6 +77,7 @@ struct Options {
     bool fs_fails = false;     ///< Makes the filesystem lookup fail.
     bool falling_ids = false;  ///< Gives later alerts lower ids.
     Duration mount_wait = PersistenceConfig{}.mount_wait;  ///< How long to wait for the mount.
+    ReadJsonlFn read_jsonl = readJsonl;                    ///< Reads the state files.
 
     /// Returns a copy with the device limit @p count.
     Options withMaxDevices(size_t count) const {
@@ -104,6 +107,12 @@ struct Options {
     Options withFallingIds() const {
         Options copy = *this;
         copy.falling_ids = true;
+        return copy;
+    }
+    /// Returns a copy that reads the state files with @p read.
+    Options withReader(ReadJsonlFn read) const {
+        Options copy = *this;
+        copy.read_jsonl = std::move(read);
         return copy;
     }
     /// Returns a copy whose wall clock starts at @p epoch_seconds after the epoch and is not set.
@@ -147,10 +156,10 @@ struct Node {
                                 .fstab_targets = options.fstab_targets,
                                 .inventory_max_kib = options.inventory_kib,
                                 .alerts_max_kib = options.alerts_kib,
-                                .max_devices = options.max_devices,
                                 .max_alerts = 1000,
                                 .mount_wait = options.mount_wait},
               PersistenceSeams{
+                  .read_jsonl = options.read_jsonl,
                   .fs_stat = [this](const std::string&) -> std::expected<FsStats, std::string> {
                       if (options.fs_fails) {
                           return std::unexpected("statvfs failed");
@@ -933,14 +942,22 @@ void saveDevices(const test::TempDir& dir) {
 TEST_CASE("a damaged inventory file is reported and the next write replaces it", "[persistence]") {
     const test::TempDir dir;
     saveDevices(dir);
-    dir.write("inventory.jsonl", "{\"type\":\"header\",\"version\":1}\n{\"type\":\"device\"\n");
+    dir.write("inventory.jsonl", std::string("{\"type\":\"header\",\"version\":1}\n") +
+                                     R"({"type":"device","mac":"02:00:00:00:00:01"})"
+                                     "\n"
+                                     R"({"type":"device")"
+                                     "\n"
+                                     R"({"type":"device","mac":"02:00:00:00:00:02"})"
+                                     "\n");
     {
         Node node(dir, Options());
         REQUIRE(node.start());
         const FileHealth& health = node.persistence.health().inventory;
         CHECK(health.load == LoadState::kCorrupt);
-        CHECK(health.detail.find("line 2") != std::string::npos);
-        CHECK(node.core.inventory.devices().size() == 0);
+        CHECK(health.detail.find("line 3") != std::string::npos);
+        CHECK(health.records_skipped == 1);
+        // The lines around the bad one are restored.
+        CHECK(node.core.inventory.devices().size() == 2);
         // The other files are not affected.
         CHECK(node.persistence.health().alerts.load == LoadState::kLoaded);
         node.core.onWallTimeUsable();
@@ -949,19 +966,115 @@ TEST_CASE("a damaged inventory file is reported and the next write replaces it",
     Node node(dir, Options());
     REQUIRE(node.start());
     CHECK(node.persistence.health().inventory.load == LoadState::kLoaded);
-    CHECK_FALSE(exists(dir.file("inventory.jsonl.corrupt")));
-    CHECK_FALSE(exists(dir.file("inventory.jsonl.bak")));
+    CHECK(node.core.inventory.devices().size() == 2);
 }
 
-TEST_CASE("a line over the limit is damage too", "[persistence]") {
+TEST_CASE("a line over the limit is skipped and the others are restored", "[persistence]") {
     const test::TempDir dir;
     const std::string big(kMaxJsonlLineBytes, 'x');
-    dir.write("alerts.jsonl",
-              "{\"type\":\"header\",\"version\":1}\n{\"type\":\"alert\",\"x\":\"" + big + "\"}\n");
+    const std::string alert = R"({"type":"alert","alert_type":"scan","subject":{"kind":"none"},)"
+                              R"("id":)";
+    dir.write("alerts.jsonl", std::string("{\"type\":\"header\",\"version\":1}\n") + alert +
+                                  "1}\n" + R"({"type":"alert","x":")" + big + "\"}\n" + alert +
+                                  "2}\n");
     Node node(dir, Options());
     REQUIRE(node.start());
     CHECK(node.persistence.health().alerts.load == LoadState::kCorrupt);
-    CHECK(node.core.alerts.alerts().size() == 0);
+    CHECK(node.persistence.health().alerts.records_skipped == 1);
+    CHECK(node.core.alerts.alerts().size() == 2);
+}
+
+TEST_CASE("a user file with many annotations restores at most the limit", "[persistence]") {
+    const test::TempDir dir;
+    const auto annotation = [](const std::string& mac, const std::string& name) {
+        return std::format(R"({{"type":"annotation","mac":"{}","name":"{}"}})"
+                           "\n",
+                           mac, name);
+    };
+    std::string text = "{\"type\":\"header\",\"version\":1}\n";
+    for (int i = 0; i < 5000; ++i) {
+        text += annotation("02:00:00:00:00:01", i == 4999 ? "last" : "x");
+    }
+    for (int i = 0; i < 1000; ++i) {
+        text += annotation(std::format("02:00:00:00:{:02x}:{:02x}", 1 + (i / 256), i % 256), "n");
+    }
+    dir.write("user.jsonl", text);
+    Node node(dir, Options());
+    REQUIRE(node.start());
+
+    const auto& annotations = node.core.inventory.annotations();
+    CHECK(annotations.size() == Inventory::kMaxAnnotations);
+    const auto duplicate = annotations.find(mac(1));
+    REQUIRE(duplicate != annotations.end());
+    CHECK(duplicate->second.name == "last");
+    CHECK(node.persistence.health().user.records_skipped == 1001 - Inventory::kMaxAnnotations);
+}
+
+TEST_CASE("invalid and surplus ignore rules are skipped", "[persistence]") {
+    const test::TempDir dir;
+    std::string text = R"({"type":"header","version":1})"
+                       "\n";
+    text += R"({"type":"ignore","id":900,"alert_type":"nonsense"})"
+            "\n";
+    for (size_t i = 0; i < AlertManager::kMaxIgnoreRules + 1; ++i) {
+        text += R"({"type":"ignore","id":)" + std::to_string(i + 1) +
+                R"(,"alert_type":"scan"})"
+                "\n";
+    }
+    dir.write("user.jsonl", text);
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    CHECK(node.core.alerts.ignoreRules().size() == AlertManager::kMaxIgnoreRules);
+    CHECK(node.persistence.health().user.records_skipped == 2);
+}
+
+TEST_CASE("an alerts file with more alerts than the history holds is read up to its size",
+          "[persistence]") {
+    const test::TempDir dir;
+    std::string text = R"({"type":"header","version":1})"
+                       "\n";
+    for (int i = 1; i <= 1001; ++i) {
+        text += R"({"type":"alert","alert_type":"scan","subject":{"kind":"none"},"id":)" +
+                std::to_string(i) + "}\n";
+    }
+    dir.write("alerts.jsonl", text);
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    CHECK(node.core.alerts.alerts().size() == 1000);
+    CHECK(node.persistence.health().alerts.load == LoadState::kLoaded);
+}
+
+TEST_CASE("a bad line in each file is skipped and counted, the rest is restored", "[persistence]") {
+    const test::TempDir dir;
+    const std::string header = "{\"type\":\"header\",\"version\":1}\n";
+    dir.write("user.jsonl", header +
+                                "{\"type\":\"annotation\",\"mac\":\"02:00:00:00:00:01\","
+                                "\"name\":\"A\"}\nbroken\n"
+                                "{\"type\":\"ignore\",\"id\":1,\"alert_type\":\"scan\"}\n");
+    dir.write("inventory.jsonl", header +
+                                     "{\"type\":\"device\",\"mac\":\"02:00:00:00:00:02\"}\nbroken\n"
+                                     "{\"type\":\"device\",\"mac\":\"02:00:00:00:00:03\"}\n");
+    dir.write("alerts.jsonl",
+              header +
+                  "broken\n"
+                  R"({"type":"alert","alert_type":"scan","subject":{"kind":"none"},)"
+                  R"("id":1})"
+                  "\n");
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    const PersistenceHealth& health = node.persistence.health();
+    CHECK(health.user.load == LoadState::kCorrupt);
+    CHECK(health.inventory.load == LoadState::kCorrupt);
+    CHECK(health.alerts.load == LoadState::kCorrupt);
+    CHECK(health.user.records_skipped + health.inventory.records_skipped +
+              health.alerts.records_skipped ==
+          3);
+    CHECK(health.user.detail.find("line 3") != std::string::npos);
+    CHECK(health.alerts.detail.find("line 2") != std::string::npos);
+    CHECK(node.core.inventory.annotations().size() == 1);
+    CHECK(node.core.alerts.ignoreRules().size() == 1);
+    CHECK(node.core.inventory.devices().size() == 2);
+    CHECK(node.core.alerts.alerts().size() == 1);
 }
 
 TEST_CASE("a damaged user file is kept as it is and never written", "[persistence]") {
@@ -971,6 +1084,7 @@ TEST_CASE("a damaged user file is kept as it is and never written", "[persistenc
     Node node(dir, Options());
     REQUIRE(node.start());
     CHECK(node.persistence.health().user.load == LoadState::kCorrupt);
+    CHECK(node.persistence.health().user.records_skipped == 1);
     CHECK(node.persistence.storageAvailable());
     CHECK_FALSE(node.persistence.userWritable());
 
@@ -984,6 +1098,45 @@ TEST_CASE("a damaged user file is kept as it is and never written", "[persistenc
     CHECK_FALSE(exists(dir.file("user.jsonl.tmp")));
     // The other files are still written.
     CHECK(exists(dir.file("inventory.jsonl")));
+}
+
+/// Returns a reader that fails the read of the file @p name after it handed over @p records
+/// records (none means a failure to open), and reads the other files as usual.
+ReadJsonlFn failingReader(const std::string& name, size_t records) {
+    return [name, records](const std::string& path, const JsonlHandler& handler) {
+        if (!path.ends_with("/" + name)) {
+            return readJsonl(path, handler);
+        }
+        size_t seen = 0;
+        readJsonl(path,
+                  [&](const BlobView& record) { return seen++ < records && handler(record); });
+        return JsonlResult{.status = JsonlStatus::kCorrupt, .detail = "cannot read " + name};
+    };
+}
+
+/// Starts a process whose read of `user.jsonl` fails after @p records records, and checks that
+/// the file is reported damaged, what was read is kept and nothing writes the file.
+void checkUserReadError(size_t records) {
+    const std::string text =
+        "{\"type\":\"header\",\"version\":1}\n"
+        "{\"type\":\"annotation\",\"mac\":\"02:00:00:00:00:01\",\"name\":\"A\"}\n"
+        "{\"type\":\"annotation\",\"mac\":\"02:00:00:00:00:02\",\"name\":\"B\"}\n";
+    const test::TempDir dir;
+    dir.write("user.jsonl", text);
+    Node node(dir, Options().withReader(failingReader("user.jsonl", records)));
+    REQUIRE(node.start());
+    CHECK(node.persistence.health().user.load == LoadState::kCorrupt);
+    CHECK(node.core.inventory.annotations().size() == records / 2);
+    CHECK_FALSE(node.persistence.userWritable());
+    node.core.inventory.annotate(mac(3), {.name = "C", .important = false, .description = ""});
+    CHECK_FALSE(node.persistence.userChanged().has_value());
+    node.persistence.flush();
+    CHECK(slurp(dir.file("user.jsonl")) == text);
+}
+
+TEST_CASE("a read error on the user file reports it and blocks writes", "[persistence]") {
+    checkUserReadError(0);  // On open.
+    checkUserReadError(2);  // After the header and one annotation.
 }
 
 TEST_CASE("a record that is too long for a line is left out and the others are written",
@@ -1034,11 +1187,32 @@ TEST_CASE("invalid records are dropped and counted", "[persistence]") {
     const test::TempDir dir;
     dir.write("inventory.jsonl",
               "{\"type\":\"header\",\"version\":1}\n{\"type\":\"device\",\"mac\":\"bad\"}\n"
-              "{\"type\":\"device\",\"mac\":\"02:00:00:00:00:09\"}\n{\"type\":\"future\"}\n");
+              "{\"type\":\"device\",\"mac\":\"02:00:00:00:00:09\"}\n{\"type\":\"future\"}\n"
+              "{\"type\":\"device\",\"mac\":\"02:00:00:00:00:09\"}\n");
     Node node(dir, Options());
     REQUIRE(node.start());
+    // Only the invalid one counts, the repeat of a known device is not damage.
     CHECK(node.persistence.health().inventory.records_skipped == 1);
     CHECK(node.core.inventory.devices().size() == 1);
+}
+
+TEST_CASE("invalid ports and interfaces are dropped and counted", "[persistence]") {
+    const test::TempDir dir;
+    dir.write("inventory.jsonl", R"({"type":"header","version":1})"
+                                 "\n"
+                                 R"({"type":"port"})"
+                                 "\n"
+                                 R"({"type":"interface"})"
+                                 "\n"
+                                 R"({"type":"port","port":"p1"})"
+                                 "\n"
+                                 R"({"type":"interface","network":"lan"})"
+                                 "\n");
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    CHECK(node.persistence.health().inventory.records_skipped == 2);
+    CHECK(node.core.inventory.ports().size() == 1);
+    CHECK(node.core.inventory.interfaces().size() == 1);
 }
 
 TEST_CASE("orphan alerts are resolved after the load, the others stay open", "[persistence]") {

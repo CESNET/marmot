@@ -32,14 +32,14 @@ enum class LoadState : uint8_t {
     kNotLoaded,  ///< Nothing was loaded yet.
     kNew,        ///< The file does not exist.
     kLoaded,     ///< Loaded from the file.
-    kCorrupt,    ///< The file is damaged, so the state started empty.
+    kCorrupt,    ///< The file is damaged, and only what could be read was loaded.
 };
 
 /// What loading one file did.
 struct FileHealth {
     LoadState load = LoadState::kNotLoaded;  ///< How it was loaded.
     std::string detail;                      ///< Why the file was not used, if it was not.
-    uint64_t records_skipped = 0;            ///< Records that were invalid and dropped.
+    uint64_t records_skipped = 0;            ///< Lines and records that were bad or over a limit.
 };
 
 /// What the persistence reports for the `status` call.
@@ -72,7 +72,6 @@ struct PersistenceConfig {
     std::vector<std::string> fstab_targets;       ///< Mount points that the system mounts at boot.
     std::optional<uint64_t> inventory_max_kib;    ///< Override of the inventory budget.
     std::optional<uint64_t> alerts_max_kib;       ///< Override of the alerts budget.
-    size_t max_devices = 500;                     ///< Device limit, the file is read up to it.
     size_t max_alerts = Core::kDefaultMaxAlerts;  ///< Size of the alert history.
     /// How often the inventory and the alerts are written regardless of changes.
     Duration snapshot_interval = std::chrono::hours{4};
@@ -95,8 +94,12 @@ using FsStatFn = std::function<std::expected<FsStats, std::string>(const std::st
 /// Returns the statistics of the filesystem of @p path with statvfs().
 std::expected<FsStats, std::string> statFilesystem(const std::string& path);
 
+/// Reads a JSON Lines file like readJsonl(). Tests replace it.
+using ReadJsonlFn = std::function<JsonlResult(const std::string& path, const JsonlHandler&)>;
+
 /// What tests replace to reach the system.
 struct PersistenceSeams {
+    ReadJsonlFn read_jsonl = readJsonl;        ///< Reads a state file.
     FsStatFn fs_stat = statFilesystem;         ///< Size and free space of the filesystem.
     std::string mounts_path = "/proc/mounts";  ///< The list of mounted filesystems.
 };
@@ -129,10 +132,14 @@ bool storageMounted(const std::string& storage, const std::vector<std::string>& 
 /// 64 KiB), plus a reserve of the same size, because some filesystems report free space only
 /// approximately.
 ///
-/// A damaged `inventory.jsonl` or `alerts.jsonl` is reported and the state starts empty, the next
-/// write replaces the file. What they hold is gathered again. A damaged `user.jsonl` holds what
-/// cannot be gathered again, so it is kept for a repair by hand: it is reported and never
-/// written, and userWritable() is false, so the calls of the API that change user data refuse.
+/// A file is read once, and its records are restored as they are read: the inventory and the
+/// annotations go straight into the Core, the alerts and the ignore rules into one snapshot that
+/// the history size and the rule limit bound. A line that cannot be read is left out and counted,
+/// and any problem with a file (a bad line, a failure to read) is reported as damage, with what
+/// could be read restored all the same. A damaged `inventory.jsonl` or `alerts.jsonl` is replaced
+/// by the next write, what it held is gathered again. A damaged `user.jsonl` holds what cannot be
+/// gathered again, so it is kept for a repair by hand: it is reported and never written, and
+/// userWritable() is false, so the calls of the API that change user data refuse.
 ///
 /// A record that is longer than a line may be is left out and counted, and does not stop the
 /// others. The API that sets annotations must keep its fields far below that.

@@ -62,15 +62,13 @@ size_t maxAlertsOf(const Config& config) {
 }
 
 /// Returns the settings of the persistence.
-PersistenceConfig persistenceConfig(const DaemonOptions& options, const Config& config,
-                                    size_t device_limit) {
+PersistenceConfig persistenceConfig(const DaemonOptions& options, const Config& config) {
     const PersistenceConfig defaults;
     return PersistenceConfig{
         .dir = options.state_dir.value_or(config.storage),
         .fstab_targets = config.fstab_targets,
         .inventory_max_kib = config.inventory_max_kib,
         .alerts_max_kib = config.alerts_max_kib,
-        .max_devices = device_limit,
         .max_alerts = maxAlertsOf(config),
         .snapshot_interval = config.snapshot_interval.value_or(defaults.snapshot_interval),
         .important_interval =
@@ -96,7 +94,7 @@ Daemon::Daemon(DaemonOptions options)
       core_(
           clock_, timers_, Limits{.max_devices = device_limit_},
           [this](const Alert&) { persistence_.importantChange(); }, randomId, maxAlertsOf(config_)),
-      persistence_(core_, clock_, timers_, persistenceConfig(options_, config_, device_limit_)),
+      persistence_(core_, clock_, timers_, persistenceConfig(options_, config_)),
       device_added_(core_.bus.subscribe<DeviceAdded>(
           [this](const DeviceAdded&) { persistence_.importantChange(); })),
       modules_(core_, timers_, clock_),
@@ -173,7 +171,7 @@ void Daemon::applyConfig(Config& next) {
     core_.inventory.setMonitoredNetworks(networksOf(next));
     applyTuning(core_, next);
     persistence_.setBudgets(next.inventory_max_kib, next.alerts_max_kib);
-    const PersistenceConfig settings = persistenceConfig(options_, next, device_limit_);
+    const PersistenceConfig settings = persistenceConfig(options_, next);
     persistence_.setIntervals(settings.snapshot_interval, settings.important_interval);
     modules_.apply(next.modules);
     resolveAlertsOfOtherTypes(core_.alerts, modules_.alertTypes(next.modules));

@@ -24,7 +24,7 @@ BlobBuilder newJsonlHeader();
 
 /// How reading a file ended.
 enum class JsonlStatus : uint8_t {
-    kOk,       ///< Every line was read (or the handler stopped early).
+    kOk,       ///< Every line read was good (or the handler stopped early).
     kMissing,  ///< There is no such file.
     kCorrupt,  ///< The file is unreadable, damaged or from a newer version.
 };
@@ -32,7 +32,8 @@ enum class JsonlStatus : uint8_t {
 /// The outcome of readJsonl().
 struct JsonlResult {
     JsonlStatus status = JsonlStatus::kOk;  ///< How it ended.
-    std::string detail;                     ///< Why it is corrupt, with the line number.
+    std::string detail;                     ///< The first problem, with its line number.
+    uint64_t lines_skipped = 0;             ///< Lines that were left out as bad.
 };
 
 /// Receives each record in file order, the header first. Returns false to stop reading, which
@@ -41,10 +42,15 @@ using JsonlHandler = std::function<bool(const BlobView& record)>;
 
 /// Reads the JSON Lines file at @p path, one record at a time.
 ///
-/// The first line must be a header with a version that is not newer than kJsonlVersion. A line
-/// longer than kMaxJsonlLineBytes, a line that is not a JSON object, a missing newline at the end
-/// or an empty file is corruption. The handler may already have seen records when the damage
-/// shows up, so a caller keeps what it reads apart until the result says kOk.
+/// The first line must be a header with a version that is not newer than kJsonlVersion. A
+/// missing or bad header, an empty file or a failure to read ends the reading. Any other bad
+/// line is left out and counted, and the reading goes on: a line that is not a JSON object, a
+/// line longer than kMaxJsonlLineBytes (which is dropped up to its newline) and a last line
+/// without a newline that does not parse.
+///
+/// The status is kOk only if every line was read and good. Otherwise it is kCorrupt, with the
+/// detail of the first problem. The handler sees the good records up to the end of the reading,
+/// so a caller that must not use a damaged file reads it apart first.
 JsonlResult readJsonl(const std::string& path, const JsonlHandler& handler);
 
 /// What appendWithin() did with a record.

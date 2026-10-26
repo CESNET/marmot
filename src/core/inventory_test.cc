@@ -780,7 +780,7 @@ TEST_CASE("restoring refuses known keys and stops at the limits without changing
     CHECK_FALSE(f.inventory.restoreInterface(Interface("wan")));
 }
 
-TEST_CASE("restored annotations are never limited and are cut", "[inventory]") {
+TEST_CASE("restored annotations ignore the device limit and are cut", "[inventory]") {
     Fixture f(2);
     for (uint8_t i = 1; i <= 5; ++i) {
         f.inventory.restoreAnnotation(mac(i), note(std::string(70, 'x')));
@@ -790,6 +790,22 @@ TEST_CASE("restored annotations are never limited and are cut", "[inventory]") {
     // The limit still applies to new annotations from the user.
     CHECK_FALSE(f.inventory.annotate(mac(9), note("new")));
     CHECK(f.inventory.annotate(mac(1), note("replaced")));
+}
+
+TEST_CASE("restored annotations stop at the absolute limit and replace known ones", "[inventory]") {
+    Fixture f;
+    // More addresses than mac() has, which differ in the fifth byte too.
+    const auto nth = [](size_t i) {
+        MacAddr address = mac(static_cast<uint8_t>(i % 256));
+        address.bytes[4] = static_cast<uint8_t>(i / 256);
+        return address;
+    };
+    for (size_t i = 0; i < Inventory::kMaxAnnotations; ++i) {
+        REQUIRE(f.inventory.restoreAnnotation(nth(i), note("x")));
+    }
+    CHECK_FALSE(f.inventory.restoreAnnotation(nth(Inventory::kMaxAnnotations), note("new")));
+    CHECK(f.inventory.restoreAnnotation(nth(0), note("replaced")));
+    CHECK(f.inventory.annotations().size() == Inventory::kMaxAnnotations);
 }
 
 TEST_CASE("restored ports and interfaces start unknown without RAM-only state", "[inventory]") {

@@ -122,144 +122,134 @@ class LoadClock final : public Clock {
 /// The state files that count for the newest modification time.
 constexpr std::array<std::string_view, 2> kTimedFiles = {"inventory.jsonl", "alerts.jsonl"};
 
-/// What `user.jsonl` held.
-struct UserStage {
-    std::vector<std::pair<MacAddr, UserAnnotation>> annotations;  ///< The annotations.
-    std::vector<IgnoreRule> rules;                                ///< The ignore rules.
-    uint64_t skipped = 0;                                         ///< Invalid records.
-};
-
-/// What `inventory.jsonl` held.
-struct InventoryStage {
-    std::vector<Interface> interfaces;  ///< The interfaces.
-    std::vector<Port> ports;            ///< The ports.
-    std::vector<Device> devices;        ///< The devices, up to the limit.
-    std::optional<int64_t> started;     ///< Epoch seconds of the start of the previous run.
-    std::optional<int64_t> saved;       ///< Epoch seconds of its last save.
-    bool device_limit_hit = false;      ///< Reading stopped at the device limit.
-    bool port_limit_hit = false;        ///< Ports were left out beyond Inventory::kMaxPorts.
-    bool interface_limit_hit = false;   ///< Interfaces were left out beyond the limit.
-    uint64_t skipped = 0;               ///< Invalid records.
-};
-
-/// What `alerts.jsonl` held.
-struct AlertStage {
-    std::vector<Alert> alerts;  ///< The alerts, up to the limit.
-    uint64_t skipped = 0;       ///< Invalid records.
-};
-
 /// Returns the `type` of @p record, empty if it has none.
 std::string typeOf(const BlobView& record) {
     const auto type = record.find("type");
     return std::string(type ? type->asString().value_or("") : "");
 }
 
-/// Reads a file into @p stage, which is left empty if the file is missing or damaged.
-///
-/// @param path The file.
-/// @param stage Receives the records.
-/// @param handle Called with the stage and each record, returns false to stop reading.
-/// @return How it went.
-template <typename Stage, typename Handle>
-FileHealth loadFile(const std::string& path, Stage& stage, const Handle& handle) {
-    FileHealth health;
-    const JsonlResult result =
-        readJsonl(path, [&](const BlobView& record) { return handle(stage, record); });
+/// Notes in @p health how reading the records of a file that is loaded ended: what was left out
+/// is counted, and any problem makes the file corrupt, with what was read restored all the same.
+void noteRead(const JsonlResult& result, FileHealth& health) {
+    health.records_skipped += result.lines_skipped;
     if (result.status == JsonlStatus::kOk) {
-        health.load = LoadState::kLoaded;
+        return;
+    }
+    health.load = LoadState::kCorrupt;
+    health.detail = result.detail;
+}
+
+/// Loads `user.jsonl` from @p dir. The annotations go into @p core, the ignore rules into
+/// @p snapshot, at most AlertManager::kMaxIgnoreRules of them.
+FileHealth loadUser(const ReadJsonlFn& read, const std::string& dir, Core& core,
+                    AlertSnapshot& snapshot) {
+    FileHealth health;
+    health.load = LoadState::kLoaded;
+    const JsonlResult result = read(dir + "/user.jsonl", [&](const BlobView& record) {
+        const std::string type = typeOf(record);
+        if (type == "annotation") {
+            auto item = annotationFromBlob(record);
+            if (!item || !core.inventory.restoreAnnotation(item->first, std::move(item->second))) {
+                ++health.records_skipped;
+            }
+        } else if (type == "ignore") {
+            auto rule = ignoreRuleFromBlob(record);
+            if (!rule || snapshot.rules.size() >= AlertManager::kMaxIgnoreRules) {
+                ++health.records_skipped;
+            } else {
+                snapshot.rules.push_back(std::move(*rule));
+            }
+        }
+        return true;
+    });
+    if (result.status == JsonlStatus::kMissing) {
+        health.load = LoadState::kNew;
         return health;
     }
-    stage = Stage{};
-    if (result.status == JsonlStatus::kCorrupt) {
-        health.load = LoadState::kCorrupt;
-        health.detail = result.detail;
-    } else {
+    noteRead(result, health);
+    return health;
+}
+
+/// Records in @p report what the `runtime` record @p record says of the previous run.
+void readRuntime(const BlobView& record, PersistenceHealth& report) {
+    const auto started = record.find("started");
+    const auto saved = record.find("saved");
+    if (const auto seconds = started ? started->asInt64() : std::nullopt) {
+        report.previous_started = wallTimeOf(*seconds);
+    }
+    if (const auto seconds = saved ? saved->asInt64() : std::nullopt) {
+        report.previous_saved = wallTimeOf(*seconds);
+    }
+}
+
+/// Loads `inventory.jsonl` from @p dir into @p core, and what it says of the previous run and of
+/// what did not fit into @p report.
+void loadInventory(const ReadJsonlFn& read, const std::string& dir, const Clock& clock, Core& core,
+                   PersistenceHealth& report) {
+    report.inventory.load = LoadState::kLoaded;
+    Inventory& inventory = core.inventory;
+    uint64_t& skipped = report.inventory.records_skipped;
+    const JsonlResult result = read(dir + "/inventory.jsonl", [&](const BlobView& record) {
+        const std::string type = typeOf(record);
+        if (type == "device") {
+            auto device = deviceFromBlob(record, clock);
+            if (!device) {
+                ++skipped;
+            } else if (!inventory.restoreDevice(std::move(*device)) && inventory.devices().full()) {
+                report.devices_truncated = true;
+                return false;
+            }
+        } else if (type == "port") {
+            auto port = portFromBlob(record, clock);
+            if (!port) {
+                ++skipped;
+            } else if (!inventory.restorePort(std::move(*port)) && inventory.ports().full()) {
+                report.ports_truncated = true;
+            }
+        } else if (type == "interface") {
+            auto interface = interfaceFromBlob(record, clock);
+            if (!interface) {
+                ++skipped;
+            } else if (!inventory.restoreInterface(std::move(*interface)) &&
+                       inventory.interfaces().full()) {
+                report.interfaces_truncated = true;
+            }
+        } else if (type == "runtime") {
+            readRuntime(record, report);
+        }
+        return true;
+    });
+    if (result.status == JsonlStatus::kMissing) {
+        report.inventory.load = LoadState::kNew;
+        return;
+    }
+    noteRead(result, report.inventory);
+}
+
+/// Loads `alerts.jsonl` from @p dir into @p snapshot, at most @p max_alerts alerts.
+FileHealth loadAlerts(const ReadJsonlFn& read, const std::string& dir, const Clock& clock,
+                      size_t max_alerts, AlertSnapshot& snapshot) {
+    FileHealth health;
+    health.load = LoadState::kLoaded;
+    const JsonlResult result = read(dir + "/alerts.jsonl", [&](const BlobView& record) {
+        if (typeOf(record) != "alert") {
+            return true;
+        }
+        if (snapshot.alerts.size() >= max_alerts) {
+            return false;
+        }
+        if (auto alert = alertFromBlob(record, clock)) {
+            snapshot.alerts.push_back(std::move(*alert));
+        } else {
+            ++health.records_skipped;
+        }
+        return true;
+    });
+    if (result.status == JsonlStatus::kMissing) {
         health.load = LoadState::kNew;
+        return health;
     }
-    return health;
-}
-
-/// Collects a record into @p out if it is valid, else counts it as skipped.
-template <typename Item, typename Read>
-void collect(std::vector<Item>& out, uint64_t& skipped, const BlobView& record, const Read& read) {
-    if (auto item = read(record)) {
-        out.push_back(std::move(*item));
-    } else {
-        ++skipped;
-    }
-}
-
-/// Loads `user.jsonl` from @p dir into @p user.
-FileHealth loadUser(const std::string& dir, UserStage& user) {
-    FileHealth health =
-        loadFile(dir + "/user.jsonl", user, [](UserStage& stage, const BlobView& record) {
-            const std::string type = typeOf(record);
-            if (type == "annotation") {
-                collect(stage.annotations, stage.skipped, record, annotationFromBlob);
-            } else if (type == "ignore") {
-                collect(stage.rules, stage.skipped, record, ignoreRuleFromBlob);
-            }
-            return true;
-        });
-    health.records_skipped = user.skipped;
-    return health;
-}
-
-/// Loads `inventory.jsonl` from @p dir into @p inventory, reading at most @p max_devices
-/// devices.
-FileHealth loadInventory(const std::string& dir, const Clock& clock, size_t max_devices,
-                         InventoryStage& inventory) {
-    FileHealth health = loadFile(
-        dir + "/inventory.jsonl", inventory, [&](InventoryStage& stage, const BlobView& record) {
-            const std::string type = typeOf(record);
-            if (type == "device") {
-                if (stage.devices.size() >= max_devices) {
-                    stage.device_limit_hit = true;
-                    return false;
-                }
-                collect(stage.devices, stage.skipped, record,
-                        [&](const BlobView& in) { return deviceFromBlob(in, clock); });
-            } else if (type == "port") {
-                if (stage.ports.size() >= Inventory::kMaxPorts) {
-                    stage.port_limit_hit = true;
-                    return true;
-                }
-                collect(stage.ports, stage.skipped, record,
-                        [&](const BlobView& in) { return portFromBlob(in, clock); });
-            } else if (type == "interface") {
-                if (stage.interfaces.size() >= Inventory::kMaxInterfaces) {
-                    stage.interface_limit_hit = true;
-                    return true;
-                }
-                collect(stage.interfaces, stage.skipped, record,
-                        [&](const BlobView& in) { return interfaceFromBlob(in, clock); });
-            } else if (type == "runtime") {
-                const auto started = record.find("started");
-                const auto saved = record.find("saved");
-                stage.started = started ? started->asInt64() : std::nullopt;
-                stage.saved = saved ? saved->asInt64() : std::nullopt;
-            }
-            return true;
-        });
-    health.records_skipped = inventory.skipped;
-    return health;
-}
-
-/// Loads `alerts.jsonl` from @p dir into @p alerts, reading at most @p max_alerts alerts.
-FileHealth loadAlerts(const std::string& dir, const Clock& clock, size_t max_alerts,
-                      AlertStage& alerts) {
-    FileHealth health =
-        loadFile(dir + "/alerts.jsonl", alerts, [&](AlertStage& stage, const BlobView& record) {
-            if (typeOf(record) == "alert") {
-                if (stage.alerts.size() >= max_alerts) {
-                    return false;
-                }
-                collect(stage.alerts, stage.skipped, record,
-                        [&](const BlobView& in) { return alertFromBlob(in, clock); });
-            }
-            return true;
-        });
-    health.records_skipped = alerts.skipped;
+    noteRead(result, health);
     return health;
 }
 
@@ -479,46 +469,22 @@ void Persistence::loadAll() {
     const Duration load_offset = loadOffset();
     core_.setLoadOffset(load_offset);
     const LoadClock load_clock(clock_, load_offset);
-    UserStage user;
-    health_.user = loadUser(config_.dir, user);
-    InventoryStage inventory;
-    health_.inventory = loadInventory(config_.dir, load_clock, config_.max_devices, inventory);
-    health_.devices_truncated = inventory.device_limit_hit;
-    health_.ports_truncated = inventory.port_limit_hit;
-    health_.interfaces_truncated = inventory.interface_limit_hit;
-    AlertStage alerts;
-    health_.alerts = loadAlerts(config_.dir, load_clock, config_.max_alerts, alerts);
+    AlertSnapshot saved;
+    health_.user = loadUser(seams_.read_jsonl, config_.dir, core_, saved);
+    loadInventory(seams_.read_jsonl, config_.dir, load_clock, core_, health_);
+    health_.alerts =
+        loadAlerts(seams_.read_jsonl, config_.dir, load_clock, config_.max_alerts, saved);
     if (health_.user.load == LoadState::kCorrupt) {
         logError("user.jsonl is damaged and kept for recovery: " + health_.user.detail);
     }
     if (health_.inventory.load == LoadState::kCorrupt) {
-        logError("inventory.jsonl is damaged, starting empty: " + health_.inventory.detail);
+        logError("inventory.jsonl is damaged, restored what could be read: " +
+                 health_.inventory.detail);
     }
     if (health_.alerts.load == LoadState::kCorrupt) {
-        logError("alerts.jsonl is damaged, starting empty: " + health_.alerts.detail);
+        logError("alerts.jsonl is damaged, restored what could be read: " + health_.alerts.detail);
     }
-
-    // Everything was read and checked, now it goes into the Core.
-    for (auto& [mac, annotation] : user.annotations) {
-        core_.inventory.restoreAnnotation(mac, std::move(annotation));
-    }
-    for (Interface& interface : inventory.interfaces) {
-        core_.inventory.restoreInterface(std::move(interface));
-    }
-    for (Port& port : inventory.ports) {
-        core_.inventory.restorePort(std::move(port));
-    }
-    for (Device& device : inventory.devices) {
-        core_.inventory.restoreDevice(std::move(device));
-    }
-    core_.alerts.restore(
-        AlertSnapshot{.alerts = std::move(alerts.alerts), .rules = std::move(user.rules)});
-    if (inventory.started) {
-        health_.previous_started = wallTimeOf(*inventory.started);
-    }
-    if (inventory.saved) {
-        health_.previous_saved = wallTimeOf(*inventory.saved);
-    }
+    core_.alerts.restore(std::move(saved));
 }
 
 void Persistence::setBudgets(std::optional<uint64_t> inventory_max_kib,

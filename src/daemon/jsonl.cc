@@ -77,53 +77,80 @@ std::string headerProblem(const BlobView& record) {
     return "";
 }
 
-/// Builds a corrupt result for line @p number.
-JsonlResult corrupt(size_t number, const std::string& why) {
-    return {
-        .status = JsonlStatus::kCorrupt,
-        .detail = "line " + std::to_string(number) + ": " + why,
-    };
+/// Records the first problem of a read, and keeps it if there already is one.
+void fail(JsonlResult& result, const std::string& detail) {
+    if (result.status == JsonlStatus::kOk) {
+        result.status = JsonlStatus::kCorrupt;
+        result.detail = detail;
+    }
 }
 
-/// Handles one complete line, returns a result to end with or std::nullopt to go on.
-std::optional<JsonlResult> handleLine(const std::string& line, size_t number,
-                                      const JsonlHandler& handler) {
-    const auto record = BlobBuilder::fromJson(line);
-    if (!record) {
-        return corrupt(number, record.error());
-    }
-    const BlobView view = record->view();
-    if (number == 1) {
-        const std::string problem = headerProblem(view);
-        if (!problem.empty()) {
-            return corrupt(number, problem);
-        }
-    }
-    if (!handler(view)) {
-        // The caller has all that it wants, which ends the reading without a failure.
-        return JsonlResult{.status = JsonlStatus::kOk, .detail = ""};
-    }
-    return std::nullopt;
+/// Records a bad line @p number, which is left out.
+void skipLine(JsonlResult& result, size_t number, const std::string& why) {
+    ++result.lines_skipped;
+    fail(result, "line " + std::to_string(number) + ": " + why);
 }
 
 /// Where reading a file stands between two chunks.
 struct ReadState {
-    std::string line;   ///< The start of a line whose end is not read yet.
-    size_t number = 0;  ///< How many lines are complete.
+    std::string line;         ///< The start of a line whose end is not read yet.
+    size_t number = 0;        ///< How many lines are complete.
+    bool discarding = false;  ///< Set while the rest of a line over the limit is dropped.
+    JsonlResult result;       ///< The outcome so far.
 };
 
-/// Handles the lines in @p rest, which is the next part of the file. Returns a result to end the
-/// reading with, or std::nullopt to go on with the next chunk.
-std::optional<JsonlResult> feed(std::string_view rest, ReadState& state,
-                                const JsonlHandler& handler) {
+/// Handles one complete line, whose number is state.number. Returns whether the reading ends.
+bool handleLine(const std::string& line, ReadState& state, const JsonlHandler& handler) {
+    const size_t number = state.number;
+    const bool header = number == 1;
+    const auto record = BlobBuilder::fromJson(line);
+    if (!record) {
+        if (header) {
+            fail(state.result, "line 1: " + record.error());
+            return true;
+        }
+        skipLine(state.result, number, record.error());
+        return false;
+    }
+    const BlobView view = record->view();
+    if (header) {
+        const std::string problem = headerProblem(view);
+        if (!problem.empty()) {
+            fail(state.result, "line 1: " + problem);
+            return true;
+        }
+    }
+    // A handler that says stop has all that it wants, which is not a failure.
+    return !handler(view);
+}
+
+/// Handles the lines in @p rest, which is the next part of the file. Returns whether the reading
+/// ends, else the next chunk follows.
+bool feed(std::string_view rest, ReadState& state, const JsonlHandler& handler) {
     while (!rest.empty()) {
         const void* newline = memchr(rest.data(), '\n', rest.size());
         const size_t length =
             newline == nullptr
                 ? rest.size()
                 : static_cast<size_t>(static_cast<const char*>(newline) - rest.data());
+        if (state.discarding) {
+            if (newline == nullptr) {
+                break;
+            }
+            rest.remove_prefix(length + 1);
+            ++state.number;
+            state.discarding = false;
+            continue;
+        }
         if (state.line.size() + length >= kMaxJsonlLineBytes) {
-            return corrupt(state.number + 1, "line longer than the limit");
+            if (state.number == 0) {
+                fail(state.result, "line 1: line longer than the limit");
+                return true;
+            }
+            skipLine(state.result, state.number + 1, "line longer than the limit");
+            state.line.clear();
+            state.discarding = true;
+            continue;
         }
         state.line.append(rest.substr(0, length));
         if (newline == nullptr) {
@@ -131,12 +158,13 @@ std::optional<JsonlResult> feed(std::string_view rest, ReadState& state,
         }
         rest.remove_prefix(length + 1);
         ++state.number;
-        if (std::optional<JsonlResult> done = handleLine(state.line, state.number, handler)) {
-            return done;
-        }
+        const bool done = handleLine(state.line, state, handler);
         state.line.clear();
+        if (done) {
+            return true;
+        }
     }
-    return std::nullopt;
+    return false;
 }
 
 }  // namespace
@@ -154,10 +182,7 @@ JsonlResult readJsonl(const std::string& path, const JsonlHandler& handler) {
         if (errno == ENOENT) {
             return {.status = JsonlStatus::kMissing, .detail = ""};
         }
-        return {
-            .status = JsonlStatus::kCorrupt,
-            .detail = errnoText("cannot open " + path),
-        };
+        return {.status = JsonlStatus::kCorrupt, .detail = errnoText("cannot open " + path)};
     }
     ReadState state;
     std::array<char, kBufferBytes> chunk{};
@@ -167,25 +192,27 @@ JsonlResult readJsonl(const std::string& path, const JsonlHandler& handler) {
             continue;
         }
         if (got < 0) {
-            return {
-                .status = JsonlStatus::kCorrupt,
-                .detail = errnoText("cannot read " + path),
-            };
+            fail(state.result, errnoText("cannot read " + path));
+            return state.result;
         }
         if (got == 0) {
             break;
         }
-        if (const auto done = feed({chunk.data(), static_cast<size_t>(got)}, state, handler)) {
-            return *done;
+        if (feed({chunk.data(), static_cast<size_t>(got)}, state, handler)) {
+            return state.result;
         }
     }
     if (!state.line.empty()) {
-        return corrupt(state.number + 1, "no newline at the end of the file");
+        // The last line has no newline, which is no reason to drop it.
+        ++state.number;
+        if (handleLine(state.line, state, handler)) {
+            return state.result;
+        }
     }
     if (state.number == 0) {
-        return corrupt(1, "the file is empty");
+        fail(state.result, "line 1: the file is empty");
     }
-    return {};
+    return state.result;
 }
 
 std::expected<std::unique_ptr<JsonlWriter>, std::string> JsonlWriter::create(std::string path) {

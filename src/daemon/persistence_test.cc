@@ -72,6 +72,8 @@ std::string slurp(const std::string& path) {
 /// What a test chooses about one process.
 struct Options {
     size_t max_devices = 100;               ///< Device limit.
+    size_t max_annotations = SIZE_MAX;      ///< Limit of new annotations.
+    size_t restore_annotations = SIZE_MAX;  ///< Limit of restored annotations.
     std::optional<uint64_t> inventory_kib;  ///< Budget override of the inventory file.
     std::optional<uint64_t> alerts_kib;     ///< Budget override of the alerts file.
     FsStats fs{.total_bytes = kGiB, .free_bytes = kGiB};  ///< What the filesystem reports.
@@ -88,6 +90,18 @@ struct Options {
     Options withMaxDevices(size_t count) const {
         Options copy = *this;
         copy.max_devices = count;
+        return copy;
+    }
+    /// Returns a copy with the limit @p count of new annotations.
+    Options withMaxAnnotations(size_t count) const {
+        Options copy = *this;
+        copy.max_annotations = count;
+        return copy;
+    }
+    /// Returns a copy with the limit @p count of restored annotations.
+    Options withRestoreAnnotations(size_t count) const {
+        Options copy = *this;
+        copy.restore_annotations = count;
         return copy;
     }
     /// Returns a copy with the inventory budget @p kib.
@@ -153,8 +167,11 @@ struct Node {
         : options(std::move(opts)),
           clock(TimePoint{hours{10}}, Clock::WallTime{seconds{options.wall_start}}),
           core(
-              clock, timers, Limits{.max_devices = options.max_devices}, [](const Alert&) {},
-              options.falling_ids ? test::fallingIds() : test::countingIds()),
+              clock, timers,
+              Limits{.max_devices = options.max_devices,
+                     .max_annotations = options.max_annotations,
+                     .restore_annotations = options.restore_annotations},
+              [](const Alert&) {}, options.falling_ids ? test::fallingIds() : test::countingIds()),
           persistence(
               core, clock, timers,
               PersistenceConfig{.dir = dir.path() + options.subdir,
@@ -1051,15 +1068,31 @@ TEST_CASE("a user file with many annotations restores at most the limit", "[pers
         text += annotation(std::format("02:00:00:00:{:02x}:{:02x}", 1 + (i / 256), i % 256), "n");
     }
     dir.write("user.jsonl", text);
-    Node node(dir, Options());
+    Node node(dir, Options().withMaxAnnotations(10).withRestoreAnnotations(500));
     REQUIRE(node.start());
 
     const auto& annotations = node.core.inventory.annotations();
-    CHECK(annotations.size() == Inventory::kMaxAnnotations);
+    CHECK(annotations.size() == 500);
     const auto duplicate = annotations.find(mac(1));
     REQUIRE(duplicate != annotations.end());
     CHECK(duplicate->second.name == "last");
-    CHECK(node.persistence.health().user.records_skipped == 1001 - Inventory::kMaxAnnotations);
+    CHECK(node.persistence.health().user.records_skipped == 1001 - 500);
+}
+
+TEST_CASE("lowered limits keep the loaded annotations and refuse new ones", "[persistence]") {
+    const test::TempDir dir;
+    dir.write("user.jsonl",
+              "{\"type\":\"header\",\"version\":1}\n"
+              "{\"type\":\"annotation\",\"mac\":\"02:00:00:00:00:01\",\"name\":\"A\"}\n"
+              "{\"type\":\"annotation\",\"mac\":\"02:00:00:00:00:02\",\"name\":\"B\"}\n"
+              "{\"type\":\"annotation\",\"mac\":\"02:00:00:00:00:03\",\"name\":\"C\"}\n");
+    // The device limit and the annotation limit are below what the file holds.
+    Node node(dir, Options().withMaxDevices(2).withMaxAnnotations(1).withRestoreAnnotations(500));
+    REQUIRE(node.start());
+    CHECK(node.core.inventory.annotations().size() == 3);
+    CHECK(node.persistence.health().user.records_skipped == 0);
+    CHECK_FALSE(
+        node.core.inventory.annotate(mac(4), {.name = "D", .important = false, .description = ""}));
 }
 
 TEST_CASE("invalid and surplus ignore rules are skipped", "[persistence]") {

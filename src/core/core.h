@@ -34,7 +34,7 @@ class Core {
     /// @param notify Receives the alerts that open and the resolutions to send.
     /// @param ids Source of the alert ids, randomId() outside of tests.
     /// @param max_alerts Size of the alert history, at least 1.
-    Core(const Clock& clock, TimerFactory& timers, Limits limits,
+    Core(const Clock& clock, TimerFactory& timers, const Limits& limits,
          std::move_only_function<void(const Alert&)> notify, IdSource ids,
          size_t max_alerts = kDefaultMaxAlerts);
 

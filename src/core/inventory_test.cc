@@ -72,8 +72,9 @@ PortRef switchPort(std::string name) {
 
 /// An Inventory with a monitored `lan` (br-lan, lan1..lan4, 192.168.1.1/24).
 struct Fixture {
-    explicit Fixture(size_t max_devices = 100)
-        : inventory(clock, bus, Limits{.max_devices = max_devices}), events(bus) {
+    explicit Fixture(size_t max_devices = 100) : Fixture(Limits{.max_devices = max_devices}) {}
+
+    explicit Fixture(Limits limits) : inventory(clock, bus, limits), events(bus) {
         inventory.setRemovalHook([this](const Subject& subject) { removed.push_back(subject); });
         inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
         InterfaceState lan = interfaceState("lan", true, "192.168.1.1/24");
@@ -102,7 +103,7 @@ LeaseObservation lease(const Fixture& f, std::string_view address, std::string_v
 
 TEST_CASE("setLimits raises the device limit at once and a lower one removes nothing",
           "[inventory]") {
-    Fixture f(1);
+    Fixture f(Limits{.max_devices = 1});
     f.inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");
     f.inventory.neighborSeen(mac(2), ip("192.168.1.11"), "br-lan");
     CHECK(f.inventory.devices().size() == 1);
@@ -118,7 +119,7 @@ TEST_CASE("setLimits raises the device limit at once and a lower one removes not
 }
 
 TEST_CASE("new devices are refused, not evicted, while above a lowered limit", "[inventory]") {
-    Fixture f(3);
+    Fixture f(Limits{.max_devices = 3});
     for (uint8_t last = 1; last <= 3; ++last) {
         f.inventory.neighborSeen(mac(last), ip("192.168.1.10"), "br-lan");
         f.advance(minutes{20});
@@ -606,9 +607,8 @@ TEST_CASE("annotated and online devices are never evicted, and the drop is count
     CHECK(f.inventory.owner(ip("192.168.1.13")) == std::nullopt);
 }
 
-TEST_CASE("annotations are limited to half the devices and may exist without a device",
-          "[inventory]") {
-    Fixture f(4);
+TEST_CASE("annotations are limited and may exist without a device", "[inventory]") {
+    Fixture f(Limits{.max_devices = 4, .max_annotations = 2});
     CHECK(f.inventory.annotate(mac(1), note("a")));
     CHECK(f.inventory.annotate(mac(2), note("b")));
     CHECK_FALSE(f.inventory.annotate(mac(3), note("c")));
@@ -616,6 +616,19 @@ TEST_CASE("annotations are limited to half the devices and may exist without a d
     CHECK(f.inventory.annotate(mac(2), note("b2")));
     CHECK(f.inventory.annotations().find(mac(2))->second.name == "b2");
     CHECK(f.inventory.device(mac(1)) == nullptr);
+}
+
+TEST_CASE("a lowered annotation limit keeps the annotations and refuses new ones", "[inventory]") {
+    Fixture f(Limits{.max_devices = 10, .max_annotations = 3});
+    for (uint8_t last = 1; last <= 3; ++last) {
+        REQUIRE(f.inventory.annotate(mac(last), note("x")));
+    }
+    f.inventory.setLimits(Limits{.max_devices = 10, .max_annotations = 1});
+    CHECK(f.inventory.annotations().size() == 3);
+    CHECK_FALSE(f.inventory.annotate(mac(4), note("new")));
+    CHECK(f.inventory.annotate(mac(1), note("replaced")));
+    f.inventory.setLimits(Limits{.max_devices = 10, .max_annotations = 4});
+    CHECK(f.inventory.annotate(mac(4), note("new")));
 }
 
 TEST_CASE("forgetting a device removes its annotation and address ownership", "[inventory]") {
@@ -780,8 +793,8 @@ TEST_CASE("restoring refuses known keys and stops at the limits without changing
     CHECK_FALSE(f.inventory.restoreInterface(Interface("wan")));
 }
 
-TEST_CASE("restored annotations ignore the device limit and are cut", "[inventory]") {
-    Fixture f(2);
+TEST_CASE("restored annotations ignore the other limits and are cut", "[inventory]") {
+    Fixture f(Limits{.max_devices = 2, .max_annotations = 1, .restore_annotations = 100});
     for (uint8_t i = 1; i <= 5; ++i) {
         f.inventory.restoreAnnotation(mac(i), note(std::string(70, 'x')));
     }
@@ -792,20 +805,21 @@ TEST_CASE("restored annotations ignore the device limit and are cut", "[inventor
     CHECK(f.inventory.annotate(mac(1), note("replaced")));
 }
 
-TEST_CASE("restored annotations stop at the absolute limit and replace known ones", "[inventory]") {
-    Fixture f;
+TEST_CASE("restored annotations stop at their limit and replace known ones", "[inventory]") {
+    constexpr size_t kRestore = 600;
+    Fixture f(Limits{.max_devices = 100, .max_annotations = 1, .restore_annotations = kRestore});
     // More addresses than mac() has, which differ in the fifth byte too.
     const auto nth = [](size_t i) {
         MacAddr address = mac(static_cast<uint8_t>(i % 256));
         address.bytes[4] = static_cast<uint8_t>(i / 256);
         return address;
     };
-    for (size_t i = 0; i < Inventory::kMaxAnnotations; ++i) {
+    for (size_t i = 0; i < kRestore; ++i) {
         REQUIRE(f.inventory.restoreAnnotation(nth(i), note("x")));
     }
-    CHECK_FALSE(f.inventory.restoreAnnotation(nth(Inventory::kMaxAnnotations), note("new")));
+    CHECK_FALSE(f.inventory.restoreAnnotation(nth(kRestore), note("new")));
     CHECK(f.inventory.restoreAnnotation(nth(0), note("replaced")));
-    CHECK(f.inventory.annotations().size() == Inventory::kMaxAnnotations);
+    CHECK(f.inventory.annotations().size() == kRestore);
 }
 
 TEST_CASE("restored ports and interfaces start unknown without RAM-only state", "[inventory]") {

@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <map>
 #include <optional>
 #include <string>
@@ -22,8 +23,16 @@
 namespace marmot {
 
 /// Size limits of the Inventory.
+///
+/// The defaults of the annotation limits mean no limit. The daemon always sets them.
 struct Limits {
-    size_t max_devices = 0;  ///< Maximum number of devices, at least 1.
+    size_t max_devices = 0;  ///< Maximum number of devices, at least 2.
+    /// Maximum number of annotations that annotate() adds. A lower value than the number held
+    /// keeps them and refuses new ones.
+    size_t max_annotations = std::numeric_limits<size_t>::max();
+    /// Maximum number of annotations that restoreAnnotation() holds, so that a lower limit of
+    /// the two above never drops loaded ones.
+    size_t restore_annotations = std::numeric_limits<size_t>::max();
 };
 
 /// What a DHCP server reports about a lease.
@@ -52,8 +61,6 @@ struct InterfaceState {
 /// are not monitored are dropped.
 class Inventory {
   public:
-    /// Maximum number of annotations, whatever the device limit.
-    static constexpr size_t kMaxAnnotations = 500;
     /// Maximum number of ports. A new one evicts the port with the oldest report.
     static constexpr size_t kMaxPorts = 1024;
     /// Maximum number of interfaces.
@@ -63,7 +70,7 @@ class Inventory {
     static constexpr size_t kMaxInterfaces = 64;
 
     /// Creates an empty Inventory. The creation time is the process start.
-    Inventory(const Clock& clock, EventBus& bus, Limits limits);
+    Inventory(const Clock& clock, EventBus& bus, const Limits& limits);
 
     Inventory(const Inventory&) = delete;
     Inventory& operator=(const Inventory&) = delete;
@@ -74,7 +81,7 @@ class Inventory {
     /// Nothing is removed: with a lower device limit the devices that are there stay, and new
     /// ones are refused (and counted) until there are fewer than the limit, and evict as usual
     /// once there are exactly as many.
-    void setLimits(Limits limits);
+    void setLimits(const Limits& limits);
 
     /// Changes the timing, for a reload of the configuration. It applies from the next expire()
     /// and age(), so a shorter time can take effect on what is already stored.
@@ -182,8 +189,8 @@ class Inventory {
     bool restoreInterface(Interface interface);
     /// Adds or replaces a loaded annotation, cutting its strings.
     ///
-    /// Not limited by the device limit, so that lowering it keeps the user's data, but by
-    /// kMaxAnnotations.
+    /// Limited by Limits::restore_annotations only, so that lowering the other limits keeps the
+    /// user's data.
     /// @return False, with no change, if the annotation is new and that limit is reached.
     bool restoreAnnotation(const MacAddr& mac, UserAnnotation annotation);
 
@@ -252,6 +259,7 @@ class Inventory {
     CappedMap<MacAddr, Device> devices_;             ///< Evicts the oldest `last_seen` when full.
     std::map<MacAddr, UserAnnotation> annotations_;  ///< The user's annotations.
     size_t max_annotations_;                         ///< Limit for annotate().
+    size_t restore_annotations_;                     ///< Limit for restoreAnnotation().
     Tuning tuning_;                                  ///< Offline and forget times.
     CappedMap<PortRef, Port> ports_;                 ///< Evicts the oldest report when full.
     CappedMap<std::string, Interface> interfaces_;   ///< Evicts the oldest unmonitored report.

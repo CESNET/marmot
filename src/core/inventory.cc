@@ -60,24 +60,22 @@ void cutStrings(Device& dev) {
     });
 }
 
-size_t annotationLimit(size_t max_devices) {
-    return std::max<size_t>(1, std::min(Inventory::kMaxAnnotations, max_devices / 2));
-}
-
 }  // namespace
 
-Inventory::Inventory(const Clock& clock, EventBus& bus, Limits limits)
+Inventory::Inventory(const Clock& clock, EventBus& bus, const Limits& limits)
     : clock_(clock),
       bus_(bus),
       start_(clock.monotonicNow()),
       devices_(limits.max_devices),
-      max_annotations_(annotationLimit(limits.max_devices)),
+      max_annotations_(limits.max_annotations),
+      restore_annotations_(limits.restore_annotations),
       ports_(kMaxPorts),
       interfaces_(kMaxInterfaces) {}
 
-void Inventory::setLimits(Limits limits) {
+void Inventory::setLimits(const Limits& limits) {
     devices_.setCapacity(limits.max_devices);
-    max_annotations_ = annotationLimit(limits.max_devices);
+    max_annotations_ = limits.max_annotations;
+    restore_annotations_ = limits.restore_annotations;
 }
 
 void Inventory::setMonitoredNetworks(std::vector<NetworkName> networks) {
@@ -429,7 +427,7 @@ bool Inventory::annotate(const MacAddr& mac, UserAnnotation annotation) {
 }
 
 bool Inventory::restoreAnnotation(const MacAddr& mac, UserAnnotation annotation) {
-    if (!annotations_.contains(mac) && annotations_.size() >= kMaxAnnotations) {
+    if (!annotations_.contains(mac) && annotations_.size() >= restore_annotations_) {
         return false;
     }
     annotation.name = cutUtf8(annotation.name, kMaxTextBytes);

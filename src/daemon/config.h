@@ -49,13 +49,14 @@ struct Config {
     std::optional<Duration> snapshot_interval;  ///< Advanced: time between snapshots.
     /// Advanced: time between snapshots after changes, at most the snapshot interval.
     std::optional<Duration> important_snapshot_interval;
-    std::optional<Duration> flap_window;     ///< Advanced: hold of an alert resolution.
-    std::optional<uint64_t> max_alerts;      ///< Advanced: size of the alert history.
-    std::optional<Duration> mount_wait;      ///< Advanced: wait for the storage to be mounted.
-    std::vector<ModuleSetting> modules;      ///< The `module` sections, in file order.
-    std::set<std::string> credentials;       ///< Names of the sections of `marmot_secrets`.
-    std::vector<std::string> fstab_targets;  ///< Mount points from the `fstab` package.
-    std::vector<std::string> warnings;       ///< What was ignored and why.
+    std::optional<Duration> flap_window;      ///< Advanced: hold of an alert resolution.
+    std::optional<uint64_t> max_alerts;       ///< Advanced: size of the alert history.
+    std::optional<uint64_t> max_annotations;  ///< Advanced: limit of the annotations.
+    std::optional<Duration> mount_wait;       ///< Advanced: wait for the storage to be mounted.
+    std::vector<ModuleSetting> modules;       ///< The `module` sections, in file order.
+    std::set<std::string> credentials;        ///< Names of the sections of `marmot_secrets`.
+    std::vector<std::string> fstab_targets;   ///< Mount points from the `fstab` package.
+    std::vector<std::string> warnings;        ///< What was ignored and why.
 };
 
 /// Reads the configuration from the UCI directory @p confdir.
@@ -82,6 +83,20 @@ void keepRestartOnly(const Config& running, Config& next);
 /// lowered to that, and @p warning says so. An unknown memory size (0) clamps nothing.
 size_t deviceLimit(std::optional<uint64_t> requested, uint64_t mem_total_bytes,
                    std::string& warning);
+
+/// Returns the limit of the annotations for a device limit of @p device_limit: @p requested, or
+/// half of the device limit if there is none. A request above half of it is lowered to that, and
+/// @p warning says so.
+size_t annotationLimit(std::optional<uint64_t> requested, size_t device_limit,
+                       std::string& warning);
+
+/// Returns how many annotations a load restores: half of the largest device limit that
+/// @p mem_total_bytes allows, so that lowering the limits never drops loaded annotations. An
+/// unknown memory size (0) allows no telling, so it gives half of the larger of the default
+/// device limit for big memories and @p device_limit. Then the restore limit follows the device
+/// limit, so lowering max_devices below 1000 can lower it, because the live limit is not bounded
+/// by the memory either.
+size_t restoreAnnotationLimit(uint64_t mem_total_bytes, size_t device_limit);
 
 /// Returns the byte budget of `inventory.jsonl`: @p override_kib, else 5 % of the filesystem,
 /// but at least 64 KiB.

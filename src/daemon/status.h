@@ -29,6 +29,7 @@ struct StatusInput {
     TimeState time;                           ///< Where the wall time stands.
     std::optional<std::string> time_warning;  ///< Why the time is not usable, if it is not.
     size_t device_limit;                      ///< The effective limit of devices.
+    size_t annotation_limit;                  ///< The effective limit of new annotations.
     std::optional<uint64_t> rss_bytes;        ///< The resident size of the process.
     const std::string& storage_dir;           ///< Where the state files are.
 };

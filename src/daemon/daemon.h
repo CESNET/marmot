@@ -1,6 +1,5 @@
 #pragma once
 
-#include <cstddef>
 #include <memory>
 #include <string>
 #include <vector>
@@ -8,6 +7,7 @@
 #include "core/clock.h"
 #include "core/core.h"
 #include "core/event_bus.h"
+#include "core/inventory.h"
 #include "core/timer.h"
 #include "daemon/api.h"
 #include "daemon/config.h"
@@ -65,7 +65,7 @@ class Daemon {
 
     DaemonOptions options_;      ///< The command line.
     Config config_;              ///< The configuration in use.
-    size_t device_limit_ = 0;    ///< The effective device limit.
+    Limits limits_;              ///< The effective limits of the inventory.
     SyncMarker marker_;          ///< The file that the ntpd hotplug script creates.
     SystemClock clock_;          ///< Time, with the sync state from the marker.
     UloopTimerFactory timers_;   ///< The timers of everything below.

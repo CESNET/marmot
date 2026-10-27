@@ -131,6 +131,7 @@ void readAdvanced(const UciSection& section, Config& config) {
                  config.important_snapshot_interval, config);
     readDuration(section, "flap_window_min", 0, 60, minutes{1}, config.flap_window, config);
     readNumber(section, "max_alerts", 100, 10000, config.max_alerts, config);
+    readNumber(section, "max_annotations", 1, kNoMaximum, config.max_annotations, config);
     readDuration(section, "mount_wait_s", 0, 3600, seconds{1}, config.mount_wait, config);
     const Duration snapshot =
         config.snapshot_interval.value_or(PersistenceConfig{}.snapshot_interval);
@@ -171,7 +172,7 @@ void readMain(const UciSection& section, Config& config) {
             config.warnings.emplace_back("option sensitivity must be low, medium or high, ignored");
         }
     }
-    readNumber(section, "max_devices", 1, kNoMaximum, config.max_devices, config);
+    readNumber(section, "max_devices", 2, kNoMaximum, config.max_devices, config);
     readNumber(section, "inventory_max_kib", 64, kMaxKib, config.inventory_max_kib, config);
     readNumber(section, "alerts_max_kib", 64, kMaxKib, config.alerts_max_kib, config);
     readAdvanced(section, config);
@@ -344,9 +345,27 @@ size_t deviceLimit(std::optional<uint64_t> requested, uint64_t mem_total_bytes,
     if (mem_total_bytes != 0 && *requested > most) {
         warning = "max_devices " + std::to_string(*requested) + " is more than the memory holds, " +
                   std::to_string(most) + " is used";
-        return static_cast<size_t>(std::max<uint64_t>(most, 1));
+        return static_cast<size_t>(std::max<uint64_t>(most, 2));
     }
     return static_cast<size_t>(*requested);
+}
+
+size_t annotationLimit(std::optional<uint64_t> requested, size_t device_limit,
+                       std::string& warning) {
+    warning.clear();
+    const size_t most = device_limit / 2;
+    if (requested && *requested > most) {
+        warning = "max_annotations " + std::to_string(*requested) +
+                  " is more than half of the device limit, " + std::to_string(most) + " is used";
+        return most;
+    }
+    return requested ? static_cast<size_t>(*requested) : most;
+}
+
+size_t restoreAnnotationLimit(uint64_t mem_total_bytes, size_t device_limit) {
+    const uint64_t devices = mem_total_bytes == 0 ? std::max(kBigDeviceLimit, device_limit)
+                                                  : mem_total_bytes / kBytesPerDevice;
+    return static_cast<size_t>(std::max<uint64_t>(devices, 2) / 2);
 }
 
 uint64_t inventoryBudgetBytes(std::optional<uint64_t> override_kib, uint64_t fs_total_bytes) {

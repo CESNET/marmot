@@ -128,7 +128,7 @@ class Scenario {
     /// Creates the Core, the recorder and the stub analyzer.
     void start() {
         core = std::make_unique<Core>(
-            clock, timers, Limits{.max_devices = max_devices_},
+            clock, timers, Limits{.max_devices = max_devices_, .max_annotations = max_devices_ / 2},
             [this](const Alert& alert) { notified.push_back(alert); }, countingIds());
         events = std::make_unique<EventRecorder>(core->bus);
         stub_ = core->bus.subscribe<PresenceChanged>([this](const PresenceChanged& change) {

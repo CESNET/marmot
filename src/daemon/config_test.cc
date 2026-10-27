@@ -115,6 +115,7 @@ TEST_CASE("the advanced options are unset by default and read when given", "[con
     const Config unset = loadConfig(dir.path());
     CHECK_FALSE(unset.offline_after.has_value());
     CHECK_FALSE(unset.max_alerts.has_value());
+    CHECK_FALSE(unset.max_annotations.has_value());
     CHECK(tuningOf(unset).offline_after == Tuning{}.offline_after);
     CHECK(tuningOf(unset).forget_after == Tuning{}.forget_after);
     CHECK(tuningOf(unset).flap_window == Tuning{}.flap_window);
@@ -127,6 +128,7 @@ TEST_CASE("the advanced options are unset by default and read when given", "[con
               "\toption important_snapshot_interval_min '5'\n"
               "\toption flap_window_min '0'\n"
               "\toption max_alerts '200'\n"
+              "\toption max_annotations '40'\n"
               "\toption mount_wait_s '30'\n");
     const Config config = loadConfig(dir.path());
     CHECK(config.warnings.empty());
@@ -136,6 +138,7 @@ TEST_CASE("the advanced options are unset by default and read when given", "[con
     CHECK(config.important_snapshot_interval == minutes{5});
     CHECK(config.flap_window == Duration::zero());
     CHECK(config.max_alerts == 200);
+    CHECK(config.max_annotations == 40);
     CHECK(config.mount_wait == seconds{30});
     const Tuning tuning = tuningOf(config);
     CHECK(tuning.offline_after == minutes{30});
@@ -153,9 +156,10 @@ TEST_CASE("advanced options out of bounds or not numbers are skipped and reporte
               "\toption important_snapshot_interval_min '0'\n"
               "\toption flap_window_min '61'\n"
               "\toption max_alerts '10001'\n"
+              "\toption max_annotations '0'\n"
               "\toption mount_wait_s 'soon'\n");
     const Config config = loadConfig(dir.path());
-    CHECK(config.warnings.size() == 7);
+    CHECK(config.warnings.size() == 8);
     CHECK(warned(config, "offline_after_min must be a number from 2 to 1440"));
     CHECK_FALSE(config.offline_after.has_value());
     CHECK_FALSE(config.forget_after.has_value());
@@ -163,6 +167,7 @@ TEST_CASE("advanced options out of bounds or not numbers are skipped and reporte
     CHECK_FALSE(config.important_snapshot_interval.has_value());
     CHECK_FALSE(config.flap_window.has_value());
     CHECK_FALSE(config.max_alerts.has_value());
+    CHECK_FALSE(config.max_annotations.has_value());
     CHECK_FALSE(config.mount_wait.has_value());
 }
 
@@ -314,6 +319,39 @@ TEST_CASE("a requested device limit is honoured up to what the memory holds", "[
     CHECK_FALSE(warning.empty());
     CHECK(deviceLimit(5000, 0, warning) == 5000);
     CHECK(warning.empty());
+}
+
+TEST_CASE("the device limit is at least 2", "[config]") {
+    const test::TempDir dir;
+    dir.write("marmot", "config main 'main'\n\toption max_devices '1'\n");
+    const Config config = loadConfig(dir.path());
+    CHECK_FALSE(config.max_devices.has_value());
+    CHECK(warned(config, "max_devices must be a number of at least 2"));
+    std::string warning;
+    CHECK(deviceLimit(5000, uint64_t{16} * 1024, warning) == 2);
+}
+
+TEST_CASE("the annotation limit is half the device limit at most", "[config]") {
+    std::string warning;
+    CHECK(annotationLimit(std::nullopt, 1000, warning) == 500);
+    CHECK(warning.empty());
+    CHECK(annotationLimit(std::nullopt, 2, warning) == 1);
+    CHECK(annotationLimit(40, 1000, warning) == 40);
+    CHECK(warning.empty());
+    CHECK(annotationLimit(500, 1000, warning) == 500);
+    CHECK(warning.empty());
+    CHECK(annotationLimit(501, 1000, warning) == 500);
+    CHECK_FALSE(warning.empty());
+}
+
+TEST_CASE("the restore limit follows the memory, not the configured limits", "[config]") {
+    // 64 MB / 32 KiB = 2048 devices, so half of that.
+    CHECK(restoreAnnotationLimit(64 * kMiB, 10) == 1024);
+    CHECK(restoreAnnotationLimit(64 * kMiB, 2000) == 1024);
+    CHECK(restoreAnnotationLimit(uint64_t{16} * 1024, 2) == 1);
+    // Unknown memory: the larger of the default and the device limit.
+    CHECK(restoreAnnotationLimit(0, 100) == 500);
+    CHECK(restoreAnnotationLimit(0, 5000) == 2500);
 }
 
 TEST_CASE("the file budgets are a share of the filesystem with a floor", "[config]") {

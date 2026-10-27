@@ -134,6 +134,7 @@ void addCounters(BlobBuilder& out, const StatusInput& input) {
     const auto table = out.openTable("counters");
     out.addInt64("devices", static_cast<int64_t>(core.inventory.devices().size()));
     out.addInt64("device_limit", static_cast<int64_t>(input.device_limit));
+    out.addInt64("annotation_limit", static_cast<int64_t>(input.annotation_limit));
     out.addInt64("devices_dropped", static_cast<int64_t>(core.inventory.devicesDropped()));
     out.addInt64("ports", static_cast<int64_t>(core.inventory.ports().size()));
     out.addInt64("interfaces", static_cast<int64_t>(core.inventory.interfaces().size()));

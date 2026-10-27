@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <iterator>
 #include <memory>
 #include <optional>
@@ -37,14 +38,22 @@ namespace marmot {
 
 namespace {
 
-/// Returns the device limit for @p config and adds a warning to it if it was lowered.
-size_t limitFor(Config& config) {
+/// Returns the limits of the Inventory for @p config and adds a warning to it for each one that
+/// was lowered.
+Limits limitsFor(Config& config) {
+    const uint64_t memory = readMemTotalBytes().value_or(0);
     std::string warning;
-    const size_t limit = deviceLimit(config.max_devices, readMemTotalBytes().value_or(0), warning);
+    Limits limits;
+    limits.max_devices = deviceLimit(config.max_devices, memory, warning);
     if (!warning.empty()) {
         config.warnings.push_back(std::move(warning));
     }
-    return limit;
+    limits.max_annotations = annotationLimit(config.max_annotations, limits.max_devices, warning);
+    if (!warning.empty()) {
+        config.warnings.push_back(std::move(warning));
+    }
+    limits.restore_annotations = restoreAnnotationLimit(memory, limits.max_devices);
+    return limits;
 }
 
 /// Returns the networks of @p config as the Inventory wants them.
@@ -88,12 +97,12 @@ void applyTuning(Core& core, const Config& config) {
 Daemon::Daemon(DaemonOptions options)
     : options_(std::move(options)),
       config_(loadConfig(options_.uci_confdir)),
-      device_limit_(limitFor(config_)),
+      limits_(limitsFor(config_)),
       marker_(options_.run_dir + "/time-synced"),
       clock_([this] { return marker_.exists(); }),
       core_(
-          clock_, timers_, Limits{.max_devices = device_limit_},
-          [this](const Alert&) { persistence_.importantChange(); }, randomId, maxAlertsOf(config_)),
+          clock_, timers_, limits_, [this](const Alert&) { persistence_.importantChange(); },
+          randomId, maxAlertsOf(config_)),
       persistence_(core_, clock_, timers_, persistenceConfig(options_, config_)),
       device_added_(core_.bus.subscribe<DeviceAdded>(
           [this](const DeviceAdded&) { persistence_.importantChange(); })),
@@ -159,7 +168,7 @@ std::vector<std::string> Daemon::reload() {
 }
 
 void Daemon::applyConfig(Config& next) {
-    device_limit_ = limitFor(next);
+    limits_ = limitsFor(next);
     if (!options_.state_dir && next.storage != config_.storage) {
         next.warnings.emplace_back("option storage changed, it applies after a restart");
     }
@@ -167,7 +176,7 @@ void Daemon::applyConfig(Config& next) {
     // keep their directory until the next start.
     next.storage = config_.storage;
     keepRestartOnly(config_, next);
-    core_.inventory.setLimits(Limits{.max_devices = device_limit_});
+    core_.inventory.setLimits(limits_);
     core_.inventory.setMonitoredNetworks(networksOf(next));
     applyTuning(core_, next);
     persistence_.setBudgets(next.inventory_max_kib, next.alerts_max_kib);
@@ -187,7 +196,8 @@ void Daemon::fillStatus(BlobBuilder& out) {
                             .modules = modules,
                             .time = wall_time_.state(),
                             .time_warning = wall_time_.warning(),
-                            .device_limit = device_limit_,
+                            .device_limit = limits_.max_devices,
+                            .annotation_limit = limits_.max_annotations,
                             .rss_bytes = readRssBytes(),
                             .storage_dir = dir};
     toBlob(input, clock_, out);

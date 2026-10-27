@@ -12,7 +12,7 @@
 
 namespace marmot {
 
-Core::Core(const Clock& clock, TimerFactory& timers, Limits limits,
+Core::Core(const Clock& clock, TimerFactory& timers, const Limits& limits,
            std::move_only_function<void(const Alert&)> notify, IdSource ids, size_t max_alerts)
     : inventory(clock, bus, limits),
       alerts(clock, std::move(notify), max_alerts, std::move(ids)),

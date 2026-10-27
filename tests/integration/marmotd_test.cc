@@ -194,6 +194,26 @@ TEST_CASE("an annotation survives a reload", "[marmotd]") {
     CHECK(numberAt(daemon.call("status").view(), {"counters", "device_limit"}) == 200);
 }
 
+TEST_CASE("a reload applies the annotation limit and keeps the annotations", "[marmotd]") {
+    const auto bus = startBus();
+    Marmotd daemon(*bus, kConfig);
+    REQUIRE(daemon.start());
+    const auto annotations = [&] {
+        return numberAt(daemon.call("status").view(), {"counters", "annotations"});
+    };
+    daemon.call("device_set", R"({"mac":"02:00:00:00:00:01","name":"A"})");
+    daemon.call("device_set", R"({"mac":"02:00:00:00:00:02","name":"B"})");
+    daemon.write("conf/marmot", std::string(kConfig) + "\toption max_annotations '1'\n");
+    CHECK(hasAt(daemon.call("reload").view(), {"ok"}));
+    daemon.call("device_set", R"({"mac":"02:00:00:00:00:03","name":"C"})");
+    CHECK(annotations() == 2);
+
+    daemon.write("conf/marmot", std::string(kConfig) + "\toption max_annotations '3'\n");
+    CHECK(hasAt(daemon.call("reload").view(), {"ok"}));
+    daemon.call("device_set", R"({"mac":"02:00:00:00:00:03","name":"C"})");
+    CHECK(annotations() == 3);
+}
+
 TEST_CASE("a SIGTERM writes the state and the next start loads it", "[marmotd]") {
     const auto bus = startBus();
     Marmotd daemon(*bus, kConfig);

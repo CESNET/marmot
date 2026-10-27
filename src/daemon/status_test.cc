@@ -64,6 +64,7 @@ struct Fixture {
                                 .time = time,
                                 .time_warning = std::move(time_warning),
                                 .device_limit = 500,
+                                .annotation_limit = 250,
                                 .rss_bytes = 4096,
                                 .storage_dir = dir};
         BlobBuilder out;
@@ -94,6 +95,7 @@ TEST_CASE("the status counts what the Core holds", "[status]") {
     const BlobView status = built.view();
     CHECK(numberAt(status, {"counters", "devices"}) == 1);
     CHECK(numberAt(status, {"counters", "device_limit"}) == 500);
+    CHECK(numberAt(status, {"counters", "annotation_limit"}) == 250);
     CHECK(numberAt(status, {"counters", "alerts"}) == 1);
     CHECK(numberAt(status, {"counters", "open_alerts"}) == 1);
     CHECK(numberAt(status, {"counters", "ignore_rules"}) == 0);

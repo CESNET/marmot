@@ -20,7 +20,7 @@
 	#option sensitivity 'medium'
 
 	# Device limit of the inventory. Default: 500 on routers with 128 MB of memory, 1000 from
-	# 256 MB. A larger value is clamped to the memory size / 32 KiB, with a warning.
+	# 256 MB, at least 2. A larger value is clamped to the memory size / 32 KiB, with a warning.
 	#option max_devices '1000'
 
 	# Byte budgets of inventory.jsonl and alerts.jsonl, in KiB, at least 64. Default: 5 % and
@@ -59,6 +59,12 @@
 	# Number of alerts kept in the history. Default: 1000, from 100 to 10000. Takes effect
 	# after a restart of marmotd.
 	#option max_alerts '1000'
+
+	# Number of device annotations (names, notes) that can be added. Default: max_devices / 2,
+	# from 1 to max_devices / 2 (a higher value is lowered to it, with a warning). A lower value
+	# than the number of annotations kept does not remove them, it only refuses new ones.
+	# Applies on reload.
+	#option max_annotations '500'
 
 	# Seconds to wait at start for a storage on a disk that is not mounted yet. Default: 120,
 	# from 0 to 3600, where 0 does not wait. Takes effect after a restart of marmotd.

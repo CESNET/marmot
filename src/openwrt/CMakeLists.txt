@@ -37,6 +37,7 @@ add_library(marmot_openwrt STATIC
     dynamic_library.cc
     uci.cc
     ubus.cc
+    netlink.cc
     uloop.cc
 )
 target_link_libraries(marmot_openwrt
@@ -49,6 +50,7 @@ marmot_add_unit_tests(marmot_openwrt_test
         blob_test.cc
         dynamic_library_test.cc
         uci_test.cc
+        netlink_test.cc
         ubus_test.cc
         uloop_test.cc
     LIBRARIES

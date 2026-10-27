@@ -1,0 +1,98 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "openwrt/uloop.h"
+
+namespace marmot {
+
+/// One message of a netlink datagram.
+struct NetlinkMessage {
+    uint16_t type = 0;                   ///< The message type, such as RTM_NEWNEIGH.
+    std::span<const std::byte> payload;  ///< What follows the netlink header.
+};
+
+/// The messages of one datagram.
+struct NetlinkDatagram {
+    std::vector<NetlinkMessage> messages;  ///< The well-formed messages before any damage.
+    bool malformed = false;                ///< Whether a header was truncated or had a bad length.
+};
+
+/// Splits @p bytes into messages, without trusting any length. The payloads point into @p bytes.
+NetlinkDatagram parseNetlinkDatagram(std::span<const std::byte> bytes);
+
+/// One attribute (rtattr) of a message.
+struct NetlinkAttr {
+    uint16_t type = 0;  ///< The attribute type, without the nested and byte-order flags.
+    std::span<const std::byte> data;  ///< The value, without header and padding.
+};
+
+/// Reads the attributes in @p bytes, which start after the fixed header of the message.
+///
+/// Reads with memcpy, so the bytes need no alignment.
+/// @return The attributes in order, or nullopt if one is truncated or has a bad length.
+std::optional<std::vector<NetlinkAttr>> parseNetlinkAttrs(std::span<const std::byte> bytes);
+
+/// A NETLINK_ROUTE socket on the uloop that hands out the messages it receives.
+///
+/// Without libnl, only what the sources need: multicast groups, dump requests and the received
+/// messages. Datagrams that do not come from the kernel are ignored. The Uloop must exist while
+/// the socket does.
+class NetlinkSocket {
+  public:
+    /// Receives a data message or the end of a dump (NLMSG_DONE).
+    using MessageHandler = std::move_only_function<void(const NetlinkMessage&)>;
+
+    /// Opens the socket, joins the multicast @p groups (numbers like RTNLGRP_NEIGH, not masks)
+    /// and registers it on the loop, or returns why that failed.
+    /// @param groups The multicast groups to join.
+    /// @param on_message Called for each message.
+    /// @param on_overrun Called when the kernel dropped events because the socket was too slow,
+    /// so the owner dumps again.
+    static std::expected<std::unique_ptr<NetlinkSocket>, std::string> create(
+        std::span<const unsigned> groups, MessageHandler on_message,
+        std::move_only_function<void()> on_overrun);
+
+    NetlinkSocket(const NetlinkSocket&) = delete;
+    NetlinkSocket& operator=(const NetlinkSocket&) = delete;
+    ~NetlinkSocket();
+
+    /// Asks for a dump of the entries of the message type @p type (such as RTM_GETNEIGH) of the
+    /// address @p family. The body of the request has the size of struct ndmsg, so it suits the
+    /// neighbour dumps.
+    std::expected<void, std::string> requestDump(uint16_t type, uint8_t family);
+
+    /// Returns how many datagrams were damaged: too long, truncated or with a bad length.
+    uint64_t damaged() const { return damaged_; }
+
+    /// Returns how many requests the kernel answered with an error.
+    uint64_t kernelErrors() const { return kernel_errors_; }
+
+  private:
+    /// Takes over @p fd, which is not on the loop yet.
+    NetlinkSocket(int fd, MessageHandler on_message, std::move_only_function<void()> on_overrun);
+
+    /// Reads all datagrams that wait and hands out their messages.
+    void onReadable();
+    /// Hands out the messages of one datagram and counts what is damaged.
+    void handle(std::span<const std::byte> bytes);
+
+    int fd_;                                      ///< Owned, closed by the destructor.
+    MessageHandler on_message_;                   ///< Receives the messages.
+    std::move_only_function<void()> on_overrun_;  ///< Told when events were lost.
+    std::vector<std::byte> buffer_;               ///< Receives one datagram.
+    uint32_t sequence_ = 0;                       ///< Sequence number of the last request.
+    uint64_t damaged_ = 0;                        ///< See damaged().
+    uint64_t kernel_errors_ = 0;                  ///< See kernelErrors().
+    std::unique_ptr<UloopFd> watch_;  ///< Declared last, so it is removed before the fd closes.
+};
+
+}  // namespace marmot

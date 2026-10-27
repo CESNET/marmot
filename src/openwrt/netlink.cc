@@ -1,0 +1,201 @@
+#include "openwrt/netlink.h"
+
+#include <linux/netlink.h>
+#include <sys/socket.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <array>
+#include <cerrno>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <expected>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "openwrt/uloop.h"
+
+namespace marmot {
+
+namespace {
+
+/// The size of the buffer that receives a datagram. A larger one is counted as damaged.
+constexpr size_t kBufferBytes = size_t{64} * 1024;
+
+/// The size of the receive buffer in the kernel, so that a burst of events fits.
+constexpr int kReceiveBufferBytes = 256 * 1024;
+
+/// The size of the body of a dump request, which is that of struct ndmsg.
+constexpr size_t kDumpBodyBytes = 12;
+
+/// Returns @p length rounded up to the alignment of netlink.
+constexpr size_t align(size_t length) { return (length + 3U) & ~size_t{3U}; }
+
+/// Returns the text for a failed @p what with the error number @p error.
+std::string errnoText(const char* what, int error) {
+    std::string text = what;
+    text += ": ";
+    text += std::strerror(error);
+    return text;
+}
+
+}  // namespace
+
+NetlinkDatagram parseNetlinkDatagram(std::span<const std::byte> bytes) {
+    NetlinkDatagram result;
+    while (!bytes.empty()) {
+        nlmsghdr header{};
+        if (bytes.size() < sizeof(header)) {
+            result.malformed = true;
+            break;
+        }
+        std::memcpy(&header, bytes.data(), sizeof(header));
+        if (header.nlmsg_len < sizeof(header) || header.nlmsg_len > bytes.size()) {
+            result.malformed = true;
+            break;
+        }
+        result.messages.push_back(NetlinkMessage{
+            .type = header.nlmsg_type,
+            .payload = bytes.subspan(sizeof(header), header.nlmsg_len - sizeof(header))});
+        bytes = bytes.subspan(std::min(align(header.nlmsg_len), bytes.size()));
+    }
+    return result;
+}
+
+std::optional<std::vector<NetlinkAttr>> parseNetlinkAttrs(std::span<const std::byte> bytes) {
+    std::vector<NetlinkAttr> attrs;
+    while (!bytes.empty()) {
+        // An attribute header is the length and the type, two 16 bit numbers.
+        std::array<uint16_t, 2> header{};
+        if (bytes.size() < sizeof(header)) {
+            return std::nullopt;
+        }
+        std::memcpy(header.data(), bytes.data(), sizeof(header));
+        const size_t length = header[0];
+        if (length < sizeof(header) || length > bytes.size()) {
+            return std::nullopt;
+        }
+        attrs.push_back(
+            NetlinkAttr{.type = static_cast<uint16_t>(header[1] & NLA_TYPE_MASK),
+                        .data = bytes.subspan(sizeof(header), length - sizeof(header))});
+        bytes = bytes.subspan(std::min(align(length), bytes.size()));
+    }
+    return attrs;
+}
+
+std::expected<std::unique_ptr<NetlinkSocket>, std::string> NetlinkSocket::create(
+    std::span<const unsigned> groups, MessageHandler on_message,
+    std::move_only_function<void()> on_overrun) {
+    const int fd = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC | SOCK_NONBLOCK, NETLINK_ROUTE);
+    if (fd < 0) {
+        return std::unexpected(errnoText("cannot open a netlink socket", errno));
+    }
+    // From here on the object owns the descriptor.
+    std::unique_ptr<NetlinkSocket> self(
+        new NetlinkSocket(fd, std::move(on_message), std::move(on_overrun)));
+    sockaddr_nl address{};
+    address.nl_family = AF_NETLINK;
+    if (bind(fd, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0) {
+        return std::unexpected(errnoText("cannot bind the netlink socket", errno));
+    }
+    const auto join = [fd](unsigned group) {
+        return setsockopt(fd, SOL_NETLINK, NETLINK_ADD_MEMBERSHIP, &group, sizeof(group)) == 0;
+    };
+    if (!std::ranges::all_of(groups, join)) {
+        return std::unexpected(errnoText("cannot join a netlink group", errno));
+    }
+    // A smaller buffer than asked for is no failure, it only makes an overrun likelier.
+    // NOLINTNEXTLINE(misc-include-cleaner)
+    setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &kReceiveBufferBytes, sizeof(kReceiveBufferBytes));
+    auto watch = UloopFd::add(fd, [raw = self.get()] { raw->onReadable(); });
+    if (!watch) {
+        return std::unexpected(watch.error());
+    }
+    self->watch_ = std::move(*watch);
+    return self;
+}
+
+NetlinkSocket::NetlinkSocket(int fd, MessageHandler on_message,
+                             std::move_only_function<void()> on_overrun)
+    : fd_(fd),
+      on_message_(std::move(on_message)),
+      on_overrun_(std::move(on_overrun)),
+      buffer_(kBufferBytes) {}
+
+NetlinkSocket::~NetlinkSocket() {
+    watch_.reset();
+    close(fd_);
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+std::expected<void, std::string> NetlinkSocket::requestDump(uint16_t type, uint8_t family) {
+    std::array<std::byte, sizeof(nlmsghdr) + kDumpBodyBytes> request{};
+    nlmsghdr header{};
+    header.nlmsg_len = static_cast<uint32_t>(request.size());
+    header.nlmsg_type = type;
+    header.nlmsg_flags = NLM_F_REQUEST | NLM_F_DUMP;
+    header.nlmsg_seq = ++sequence_;
+    std::memcpy(request.data(), &header, sizeof(header));
+    request[sizeof(header)] = static_cast<std::byte>(family);
+    sockaddr_nl kernel{};
+    kernel.nl_family = AF_NETLINK;
+    const ssize_t sent = sendto(fd_, request.data(), request.size(), 0,
+                                reinterpret_cast<const sockaddr*>(&kernel), sizeof(kernel));
+    if (sent < 0 || std::cmp_not_equal(sent, request.size())) {
+        return std::unexpected(errnoText("cannot send the netlink request", errno));
+    }
+    return {};
+}
+
+void NetlinkSocket::handle(std::span<const std::byte> bytes) {
+    const NetlinkDatagram datagram = parseNetlinkDatagram(bytes);
+    for (const NetlinkMessage& message : datagram.messages) {
+        if (message.type == NLMSG_ERROR) {
+            // An acknowledgement has the error code 0.
+            nlmsgerr error{};
+            if (message.payload.size() < sizeof(error)) {
+                ++damaged_;
+            } else {
+                std::memcpy(&error, message.payload.data(), sizeof(error));
+                kernel_errors_ += error.error != 0 ? 1 : 0;
+            }
+        } else if (message.type != NLMSG_NOOP) {
+            on_message_(message);
+        }
+    }
+    if (datagram.malformed) {
+        ++damaged_;
+    }
+}
+
+void NetlinkSocket::onReadable() {
+    while (true) {
+        sockaddr_nl from{};
+        socklen_t from_length = sizeof(from);
+        // MSG_TRUNC makes the result the real size, so a datagram that did not fit is seen.
+        const ssize_t received = recvfrom(fd_, buffer_.data(), buffer_.size(), MSG_TRUNC,
+                                          reinterpret_cast<sockaddr*>(&from), &from_length);
+        if (received < 0 && errno == ENOBUFS) {
+            on_overrun_();
+        } else if (received < 0 && errno != EINTR) {
+            // EAGAIN: everything is read. Anything else repeats on the next readiness.
+            return;
+        } else if (received >= 0 && from.nl_pid == 0) {
+            // Only the kernel (port 0) is trusted.
+            if (std::cmp_greater(received, buffer_.size())) {
+                ++damaged_;
+            } else {
+                handle(std::span<const std::byte>(buffer_.data(), static_cast<size_t>(received)));
+            }
+        }
+    }
+}
+
+}  // namespace marmot

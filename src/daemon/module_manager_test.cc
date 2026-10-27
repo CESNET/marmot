@@ -224,9 +224,8 @@ TEST_CASE("a settings entry for a module that is not there is ignored", "[module
     CHECK(f.manager.status().modules.size() == 2);
 }
 
-TEST_CASE("there are no built-in modules yet and no plugin directory is no error", "[modules]") {
+TEST_CASE("no plugin directory is no error", "[modules]") {
     Fixture f;
-    f.manager.addBuiltIns();
     f.manager.loadPlugins("/nonexistent/marmot/modules");
     CHECK(f.manager.status().modules.size() == 2);
     CHECK(f.manager.status().errors.empty());

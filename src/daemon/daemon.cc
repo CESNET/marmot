@@ -14,10 +14,12 @@
 #include "core/core.h"
 #include "core/events.h"
 #include "core/inventory.h"
+#include "core/module.h"
 #include "core/random_id.h"
 #include "core/subject.h"
 #include "core/tuning.h"
 #include "daemon/api.h"
+#include "daemon/builtin_modules.h"
 #include "daemon/config.h"
 #include "daemon/log.h"
 #include "daemon/module_manager.h"
@@ -135,7 +137,9 @@ void Daemon::onStorageReady() {
     if (!persistence_.storageAvailable()) {
         logWarning("storage unavailable, running without persistence");
     }
-    modules_.addBuiltIns();
+    for (std::unique_ptr<Module>& module : builtInModules(*connection_)) {
+        modules_.add(std::move(module));
+    }
     modules_.loadPlugins(options_.plugin_dir);
     persistence_.resolveOrphans(modules_.alertTypes(config_.modules));
     modules_.apply(config_.modules);
@@ -195,9 +199,10 @@ void Daemon::fillStatus(BlobBuilder& out) {
 }
 
 void Daemon::shutdown() {
+    // The modules may have calls pending on the connection.
+    modules_.stop();
     api_.reset();
     connection_.reset();
-    modules_.stop();
     persistence_.flush();
     logInfo("stopped");
 }

@@ -1,19 +1,16 @@
 #include "daemon/builtin_modules.h"
 
-#include <array>
-#include <span>
+#include <memory>
+#include <vector>
 
-#include "core/plugin.h"
+#include "core/module.h"
+#include "openwrt/ubus.h"
 
 namespace marmot {
 
-namespace {
-
-/// The modules that are built in.
-constexpr std::array<ModuleFactory, 0> kBuiltIn = {};
-
-}  // namespace
-
-std::span<const ModuleFactory> builtInModules() { return kBuiltIn; }
+std::vector<std::unique_ptr<Module>> builtInModules(UbusConnection& /*connection*/) {
+    std::vector<std::unique_ptr<Module>> modules;
+    return modules;
+}
 
 }  // namespace marmot

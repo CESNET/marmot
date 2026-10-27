@@ -49,9 +49,6 @@ class ModuleManager {
     /// Stops the modules, then unloads the plugins.
     ~ModuleManager();
 
-    /// Registers the modules that are built in.
-    void addBuiltIns();
-
     /// Registers @p module. A name that is registered already is refused and reported in the
     /// status.
     void add(std::unique_ptr<Module> module);

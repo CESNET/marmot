@@ -20,7 +20,6 @@
 #include "core/module.h"
 #include "core/plugin.h"
 #include "core/timer.h"
-#include "daemon/builtin_modules.h"
 #include "daemon/config.h"
 #include "openwrt/dynamic_library.h"
 
@@ -83,12 +82,6 @@ ModuleManager::ModuleManager(Core& core, TimerFactory& timers, const Clock& cloc
     : core_(core), timers_(timers), clock_(clock) {}
 
 ModuleManager::~ModuleManager() { stop(); }
-
-void ModuleManager::addBuiltIns() {
-    for (const ModuleFactory create : builtInModules()) {
-        add(create());
-    }
-}
 
 void ModuleManager::add(std::unique_ptr<Module> module) {
     const std::string name(module->name());

@@ -211,9 +211,6 @@ void toBlob(const StatusInput& input, const Clock& clock, BlobBuilder& out) {
     {
         const auto table = out.openTable("config");
         addStrings(out, "networks", input.config.networks);
-        addStrings(out, "credentials",
-                   std::vector<std::string>(input.config.credentials.begin(),
-                                            input.config.credentials.end()));
         out.addBool("setup_done", input.config.setup_done);
     }
     addStrings(out, "warnings", collectWarnings(input));

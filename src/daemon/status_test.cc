@@ -41,7 +41,6 @@ struct Fixture {
     Fixture() {
         core.inventory.restoreDevice(Device(mac(1)));
         core.alerts.set(AlertType::kDeviceGone, mac(1), "", true);
-        config.credentials = {"switch1"};
         config.warnings = {"option storage ignored"};
         health.storage = StorageState::kReady;
         modules.modules.push_back(
@@ -186,15 +185,6 @@ TEST_CASE("the status lists the modules with their counters", "[status]") {
     CHECK(stringAt(modules[0], {"state"}) == "running");
     CHECK(flagAt(modules[0], {"enabled"}));
     CHECK(numberAt(modules[0], {"counters", "seen"}) == 3);
-}
-
-TEST_CASE("the status reports credentials by name only", "[status]") {
-    const Fixture f;
-    const BlobBuilder status = f.build();
-    const std::string text = status.toJson();
-    CHECK(text.find("switch1") != std::string::npos);
-    CHECK(text.find("community") == std::string::npos);
-    CHECK(itemsAt(status.view(), {"config", "credentials"}).size() == 1);
 }
 
 TEST_CASE("the warnings gather time, storage, configuration and plugin problems", "[status]") {

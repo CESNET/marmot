@@ -242,21 +242,6 @@ void readMarmot(const std::string& confdir, Config& config) {
     }
 }
 
-/// Records which credentials exist. Only the section names are read, never an option.
-void readSecrets(const std::string& confdir, Config& config) {
-    const auto package = loadPackage(confdir, "marmot_secrets", config);
-    if (!package) {
-        return;
-    }
-    for (const UciSection& section : package->sections()) {
-        if (section.anonymous()) {
-            config.warnings.emplace_back("a section of marmot_secrets without a name ignored");
-        } else {
-            config.credentials.emplace(section.name());
-        }
-    }
-}
-
 /// Reads the mount points that the system mounts at boot.
 void readFstab(const std::string& confdir, Config& config) {
     const auto package = loadPackage(confdir, "fstab", config);
@@ -304,7 +289,6 @@ std::optional<uint64_t> readKilobytes(const std::string& path, std::string_view 
 Config loadConfig(const std::string& confdir) {
     Config config;
     readMarmot(confdir, config);
-    readSecrets(confdir, config);
     readFstab(confdir, config);
     return config;
 }

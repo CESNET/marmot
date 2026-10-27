@@ -18,9 +18,8 @@ The OpenWrt packages are built from this repository by [feed-the-marmots](https:
 
 marmotd works without configuration: every option has a default in the code, so
 `/etc/config/marmot` holds only what differs from it. All options are described in
-[docs/marmot.uci.example](docs/marmot.uci.example). Credentials live in
-`/etc/config/marmot_secrets`, described in
-[docs/marmot_secrets.uci.example](docs/marmot_secrets.uci.example).
+[docs/marmot.uci.example](docs/marmot.uci.example). Credentials are options of the
+section that uses them. The file is root-only (mode 0600) because it holds credentials.
 
 ## Setup
 

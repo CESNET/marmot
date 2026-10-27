@@ -4,8 +4,9 @@
 # `ubus call marmot status` (warnings), they never stop the daemon. Apply changes with
 # `ubus call marmot reload` (the init script's reload), which keeps the collected state.
 #
-# Credentials do not belong here but in /etc/config/marmot_secrets
-# (see marmot_secrets.uci.example).
+# Credentials (webhook URLs, tokens, communities) are options of the section that uses them. The
+# file is root-only (mode 0600) because it holds credentials, and `ubus call marmot status` never
+# returns their values.
 
 #config main 'main'
 	# Directory of the state files (absolute path). A USB disk or NAS keeps more history.

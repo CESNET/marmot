@@ -4,7 +4,6 @@
 #include <cstdint>
 #include <map>
 #include <optional>
-#include <set>
 #include <string>
 #include <vector>
 
@@ -32,7 +31,7 @@ struct ModuleSetting {
 };
 
 /// The configuration of marmotd, read from the UCI packages `marmot` (the section `config main
-/// 'main'` and the `module` sections) and `marmot_secrets`.
+/// 'main'` and the `module` sections).
 ///
 /// Every field has a default, so a missing or damaged file still gives a usable configuration.
 /// Whatever was ignored is reported in @c warnings, which the `status` call shows.
@@ -64,7 +63,6 @@ struct Config {
     /// Advanced: wait for the storage to be mounted.
     Duration mount_wait = PersistenceConfig{}.mount_wait;
     std::vector<ModuleSetting> modules;      ///< The `module` sections, in file order.
-    std::set<std::string> credentials;       ///< Names of the sections of `marmot_secrets`.
     std::vector<std::string> fstab_targets;  ///< Mount points from the `fstab` package.
     std::vector<std::string> warnings;       ///< What was ignored and why.
 };

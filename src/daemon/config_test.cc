@@ -4,7 +4,6 @@
 #include <chrono>
 #include <cstdint>
 #include <optional>
-#include <set>
 #include <string>
 #include <vector>
 
@@ -52,7 +51,6 @@ TEST_CASE("a missing configuration gives the defaults without a warning", "[conf
     CHECK_FALSE(config.max_devices.has_value());
     CHECK_FALSE(config.setup_done);
     CHECK(config.modules.empty());
-    CHECK(config.credentials.empty());
     CHECK(config.warnings.empty());
 }
 
@@ -276,18 +274,6 @@ TEST_CASE("a syntax error gives the defaults and a warning, not a failure", "[co
     const Config config = loadConfig(dir.path());
     CHECK(config.storage == Config::kDefaultStorage);
     CHECK(warned(config, "defaults are used"));
-}
-
-TEST_CASE("the credential sections are listed by name only", "[config]") {
-    const test::TempDir dir;
-    dir.write("marmot_secrets",
-              "config snmp_v2 'switch1'\n\toption community 'hunter2'\n"
-              "config smtp 'mail'\n\toption password 'hunter3'\n"
-              "config smtp\n\toption password 'hunter4'\n");
-    const Config config = loadConfig(dir.path());
-    CHECK(config.credentials == std::set<std::string>{"mail", "switch1"});
-    CHECK(config.warnings.size() == 1);
-    CHECK_FALSE(warned(config, "hunter"));
 }
 
 TEST_CASE("the mount points come from the fstab package", "[config]") {

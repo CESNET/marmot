@@ -1,13 +1,12 @@
 #pragma once
 
-#include <algorithm>
-#include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <functional>
 #include <tuple>
 #include <utility>
+#include <vector>
 
+#include "core/contract.h"
 #include "core/events.h"
 
 namespace marmot {
@@ -65,8 +64,8 @@ class Subscription {
 /// Delivers the domain events from the Inventory to their subscribers.
 ///
 /// Subscription is per event type and dispatch is synchronous, in subscription order. A handler
-/// may subscribe, drop any subscription, including its own, and publish. A dropped subscriber is
-/// not called afterwards, and a new one is not called for the event in progress.
+/// may publish, also an event of its own type, but must not subscribe or drop a subscription,
+/// which aborts. Subscriptions are made and dropped outside of a dispatch.
 class EventBus {
   public:
     EventBus() = default;
@@ -76,13 +75,17 @@ class EventBus {
 
     /// Calls @p handler for every published event of type @p E until the handle is reset.
     ///
-    /// @p E is one of the types in `core/events.h`. Other types do not compile.
+    /// @p E is one of the types in `core/events.h`. Other types do not compile. Aborts during a
+    /// dispatch.
     /// @tparam E Event type.
     template <typename E>
     [[nodiscard]] Subscription subscribe(std::move_only_function<void(const E&)> handler) {
-        auto& slots = std::get<std::deque<Slot<E>>>(slots_);
+        if (dispatching_ > 0) {
+            contractViolation("EventBus::subscribe: called during a dispatch");
+        }
         const uint64_t id = next_id_++;
-        slots.push_back(Slot<E>{.id = id, .removed = false, .handler = std::move(handler)});
+        std::get<std::vector<Slot<E>>>(slots_).push_back(
+            Slot<E>{.id = id, .handler = std::move(handler)});
         return Subscription(*this, id, &EventBus::remove<E>);
     }
 
@@ -90,21 +93,12 @@ class EventBus {
     /// @tparam E Event type.
     template <typename E>
     void publish(const E& event) {
-        auto& slots = std::get<std::deque<Slot<E>>>(slots_);
-        // Slots added by handlers are not called for this event.
-        const size_t count = slots.size();
+        // Publishing from a handler is safe, because nothing changes the slots during a dispatch.
         ++dispatching_;
-        for (size_t i = 0; i < count; ++i) {
-            Slot<E>& slot = slots[i];
-            if (!slot.removed) {
-                slot.handler(event);
-            }
+        for (Slot<E>& slot : std::get<std::vector<Slot<E>>>(slots_)) {
+            slot.handler(event);
         }
         --dispatching_;
-        if (dispatching_ == 0) {
-            // A handler may have dropped subscriptions of any type.
-            std::apply([](auto&... all) { (eraseRemoved(all), ...); }, slots_);
-        }
     }
 
   private:
@@ -113,38 +107,25 @@ class EventBus {
     template <typename E>
     struct Slot {
         uint64_t id;                                      ///< Identifies the subscriber.
-        bool removed;                                     ///< Dropped while a dispatch was running.
         std::move_only_function<void(const E&)> handler;  ///< Called for each event.
     };
 
-    /// Drops the subscriber @p id (deferred while a dispatch is running).
+    /// Drops the subscriber @p id. Aborts during a dispatch.
     template <typename E>
     static void remove(EventBus& bus, uint64_t id) {
-        auto& slots = std::get<std::deque<Slot<E>>>(bus.slots_);
-        const auto slot = std::ranges::find(slots, id, &Slot<E>::id);
-        if (slot != slots.end()) {
-            slot->removed = true;
+        if (bus.dispatching_ > 0) {
+            contractViolation("Subscription: dropped during a dispatch");
         }
-        if (bus.dispatching_ == 0) {
-            eraseRemoved(slots);
-        }
+        std::erase_if(std::get<std::vector<Slot<E>>>(bus.slots_),
+                      [id](const Slot<E>& slot) { return slot.id == id; });
     }
 
-    /// Erases the slots marked as removed.
-    template <typename E>
-    static void eraseRemoved(std::deque<Slot<E>>& slots) {
-        std::erase_if(slots, [](const Slot<E>& slot) { return slot.removed; });
-    }
-
-    // Deques: adding a slot does not move the ones whose handlers are running. Slots are only
-    // erased when no dispatch is running (then of all types), so a handler may drop its own
-    // subscription and one of another type is destroyed when the dispatch ends.
-    std::tuple<std::deque<Slot<DeviceAdded>>, std::deque<Slot<PresenceChanged>>,
-               std::deque<Slot<AddressAssigned>>, std::deque<Slot<AttachmentChanged>>,
-               std::deque<Slot<LinkChanged>>, std::deque<Slot<InterfaceChanged>>,
-               std::deque<Slot<ServiceOpened>>>
+    std::tuple<std::vector<Slot<DeviceAdded>>, std::vector<Slot<PresenceChanged>>,
+               std::vector<Slot<AddressAssigned>>, std::vector<Slot<AttachmentChanged>>,
+               std::vector<Slot<LinkChanged>>, std::vector<Slot<InterfaceChanged>>,
+               std::vector<Slot<ServiceOpened>>>
         slots_;                 ///< Subscribers in subscription order, per event type.
-    unsigned dispatching_ = 0;  ///< Nesting depth of publish() calls, over all types.
+    unsigned dispatching_ = 0;  ///< Nesting depth of publish() calls, only for the contract.
     uint64_t next_id_ = 1;      ///< Next subscription id.
 };
 

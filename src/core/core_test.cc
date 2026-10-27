@@ -104,6 +104,50 @@ TEST_CASE("devices are aged out only once the wall time is usable", "[core]") {
     CHECK(f.notified[1].resolved.has_value());
 }
 
+TEST_CASE("the first use of the wall time starts the learning once", "[core]") {
+    Fixture f;
+    CHECK(f.core.learning());
+    CHECK_FALSE(f.core.learningStart().has_value());
+
+    const Clock::WallTime first = f.clock.wallNow();
+    f.core.onWallTimeUsable();
+    CHECK(f.core.learningStart() == first);
+
+    // A sync after a fallback moves the wall time, not the start.
+    f.clock.setWallTime(first + hours{3});
+    f.core.onWallTimeUsable();
+    CHECK(f.core.learningStart() == first);
+}
+
+TEST_CASE("a learning start that lies after the wall time is moved back to it", "[core]") {
+    Fixture f;
+    f.core.restoreLearningStart(f.clock.wallNow() + 5 * kDay);
+    f.core.onWallTimeUsable();
+    CHECK(f.core.learningStart() == f.clock.wallNow());
+    f.core.restoreLearningStart(f.clock.wallNow() + hours{1});
+    CHECK(f.core.learningStart() == f.clock.wallNow());
+}
+
+TEST_CASE("the learning lasts 24 hours of wall time", "[core]") {
+    Fixture f;
+    f.core.onWallTimeUsable();
+    CHECK(f.core.learning());
+    f.clock.advance(Core::kLearningPeriod - seconds{1});
+    CHECK(f.core.learning());
+    f.clock.advance(seconds{1});
+    CHECK_FALSE(f.core.learning());
+}
+
+TEST_CASE("a restored learning start is kept and counts as learning until the wall time is usable",
+          "[core]") {
+    Fixture f;
+    f.core.restoreLearningStart(f.clock.wallNow() - 2 * kDay);
+    CHECK(f.core.learning());
+    f.core.onWallTimeUsable();
+    CHECK(f.core.learningStart() == f.clock.wallNow() - 2 * kDay);
+    CHECK_FALSE(f.core.learning());
+}
+
 TEST_CASE("the hook before the housekeeping runs before the ageing", "[core]") {
     Fixture f;
     f.seen(1);

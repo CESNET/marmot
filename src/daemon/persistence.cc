@@ -89,8 +89,7 @@ uint64_t fileSize(const std::string& path) {
 
 /// Returns the seconds of the wall clock for @p time, for the header of a file with times.
 int64_t epochSeconds(const Clock& clock, TimePoint time) {
-    return std::chrono::duration_cast<std::chrono::seconds>(clock.toWall(time).time_since_epoch())
-        .count();
+    return wallEpochSeconds(clock.toWall(time));
 }
 
 /// Returns the wall time that @p seconds after the epoch name.
@@ -160,8 +159,9 @@ void noteRead(const JsonlResult& result, FileHealth& health) {
 
 /// Loads `user.jsonl` from @p dir. The annotations go into @p core, the ignore rules into
 /// @p snapshot, at most AlertManager::kMaxIgnoreRules of them.
+/// @p learning_written receives the learning start of the file, if it has one.
 FileHealth loadUser(const ReadJsonlFn& read, const std::string& dir, Core& core,
-                    AlertSnapshot& snapshot) {
+                    AlertSnapshot& snapshot, std::optional<Clock::WallTime>& learning_written) {
     FileHealth health;
     health.load = LoadState::kLoaded;
     const JsonlResult result = read(dir + "/user.jsonl", [&](const BlobView& record) {
@@ -169,6 +169,16 @@ FileHealth loadUser(const ReadJsonlFn& read, const std::string& dir, Core& core,
         if (type == "annotation") {
             auto item = annotationFromBlob(record);
             if (!item || !core.inventory.restoreAnnotation(item->first, std::move(item->second))) {
+                ++health.records_skipped;
+            }
+        } else if (type == "setup") {
+            // A wall time, so it is not converted with the load offset.
+            const auto started = record.find("learning_started");
+            const auto seconds = started ? started->asInt64() : std::nullopt;
+            if (seconds && *seconds >= 0 && *seconds <= kMaxEpochSeconds) {
+                learning_written = wallTimeOf(*seconds);
+                core.restoreLearningStart(*learning_written);
+            } else {
                 ++health.records_skipped;
             }
         } else if (type == "ignore") {
@@ -472,7 +482,7 @@ void Persistence::loadAll() {
     core_.setLoadOffset(load_offset);
     const LoadTimes load_times{.offset = load_offset, .latest = newest.value_or(kMaxEpochSeconds)};
     AlertSnapshot saved;
-    health_.user = loadUser(seams_.read_jsonl, config_.dir, core_, saved);
+    health_.user = loadUser(seams_.read_jsonl, config_.dir, core_, saved, learning_written_);
     restoreInventory(seams_.read_jsonl, config_.dir, load_times, core_, health_);
     restoreAlerts(seams_.read_jsonl, config_.dir, load_times, config_.max_alerts, health_.alerts,
                   saved);
@@ -585,6 +595,15 @@ bool Persistence::saveUser() {
             if (auto done = add(record); !done) {
                 return done;
             }
+        }
+        if (const auto start = core_.learningStart()) {
+            BlobBuilder record;
+            record.addString("type", "setup");
+            record.addInt64("learning_started", wallEpochSeconds(*start));
+            if (auto done = add(record); !done) {
+                return done;
+            }
+            learning_written_ = start;
         }
         for (const IgnoreRule& rule : core_.alerts.ignoreRules()) {
             BlobBuilder record;
@@ -725,10 +744,18 @@ std::expected<void, std::string> Persistence::alertAcked() {
 
 void Persistence::importantChange() { snapshot_pending_ = true; }
 
+void Persistence::noteLearningStart() {
+    // The Core sets the start the first time the wall time is usable, and may move it back.
+    if (core_.learningStart() != learning_written_) {
+        user_dirty_ = true;
+    }
+}
+
 void Persistence::flush() {
     if (state_ != StorageState::kReady) {
         return;
     }
+    noteLearningStart();
     if (user_dirty_ && saveUser()) {
         user_dirty_ = false;
     }
@@ -736,6 +763,7 @@ void Persistence::flush() {
 }
 
 void Persistence::tick() {
+    noteLearningStart();
     if (user_dirty_ && saveUser()) {
         user_dirty_ = false;
     }

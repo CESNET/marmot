@@ -113,8 +113,10 @@ bool storageMounted(const std::string& storage, const std::vector<std::string>& 
 
 /// Keeps the state of the Core in three files and loads it back.
 ///
-/// - `user.jsonl`: annotations and ignore rules. Written at once when they change, as soon as
-///   the storage is ready.
+/// - `user.jsonl`: annotations, ignore rules and the `setup` record with the wall time that the
+///   learning period started at (not converted with a load offset). Written at once when the
+///   annotations or rules change, as soon as the storage is ready, and by the next tick after
+///   the learning start is set.
 /// - `inventory.jsonl`: interfaces, ports and devices, most important first, within a byte
 ///   budget. Its header says when the process started and when the file was saved.
 /// - `alerts.jsonl`: the open alerts, then the others newest first, within a budget. Its header
@@ -250,6 +252,8 @@ class Persistence {
     bool saveAlerts();
     /// Writes the inventory and the alerts.
     void snapshot();
+    /// Queues `user.jsonl` for writing if the learning start of the Core is not the one in it.
+    void noteLearningStart();
     /// Housekeeping: writes what is due.
     void tick();
 
@@ -271,7 +275,9 @@ class Persistence {
     uint64_t too_long_alerts_ = 0;     ///< Records the last write of `alerts.jsonl` left out.
     bool user_dirty_ = false;          ///< `user.jsonl` has to be written.
     bool alerts_dirty_ = false;        ///< `alerts.jsonl` has to be written.
-    bool snapshot_pending_ = false;    ///< An important change waits for a snapshot.
+    /// The learning start that `user.jsonl` holds, as loaded or written.
+    std::optional<Clock::WallTime> learning_written_;
+    bool snapshot_pending_ = false;          ///< An important change waits for a snapshot.
     std::move_only_function<void()> ready_;  ///< Called when the storage is decided.
     std::unique_ptr<Timer> poll_timer_;      ///< Polls the mount point.
     std::unique_ptr<Timer> tick_timer_;      ///< Runs tick().

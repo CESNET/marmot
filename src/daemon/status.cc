@@ -213,6 +213,10 @@ void toBlob(const StatusInput& input, const Clock& clock, BlobBuilder& out) {
         addStrings(out, "networks", input.config.networks);
         out.addBool("setup_done", input.config.setup_done);
     }
+    out.addBool("learning", input.core.learning());
+    if (const auto start = input.core.learningStart()) {
+        out.addInt64("learning_until", wallEpochSeconds(*start + Core::kLearningPeriod));
+    }
     addStrings(out, "warnings", collectWarnings(input));
 }
 

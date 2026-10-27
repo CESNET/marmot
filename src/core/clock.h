@@ -1,12 +1,18 @@
 #pragma once
 
 #include <chrono>
+#include <cstdint>
 
 /// The domain model and logic of the Marmot daemon, free of OpenWrt libraries.
 namespace marmot {
 
 /// The difference of two time points, in steady-clock ticks.
 using Duration = std::chrono::steady_clock::duration;
+
+/// Returns the whole seconds of the wall time @p time since the epoch.
+inline int64_t wallEpochSeconds(std::chrono::system_clock::time_point time) {
+    return std::chrono::duration_cast<std::chrono::seconds>(time.time_since_epoch()).count();
+}
 
 /// Monotonic time for durations, and wall time only for labels.
 ///

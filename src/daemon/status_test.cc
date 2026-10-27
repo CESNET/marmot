@@ -1,6 +1,7 @@
 #include "daemon/status.h"
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -185,6 +186,24 @@ TEST_CASE("the status lists the modules with their counters", "[status]") {
     CHECK(stringAt(modules[0], {"state"}) == "running");
     CHECK(flagAt(modules[0], {"enabled"}));
     CHECK(numberAt(modules[0], {"counters", "seen"}) == 3);
+}
+
+TEST_CASE("the status reports the learning", "[status]") {
+    Fixture f;
+    BlobBuilder built = f.build();
+    CHECK(flagAt(built.view(), {"learning"}));
+    CHECK_FALSE(hasAt(built.view(), {"learning_until"}));
+
+    f.core.onWallTimeUsable();
+    built = f.build();
+    const int64_t until = std::chrono::duration_cast<std::chrono::seconds>(
+                              (f.clock.wallNow() + Core::kLearningPeriod).time_since_epoch())
+                              .count();
+    CHECK(numberAt(built.view(), {"learning_until"}) == until);
+    CHECK(flagAt(built.view(), {"learning"}));
+
+    f.clock.advance(Core::kLearningPeriod);
+    CHECK_FALSE(flagAt(f.build().view(), {"learning"}));
 }
 
 TEST_CASE("the warnings gather time, storage, configuration and plugin problems", "[status]") {

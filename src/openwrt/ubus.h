@@ -5,6 +5,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "openwrt/blob.h"
@@ -22,6 +23,8 @@ enum class UbusStatus : uint8_t {
     kUnknownError,      ///< Anything else.
 };
 
+class UbusCall;
+
 /// A connection to ubusd, served by the uloop.
 ///
 /// The Uloop must be created before and destroyed after the connection. Losing the connection
@@ -38,6 +41,22 @@ class UbusConnection {
     UbusConnection& operator=(const UbusConnection&) = delete;
     ~UbusConnection();
 
+    /// Receives the end of a call: how it ended and the reply, an empty table if there was none.
+    /// The reply is valid only during the callback. The callback may destroy its UbusCall.
+    using CallCallback = std::move_only_function<void(UbusStatus, const BlobView&)>;
+
+    /// Calls @p method of @p object without waiting, and runs @p callback once when it ends.
+    ///
+    /// The callback never runs before this function returns. Destroying the result before then
+    /// cancels the call, and the callback does not run. The lookup of the object is synchronous
+    /// and may run the callbacks of other pending calls.
+    /// @return The pending call, or kNotFound if the object is not on the bus, or kUnknownError
+    /// if the request could not be sent.
+    std::expected<std::unique_ptr<UbusCall>, UbusStatus> call(const std::string& object,
+                                                              std::string_view method,
+                                                              const BlobBuilder& arguments,
+                                                              CallCallback callback);
+
     /// Returns the libubus context, for the other wrappers and for tests.
     ubus_context* context() { return context_; }
 
@@ -46,6 +65,27 @@ class UbusConnection {
     explicit UbusConnection(ubus_context* context) : context_(context) {}
 
     ubus_context* context_;  ///< Owned, freed by the destructor.
+};
+
+/// A call that waits for its reply. Destroying it cancels the call.
+///
+/// It must be destroyed before the connection.
+class UbusCall {
+  public:
+    UbusCall(const UbusCall&) = delete;
+    UbusCall& operator=(const UbusCall&) = delete;
+
+    /// Cancels the call if it is still pending.
+    ~UbusCall();
+
+  private:
+    friend class UbusConnection;
+    struct Impl;
+
+    /// Takes over @p impl, whose request is sent.
+    explicit UbusCall(std::unique_ptr<Impl> impl);
+
+    std::unique_ptr<Impl> impl_;  ///< The C request and the callback behind it.
 };
 
 /// An object on the bus with methods that C++ callables serve.

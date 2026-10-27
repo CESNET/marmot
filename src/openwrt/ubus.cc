@@ -8,10 +8,13 @@ extern "C" {
 }
 
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <expected>
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -40,6 +43,26 @@ int toUbusCode(UbusStatus status) {
     return UBUS_STATUS_UNKNOWN_ERROR;
 }
 
+/// Maps the code @p code that a call ended with to the status that the caller sees.
+UbusStatus fromUbusCode(int code) {
+    switch (code) {
+        case UBUS_STATUS_OK:
+            return UbusStatus::kOk;
+        case UBUS_STATUS_INVALID_ARGUMENT:
+            return UbusStatus::kInvalidArgument;
+        case UBUS_STATUS_NOT_FOUND:
+        case UBUS_STATUS_METHOD_NOT_FOUND:
+            return UbusStatus::kNotFound;
+        case UBUS_STATUS_PERMISSION_DENIED:
+            return UbusStatus::kPermissionDenied;
+        case UBUS_STATUS_NOT_SUPPORTED:
+            return UbusStatus::kNotSupported;
+        default:
+            break;
+    }
+    return UbusStatus::kUnknownError;
+}
+
 /// The largest reply that is sent. ubusd drops a client that sends a message above 1 MiB, and
 /// libubus then ends the loop, so a long reply must fail instead. The margin is for the headers.
 constexpr size_t kMaxReplyBytes = (1U << 20) - 4096;
@@ -58,6 +81,77 @@ std::expected<std::unique_ptr<UbusConnection>, std::string> UbusConnection::conn
 }
 
 UbusConnection::~UbusConnection() { ubus_free(context_); }
+
+/// The C request of a call, with the callback and the reply kept until the call ends.
+///
+/// It derives from ubus_request, so that the C callbacks can get back to this struct.
+struct UbusCall::Impl : ubus_request {
+    /// Starts with an empty request that is not sent yet.
+    Impl() : ubus_request{} {}
+
+    /// Keeps a copy of the reply, because the data of the callback is gone after it returns.
+    static void onData(ubus_request* request, int /*type*/, blob_attr* message) {
+        Impl& self = *static_cast<Impl*>(request);
+        // Words, so that the copy is aligned like a blob.
+        self.reply.assign((blob_pad_len(message) + 3) / 4, 0);
+        std::memcpy(self.reply.data(), message, blob_pad_len(message));
+    }
+
+    /// Ends the call: hands the reply to the callback, which may destroy the call.
+    static void onComplete(ubus_request* request, int code) {
+        Impl& self = *static_cast<Impl*>(request);
+        self.finished = true;
+        // Moved out, because the callback may destroy this struct and itself with it.
+        UbusConnection::CallCallback callback = std::move(self.callback);
+        std::vector<uint32_t> reply = std::move(self.reply);
+        const blob_attr* head =
+            reply.empty() ? nullptr : reinterpret_cast<const blob_attr*>(reply.data());
+        std::optional<BlobView> view = BlobView::parse(head);
+        if (!view) {
+            // A reply that is not well formed counts as no reply.
+            view = BlobView::parse(nullptr);
+        }
+        // An empty table always parses, the check only keeps the optional honest.
+        if (view) {
+            callback(fromUbusCode(code), *view);
+        }
+    }
+
+    ubus_context* owner = nullptr;          ///< Connection that the request was sent on.
+    UbusConnection::CallCallback callback;  ///< Receives the end of the call.
+    std::vector<uint32_t> reply;            ///< Copy of the reply data, empty if there was none.
+    bool finished = false;  ///< Whether onComplete() ran, so the request is not pending.
+};
+
+UbusCall::UbusCall(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
+
+UbusCall::~UbusCall() {
+    // Aborting does not run the completion callback.
+    if (!impl_->finished) {
+        ubus_abort_request(impl_->owner, impl_.get());
+    }
+}
+
+std::expected<std::unique_ptr<UbusCall>, UbusStatus> UbusConnection::call(
+    const std::string& object, std::string_view method, const BlobBuilder& arguments,
+    CallCallback callback) {
+    uint32_t id = 0;
+    if (ubus_lookup_id(context_, object.c_str(), &id) != 0) {
+        return std::unexpected(UbusStatus::kNotFound);
+    }
+    auto impl = std::make_unique<UbusCall::Impl>();
+    impl->owner = context_;
+    impl->callback = std::move(callback);
+    if (ubus_invoke_async(context_, id, std::string(method).c_str(),
+                          const_cast<blob_attr*>(arguments.head()), impl.get()) != 0) {
+        return std::unexpected(UbusStatus::kUnknownError);
+    }
+    // The invoke cleared the request, so the callbacks are set after it.
+    impl->data_cb = &UbusCall::Impl::onData;
+    impl->complete_cb = &UbusCall::Impl::onComplete;
+    ubus_complete_request_async(context_, impl.get());
+    return std::unique_ptr<UbusCall>(new UbusCall(std::move(impl)));
+}
 
 /// The C object that libubus knows, together with everything it points to.
 ///

@@ -265,6 +265,104 @@ TEST_CASE("UbusObject leaves the bus when it is destroyed", "[ubus]") {
     CHECK(env->call("nested", BlobBuilder()).status == UBUS_STATUS_NOT_FOUND);
 }
 
+/// Runs the loop until @p done is true or five seconds passed.
+void runUntil(const bool& done) {
+    const auto deadline = std::chrono::steady_clock::now() + seconds{5};
+    while (!done && std::chrono::steady_clock::now() < deadline) {
+        Uloop::runOnce(milliseconds{10});
+    }
+}
+
+TEST_CASE("UbusConnection::call hands the reply to the callback", "[ubus]") {
+    const auto env = startEnv();
+    auto object = UbusObject::add(*env->server, kObject, testMethods());
+    REQUIRE(object.has_value());
+
+    bool done = false;
+    UbusStatus status = UbusStatus::kUnknownError;
+    std::string json;
+    const auto arguments = BlobBuilder::fromJson(R"({"text":"hi","n":1})");
+    REQUIRE(arguments.has_value());
+    auto call = env->client->call(kObject, "echo", *arguments,
+                                  [&](UbusStatus result, const BlobView& reply) {
+                                      status = result;
+                                      const auto text = reply.find("text");
+                                      json = text ? text->asString().value_or("") : "";
+                                      done = true;
+                                  });
+    REQUIRE(call.has_value());
+    CHECK_FALSE(done);
+    runUntil(done);
+    CHECK(status == UbusStatus::kOk);
+    CHECK(json == "hi");
+}
+
+TEST_CASE("UbusConnection::call reports a failed call and an empty reply", "[ubus]") {
+    const auto env = startEnv();
+    auto object = UbusObject::add(*env->server, kObject, testMethods());
+    REQUIRE(object.has_value());
+
+    bool done = false;
+    UbusStatus status = UbusStatus::kOk;
+    auto call = env->client->call(kObject, "denied", BlobBuilder(),
+                                  [&](UbusStatus result, const BlobView& reply) {
+                                      status = result;
+                                      CHECK(reply.children().empty());
+                                      done = true;
+                                  });
+    REQUIRE(call.has_value());
+    runUntil(done);
+    CHECK(status == UbusStatus::kPermissionDenied);
+}
+
+TEST_CASE("UbusConnection::call reports a missing object at once", "[ubus]") {
+    const auto env = startEnv();
+    bool called = false;
+    const auto call = env->client->call(kObject, "echo", BlobBuilder(),
+                                        [&](UbusStatus, const BlobView&) { called = true; });
+    REQUIRE_FALSE(call.has_value());
+    CHECK(call.error() == UbusStatus::kNotFound);
+    CHECK_FALSE(called);
+}
+
+TEST_CASE("a destroyed UbusCall never calls back", "[ubus]") {
+    const auto env = startEnv();
+    auto object = UbusObject::add(*env->server, kObject, testMethods());
+    REQUIRE(object.has_value());
+
+    bool called = false;
+    auto call = env->client->call(kObject, "nested", BlobBuilder(),
+                                  [&](UbusStatus, const BlobView&) { called = true; });
+    REQUIRE(call.has_value());
+    call->reset();
+    bool later = false;
+    auto other = env->client->call(kObject, "nested", BlobBuilder(),
+                                   [&](UbusStatus, const BlobView&) { later = true; });
+    REQUIRE(other.has_value());
+    runUntil(later);
+    CHECK(later);
+    CHECK_FALSE(called);
+}
+
+TEST_CASE("a UbusCall may be destroyed by its own callback", "[ubus]") {
+    const auto env = startEnv();
+    auto object = UbusObject::add(*env->server, kObject, testMethods());
+    REQUIRE(object.has_value());
+
+    bool done = false;
+    std::unique_ptr<UbusCall> call;
+    auto started =
+        env->client->call(kObject, "nested", BlobBuilder(), [&](UbusStatus, const BlobView&) {
+            call.reset();
+            done = true;
+        });
+    REQUIRE(started.has_value());
+    call = std::move(*started);
+    runUntil(done);
+    CHECK(done);
+    CHECK(call == nullptr);
+}
+
 TEST_CASE("UbusConnection reports a socket that nobody listens on", "[ubus]") {
     auto loop = Uloop::create();
     REQUIRE(loop.has_value());

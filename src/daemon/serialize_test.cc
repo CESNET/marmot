@@ -423,6 +423,32 @@ TEST_CASE("an alert survives the blob and the JSON line", "[serialize]") {
     CHECK(restored.subject == Subject{mac(3)});
     CHECK(restored.key == "k");
     CHECK(restored.count == 5);
+    CHECK(restored.summary.empty());
+    CHECK(restored.details.empty());
+}
+
+TEST_CASE("the summary and details of an alert survive in order", "[serialize]") {
+    const Fixture f;
+    Alert alert;
+    alert.id = 42;
+    alert.summary = "New device 192.168.1.23";
+    alert.details = {{"ip", "192.168.1.23"}, {"name", "phone"}, {"interface", "br-lan"}};
+    const BlobBuilder line = roundTrip([&](BlobBuilder& out) { toBlob(alert, f.clock, out); });
+
+    const Alert restored = alertOf(line, f);
+    CHECK(restored.summary == alert.summary);
+    REQUIRE(restored.details.size() == 3);
+    CHECK(restored.details[0].key == "ip");
+    CHECK(restored.details[1].value == "phone");
+    CHECK(restored.details[2].key == "interface");
+}
+
+TEST_CASE("an alert record without summary and details loads with none", "[serialize]") {
+    const Fixture f;
+    const BlobBuilder old = json(R"({"id":5,"alert_type":"scan","subject":{"kind":"none"}})");
+    const Alert restored = alertOf(old, f);
+    CHECK(restored.summary.empty());
+    CHECK(restored.details.empty());
 }
 
 TEST_CASE("the times of an alert survive and its hold does not", "[serialize]") {

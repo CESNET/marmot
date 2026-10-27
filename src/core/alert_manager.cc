@@ -15,6 +15,7 @@
 #include "core/clock.h"
 #include "core/contract.h"
 #include "core/subject.h"
+#include "core/utf8.h"
 
 namespace marmot {
 namespace {
@@ -28,6 +29,18 @@ void shift(std::optional<TimePoint>& time, TimePoint limit, Duration correction)
 /// Tells whether @p rule matches an alert of @p type about @p subject.
 bool ruleMatches(const IgnoreRule& rule, AlertType type, const Subject& subject) {
     return (!rule.type || *rule.type == type) && (!rule.subject || *rule.subject == subject);
+}
+
+/// Cuts the summary and the details to the limits of the AlertManager.
+void limitContent(std::string& summary, Details& details) {
+    summary = cutUtf8(summary, AlertManager::kMaxSummaryBytes);
+    if (details.size() > AlertManager::kMaxDetails) {
+        details.resize(AlertManager::kMaxDetails);
+    }
+    for (Detail& detail : details) {
+        detail.key = cutUtf8(detail.key, AlertManager::kMaxDetailKeyBytes);
+        detail.value = cutUtf8(detail.value, AlertManager::kMaxDetailValueBytes);
+    }
 }
 
 }  // namespace
@@ -64,7 +77,8 @@ bool AlertManager::ignored(AlertType type, const Subject& subject) const {
         rules_, [&](const IgnoreRule& rule) { return ruleMatches(rule, type, subject); });
 }
 
-void AlertManager::openAlert(AlertType type, const Subject& subject, std::string_view key) {
+void AlertManager::openAlert(AlertType type, const Subject& subject, std::string_view key,
+                             std::string summary, Details details) {
     if (alerts_.full()) {
         // Open alerts are never evicted. The victim is the closed alert that opened longest ago
         // (ties go to the lowest id).
@@ -77,6 +91,7 @@ void AlertManager::openAlert(AlertType type, const Subject& subject, std::string
         }
         alerts_.erase(*victim);
     }
+    limitContent(summary, details);
     const TimePoint now = clock_.monotonicNow();
     uint64_t id = ids_();
     while (alerts_.find(id) != nullptr) {
@@ -87,6 +102,8 @@ void AlertManager::openAlert(AlertType type, const Subject& subject, std::string
                                             .severity = alertTypeInfo(type).severity,
                                             .subject = subject,
                                             .key = std::string(key),
+                                            .summary = std::move(summary),
+                                            .details = std::move(details),
                                             .first = now,
                                             .last = now,
                                             .count = 1,
@@ -112,7 +129,7 @@ void AlertManager::set(AlertType type, const Subject& subject, std::string_view 
             ++open->count;
             open->last = now;
         } else if (!ignored(type, subject)) {
-            openAlert(type, subject, key);
+            openAlert(type, subject, key, "", {});
         }
     } else if (open != nullptr && !open->resolving_since) {
         if (flap_window_ <= Duration::zero()) {
@@ -124,7 +141,8 @@ void AlertManager::set(AlertType type, const Subject& subject, std::string_view 
     }
 }
 
-void AlertManager::fire(AlertType type, const Subject& subject, std::string_view key) {
+void AlertManager::fire(AlertType type, const Subject& subject, std::string_view key,
+                        std::string summary, Details details) {
     const AlertTypeInfo& info = alertTypeInfo(type);
     if (info.kind != AlertKind::kOneOff) {
         contractViolation("AlertManager::fire: not a one-off type");
@@ -142,7 +160,7 @@ void AlertManager::fire(AlertType type, const Subject& subject, std::string_view
         ++recent->count;
         recent->last = now;
     } else if (!ignored(type, subject)) {
-        openAlert(type, subject, key);
+        openAlert(type, subject, key, std::move(summary), std::move(details));
     }
 }
 
@@ -227,6 +245,7 @@ bool AlertManager::restore(AlertSnapshot snapshot) {
     bool complete = true;
     for (Alert& alert : snapshot.alerts) {
         alert.resolving_since.reset();
+        limitContent(alert.summary, alert.details);
         if (alerts_.find(alert.id) == nullptr && !alerts_.full()) {
             const uint64_t id = alert.id;
             alerts_.insert(id, std::move(alert));

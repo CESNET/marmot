@@ -427,6 +427,13 @@ void toBlob(const Alert& alert, const Clock& clock, BlobBuilder& out) {
         toBlob(alert.subject, out);
     }
     out.addString("key", alert.key);
+    out.addString("summary", alert.summary);
+    {
+        const auto details = out.openTable("details");
+        for (const Detail& detail : alert.details) {
+            out.addString(detail.key, detail.value);
+        }
+    }
     addTime(out, "first", clock, alert.first);
     addTime(out, "last", clock, alert.last);
     out.addInt64("count", alert.count);
@@ -453,6 +460,16 @@ std::optional<Alert> alertFromBlob(const BlobView& in, const LoadTimes& times) {
     alert.severity = enumFromName<Severity>(kSeverities, getString(in, "severity"))
                          .value_or(alertTypeInfo(*type).severity);
     alert.key = getString(in, "key");
+    alert.summary = getString(in, "summary");
+    if (const auto details = in.find("details")) {
+        // The limits are applied by AlertManager::restore().
+        for (const auto& [key, value] : details->children()) {
+            if (const auto text = value.asString()) {
+                alert.details.push_back(
+                    Detail{.key = std::string(key), .value = std::string(*text)});
+            }
+        }
+    }
     alert.first = getTime(in, "first", times);
     alert.last = getTime(in, "last", times);
     alert.count = getUint(in, "count", std::numeric_limits<uint32_t>::max(), 1);

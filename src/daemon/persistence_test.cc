@@ -707,7 +707,7 @@ TEST_CASE("a full alerts budget keeps the open alerts and leaves out the oldest 
     Node node(dir, Options{.alerts_kib = 1, .falling_ids = true});
     REQUIRE(node.start());
     for (uint8_t i = 1; i <= 20; ++i) {
-        node.core.alerts.fire(AlertType::kNewDevice, mac(i), "");
+        node.core.alerts.fire(AlertType::kNewDevice, mac(i), "", "", {});
         node.clock.advance(seconds{1});
     }
     node.core.alerts.set(AlertType::kDeviceGone, mac(1), "", true);

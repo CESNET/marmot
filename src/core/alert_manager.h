@@ -16,6 +16,18 @@
 
 namespace marmot {
 
+/// One line of the details of an alert, such as `ip` and `192.168.1.23`.
+///
+/// The key is a fixed name that the producer chooses, never network data, so the keys of an alert
+/// are unique and their order is kept in the JSON object that the details are saved and shown as.
+struct Detail {
+    std::string key;    ///< Name of the line.
+    std::string value;  ///< Text of the line.
+};
+
+/// The details of an alert, in the order that the producer gave.
+using Details = std::vector<Detail>;
+
 /// A problem or an event worth the user's attention.
 struct Alert {
     uint64_t id = 0;  ///< Identifies the alert, random and unique in the history.
@@ -23,6 +35,8 @@ struct Alert {
     Severity severity = Severity::kInfo;       ///< Copied from the type when the alert opens.
     Subject subject;                           ///< What it is about.
     std::string key;                           ///< Tells apart several alerts of a subject.
+    std::string summary;                       ///< One line for people (may be empty).
+    Details details;                           ///< More lines for people (may be empty).
     TimePoint first;                           ///< When it opened.
     TimePoint last;                            ///< Latest repeat or fold.
     uint32_t count = 1;                        ///< Opening plus repeats folded into it.
@@ -68,6 +82,14 @@ class AlertManager {
   public:
     /// Most ignore rules that a restore holds, and the largest limit of setMaxIgnoreRules().
     static constexpr size_t kMaxIgnoreRules = 1000;
+    /// Longest summary of an alert in bytes, longer text is cut.
+    static constexpr size_t kMaxSummaryBytes = 256;
+    /// Most details of an alert, further ones are dropped.
+    static constexpr size_t kMaxDetails = 8;
+    /// Longest detail key in bytes, longer text is cut.
+    static constexpr size_t kMaxDetailKeyBytes = 32;
+    /// Longest detail value in bytes, longer text is cut.
+    static constexpr size_t kMaxDetailValueBytes = 128;
     /// Limit of the ignore rules that addIgnore() adds until setMaxIgnoreRules() changes it.
     static constexpr size_t kDefaultIgnoreRules = 100;
 
@@ -105,8 +127,12 @@ class AlertManager {
     /// Reports an event. The type must be a one-off type (aborts otherwise).
     ///
     /// A repeat of an unacknowledged alert of the same type, subject and key within the type's
-    /// window only counts. Otherwise a new alert opens, unless an ignore rule matches.
-    void fire(AlertType type, const Subject& subject, std::string_view key);
+    /// window only counts and keeps the summary and details of the alert. Otherwise a new alert
+    /// opens with @p summary and @p details, unless an ignore rule matches. The summary and the
+    /// values may include text from the network, they are cut to the limits above. The detail keys
+    /// are fixed, unique names of the producer, because the details are saved as a JSON object.
+    void fire(AlertType type, const Subject& subject, std::string_view key, std::string summary,
+              Details details);
 
     /// Resolves held alerts whose flap window has passed. Call it every minute.
     void expire();
@@ -136,7 +162,7 @@ class AlertManager {
 
     /// Loads saved state, without notifying. Call it on a fresh manager.
     ///
-    /// Open alerts stay open.
+    /// Open alerts stay open. The summaries and details are cut to the limits.
     /// @return False if the alerts or rules did not all fit.
     bool restore(AlertSnapshot snapshot);
 
@@ -161,7 +187,8 @@ class AlertManager {
     /// Tells whether an ignore rule matches.
     bool ignored(AlertType type, const Subject& subject) const;
     /// Opens a new alert and notifies, or counts a drop if the history is full of open ones.
-    void openAlert(AlertType type, const Subject& subject, std::string_view key);
+    void openAlert(AlertType type, const Subject& subject, std::string_view key,
+                   std::string summary, Details details);
     /// Resolves the open alerts that @p matches accepts, optionally notifying the sinks.
     /// @return The number of alerts resolved.
     template <typename Pred>

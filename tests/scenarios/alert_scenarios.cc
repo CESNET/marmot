@@ -73,18 +73,18 @@ TEST_CASE(
     "the window",
     "[alerts]") {
     Scenario s;
-    s.core->alerts.fire(kOneOff, mac(1), "22");
+    s.core->alerts.fire(kOneOff, mac(1), "22", "", {});
     s.advance(minutes{10});
-    s.core->alerts.fire(kOneOff, mac(1), "22");
+    s.core->alerts.fire(kOneOff, mac(1), "22", "", {});
     CHECK(s.notified.size() == 1);
     CHECK(test::storedAlert(s.core->alerts, 1).count == 2);
 
     s.core->alerts.acknowledge(1);
-    s.core->alerts.fire(kOneOff, mac(1), "22");
+    s.core->alerts.fire(kOneOff, mac(1), "22", "", {});
     CHECK(s.notified.size() == 2);
 
     s.advance(minutes{60});
-    s.core->alerts.fire(kOneOff, mac(1), "22");
+    s.core->alerts.fire(kOneOff, mac(1), "22", "", {});
     CHECK(s.notified.size() == 3);
 }
 
@@ -100,8 +100,8 @@ TEST_CASE("an ignore rule added while an alert is open resolves it silently and 
     CHECK_FALSE(isOpen(test::storedAlert(s.core->alerts, 1)));
 
     s.core->alerts.set(kCondition, mac(1), "", true);
-    s.core->alerts.fire(kOneOff, mac(1), "22");
-    s.core->alerts.fire(kOneOff, mac(2), "22");
+    s.core->alerts.fire(kOneOff, mac(1), "22", "", {});
+    s.core->alerts.fire(kOneOff, mac(2), "22", "", {});
     CHECK(s.core->alerts.alerts().size() == 2);
     CHECK(s.notified.size() == 1);
 
@@ -129,9 +129,9 @@ TEST_CASE("the history is bounded: closed alerts go oldest first, open ones stay
     ManualClock clock;
     AlertManager manager(clock, [](const Alert&) {}, 3, countingIds());
     manager.set(kCondition, mac(1), "", true);
-    manager.fire(kOneOff, mac(1), "a");
-    manager.fire(kOneOff, mac(1), "b");
-    manager.fire(kOneOff, mac(1), "c");
+    manager.fire(kOneOff, mac(1), "a", "", {});
+    manager.fire(kOneOff, mac(1), "b", "", {});
+    manager.fire(kOneOff, mac(1), "c", "", {});
 
     CHECK(manager.alerts().size() == 3);
     CHECK(manager.find(1) != nullptr);
@@ -145,7 +145,7 @@ TEST_CASE("a new alert is dropped and counted when the history is full of open o
     manager.set(kCondition, mac(1), "", true);
     manager.set(kCondition, mac(2), "", true);
     manager.set(kCondition, mac(3), "", true);
-    manager.fire(kOneOff, mac(3), "a");
+    manager.fire(kOneOff, mac(3), "a", "", {});
 
     CHECK(manager.alerts().size() == 2);
     CHECK(manager.alertsDropped() == 2);

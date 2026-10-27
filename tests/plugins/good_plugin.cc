@@ -28,7 +28,7 @@ class ProbeModule final : public Module {
         const MacAddr mac{.bytes = {0x02, 0xAA, 0, 0, 0, 1}};
         context.core.inventory.annotate(
             mac, UserAnnotation{.name = "from the plugin", .important = false, .description = ""});
-        context.core.alerts.fire(AlertType::kScan, mac, "plugin");
+        context.core.alerts.fire(AlertType::kScan, mac, "plugin", "", {});
         running_ = true;
         return {};
     }

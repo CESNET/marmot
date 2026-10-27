@@ -415,7 +415,7 @@ void openAlerts(Env& env) {
     env.clock.advance(seconds{1});
     env.core.alerts.set(AlertType::kDeviceGone, mac(2), "", true);
     env.clock.advance(seconds{1});
-    env.core.alerts.fire(AlertType::kScan, mac(3), "");
+    env.core.alerts.fire(AlertType::kScan, mac(3), "", "", {});
     env.core.alerts.set(AlertType::kDeviceGone, mac(1), "", false);
     env.clock.advance(Tuning{}.flap_window + seconds{1});
     env.core.alerts.expire();
@@ -433,6 +433,17 @@ TEST_CASE("alerts lists the alert that opened last first", "[api]") {
     CHECK(numberAt(items[2], {"id"}) == 1000);
     CHECK(std::ranges::count_if(items,
                                 [](const BlobView& item) { return flagAt(item, {"open"}); }) == 1);
+}
+
+TEST_CASE("alerts returns the summary and details", "[api]") {
+    const auto env = startEnv();
+    env->core.alerts.fire(AlertType::kScan, mac(3), "", "Scan from device",
+                          {{"ip", "192.168.1.23"}});
+    const Reply reply = env->call("alerts");
+    const auto items = itemsAt(reply.view(), {"alerts"});
+    REQUIRE(items.size() == 1);
+    CHECK(stringAt(items[0], {"summary"}) == "Scan from device");
+    CHECK(stringAt(items[0], {"details", "ip"}) == "192.168.1.23");
 }
 
 TEST_CASE("alerts filters by state", "[api]") {

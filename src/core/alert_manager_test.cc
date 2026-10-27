@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -170,9 +171,9 @@ TEST_CASE("a held resolution is sent after the flap window with the time it was 
 
 TEST_CASE("a one-off alert is counted, not repeated, inside its window", "[alerts]") {
     Fixture f;
-    f.manager.fire(AlertType::kNewDevice, device(1), "");
+    f.manager.fire(AlertType::kNewDevice, device(1), "", "", {});
     f.clock.advance(minutes{30});
-    f.manager.fire(AlertType::kNewDevice, device(1), "");
+    f.manager.fire(AlertType::kNewDevice, device(1), "", "", {});
 
     CHECK(f.notified.size() == 1);
     CHECK(f.only().count == 2);
@@ -180,24 +181,71 @@ TEST_CASE("a one-off alert is counted, not repeated, inside its window", "[alert
     CHECK(f.only().severity == Severity::kInfo);
 }
 
+TEST_CASE("a one-off alert stores its summary and details and keeps them when folded", "[alerts]") {
+    Fixture f;
+    f.manager.fire(AlertType::kNewDevice, device(1), "", "New device", {{"ip", "192.168.1.23"}});
+    f.manager.fire(AlertType::kNewDevice, device(1), "", "Other", {{"name", "x"}});
+
+    REQUIRE(f.notified.size() == 1);
+    CHECK(f.only().count == 2);
+    CHECK(f.only().summary == "New device");
+    REQUIRE(f.only().details.size() == 1);
+    CHECK(f.only().details[0].key == "ip");
+    CHECK(f.only().details[0].value == "192.168.1.23");
+}
+
+TEST_CASE("the summary and details of an alert are cut to the limits", "[alerts]") {
+    Fixture f;
+    Details details;
+    for (size_t i = 0; i < AlertManager::kMaxDetails + 2; ++i) {
+        details.push_back(
+            Detail{.key = std::string(AlertManager::kMaxDetailKeyBytes + 5, 'k'),
+                   .value = std::string(AlertManager::kMaxDetailValueBytes + 5, 'v')});
+    }
+    f.manager.fire(AlertType::kNewDevice, device(1), "",
+                   std::string(AlertManager::kMaxSummaryBytes + 5, 's'), details);
+
+    const Alert alert = f.only();
+    CHECK(alert.summary.size() == AlertManager::kMaxSummaryBytes);
+    REQUIRE(alert.details.size() == AlertManager::kMaxDetails);
+    CHECK(alert.details[0].key.size() == AlertManager::kMaxDetailKeyBytes);
+    CHECK(alert.details[0].value.size() == AlertManager::kMaxDetailValueBytes);
+}
+
+TEST_CASE("a restore cuts the summary and details to the limits", "[alerts]") {
+    Fixture f;
+    Alert alert;
+    alert.id = 7;
+    alert.summary = std::string(AlertManager::kMaxSummaryBytes + 5, 's');
+    alert.details.assign(AlertManager::kMaxDetails + 1, Detail{.key = "k", .value = "v"});
+    alert.details[0].value = std::string(AlertManager::kMaxDetailValueBytes + 5, 'v');
+    REQUIRE(f.manager.restore(AlertSnapshot{.alerts = {alert}, .rules = {}}));
+
+    const Alert* restored = f.manager.find(7);
+    REQUIRE(restored != nullptr);
+    CHECK(restored->summary.size() == AlertManager::kMaxSummaryBytes);
+    CHECK(restored->details.size() == AlertManager::kMaxDetails);
+    CHECK(restored->details[0].value.size() == AlertManager::kMaxDetailValueBytes);
+}
+
 TEST_CASE("a one-off alert repeats as a new alert after the window", "[alerts]") {
     Fixture f;
-    f.manager.fire(AlertType::kNewDevice, device(1), "");
+    f.manager.fire(AlertType::kNewDevice, device(1), "", "", {});
     f.clock.advance(hours{1});
-    f.manager.fire(AlertType::kNewDevice, device(1), "");
+    f.manager.fire(AlertType::kNewDevice, device(1), "", "", {});
     CHECK(f.notified.size() == 2);
     CHECK(f.manager.alerts().size() == 2);
 }
 
 TEST_CASE("a one-off alert repeats as a new alert after an acknowledgement", "[alerts]") {
     Fixture f;
-    f.manager.fire(AlertType::kNewOpenPort, device(1), "22");
+    f.manager.fire(AlertType::kNewOpenPort, device(1), "22", "", {});
     REQUIRE(f.manager.acknowledge(1));
-    f.manager.fire(AlertType::kNewOpenPort, device(1), "22");
+    f.manager.fire(AlertType::kNewOpenPort, device(1), "22", "", {});
     CHECK(f.notified.size() == 2);
 
     // Another key is a different alert.
-    f.manager.fire(AlertType::kNewOpenPort, device(1), "80");
+    f.manager.fire(AlertType::kNewOpenPort, device(1), "80", "", {});
     CHECK(f.notified.size() == 3);
 }
 
@@ -229,7 +277,7 @@ TEST_CASE("an ignore rule does not match other types or subjects", "[alerts]") {
 TEST_CASE("an ignore rule added while an alert is open resolves it silently", "[alerts]") {
     Fixture f;
     f.manager.set(AlertType::kDeviceGone, device(1), "", true);
-    f.manager.fire(AlertType::kNewDevice, device(1), "");
+    f.manager.fire(AlertType::kNewDevice, device(1), "", "", {});
     f.notified.clear();
     f.clock.advance(minutes{1});
 
@@ -243,7 +291,7 @@ TEST_CASE("an ignore rule added while an alert is open resolves it silently", "[
 
     // Later reports are not recorded, folds included.
     f.manager.set(AlertType::kDeviceGone, device(1), "", true);
-    f.manager.fire(AlertType::kScan, device(1), "");
+    f.manager.fire(AlertType::kScan, device(1), "", "", {});
     CHECK(f.manager.alerts().size() == 2);
     CHECK(f.notified.empty());
 
@@ -304,7 +352,7 @@ TEST_CASE("resolving a subject resolves its open alerts at once and notifies", "
     f.manager.set(AlertType::kDeviceGone, device(1), "", true);
     f.manager.set(AlertType::kIpWithoutLease, device(1), "", true);
     f.manager.set(AlertType::kDeviceGone, device(2), "", true);
-    f.manager.fire(AlertType::kNewDevice, device(1), "");
+    f.manager.fire(AlertType::kNewDevice, device(1), "", "", {});
     f.notified.clear();
     f.clock.advance(minutes{1});
 
@@ -338,7 +386,7 @@ TEST_CASE("resolving silently resolves the alerts the predicate accepts", "[aler
 TEST_CASE("acknowledging works on any alert", "[alerts]") {
     Fixture f;
     f.manager.set(AlertType::kDeviceGone, device(1), "", true);
-    f.manager.fire(AlertType::kNewDevice, device(1), "");
+    f.manager.fire(AlertType::kNewDevice, device(1), "", "", {});
 
     CHECK(f.manager.acknowledge(2));
     CHECK(test::storedAlert(f.manager, 2).acked.has_value());
@@ -349,10 +397,10 @@ TEST_CASE("acknowledging works on any alert", "[alerts]") {
 TEST_CASE("the history evicts the oldest closed alert and never an open one", "[alerts]") {
     Fixture f(3);
     f.manager.set(AlertType::kDeviceGone, device(1), "", true);  // 1, stays open
-    f.manager.fire(AlertType::kScan, device(1), "a");            // 2
-    f.manager.fire(AlertType::kScan, device(1), "b");            // 3
+    f.manager.fire(AlertType::kScan, device(1), "a", "", {});    // 2
+    f.manager.fire(AlertType::kScan, device(1), "b", "", {});    // 3
 
-    f.manager.fire(AlertType::kScan, device(1), "c");  // evicts 2
+    f.manager.fire(AlertType::kScan, device(1), "c", "", {});  // evicts 2
     CHECK(f.manager.find(1) != nullptr);
     CHECK(f.manager.find(2) == nullptr);
     CHECK(f.manager.find(3) != nullptr);
@@ -367,7 +415,7 @@ TEST_CASE("a new alert is dropped and counted when the history is full of open o
     f.notified.clear();
 
     f.manager.set(AlertType::kDeviceGone, device(3), "", true);
-    f.manager.fire(AlertType::kScan, device(3), "");
+    f.manager.fire(AlertType::kScan, device(3), "", "", {});
 
     CHECK(f.manager.alerts().size() == 2);
     CHECK(f.manager.alertsDropped() == 2);
@@ -422,8 +470,8 @@ TEST_CASE("restoring resolves the open alerts that a restored rule matches", "[a
 TEST_CASE("an id that is in the history is drawn again", "[alerts]") {
     const std::vector<uint64_t> drawn{5, 5, 5, 6};
     Fixture f(1000, [&drawn, i = size_t{0}]() mutable { return drawn[i++]; });
-    f.manager.fire(AlertType::kScan, device(1), "a");
-    f.manager.fire(AlertType::kScan, device(1), "b");
+    f.manager.fire(AlertType::kScan, device(1), "a", "", {});
+    f.manager.fire(AlertType::kScan, device(1), "b", "", {});
 
     REQUIRE(f.notified.size() == 2);
     CHECK(f.notified[0].id == 5);
@@ -440,7 +488,7 @@ TEST_CASE("a new alert after a restore does not take an id of the history", "[al
     older.id = 2;
     REQUIRE(f.manager.restore(AlertSnapshot{.alerts = {old, older}, .rules = {}}));
 
-    f.manager.fire(AlertType::kScan, device(2), "");
+    f.manager.fire(AlertType::kScan, device(2), "", "", {});
 
     REQUIRE(f.notified.size() == 1);
     CHECK(f.notified[0].id == 3);
@@ -451,12 +499,12 @@ TEST_CASE("the history evicts the closed alert that opened longest ago, not the 
           "[alerts]") {
     const std::vector<uint64_t> drawn{90, 30, 50};
     Fixture f(2, [&drawn, i = size_t{0}]() mutable { return drawn[i++]; });
-    f.manager.fire(AlertType::kScan, device(1), "a");  // 90, the oldest
+    f.manager.fire(AlertType::kScan, device(1), "a", "", {});  // 90, the oldest
     f.clock.advance(seconds{1});
-    f.manager.fire(AlertType::kScan, device(1), "b");  // 30
+    f.manager.fire(AlertType::kScan, device(1), "b", "", {});  // 30
     f.clock.advance(seconds{1});
 
-    f.manager.fire(AlertType::kScan, device(1), "c");  // evicts 90, not the lowest id
+    f.manager.fire(AlertType::kScan, device(1), "c", "", {});  // evicts 90, not the lowest id
 
     CHECK(f.manager.find(90) == nullptr);
     CHECK(f.manager.find(30) != nullptr);

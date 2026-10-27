@@ -10,10 +10,12 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "core/alert_manager.h"
+#include "core/alert_type.h"
 #include "core/clock.h"
 #include "core/core.h"
 #include "core/tuning.h"
 #include "daemon/persistence.h"
+#include "modules/sinks/notifier.h"
 #include "tests/support/temp_dir.h"
 
 namespace marmot {
@@ -274,6 +276,59 @@ TEST_CASE("a syntax error gives the defaults and a warning, not a failure", "[co
     const Config config = loadConfig(dir.path());
     CHECK(config.storage == Config::kDefaultStorage);
     CHECK(warned(config, "defaults are used"));
+}
+
+TEST_CASE("notifier sections give the channels", "[config]") {
+    const test::TempDir dir;
+    dir.write("marmot",
+              "config notifier 'alarm'\n\toption type 'discord'\n"
+              "\toption url 'https://discord.example/api/webhooks/2/token'\n"
+              "\toption min_severity 'warning'\n"
+              "config notifier 'chat'\n\toption type 'discord'\n"
+              "\toption url 'https://discord.example/api/webhooks/1/token'\n"
+              "\toption enabled '0'\n");
+    const Config config = loadConfig(dir.path());
+    REQUIRE(config.notifiers.size() == 2);
+    CHECK(config.notifiers[0].name == "alarm");
+    CHECK(config.notifiers[0].type == ChannelType::kDiscord);
+    CHECK(config.notifiers[0].enabled);
+    CHECK(config.notifiers[0].min_severity == Severity::kWarning);
+    CHECK_FALSE(config.notifiers[1].enabled);
+    CHECK(config.notifiers[1].min_severity == Severity::kInfo);
+    CHECK(config.notifiers[1].url == "https://discord.example/api/webhooks/1/token");
+    CHECK(config.warnings.empty());
+}
+
+TEST_CASE("a syntax error in a notifier does not put the line in a warning", "[config]") {
+    const test::TempDir dir;
+    dir.write("marmot",
+              "config notifier 'chat'\n\toption type 'discord'\n"
+              "\toption url 'https://hook.example/secret-token\n");
+    const Config config = loadConfig(dir.path());
+    CHECK(config.notifiers.empty());
+    CHECK(warned(config, "defaults are used"));
+    CHECK_FALSE(warned(config, "secret-token"));
+}
+
+TEST_CASE("an invalid notifier is skipped with a warning that has no URL", "[config]") {
+    const test::TempDir dir;
+    dir.write("marmot",
+              "config notifier\n\toption type 'discord'\n"
+              "config notifier 'a'\n\toption type 'mail'\n"
+              "config notifier 'b'\n\toption type 'discord'\n"
+              "config notifier 'c'\n\toption type 'discord'\n\toption url 'http://secret-token'\n"
+              "config notifier 'd'\n\toption type 'discord'\n\toption url 'https://'\n"
+              "config notifier 'e'\n\toption type 'discord'\n"
+              "\toption url 'https://hook.example/token'\n\toption min_severity 'loud'\n"
+              "\toption enabled 'maybe'\n");
+    const Config config = loadConfig(dir.path());
+    // Only the last one is valid, and its bad options are ignored.
+    REQUIRE(config.notifiers.size() == 1);
+    CHECK(config.notifiers[0].name == "e");
+    CHECK(config.notifiers[0].enabled);
+    CHECK(config.notifiers[0].min_severity == Severity::kInfo);
+    CHECK(config.warnings.size() == 7);
+    CHECK_FALSE(warned(config, "secret-token"));
 }
 
 TEST_CASE("the mount points come from the fstab package", "[config]") {

@@ -16,9 +16,11 @@
 #include <vector>
 
 #include "core/alert_manager.h"
+#include "core/alert_type.h"
 #include "core/clock.h"
 #include "core/tuning.h"
 #include "daemon/jsonl.h"
+#include "modules/sinks/notifier.h"
 #include "openwrt/uci.h"
 
 namespace marmot {
@@ -221,6 +223,52 @@ void readModule(const UciSection& section, Config& config) {
     config.modules.push_back(std::move(module));
 }
 
+/// Reads a `notifier` section, which has to be named, because the name is the channel.
+void readNotifier(const UciSection& section, Config& config) {
+    if (section.anonymous()) {
+        config.warnings.emplace_back(
+            "a notifier section needs a name, an anonymous one is ignored");
+        return;
+    }
+    const std::string name(section.name());
+    const std::string prefix = "notifier " + name + ": ";
+    const auto type = channelTypeFromName(section.option("type").value_or(""));
+    if (!type) {
+        config.warnings.push_back(prefix + "option type must be discord, ignored");
+        return;
+    }
+    ChannelConfig channel{
+        .name = name, .type = *type, .enabled = true, .min_severity = Severity::kInfo, .url = ""};
+    if (const auto enabled = section.option("enabled")) {
+        if (const auto value = parseBool(*enabled)) {
+            channel.enabled = *value;
+        } else {
+            config.warnings.push_back(prefix + "option enabled must be 0 or 1, ignored");
+        }
+    }
+    if (const auto severity = section.option("min_severity")) {
+        if (const auto value = severityFromName(*severity)) {
+            channel.min_severity = *value;
+        } else {
+            config.warnings.push_back(prefix +
+                                      "option min_severity must be info, warning or critical, "
+                                      "ignored");
+        }
+    }
+    if (*type == ChannelType::kDiscord) {
+        // The warning must not repeat the URL, which holds the token.
+        const auto url = section.option("url");
+        if (!url || !url->starts_with("https://") ||
+            url->size() <= std::string_view("https://").size()) {
+            config.warnings.push_back(prefix +
+                                      "option url must be an https:// address, channel ignored");
+            return;
+        }
+        channel.url = *url;
+    }
+    config.notifiers.push_back(std::move(channel));
+}
+
 /// Reads the package `marmot`.
 void readMarmot(const std::string& confdir, Config& config) {
     const auto package = loadPackage(confdir, "marmot", config);
@@ -238,6 +286,8 @@ void readMarmot(const std::string& confdir, Config& config) {
             }
         } else if (section.type() == "module") {
             readModule(section, config);
+        } else if (section.type() == "notifier") {
+            readNotifier(section, config);
         }
     }
 }

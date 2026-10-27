@@ -12,6 +12,7 @@
 #include "core/core.h"
 #include "core/tuning.h"
 #include "daemon/persistence.h"
+#include "modules/sinks/notifier.h"
 
 namespace marmot {
 
@@ -31,7 +32,7 @@ struct ModuleSetting {
 };
 
 /// The configuration of marmotd, read from the UCI packages `marmot` (the section `config main
-/// 'main'` and the `module` sections).
+/// 'main'`, the `module` sections and the `notifier` sections).
 ///
 /// Every field has a default, so a missing or damaged file still gives a usable configuration.
 /// Whatever was ignored is reported in @c warnings, which the `status` call shows.
@@ -62,7 +63,10 @@ struct Config {
     size_t max_ignore_rules = AlertManager::kDefaultIgnoreRules;
     /// Advanced: wait for the storage to be mounted.
     Duration mount_wait = PersistenceConfig{}.mount_wait;
-    std::vector<ModuleSetting> modules;      ///< The `module` sections, in file order.
+    std::vector<ModuleSetting> modules;  ///< The `module` sections, in file order.
+    /// The `notifier` sections that are valid, in file order. The URLs are credentials and never
+    /// leave the daemon.
+    std::vector<ChannelConfig> notifiers;
     std::vector<std::string> fstab_targets;  ///< Mount points from the `fstab` package.
     std::vector<std::string> warnings;       ///< What was ignored and why.
 };

@@ -75,6 +75,23 @@
 	# from 0 to 3600, where 0 does not wait. Takes effect after a restart of marmotd.
 	#option mount_wait_s '120'
 
+# Every alert and every resolution is written to the system log. One section per channel adds the
+# alerts to an external service, and the name identifies the channel. A section that is not valid
+# is skipped and reported in the warnings of `ubus call marmot status`. The status lists the
+# channels with their health, and `ubus call marmot test_notification '{"channel":"<name>"}'`
+# sends a test message to one.
+#config notifier 'chat'
+	# Where the messages go: `discord` (a webhook), the only type for now.
+	#option type 'discord'
+	# 1 (the default) sends, 0 stops the channel.
+	#option enabled '1'
+	# The least serious alert that is sent: `info` (the default, so that a new device is sent),
+	# `warning` or `critical`. The resolution of an alert is sent when the alert was.
+	#option min_severity 'info'
+	# The webhook of a `discord` channel, required, starting with https://. It contains the token,
+	# which is a credential: it stays in this file (mode 0600) and is never returned by a call.
+	#option url 'https://discord.com/api/webhooks/<id>/<token>'
+
 # One section per module, named after the module. A module that is installed but has no
 # section runs with its defaults. A section of a module that is not installed is ignored.
 #config module 'flows'

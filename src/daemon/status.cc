@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "core/alert_manager.h"
+#include "core/alert_type.h"
 #include "core/clock.h"
 #include "core/core.h"
 #include "core/module.h"
@@ -15,6 +16,7 @@
 #include "daemon/module_manager.h"
 #include "daemon/persistence.h"
 #include "daemon/time_sync.h"
+#include "modules/sinks/notifier.h"
 #include "openwrt/blob.h"
 
 namespace marmot {
@@ -167,6 +169,30 @@ void addModules(BlobBuilder& out, const ManagerStatus& status, const Clock& cloc
     }
 }
 
+/// Adds the array `channels`, without the URLs, which are credentials.
+void addChannels(BlobBuilder& out, const StatusInput& input, const Clock& clock) {
+    const auto seconds = [&](TimePoint time) { return wallEpochSeconds(clock.toWall(time)); };
+    const auto array = out.openArray("channels");
+    for (const ChannelStatus& channel : input.channels) {
+        const auto item = out.openTable("");
+        out.addString("name", channel.name);
+        out.addString("type", channelTypeName(channel.type));
+        out.addBool("enabled", channel.enabled);
+        out.addString("min_severity", severityName(channel.min_severity));
+        out.addBool("credential_set", channel.credential_set);
+        out.addInt64("queued", static_cast<int64_t>(channel.queued));
+        out.addInt64("sent", static_cast<int64_t>(channel.sent));
+        out.addInt64("dropped", static_cast<int64_t>(channel.dropped));
+        if (channel.last_success) {
+            out.addInt64("last_success", seconds(*channel.last_success));
+        }
+        out.addString("last_error", channel.last_error);
+        if (channel.last_error_time) {
+            out.addInt64("last_error_time", seconds(*channel.last_error_time));
+        }
+    }
+}
+
 /// Collects the warnings that the status shows at the top.
 std::vector<std::string> collectWarnings(const StatusInput& input) {
     std::vector<std::string> warnings;
@@ -208,6 +234,7 @@ void toBlob(const StatusInput& input, const Clock& clock, BlobBuilder& out) {
     addPersistence(out, input.persistence);
     addCounters(out, input);
     addModules(out, input.modules, clock);
+    addChannels(out, input, clock);
     {
         const auto table = out.openTable("config");
         addStrings(out, "networks", input.config.networks);

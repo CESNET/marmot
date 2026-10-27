@@ -274,6 +274,44 @@ TEST_CASE("a reload warns about an option that needs a restart and rejects a bad
     CHECK(reloaded.find("offline_after_min must be a number from 2 to 1440") != std::string::npos);
 }
 
+/// The configuration with a Discord channel whose webhook points at a port where nobody listens,
+/// so that its test message fails.
+std::string channelConfig() {
+    return std::string(kConfig) +
+           "config notifier 'chat'\n\toption type 'discord'\n"
+           "\toption url 'https://127.0.0.1:1/secret-token'\n";
+}
+
+TEST_CASE("test_notification tests a channel and says when there is none", "[marmotd]") {
+    const auto bus = startBus();
+    Marmotd daemon(*bus, channelConfig());
+    REQUIRE(daemon.start());
+    CHECK(hasAt(daemon.call("test_notification", R"({"channel":"chat"})").view(), {"ok"}));
+    const std::string missing = daemon.callRaw("test_notification", R"({"channel":"nobody"})");
+    CHECK(missing.find("no such channel") != std::string::npos);
+    CHECK(missing.find("secret-token") == std::string::npos);
+}
+
+TEST_CASE("the status lists the channels and never their URL", "[marmotd]") {
+    const auto bus = startBus();
+    Marmotd daemon(*bus, channelConfig());
+    REQUIRE(daemon.start());
+    daemon.call("test_notification", R"({"channel":"chat"})");
+    // The failed request is reported on a later turn of the loop.
+    BlobBuilder status = daemon.call("status");
+    for (int tries = 0; tries < 60 && status.toJson().find("cannot connect") == std::string::npos;
+         ++tries) {
+        std::this_thread::sleep_for(milliseconds{50});
+        status = daemon.call("status");
+    }
+    const auto channels = test::itemsAt(status.view(), {"channels"});
+    REQUIRE(channels.size() == 1);
+    CHECK(stringAt(channels[0], {"type"}) == "discord");
+    CHECK(test::flagAt(channels[0], {"credential_set"}));
+    CHECK(numberAt(channels[0], {"queued"}) == 1);
+    CHECK(status.toJson().find("secret-token") == std::string::npos);
+}
+
 TEST_CASE("marmotd exits with an error when there is no ubusd", "[marmotd]") {
     const test::TempDir dir;
     mkdir(dir.file("state").c_str(), 0755);

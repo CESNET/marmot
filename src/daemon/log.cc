@@ -15,6 +15,8 @@ void write(int priority, std::string_view message) {
 
 }  // namespace
 
+void logMessage(int priority, std::string_view message) { write(priority, message); }
+
 void initLog(bool to_stderr) {
     openlog("marmotd", LOG_PID | (to_stderr ? LOG_PERROR : 0), LOG_DAEMON);
 }

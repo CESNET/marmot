@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "core/clock.h"
 #include "core/core.h"
@@ -11,6 +12,7 @@
 #include "daemon/module_manager.h"
 #include "daemon/persistence.h"
 #include "daemon/time_sync.h"
+#include "modules/sinks/notifier.h"
 #include "openwrt/blob.h"
 
 namespace marmot {
@@ -21,23 +23,24 @@ inline constexpr int64_t kApiVersion = 1;
 
 /// What the `status` call reports, as references to the parts of the daemon that know it.
 struct StatusInput {
-    const char* version;                      ///< The version of marmotd.
-    const Core& core;                         ///< For the counters.
-    const Config& config;                     ///< For the warnings and the credential names.
-    const PersistenceHealth& persistence;     ///< How loading and writing went.
-    const ManagerStatus& modules;             ///< The modules and the plugins that were refused.
-    TimeState time;                           ///< Where the wall time stands.
-    std::optional<std::string> time_warning;  ///< Why the time is not usable, if it is not.
-    size_t device_limit;                      ///< The effective limit of devices.
-    size_t annotation_limit;                  ///< The effective limit of new annotations.
-    std::optional<uint64_t> rss_bytes;        ///< The resident size of the process.
-    const std::string& storage_dir;           ///< Where the state files are.
+    const char* version;                         ///< The version of marmotd.
+    const Core& core;                            ///< For the counters.
+    const Config& config;                        ///< For the warnings.
+    const PersistenceHealth& persistence;        ///< How loading and writing went.
+    const ManagerStatus& modules;                ///< The modules and the plugins that were refused.
+    const std::vector<ChannelStatus>& channels;  ///< The notification channels.
+    TimeState time;                              ///< Where the wall time stands.
+    std::optional<std::string> time_warning;     ///< Why the time is not usable, if it is not.
+    size_t device_limit;                         ///< The effective limit of devices.
+    size_t annotation_limit;                     ///< The effective limit of new annotations.
+    std::optional<uint64_t> rss_bytes;           ///< The resident size of the process.
+    const std::string& storage_dir;              ///< Where the state files are.
 };
 
 /// Adds the members of the status: version, time, storage, persistence, counters, modules,
-/// configuration and the warnings.
+/// channels, configuration and the warnings.
 ///
-/// For a credential only the name of its section is reported, never a value.
+/// A channel reports whether it has a URL, never the URL, which is a credential.
 void toBlob(const StatusInput& input, const Clock& clock, BlobBuilder& out);
 
 }  // namespace marmot

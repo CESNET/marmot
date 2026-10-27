@@ -15,7 +15,9 @@
 #include "daemon/options.h"
 #include "daemon/persistence.h"
 #include "daemon/time_sync.h"
+#include "modules/sinks/notifier.h"
 #include "openwrt/blob.h"
+#include "openwrt/http_client.h"
 #include "openwrt/ubus.h"
 #include "openwrt/uloop.h"
 
@@ -63,11 +65,15 @@ class Daemon {
     /// Ends the loop with a failure.
     void fail(const std::string& message);
 
-    DaemonOptions options_;      ///< The command line.
-    Config config_;              ///< The configuration in use.
-    Limits limits_;              ///< The effective limits of the inventory.
-    SystemClock clock_;          ///< Time.
-    UloopTimerFactory timers_;   ///< The timers of everything below.
+    DaemonOptions options_;     ///< The command line.
+    Config config_;             ///< The configuration in use.
+    Limits limits_;             ///< The effective limits of the inventory.
+    SystemClock clock_;         ///< Time.
+    UloopTimerFactory timers_;  ///< The timers of everything below.
+    std::string router_;        ///< The host name, which the notifications carry.
+    /// Before the Core, whose alerts it is handed, so that it outlives them.
+    HttpClient http_;            ///< Sends the webhooks.
+    Notifier notifier_;          ///< Sends the alerts to the channels.
     Core core_;                  ///< The state.
     Persistence persistence_;    ///< Loads and writes the state.
     Subscription device_added_;  ///< Asks for a snapshot when a device is new.

@@ -139,6 +139,11 @@ struct Env {
                                [this] {
                                    ++reloads;
                                    return std::vector<std::string>{"a warning"};
+                               },
+                           .test_notification =
+                               [this](const std::string& channel) {
+                                   tested.push_back(channel);
+                                   return channel == "chat";
                                }};
     }
 
@@ -192,6 +197,7 @@ struct Env {
     std::unique_ptr<UbusConnection> client;  ///< Makes the calls.
     std::unique_ptr<MarmotApi> api;          ///< Under test.
     int reloads = 0;                         ///< How often reload was called.
+    std::vector<std::string> tested;         ///< The channels that were tested.
 };
 
 /// Starts the environment of a test, and fails the test if ubusd does not work.
@@ -433,6 +439,26 @@ TEST_CASE("alerts lists the alert that opened last first", "[api]") {
     CHECK(numberAt(items[2], {"id"}) == 1000);
     CHECK(std::ranges::count_if(items,
                                 [](const BlobView& item) { return flagAt(item, {"open"}); }) == 1);
+}
+
+TEST_CASE("test_notification asks the daemon to test a channel", "[api]") {
+    const auto env = startEnv();
+    CHECK(env->callWith("test_notification", R"({"channel":"chat"})").status == UBUS_STATUS_OK);
+    REQUIRE(env->tested.size() == 1);
+    CHECK(env->tested[0] == "chat");
+    const Reply unknown = env->callWith("test_notification", R"({"channel":"other"})");
+    CHECK(unknown.status == UBUS_STATUS_NOT_FOUND);
+    CHECK(stringAt(unknown.view(), {"error"}).find("no such channel") != std::string::npos);
+}
+
+TEST_CASE("test_notification checks its argument", "[api]") {
+    const auto env = startEnv();
+    CHECK(env->call("test_notification").status == UBUS_STATUS_INVALID_ARGUMENT);
+    CHECK(env->callWith("test_notification", R"({"channel":5})").status ==
+          UBUS_STATUS_INVALID_ARGUMENT);
+    CHECK(env->callWith("test_notification", "{\"channel\":\"a\\nb\"}").status ==
+          UBUS_STATUS_INVALID_ARGUMENT);
+    CHECK(env->tested.empty());
 }
 
 TEST_CASE("alerts returns the summary and details", "[api]") {
@@ -720,12 +746,13 @@ TEST_CASE("forget_device removes the device with its annotation", "[api]") {
 /// cannot write.
 void useIdlePersistence(Env& env, Persistence& idle) {
     env.api.reset();
-    auto api = MarmotApi::create(*env.server,
-                                 ApiServices{.core = env.core,
-                                             .persistence = idle,
-                                             .clock = env.clock,
-                                             .status = [](BlobBuilder&) {},
-                                             .reload = [] { return std::vector<std::string>{}; }});
+    auto api = MarmotApi::create(
+        *env.server, ApiServices{.core = env.core,
+                                 .persistence = idle,
+                                 .clock = env.clock,
+                                 .status = [](BlobBuilder&) {},
+                                 .reload = [] { return std::vector<std::string>{}; },
+                                 .test_notification = [](const std::string&) { return false; }});
     REQUIRE(api.has_value());
     env.api = std::move(*api);
 }

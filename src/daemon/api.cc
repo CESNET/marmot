@@ -273,7 +273,7 @@ std::expected<std::unique_ptr<MarmotApi>, std::string> MarmotApi::create(UbusCon
 
 std::vector<UbusObject::Method> MarmotApi::methods() {
     using Handler = UbusStatus (MarmotApi::*)(const BlobView&, BlobBuilder&) const;
-    const std::array<std::pair<const char*, Handler>, 11> table = {{
+    const std::array<std::pair<const char*, Handler>, 12> table = {{
         {"status", &MarmotApi::status},
         {"devices", &MarmotApi::devices},
         {"device", &MarmotApi::device},
@@ -285,6 +285,7 @@ std::vector<UbusObject::Method> MarmotApi::methods() {
         {"ignore_add", &MarmotApi::ignoreAdd},
         {"ignore_del", &MarmotApi::ignoreDel},
         {"forget_device", &MarmotApi::forgetDevice},
+        {"test_notification", &MarmotApi::testNotification},
     }};
     std::vector<UbusObject::Method> methods;
     methods.reserve(table.size());
@@ -392,6 +393,19 @@ UbusStatus MarmotApi::reload(const BlobView& /*request*/, BlobBuilder& reply) co
     for (const std::string& warning : warnings) {
         reply.addString("", warning);
     }
+    return UbusStatus::kOk;
+}
+
+UbusStatus MarmotApi::testNotification(const BlobView& request, BlobBuilder& reply) const {
+    std::optional<std::string> channel;
+    if (!readString(request, "channel", channel) || !channel ||
+        textProblem("channel", *channel, kMaxTextBytes)) {
+        return fail(reply, UbusStatus::kInvalidArgument, "channel must be the name of a channel");
+    }
+    if (!services_.test_notification(*channel)) {
+        return fail(reply, UbusStatus::kNotFound, "no such channel, or it is disabled");
+    }
+    reply.addBool("ok", true);
     return UbusStatus::kOk;
 }
 

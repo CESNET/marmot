@@ -1,6 +1,9 @@
 #include "daemon/daemon.h"
 
+#include <unistd.h>
+
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <iterator>
 #include <memory>
@@ -27,6 +30,8 @@
 #include "daemon/persistence.h"
 #include "daemon/status.h"
 #include "daemon/time_sync.h"
+#include "modules/sinks/notification.h"
+#include "modules/sinks/notifier.h"
 #include "openwrt/blob.h"
 #include "openwrt/ubus.h"
 #include "openwrt/uloop.h"
@@ -38,6 +43,15 @@
 namespace marmot {
 
 namespace {
+
+/// Returns the host name of the router, or a placeholder if it cannot be read.
+std::string hostName() {
+    std::array<char, 256> name{};
+    if (gethostname(name.data(), name.size() - 1) != 0 || name[0] == '\0') {
+        return "router";
+    }
+    return name.data();
+}
 
 /// Returns the limits of the Inventory for @p config and adds a warning to it for each one that
 /// was lowered.
@@ -92,8 +106,15 @@ Daemon::Daemon(DaemonOptions options)
     : options_(std::move(options)),
       config_(loadConfig(options_.uci_confdir)),
       limits_(limitsFor(config_)),
+      router_(hostName()),
+      notifier_(clock_, timers_, http_,
+                [](int priority, const std::string& line) { logMessage(priority, line); }),
       core_(
-          clock_, timers_, limits_, [this](const Alert&) { persistence_.importantChange(); },
+          clock_, timers_, limits_,
+          [this](const Alert& alert) {
+              persistence_.importantChange();
+              notifier_.send(makeNotification(alert, core_, clock_, router_));
+          },
           randomId, config_.max_alerts),
       persistence_(core_, clock_, timers_, persistenceConfig(options_, config_)),
       device_added_(core_.bus.subscribe<DeviceAdded>(
@@ -102,6 +123,7 @@ Daemon::Daemon(DaemonOptions options)
       time_sync_(core_, clock_, SyncMarker(options_.run_dir + "/time-synced"), persistence_) {
     core_.inventory.setMonitoredNetworks(networksOf(config_));
     applyTuning(core_, config_);
+    notifier_.configure(config_.notifiers);
 }
 
 void Daemon::start() {
@@ -122,7 +144,13 @@ void Daemon::begin() {
                                   .persistence = persistence_,
                                   .clock = clock_,
                                   .status = [this](BlobBuilder& out) { fillStatus(out); },
-                                  .reload = [this] { return reload(); }});
+                                  .reload = [this] { return reload(); },
+                                  .test_notification =
+                                      [this](const std::string& channel) {
+                                          return notifier_.test(
+                                              channel,
+                                              makeTestNotification(core_, clock_, router_));
+                                      }});
     if (!api) {
         fail(api.error());
         return;
@@ -178,17 +206,20 @@ void Daemon::applyConfig(Config& next) {
     const PersistenceConfig settings = persistenceConfig(options_, next);
     persistence_.setIntervals(settings.snapshot_interval, settings.important_interval);
     modules_.apply(next.modules);
+    notifier_.configure(next.notifiers);
     resolveAlertsOfOtherTypes(core_.alerts, modules_.alertTypes(next.modules));
 }
 
 void Daemon::fillStatus(BlobBuilder& out) {
     const ManagerStatus modules = modules_.status();
+    const std::vector<ChannelStatus> channels = notifier_.status();
     const std::string dir = options_.state_dir.value_or(config_.storage);
     const StatusInput input{.version = MARMOT_VERSION,
                             .core = core_,
                             .config = config_,
                             .persistence = persistence_.health(),
                             .modules = modules,
+                            .channels = channels,
                             .time = time_sync_.state(),
                             .time_warning = time_sync_.warning(),
                             .device_limit = limits_.max_devices,

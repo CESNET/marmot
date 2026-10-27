@@ -31,11 +31,14 @@ struct ApiServices {
     std::function<void(BlobBuilder&)> status;
     /// Reloads the configuration and returns what it ignored.
     std::function<std::vector<std::string>()> reload;
+    /// Queues a test message on the channel with the given name. Returns false if there is no
+    /// such channel or it is disabled.
+    std::function<bool(const std::string&)> test_notification;
 };
 
 /// The `marmot` object on ubus: the read calls `status`, `devices`, `device`, `ports` and
 /// `alerts`, and the calls that change something: `reload`, `device_set`, `alert_ack`,
-/// `ignore_add`, `ignore_del` and `forget_device`.
+/// `ignore_add`, `ignore_del`, `forget_device` and `test_notification`.
 ///
 /// The handlers check their arguments and answer a bad one with `invalid argument` and an `error`
 /// member that says what is wrong. A failed call replies with that member and nothing else, so
@@ -83,6 +86,8 @@ class MarmotApi {
     UbusStatus alerts(const BlobView& request, BlobBuilder& reply) const;
     /// Handles `reload`.
     UbusStatus reload(const BlobView& request, BlobBuilder& reply) const;
+    /// Handles `test_notification`.
+    UbusStatus testNotification(const BlobView& request, BlobBuilder& reply) const;
     /// Handles `device_set`.
     UbusStatus deviceSet(const BlobView& request, BlobBuilder& reply) const;
     /// Handles `alert_ack`.

@@ -6,6 +6,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -20,6 +21,7 @@
 #include "daemon/module_manager.h"
 #include "daemon/persistence.h"
 #include "daemon/time_sync.h"
+#include "modules/sinks/notifier.h"
 #include "openwrt/blob.h"
 #include "tests/support/blob_path.h"
 #include "tests/support/counting_ids.h"
@@ -61,6 +63,7 @@ struct Fixture {
                                 .config = config,
                                 .persistence = health,
                                 .modules = modules,
+                                .channels = channels,
                                 .time = time,
                                 .time_warning = std::move(time_warning),
                                 .device_limit = 500,
@@ -72,6 +75,7 @@ struct Fixture {
         return out;
     }
 
+    std::vector<ChannelStatus> channels;  ///< The notification channels.
     test::ManualClock clock;
     test::ManualTimerFactory timers{clock};
     Core core{clock, timers, Limits{.max_devices = 10}, [](const Alert&) {}, test::countingIds()};
@@ -186,6 +190,53 @@ TEST_CASE("the status lists the modules with their counters", "[status]") {
     CHECK(stringAt(modules[0], {"state"}) == "running");
     CHECK(flagAt(modules[0], {"enabled"}));
     CHECK(numberAt(modules[0], {"counters", "seen"}) == 3);
+}
+
+TEST_CASE("the status reports the channels and never their URL", "[status]") {
+    Fixture f;
+    f.config.notifiers = {ChannelConfig{.name = "chat",
+                                        .type = ChannelType::kDiscord,
+                                        .enabled = true,
+                                        .min_severity = Severity::kWarning,
+                                        .url = "https://hook.example/secret-token"}};
+    f.channels = {ChannelStatus{.name = "chat",
+                                .type = ChannelType::kDiscord,
+                                .enabled = true,
+                                .min_severity = Severity::kWarning,
+                                .credential_set = true,
+                                .queued = 2,
+                                .sent = 5,
+                                .dropped = 1,
+                                .last_success = f.clock.monotonicNow(),
+                                .last_error = "HTTP 503",
+                                .last_error_time = std::nullopt},
+                  ChannelStatus{.name = "log",
+                                .type = ChannelType::kDiscord,
+                                .enabled = false,
+                                .min_severity = Severity::kInfo,
+                                .credential_set = false,
+                                .queued = 0,
+                                .sent = 0,
+                                .dropped = 0,
+                                .last_success = std::nullopt,
+                                .last_error = "",
+                                .last_error_time = std::nullopt}};
+    const BlobBuilder built = f.build();
+    const auto items = itemsAt(built.view(), {"channels"});
+    REQUIRE(items.size() == 2);
+    CHECK(stringAt(items[0], {"name"}) == "chat");
+    CHECK(stringAt(items[0], {"type"}) == "discord");
+    CHECK(stringAt(items[0], {"min_severity"}) == "warning");
+    CHECK(flagAt(items[0], {"credential_set"}));
+    CHECK(numberAt(items[0], {"queued"}) == 2);
+    CHECK(numberAt(items[0], {"sent"}) == 5);
+    CHECK(numberAt(items[0], {"dropped"}) == 1);
+    CHECK(hasAt(items[0], {"last_success"}));
+    CHECK(stringAt(items[0], {"last_error"}) == "HTTP 503");
+    CHECK_FALSE(hasAt(items[0], {"last_error_time"}));
+    CHECK_FALSE(flagAt(items[1], {"enabled"}));
+    CHECK_FALSE(hasAt(items[1], {"last_success"}));
+    CHECK(built.toJson().find("secret-token") == std::string::npos);
 }
 
 TEST_CASE("the status reports the learning", "[status]") {

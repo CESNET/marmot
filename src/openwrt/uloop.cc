@@ -88,6 +88,35 @@ void Uloop::runOnce(Duration max_wait) { uloop_run_timeout(toMilliseconds(max_wa
 
 void Uloop::stop() { uloop_end(); }
 
+/// The uloop_fd together with the callback, so that the C callback can find it again.
+struct UloopFd::Impl : uloop_fd {
+    /// Starts unregistered.
+    Impl() : uloop_fd{} {}
+
+    /// Called by uloop when the descriptor is readable.
+    static void onEvent(uloop_fd* node, unsigned int /*events*/) {
+        static_cast<Impl*>(node)->callback();
+    }
+
+    std::move_only_function<void()> callback;  ///< Called when the descriptor is readable.
+};
+
+UloopFd::UloopFd(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
+
+UloopFd::~UloopFd() { uloop_fd_delete(impl_.get()); }
+
+std::expected<std::unique_ptr<UloopFd>, std::string> UloopFd::add(
+    int fd, std::move_only_function<void()> on_readable) {
+    auto impl = std::make_unique<Impl>();
+    impl->fd = fd;
+    impl->cb = &Impl::onEvent;
+    impl->callback = std::move(on_readable);
+    if (uloop_fd_add(impl.get(), ULOOP_READ) != 0) {
+        return std::unexpected("uloop_fd_add failed");
+    }
+    return std::unique_ptr<UloopFd>(new UloopFd(std::move(impl)));
+}
+
 std::unique_ptr<Timer> UloopTimerFactory::create(std::move_only_function<void()> callback) {
     return std::make_unique<UloopTimer>(std::move(callback));
 }

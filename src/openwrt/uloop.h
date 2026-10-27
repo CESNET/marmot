@@ -44,6 +44,33 @@ class Uloop {
     Uloop() = default;
 };
 
+/// Calls a function when a file descriptor is readable, on the uloop.
+///
+/// It does not own the descriptor: the caller keeps it open while this object exists and closes
+/// it afterwards. The registration makes the descriptor non-blocking. The descriptor is
+/// watched level-triggered, so the callback runs again while data remains, and it should read
+/// what it can. It must not destroy this object. The Uloop must exist while this object does.
+class UloopFd {
+  public:
+    /// Registers @p fd on the loop, or returns why that failed.
+    static std::expected<std::unique_ptr<UloopFd>, std::string> add(
+        int fd, std::move_only_function<void()> on_readable);
+
+    UloopFd(const UloopFd&) = delete;
+    UloopFd& operator=(const UloopFd&) = delete;
+
+    /// Removes the registration.
+    ~UloopFd();
+
+  private:
+    struct Impl;
+
+    /// Takes over @p impl, which is registered already.
+    explicit UloopFd(std::unique_ptr<Impl> impl);
+
+    std::unique_ptr<Impl> impl_;  ///< The registered C struct, which must not move.
+};
+
 /// Creates timers that run on the uloop.
 ///
 /// The Uloop must exist while the timers do.

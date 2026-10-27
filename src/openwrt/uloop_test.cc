@@ -1,5 +1,8 @@
 #include "openwrt/uloop.h"
 
+#include <unistd.h>
+
+#include <array>
 #include <chrono>
 #include <memory>
 
@@ -110,6 +113,33 @@ TEST_CASE("Uloop stop ends run from a callback", "[uloop]") {
     timer->start(milliseconds{5});
     CHECK(Uloop::run() == 0);
     CHECK(f.fired == 1);
+}
+
+TEST_CASE("UloopFd calls back while the descriptor is readable", "[uloop]") {
+    Fixture f;
+    std::array<int, 2> pipe_fds{};
+    REQUIRE(pipe(pipe_fds.data()) == 0);
+    auto watch = UloopFd::add(pipe_fds[0], [&] {
+        std::array<char, 8> buffer{};
+        if (read(pipe_fds[0], buffer.data(), buffer.size()) > 0) {
+            ++f.fired;
+        }
+    });
+    REQUIRE(watch.has_value());
+
+    runFor(milliseconds{20});
+    CHECK(f.fired == 0);
+    CHECK(write(pipe_fds[1], "x", 1) == 1);
+    runFor(milliseconds{50});
+    CHECK(f.fired == 1);
+
+    // After the registration is gone nothing is called.
+    watch->reset();
+    CHECK(write(pipe_fds[1], "x", 1) == 1);
+    runFor(milliseconds{50});
+    CHECK(f.fired == 1);
+    close(pipe_fds[0]);
+    close(pipe_fds[1]);
 }
 
 }  // namespace

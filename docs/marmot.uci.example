@@ -66,6 +66,10 @@
 	# Applies on reload.
 	#option max_annotations '500'
 
+	# Number of ignore rules that can be added. Default: 100, from 1 to 1000. A lower value than
+	# the number of rules kept does not remove them, it only refuses new ones. Applies on reload.
+	#option max_ignore_rules '100'
+
 	# Seconds to wait at start for a storage on a disk that is not mounted yet. Default: 120,
 	# from 0 to 3600, where 0 does not wait. Takes effect after a restart of marmotd.
 	#option mount_wait_s '120'

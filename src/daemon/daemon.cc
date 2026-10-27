@@ -85,11 +85,13 @@ PersistenceConfig persistenceConfig(const DaemonOptions& options, const Config& 
         .mount_wait = config.mount_wait.value_or(defaults.mount_wait)};
 }
 
-/// Gives the tuning of @p config to the parts of the Core.
+/// Gives the tuning and the limit of the ignore rules of @p config to the parts of the Core.
 void applyTuning(Core& core, const Config& config) {
     const Tuning tuning = tuningOf(config);
     core.inventory.setTuning(tuning);
     core.alerts.setTuning(tuning);
+    core.alerts.setMaxIgnoreRules(
+        static_cast<size_t>(config.max_ignore_rules.value_or(AlertManager::kDefaultIgnoreRules)));
 }
 
 }  // namespace

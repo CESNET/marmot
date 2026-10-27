@@ -49,14 +49,15 @@ struct Config {
     std::optional<Duration> snapshot_interval;  ///< Advanced: time between snapshots.
     /// Advanced: time between snapshots after changes, at most the snapshot interval.
     std::optional<Duration> important_snapshot_interval;
-    std::optional<Duration> flap_window;      ///< Advanced: hold of an alert resolution.
-    std::optional<uint64_t> max_alerts;       ///< Advanced: size of the alert history.
-    std::optional<uint64_t> max_annotations;  ///< Advanced: limit of the annotations.
-    std::optional<Duration> mount_wait;       ///< Advanced: wait for the storage to be mounted.
-    std::vector<ModuleSetting> modules;       ///< The `module` sections, in file order.
-    std::set<std::string> credentials;        ///< Names of the sections of `marmot_secrets`.
-    std::vector<std::string> fstab_targets;   ///< Mount points from the `fstab` package.
-    std::vector<std::string> warnings;        ///< What was ignored and why.
+    std::optional<Duration> flap_window;       ///< Advanced: hold of an alert resolution.
+    std::optional<uint64_t> max_alerts;        ///< Advanced: size of the alert history.
+    std::optional<uint64_t> max_annotations;   ///< Advanced: limit of the annotations.
+    std::optional<uint64_t> max_ignore_rules;  ///< Advanced: limit of the ignore rules.
+    std::optional<Duration> mount_wait;        ///< Advanced: wait for the storage to be mounted.
+    std::vector<ModuleSetting> modules;        ///< The `module` sections, in file order.
+    std::set<std::string> credentials;         ///< Names of the sections of `marmot_secrets`.
+    std::vector<std::string> fstab_targets;    ///< Mount points from the `fstab` package.
+    std::vector<std::string> warnings;         ///< What was ignored and why.
 };
 
 /// Reads the configuration from the UCI directory @p confdir.

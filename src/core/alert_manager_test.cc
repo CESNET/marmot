@@ -254,14 +254,39 @@ TEST_CASE("an ignore rule added while an alert is open resolves it silently", "[
     CHECK(f.notified.size() == 1);
 }
 
-TEST_CASE("there are at most 100 ignore rules", "[alerts]") {
+TEST_CASE("there are at most 100 ignore rules by default", "[alerts]") {
     Fixture f;
-    for (uint32_t i = 0; i < AlertManager::kMaxIgnoreRules; ++i) {
+    for (uint32_t i = 0; i < AlertManager::kDefaultIgnoreRules; ++i) {
         CHECK(f.manager.addIgnore(AlertType::kScan, device(static_cast<uint8_t>(i))).has_value());
     }
     CHECK_FALSE(f.manager.addIgnore(AlertType::kScan, std::nullopt).has_value());
     CHECK(f.manager.addIgnore(AlertType::kScan, device(0)) == f.manager.ignoreRules().front().id);
+    CHECK(f.manager.ignoreRules().size() == AlertManager::kDefaultIgnoreRules);
+}
+
+TEST_CASE("a lowered rule limit keeps the rules, refuses new ones and returns equal ones",
+          "[alerts]") {
+    Fixture f;
+    const auto first = f.manager.addIgnore(AlertType::kScan, device(1));
+    REQUIRE(f.manager.addIgnore(AlertType::kScan, device(2)).has_value());
+    f.manager.setMaxIgnoreRules(1);
+    CHECK(f.manager.ignoreRules().size() == 2);
+    CHECK_FALSE(f.manager.addIgnore(AlertType::kScan, device(3)).has_value());
+    CHECK(f.manager.addIgnore(AlertType::kScan, device(1)) == first);
+}
+
+TEST_CASE("a restore keeps rules up to the hard maximum whatever the limit", "[alerts]") {
+    Fixture f;
+    f.manager.setMaxIgnoreRules(1);
+    AlertSnapshot snapshot;
+    for (uint32_t i = 1; i <= AlertManager::kMaxIgnoreRules + 1; ++i) {
+        snapshot.rules.push_back(
+            IgnoreRule{.id = i, .type = AlertType::kScan, .subject = std::nullopt});
+    }
+    const bool complete = f.manager.restore(std::move(snapshot));
+    CHECK_FALSE(complete);
     CHECK(f.manager.ignoreRules().size() == AlertManager::kMaxIgnoreRules);
+    CHECK_FALSE(f.manager.addIgnore(AlertType::kScan, device(1)).has_value());
 }
 
 TEST_CASE("an equal ignore rule is not added again", "[alerts]") {

@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "core/alert_manager.h"
 #include "core/clock.h"
 #include "core/core.h"
 #include "core/tuning.h"
@@ -132,6 +133,8 @@ void readAdvanced(const UciSection& section, Config& config) {
     readDuration(section, "flap_window_min", 0, 60, minutes{1}, config.flap_window, config);
     readNumber(section, "max_alerts", 100, 10000, config.max_alerts, config);
     readNumber(section, "max_annotations", 1, kNoMaximum, config.max_annotations, config);
+    readNumber(section, "max_ignore_rules", 1, AlertManager::kMaxIgnoreRules,
+               config.max_ignore_rules, config);
     readDuration(section, "mount_wait_s", 0, 3600, seconds{1}, config.mount_wait, config);
     const Duration snapshot =
         config.snapshot_interval.value_or(PersistenceConfig{}.snapshot_interval);

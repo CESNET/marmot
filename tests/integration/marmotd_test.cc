@@ -214,6 +214,26 @@ TEST_CASE("a reload applies the annotation limit and keeps the annotations", "[m
     CHECK(annotations() == 3);
 }
 
+TEST_CASE("a reload applies the ignore rule limit and keeps the rules", "[marmotd]") {
+    const auto bus = startBus();
+    Marmotd daemon(*bus, kConfig);
+    REQUIRE(daemon.start());
+    const auto rules = [&] {
+        return numberAt(daemon.call("status").view(), {"counters", "ignore_rules"});
+    };
+    daemon.call("ignore_add", R"({"alert_type":"scan"})");
+    daemon.call("ignore_add", R"({"alert_type":"device_gone"})");
+    daemon.write("conf/marmot", std::string(kConfig) + "\toption max_ignore_rules '1'\n");
+    CHECK(hasAt(daemon.call("reload").view(), {"ok"}));
+    daemon.call("ignore_add", R"({"alert_type":"port_down"})");
+    CHECK(rules() == 2);
+
+    daemon.write("conf/marmot", std::string(kConfig) + "\toption max_ignore_rules '3'\n");
+    CHECK(hasAt(daemon.call("reload").view(), {"ok"}));
+    daemon.call("ignore_add", R"({"alert_type":"port_down"})");
+    CHECK(rules() == 3);
+}
+
 TEST_CASE("a SIGTERM writes the state and the next start loads it", "[marmotd]") {
     const auto bus = startBus();
     Marmotd daemon(*bus, kConfig);

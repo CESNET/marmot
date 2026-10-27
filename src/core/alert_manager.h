@@ -66,8 +66,10 @@ using IdSource = std::move_only_function<uint64_t()>;
 /// are driven by set(), one-off alerts by fire().
 class AlertManager {
   public:
-    /// Maximum number of ignore rules.
-    static constexpr size_t kMaxIgnoreRules = 100;
+    /// Most ignore rules that a restore holds, and the largest limit of setMaxIgnoreRules().
+    static constexpr size_t kMaxIgnoreRules = 1000;
+    /// Limit of the ignore rules that addIgnore() adds until setMaxIgnoreRules() changes it.
+    static constexpr size_t kDefaultIgnoreRules = 100;
 
     /// Creates an empty manager.
     /// @param clock Source of the alert times.
@@ -96,6 +98,10 @@ class AlertManager {
     /// it applies to the holds that are already running.
     void setTuning(const Tuning& tuning) { flap_window_ = tuning.flap_window; }
 
+    /// Sets the limit of the rules that addIgnore() adds, for a reload of the configuration. A
+    /// lower limit than the number of rules keeps them and refuses new ones.
+    void setMaxIgnoreRules(size_t count) { max_ignore_rules_ = count; }
+
     /// Reports an event. The type must be a one-off type (aborts otherwise).
     ///
     /// A repeat of an unacknowledged alert of the same type, subject and key within the type's
@@ -116,7 +122,7 @@ class AlertManager {
 
     /// Adds an ignore rule and silently resolves the open alerts it matches. A rule with the
     /// same type and subject is not added again (its id is returned), so a retry is safe.
-    /// @return The rule id, or nullopt if a new rule would exceed kMaxIgnoreRules.
+    /// @return The rule id, or nullopt if a new rule would exceed the limit of the rules.
     std::optional<uint32_t> addIgnore(std::optional<AlertType> type,
                                       std::optional<Subject> subject);
 
@@ -166,10 +172,11 @@ class AlertManager {
     TimePoint start_;                                     ///< Construction time.
     Duration flap_window_ = Tuning{}.flap_window;         ///< How long a resolution is held back.
     CappedMap<uint64_t, Alert> alerts_;  ///< The history (evicts the oldest closed alert).
-    std::vector<IgnoreRule> rules_;      ///< Applied when an alert would open.
-    IdSource ids_;                       ///< Source of the alert ids.
-    uint32_t next_rule_id_ = 1;          ///< Next rule id.
-    uint64_t alerts_dropped_ = 0;        ///< For the health report.
+    size_t max_ignore_rules_ = kDefaultIgnoreRules;  ///< Limit for addIgnore().
+    std::vector<IgnoreRule> rules_;                  ///< Applied when an alert would open.
+    IdSource ids_;                                   ///< Source of the alert ids.
+    uint32_t next_rule_id_ = 1;                      ///< Next rule id.
+    uint64_t alerts_dropped_ = 0;                    ///< For the health report.
 };
 
 }  // namespace marmot

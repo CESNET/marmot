@@ -116,6 +116,7 @@ TEST_CASE("the advanced options are unset by default and read when given", "[con
     CHECK_FALSE(unset.offline_after.has_value());
     CHECK_FALSE(unset.max_alerts.has_value());
     CHECK_FALSE(unset.max_annotations.has_value());
+    CHECK_FALSE(unset.max_ignore_rules.has_value());
     CHECK(tuningOf(unset).offline_after == Tuning{}.offline_after);
     CHECK(tuningOf(unset).forget_after == Tuning{}.forget_after);
     CHECK(tuningOf(unset).flap_window == Tuning{}.flap_window);
@@ -129,6 +130,7 @@ TEST_CASE("the advanced options are unset by default and read when given", "[con
               "\toption flap_window_min '0'\n"
               "\toption max_alerts '200'\n"
               "\toption max_annotations '40'\n"
+              "\toption max_ignore_rules '1000'\n"
               "\toption mount_wait_s '30'\n");
     const Config config = loadConfig(dir.path());
     CHECK(config.warnings.empty());
@@ -139,6 +141,7 @@ TEST_CASE("the advanced options are unset by default and read when given", "[con
     CHECK(config.flap_window == Duration::zero());
     CHECK(config.max_alerts == 200);
     CHECK(config.max_annotations == 40);
+    CHECK(config.max_ignore_rules == 1000);
     CHECK(config.mount_wait == seconds{30});
     const Tuning tuning = tuningOf(config);
     CHECK(tuning.offline_after == minutes{30});
@@ -157,9 +160,10 @@ TEST_CASE("advanced options out of bounds or not numbers are skipped and reporte
               "\toption flap_window_min '61'\n"
               "\toption max_alerts '10001'\n"
               "\toption max_annotations '0'\n"
+              "\toption max_ignore_rules '1001'\n"
               "\toption mount_wait_s 'soon'\n");
     const Config config = loadConfig(dir.path());
-    CHECK(config.warnings.size() == 8);
+    CHECK(config.warnings.size() == 9);
     CHECK(warned(config, "offline_after_min must be a number from 2 to 1440"));
     CHECK_FALSE(config.offline_after.has_value());
     CHECK_FALSE(config.forget_after.has_value());
@@ -168,6 +172,7 @@ TEST_CASE("advanced options out of bounds or not numbers are skipped and reporte
     CHECK_FALSE(config.flap_window.has_value());
     CHECK_FALSE(config.max_alerts.has_value());
     CHECK_FALSE(config.max_annotations.has_value());
+    CHECK_FALSE(config.max_ignore_rules.has_value());
     CHECK_FALSE(config.mount_wait.has_value());
 }
 

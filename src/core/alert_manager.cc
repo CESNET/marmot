@@ -199,7 +199,7 @@ std::optional<uint32_t> AlertManager::addIgnore(std::optional<AlertType> type,
     if (equal != rules_.end()) {
         return equal->id;
     }
-    if (rules_.size() >= kMaxIgnoreRules) {
+    if (rules_.size() >= max_ignore_rules_) {
         return std::nullopt;
     }
     const uint32_t id = next_rule_id_++;

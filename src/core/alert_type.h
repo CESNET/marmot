@@ -49,6 +49,12 @@ struct AlertTypeInfo {
     Duration window;        ///< De-duplication window of a one-off type, zero for conditions.
 };
 
+/// Returns the name of @p severity: `info`, `warning` or `critical`.
+std::string_view severityName(Severity severity);
+
+/// Returns the severity named @p name, or std::nullopt if there is none.
+std::optional<Severity> severityFromName(std::string_view name);
+
 /// Returns the properties of @p type.
 const AlertTypeInfo& alertTypeInfo(AlertType type);
 

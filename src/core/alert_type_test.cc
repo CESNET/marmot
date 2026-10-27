@@ -55,5 +55,14 @@ TEST_CASE("alert type properties follow the catalogue", "[alert_type]") {
           std::string_view{"switch_unreachable"});
 }
 
+TEST_CASE("severities have names that read back", "[alert_type]") {
+    for (const Severity severity : {Severity::kInfo, Severity::kWarning, Severity::kCritical}) {
+        CHECK(severityFromName(severityName(severity)) == severity);
+    }
+    CHECK(severityName(Severity::kWarning) == "warning");
+    CHECK_FALSE(severityFromName("Warning").has_value());
+    CHECK_FALSE(severityFromName("").has_value());
+}
+
 }  // namespace
 }  // namespace marmot

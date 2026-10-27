@@ -92,6 +92,27 @@ const AlertTypeInfo& alertTypeInfo(AlertType type) {
     std::unreachable();
 }
 
+std::string_view severityName(Severity severity) {
+    switch (severity) {
+        case Severity::kInfo:
+            return "info";
+        case Severity::kWarning:
+            return "warning";
+        case Severity::kCritical:
+            return "critical";
+    }
+    std::unreachable();
+}
+
+std::optional<Severity> severityFromName(std::string_view name) {
+    for (const Severity severity : {Severity::kInfo, Severity::kWarning, Severity::kCritical}) {
+        if (severityName(severity) == name) {
+            return severity;
+        }
+    }
+    return std::nullopt;
+}
+
 std::optional<AlertType> alertTypeFromName(std::string_view name) {
     // kSwitchUnreachable is the last enumerator.
     for (int i = 0; i <= static_cast<int>(AlertType::kSwitchUnreachable); ++i) {

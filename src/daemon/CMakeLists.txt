@@ -56,5 +56,5 @@ set_target_properties(marmotd PROPERTIES
     CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN ON)
 install(TARGETS marmotd RUNTIME DESTINATION "${CMAKE_INSTALL_SBINDIR}")
-install(PROGRAMS "${PROJECT_SOURCE_DIR}/files/etc/hotplug.d/ntp/25-marmot"
-    DESTINATION "${CMAKE_INSTALL_SYSCONFDIR}/hotplug.d/ntp")
+# The init script, the configuration and the other files of files/ belong to the OpenWrt package,
+# which installs them with the modes that its conffiles need.

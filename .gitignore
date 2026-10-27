@@ -1,6 +1,8 @@
-# Prerequisites (but not the hotplug.d directory of the router's files)
+# Prerequisites (but not the directories of the router's files)
 *.d
 !hotplug.d/
+!init.d/
+!keep.d/
 
 # Compiled Object files
 *.slo

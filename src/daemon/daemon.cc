@@ -1,7 +1,6 @@
 #include "daemon/daemon.h"
 
 #include <algorithm>
-#include <cstddef>
 #include <cstdint>
 #include <iterator>
 #include <memory>
@@ -65,24 +64,16 @@ std::vector<NetworkName> networksOf(const Config& config) {
     return networks;
 }
 
-/// Returns the size of the alert history for @p config.
-size_t maxAlertsOf(const Config& config) {
-    return static_cast<size_t>(config.max_alerts.value_or(Core::kDefaultMaxAlerts));
-}
-
 /// Returns the settings of the persistence.
 PersistenceConfig persistenceConfig(const DaemonOptions& options, const Config& config) {
-    const PersistenceConfig defaults;
-    return PersistenceConfig{
-        .dir = options.state_dir.value_or(config.storage),
-        .fstab_targets = config.fstab_targets,
-        .inventory_max_kib = config.inventory_max_kib,
-        .alerts_max_kib = config.alerts_max_kib,
-        .max_alerts = maxAlertsOf(config),
-        .snapshot_interval = config.snapshot_interval.value_or(defaults.snapshot_interval),
-        .important_interval =
-            config.important_snapshot_interval.value_or(defaults.important_interval),
-        .mount_wait = config.mount_wait.value_or(defaults.mount_wait)};
+    return PersistenceConfig{.dir = options.state_dir.value_or(config.storage),
+                             .fstab_targets = config.fstab_targets,
+                             .inventory_max_kib = config.inventory_max_kib,
+                             .alerts_max_kib = config.alerts_max_kib,
+                             .max_alerts = config.max_alerts,
+                             .snapshot_interval = config.snapshot_interval,
+                             .important_interval = config.important_snapshot_interval,
+                             .mount_wait = config.mount_wait};
 }
 
 /// Gives the tuning and the limit of the ignore rules of @p config to the parts of the Core.
@@ -90,8 +81,7 @@ void applyTuning(Core& core, const Config& config) {
     const Tuning tuning = tuningOf(config);
     core.inventory.setTuning(tuning);
     core.alerts.setTuning(tuning);
-    core.alerts.setMaxIgnoreRules(
-        static_cast<size_t>(config.max_ignore_rules.value_or(AlertManager::kDefaultIgnoreRules)));
+    core.alerts.setMaxIgnoreRules(config.max_ignore_rules);
 }
 
 }  // namespace
@@ -102,7 +92,7 @@ Daemon::Daemon(DaemonOptions options)
       limits_(limitsFor(config_)),
       core_(
           clock_, timers_, limits_, [this](const Alert&) { persistence_.importantChange(); },
-          randomId, maxAlertsOf(config_)),
+          randomId, config_.max_alerts),
       persistence_(core_, clock_, timers_, persistenceConfig(options_, config_)),
       device_added_(core_.bus.subscribe<DeviceAdded>(
           [this](const DeviceAdded&) { persistence_.importantChange(); })),

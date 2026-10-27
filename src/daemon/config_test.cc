@@ -10,6 +10,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "core/alert_manager.h"
 #include "core/clock.h"
 #include "core/core.h"
 #include "core/tuning.h"
@@ -110,13 +111,13 @@ TEST_CASE("the size options stop where their value in bytes still fits", "[confi
     CHECK(config.warnings.size() == 1);
 }
 
-TEST_CASE("the advanced options are unset by default and read when given", "[config]") {
+TEST_CASE("the advanced options have defaults and are read when given", "[config]") {
     const test::TempDir dir;
     const Config unset = loadConfig(dir.path());
-    CHECK_FALSE(unset.offline_after.has_value());
-    CHECK_FALSE(unset.max_alerts.has_value());
+    CHECK(unset.offline_after == Tuning{}.offline_after);
+    CHECK(unset.max_alerts == Core::kDefaultMaxAlerts);
     CHECK_FALSE(unset.max_annotations.has_value());
-    CHECK_FALSE(unset.max_ignore_rules.has_value());
+    CHECK(unset.max_ignore_rules == AlertManager::kDefaultIgnoreRules);
     CHECK(tuningOf(unset).offline_after == Tuning{}.offline_after);
     CHECK(tuningOf(unset).forget_after == Tuning{}.forget_after);
     CHECK(tuningOf(unset).flap_window == Tuning{}.flap_window);
@@ -165,15 +166,15 @@ TEST_CASE("advanced options out of bounds or not numbers are skipped and reporte
     const Config config = loadConfig(dir.path());
     CHECK(config.warnings.size() == 9);
     CHECK(warned(config, "offline_after_min must be a number from 2 to 1440"));
-    CHECK_FALSE(config.offline_after.has_value());
-    CHECK_FALSE(config.forget_after.has_value());
-    CHECK_FALSE(config.snapshot_interval.has_value());
-    CHECK_FALSE(config.important_snapshot_interval.has_value());
-    CHECK_FALSE(config.flap_window.has_value());
-    CHECK_FALSE(config.max_alerts.has_value());
+    CHECK(config.offline_after == Tuning{}.offline_after);
+    CHECK(config.forget_after == Tuning{}.forget_after);
+    CHECK(config.snapshot_interval == PersistenceConfig{}.snapshot_interval);
+    CHECK(config.important_snapshot_interval == PersistenceConfig{}.important_interval);
+    CHECK(config.flap_window == Tuning{}.flap_window);
+    CHECK(config.max_alerts == Core::kDefaultMaxAlerts);
     CHECK_FALSE(config.max_annotations.has_value());
-    CHECK_FALSE(config.max_ignore_rules.has_value());
-    CHECK_FALSE(config.mount_wait.has_value());
+    CHECK(config.max_ignore_rules == AlertManager::kDefaultIgnoreRules);
+    CHECK(config.mount_wait == PersistenceConfig{}.mount_wait);
 }
 
 TEST_CASE("the important snapshot interval is lowered to the snapshot interval", "[config]") {
@@ -212,7 +213,7 @@ TEST_CASE("options that need a restart keep the running value and warn on a chan
     next.mount_wait = seconds{10};
     keepRestartOnly(running, next);
     CHECK(next.max_alerts == 500);
-    CHECK_FALSE(next.mount_wait.has_value());
+    CHECK(next.mount_wait == PersistenceConfig{}.mount_wait);
     CHECK(warned(next, "max_alerts changed"));
     CHECK(warned(next, "mount_wait_s changed"));
 }

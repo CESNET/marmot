@@ -8,8 +8,11 @@
 #include <string>
 #include <vector>
 
+#include "core/alert_manager.h"
 #include "core/clock.h"
+#include "core/core.h"
 #include "core/tuning.h"
+#include "daemon/persistence.h"
 
 namespace marmot {
 
@@ -44,20 +47,26 @@ struct Config {
     std::optional<uint64_t> inventory_max_kib;       ///< Override of the inventory file budget.
     std::optional<uint64_t> alerts_max_kib;          ///< Override of the alerts file budget.
     bool setup_done = false;                         ///< Whether the user finished the setup.
-    std::optional<Duration> offline_after;  ///< Advanced: time unseen until a device is offline.
-    std::optional<Duration> forget_after;   ///< Advanced: time unseen until it is forgotten.
-    std::optional<Duration> snapshot_interval;  ///< Advanced: time between snapshots.
+    /// Advanced: time unseen until a device is offline.
+    Duration offline_after = Tuning{}.offline_after;
+    /// Advanced: time unseen until it is forgotten.
+    Duration forget_after = Tuning{}.forget_after;
+    /// Advanced: time between snapshots.
+    Duration snapshot_interval = PersistenceConfig{}.snapshot_interval;
     /// Advanced: time between snapshots after changes, at most the snapshot interval.
-    std::optional<Duration> important_snapshot_interval;
-    std::optional<Duration> flap_window;       ///< Advanced: hold of an alert resolution.
-    std::optional<uint64_t> max_alerts;        ///< Advanced: size of the alert history.
-    std::optional<uint64_t> max_annotations;   ///< Advanced: limit of the annotations.
-    std::optional<uint64_t> max_ignore_rules;  ///< Advanced: limit of the ignore rules.
-    std::optional<Duration> mount_wait;        ///< Advanced: wait for the storage to be mounted.
-    std::vector<ModuleSetting> modules;        ///< The `module` sections, in file order.
-    std::set<std::string> credentials;         ///< Names of the sections of `marmot_secrets`.
-    std::vector<std::string> fstab_targets;    ///< Mount points from the `fstab` package.
-    std::vector<std::string> warnings;         ///< What was ignored and why.
+    Duration important_snapshot_interval = PersistenceConfig{}.important_interval;
+    /// Advanced: hold of an alert resolution.
+    Duration flap_window = Tuning{}.flap_window;
+    size_t max_alerts = Core::kDefaultMaxAlerts;  ///< Advanced: size of the alert history.
+    std::optional<uint64_t> max_annotations;      ///< Advanced: limit of the annotations.
+    /// Advanced: limit of the ignore rules.
+    size_t max_ignore_rules = AlertManager::kDefaultIgnoreRules;
+    /// Advanced: wait for the storage to be mounted.
+    Duration mount_wait = PersistenceConfig{}.mount_wait;
+    std::vector<ModuleSetting> modules;      ///< The `module` sections, in file order.
+    std::set<std::string> credentials;       ///< Names of the sections of `marmot_secrets`.
+    std::vector<std::string> fstab_targets;  ///< Mount points from the `fstab` package.
+    std::vector<std::string> warnings;       ///< What was ignored and why.
 };
 
 /// Reads the configuration from the UCI directory @p confdir.
@@ -67,7 +76,7 @@ struct Config {
 /// A bad option or section is skipped with a warning.
 Config loadConfig(const std::string& confdir);
 
-/// Returns the tuning of the core: the options of @p config that are set, else the defaults.
+/// Returns the tuning of the core from the options of @p config.
 Tuning tuningOf(const Config& config);
 
 /// Keeps the options that apply only after a restart at the values of @p running.

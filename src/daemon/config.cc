@@ -17,10 +17,8 @@
 
 #include "core/alert_manager.h"
 #include "core/clock.h"
-#include "core/core.h"
 #include "core/tuning.h"
 #include "daemon/jsonl.h"
-#include "daemon/persistence.h"
 #include "openwrt/uci.h"
 
 namespace marmot {
@@ -108,10 +106,19 @@ void readNumber(const UciSection& section, std::string_view option, uint64_t min
     target = value;
 }
 
+/// Reads a number option from @p minimum to @p maximum, into @p target, which keeps its default.
+void readNumber(const UciSection& section, std::string_view option, uint64_t minimum,
+                uint64_t maximum, size_t& target, Config& config) {
+    std::optional<uint64_t> value;
+    readNumber(section, option, minimum, maximum, value, config);
+    if (value) {
+        target = static_cast<size_t>(*value);
+    }
+}
+
 /// Reads a number option from @p minimum to @p maximum, in multiples of @p unit, into @p target.
 void readDuration(const UciSection& section, std::string_view option, uint64_t minimum,
-                  uint64_t maximum, Duration unit, std::optional<Duration>& target,
-                  Config& config) {
+                  uint64_t maximum, Duration unit, Duration& target, Config& config) {
     std::optional<uint64_t> count;
     readNumber(section, option, minimum, maximum, count, config);
     if (count) {
@@ -136,12 +143,10 @@ void readAdvanced(const UciSection& section, Config& config) {
     readNumber(section, "max_ignore_rules", 1, AlertManager::kMaxIgnoreRules,
                config.max_ignore_rules, config);
     readDuration(section, "mount_wait_s", 0, 3600, seconds{1}, config.mount_wait, config);
-    const Duration snapshot =
-        config.snapshot_interval.value_or(PersistenceConfig{}.snapshot_interval);
-    if (config.important_snapshot_interval && *config.important_snapshot_interval > snapshot) {
+    if (config.important_snapshot_interval > config.snapshot_interval) {
         config.warnings.emplace_back(
             "option important_snapshot_interval_min is above the snapshot interval, lowered to it");
-        config.important_snapshot_interval = snapshot;
+        config.important_snapshot_interval = config.snapshot_interval;
     }
 }
 
@@ -313,25 +318,17 @@ std::optional<uint64_t> readRssBytes(const std::string& path) {
 }
 
 Tuning tuningOf(const Config& config) {
-    const Tuning defaults;
-    return Tuning{.offline_after = config.offline_after.value_or(defaults.offline_after),
-                  .forget_after = config.forget_after.value_or(defaults.forget_after),
-                  .flap_window = config.flap_window.value_or(defaults.flap_window)};
+    return Tuning{.offline_after = config.offline_after,
+                  .forget_after = config.forget_after,
+                  .flap_window = config.flap_window};
 }
 
 void keepRestartOnly(const Config& running, Config& next) {
-    // An option that is set to its default is not a change.
-    const auto alerts = [](const Config& config) {
-        return config.max_alerts.value_or(Core::kDefaultMaxAlerts);
-    };
-    const auto wait = [](const Config& config) {
-        return config.mount_wait.value_or(PersistenceConfig{}.mount_wait);
-    };
-    if (alerts(next) != alerts(running)) {
+    if (next.max_alerts != running.max_alerts) {
         next.warnings.emplace_back("option max_alerts changed, it applies after a restart");
         next.max_alerts = running.max_alerts;
     }
-    if (wait(next) != wait(running)) {
+    if (next.mount_wait != running.mount_wait) {
         next.warnings.emplace_back("option mount_wait_s changed, it applies after a restart");
         next.mount_wait = running.mount_wait;
     }

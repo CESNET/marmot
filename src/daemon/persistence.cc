@@ -4,7 +4,6 @@
 #include <sys/statvfs.h>
 
 #include <algorithm>
-#include <array>
 #include <cerrno>
 #include <chrono>
 #include <cstddef>
@@ -88,7 +87,7 @@ uint64_t fileSize(const std::string& path) {
     return stat(path.c_str(), &info) == 0 ? static_cast<uint64_t>(info.st_size) : 0;
 }
 
-/// Returns the seconds of the wall clock for @p time, for the runtime record.
+/// Returns the seconds of the wall clock for @p time, for the header of a file with times.
 int64_t epochSeconds(const Clock& clock, TimePoint time) {
     return std::chrono::duration_cast<std::chrono::seconds>(clock.toWall(time).time_since_epoch())
         .count();
@@ -99,44 +98,64 @@ Clock::WallTime wallTimeOf(int64_t seconds) {
     return Clock::WallTime{std::chrono::seconds{seconds}};
 }
 
-/// A clock with a fixed wall offset, to convert the times of the files that are loaded.
-///
-/// The monotonic time is the one of the clock it wraps. It is never synced.
-class LoadClock final : public Clock {
-  public:
-    /// Wraps @p base, with the wall time that lies @p offset after its monotonic time.
-    LoadClock(const Clock& base, Duration offset) : base_(base), offset_(offset) {}
-
-    MonotonicTime monotonicNow() const noexcept override { return base_.monotonicNow(); }
-    WallTime wallNow() const noexcept override {
-        return WallTime{std::chrono::duration_cast<WallTime::duration>(
-            base_.monotonicNow().time_since_epoch() + offset_)};
-    }
-    bool wallSynced() const noexcept override { return false; }
-
-  private:
-    const Clock& base_;  ///< Provides the monotonic time.
-    Duration offset_;    ///< Wall time minus monotonic time.
-};
-
-/// The state files that count for the newest modification time.
-constexpr std::array<std::string_view, 2> kTimedFiles = {"inventory.jsonl", "alerts.jsonl"};
-
 /// Returns the `type` of @p record, empty if it has none.
 std::string typeOf(const BlobView& record) {
     const auto type = record.find("type");
     return std::string(type ? type->asString().value_or("") : "");
 }
 
+/// What the header of a file with times says of the run that saved it, in epoch seconds between
+/// 0 and kMaxEpochSeconds.
+struct SaveTimes {
+    std::optional<int64_t> started;  ///< The start of the run.
+    int64_t saved = 0;               ///< The save.
+};
+
+/// Reads the header of the file at @p path to get the times that it was saved with.
+///
+/// @param times Receives the times of the header. A header without a save time makes the file
+/// corrupt, because its times could not be put in the past.
+/// @return Loaded if the header is good, new if the file does not exist, else corrupt with the
+/// reason. Only a file that is loaded is restored.
+FileHealth readSaveTimes(const ReadJsonlFn& read, const std::string& path, SaveTimes& times) {
+    FileHealth health;
+    bool saved_missing = false;
+    const JsonlResult result = read(path, [&](const BlobView& record) {
+        const auto started = record.find("started");
+        const auto saved = record.find("saved");
+        const auto saved_seconds = saved ? saved->asInt64() : std::nullopt;
+        saved_missing = !saved_seconds.has_value();
+        times.saved = std::clamp<int64_t>(saved_seconds.value_or(0), 0, kMaxEpochSeconds);
+        if (const auto started_seconds = started ? started->asInt64() : std::nullopt) {
+            times.started = std::clamp<int64_t>(*started_seconds, 0, kMaxEpochSeconds);
+        }
+        return false;
+    });
+    if (result.status == JsonlStatus::kOk && saved_missing) {
+        health.load = LoadState::kCorrupt;
+        health.detail = "line 1: no save time";
+    } else if (result.status == JsonlStatus::kOk) {
+        health.load = LoadState::kLoaded;
+    } else if (result.status == JsonlStatus::kCorrupt) {
+        health.load = LoadState::kCorrupt;
+        health.detail = result.detail;
+    } else {
+        health.load = LoadState::kNew;
+    }
+    return health;
+}
+
 /// Notes in @p health how reading the records of a file that is loaded ended: what was left out
 /// is counted, and any problem makes the file corrupt, with what was read restored all the same.
+/// A file that is missing now disappeared after its header was read.
 void noteRead(const JsonlResult& result, FileHealth& health) {
     health.records_skipped += result.lines_skipped;
     if (result.status == JsonlStatus::kOk) {
         return;
     }
     health.load = LoadState::kCorrupt;
-    health.detail = result.detail;
+    health.detail =
+        result.status == JsonlStatus::kMissing ? "cannot read, the file is gone" : result.detail;
 }
 
 /// Loads `user.jsonl` from @p dir. The annotations go into @p core, the ignore rules into
@@ -170,29 +189,19 @@ FileHealth loadUser(const ReadJsonlFn& read, const std::string& dir, Core& core,
     return health;
 }
 
-/// Records in @p report what the `runtime` record @p record says of the previous run.
-void readRuntime(const BlobView& record, PersistenceHealth& report) {
-    const auto started = record.find("started");
-    const auto saved = record.find("saved");
-    if (const auto seconds = started ? started->asInt64() : std::nullopt) {
-        report.previous_started = wallTimeOf(*seconds);
+/// Restores the records of `inventory.jsonl` in @p dir into @p core, and notes in @p report what
+/// did not fit. Does nothing unless report.inventory says that the header was good.
+void restoreInventory(const ReadJsonlFn& read, const std::string& dir, const LoadTimes& times,
+                      Core& core, PersistenceHealth& report) {
+    if (report.inventory.load != LoadState::kLoaded) {
+        return;
     }
-    if (const auto seconds = saved ? saved->asInt64() : std::nullopt) {
-        report.previous_saved = wallTimeOf(*seconds);
-    }
-}
-
-/// Loads `inventory.jsonl` from @p dir into @p core, and what it says of the previous run and of
-/// what did not fit into @p report.
-void loadInventory(const ReadJsonlFn& read, const std::string& dir, const Clock& clock, Core& core,
-                   PersistenceHealth& report) {
-    report.inventory.load = LoadState::kLoaded;
     Inventory& inventory = core.inventory;
     uint64_t& skipped = report.inventory.records_skipped;
     const JsonlResult result = read(dir + "/inventory.jsonl", [&](const BlobView& record) {
         const std::string type = typeOf(record);
         if (type == "device") {
-            auto device = deviceFromBlob(record, clock);
+            auto device = deviceFromBlob(record, times);
             if (!device) {
                 ++skipped;
             } else if (!inventory.restoreDevice(std::move(*device)) && inventory.devices().full()) {
@@ -200,37 +209,33 @@ void loadInventory(const ReadJsonlFn& read, const std::string& dir, const Clock&
                 return false;
             }
         } else if (type == "port") {
-            auto port = portFromBlob(record, clock);
+            auto port = portFromBlob(record, times);
             if (!port) {
                 ++skipped;
             } else if (!inventory.restorePort(std::move(*port)) && inventory.ports().full()) {
                 report.ports_truncated = true;
             }
         } else if (type == "interface") {
-            auto interface = interfaceFromBlob(record, clock);
+            auto interface = interfaceFromBlob(record, times);
             if (!interface) {
                 ++skipped;
             } else if (!inventory.restoreInterface(std::move(*interface)) &&
                        inventory.interfaces().full()) {
                 report.interfaces_truncated = true;
             }
-        } else if (type == "runtime") {
-            readRuntime(record, report);
         }
         return true;
     });
-    if (result.status == JsonlStatus::kMissing) {
-        report.inventory.load = LoadState::kNew;
-        return;
-    }
     noteRead(result, report.inventory);
 }
 
-/// Loads `alerts.jsonl` from @p dir into @p snapshot, at most @p max_alerts alerts.
-FileHealth loadAlerts(const ReadJsonlFn& read, const std::string& dir, const Clock& clock,
-                      size_t max_alerts, AlertSnapshot& snapshot) {
-    FileHealth health;
-    health.load = LoadState::kLoaded;
+/// Restores the alerts of `alerts.jsonl` in @p dir into @p snapshot, at most @p max_alerts of
+/// them, and notes what is skipped in @p health. Does nothing unless the header was good.
+void restoreAlerts(const ReadJsonlFn& read, const std::string& dir, const LoadTimes& times,
+                   size_t max_alerts, FileHealth& health, AlertSnapshot& snapshot) {
+    if (health.load != LoadState::kLoaded) {
+        return;
+    }
     const JsonlResult result = read(dir + "/alerts.jsonl", [&](const BlobView& record) {
         if (typeOf(record) != "alert") {
             return true;
@@ -238,19 +243,14 @@ FileHealth loadAlerts(const ReadJsonlFn& read, const std::string& dir, const Clo
         if (snapshot.alerts.size() >= max_alerts) {
             return false;
         }
-        if (auto alert = alertFromBlob(record, clock)) {
+        if (auto alert = alertFromBlob(record, times)) {
             snapshot.alerts.push_back(std::move(*alert));
         } else {
             ++health.records_skipped;
         }
         return true;
     });
-    if (result.status == JsonlStatus::kMissing) {
-        health.load = LoadState::kNew;
-        return health;
-    }
     noteRead(result, health);
-    return health;
 }
 
 /// Appends records to a file until a byte budget is used up.
@@ -325,22 +325,6 @@ std::expected<FsStats, std::string> statFilesystem(const std::string& path) {
     }
     return FsStats{.total_bytes = static_cast<uint64_t>(info.f_blocks) * info.f_frsize,
                    .free_bytes = static_cast<uint64_t>(info.f_bavail) * info.f_frsize};
-}
-
-std::optional<Clock::WallTime> newestStateFileTime(const std::string& dir) {
-    std::optional<Clock::WallTime> newest;
-    for (const std::string_view name : kTimedFiles) {
-        const std::string path = dir + "/" + std::string(name);
-        struct stat info{};
-        if (stat(path.c_str(), &info) != 0) {
-            continue;
-        }
-        const Clock::WallTime modified =
-            Clock::WallTime{std::chrono::duration_cast<Clock::WallTime::duration>(
-                std::chrono::seconds{info.st_mtime})};
-        newest = newest ? std::max(*newest, modified) : modified;
-    }
-    return newest;
 }
 
 bool storageMounted(const std::string& storage, const std::vector<std::string>& fstab_targets,
@@ -442,38 +426,62 @@ void Persistence::becomeReady() {
     ready_();
 }
 
-Duration Persistence::loadOffset() const {
-    // The files were saved at or before their modification time. A clock that is behind them
-    // (not set yet) would put their times after the start, where no correction reaches them.
-    // The offset is raised until the newest time lies before the start, with a margin for the
-    // whole seconds of the files.
-    // The margin is measured from the start of the persistence, which is a little later than the
-    // start of the Core whose correction limit counts, so it must stay well above that gap.
-    constexpr Duration kMargin = std::chrono::seconds{1};
-    Duration offset = clock_.wallOffset();
-    if (core_.wallTimeUsable()) {
-        // A correction already ran (the mount wait outlasted a housekeeping), so the clock is
-        // trusted as it is and the times are converted with its offset.
+BlobBuilder Persistence::timedHeader() const {
+    BlobBuilder header = newJsonlHeader();
+    header.addInt64("started", epochSeconds(clock_, started_));
+    header.addInt64("saved", epochSeconds(clock_, clock_.monotonicNow()));
+    return header;
+}
+
+Duration Persistence::loadOffset(std::optional<int64_t> saved) const {
+    const Duration offset = clock_.wallOffset();
+    if (core_.wallTimeUsable() || !saved) {
+        // Either a correction already ran (the mount wait outlasted a housekeeping) so the clock is
+        // trusted as it is, or nothing with times is loaded and there is nothing to keep before
+        // the start. The times are converted with the offset of the clock.
         return offset;
     }
-    if (const auto newest = newestStateFileTime(config_.dir)) {
-        offset =
-            std::max(offset, newest->time_since_epoch() - started_.time_since_epoch() + kMargin);
-    }
-    return offset;
+    // A clock that is behind the save (not set yet) would put the loaded times after the start,
+    // where no correction reaches them. The offset is raised until the newest time, which is the
+    // save, lies before the start. The times are whole seconds and the start is compared with
+    // "before", so one more second is added.
+    const Duration newest = std::chrono::seconds(*saved + 1);
+    return std::max(offset, newest - core_.started().time_since_epoch());
 }
 
 void Persistence::loadAll() {
+    // The files with times say when they were saved, and the newest of those saves bounds the
+    // times that are loaded. The headers are read first for that.
+    SaveTimes inventory_times;
+    SaveTimes alerts_times;
+    health_.inventory =
+        readSaveTimes(seams_.read_jsonl, config_.dir + "/inventory.jsonl", inventory_times);
+    health_.alerts = readSaveTimes(seams_.read_jsonl, config_.dir + "/alerts.jsonl", alerts_times);
+    std::optional<int64_t> newest;
+    std::optional<int64_t> started;
+    for (const auto& [file, times] : {std::pair{&health_.inventory, &inventory_times},
+                                      std::pair{&health_.alerts, &alerts_times}}) {
+        if (file->load == LoadState::kLoaded) {
+            newest = std::max(newest.value_or(times->saved), times->saved);
+            started = started ? started : times->started;
+        }
+    }
     // The times are converted with an offset of their own, which the Core corrects from when the
     // wall time is usable. The files are written with the real clock.
-    const Duration load_offset = loadOffset();
+    const Duration load_offset = loadOffset(newest);
     core_.setLoadOffset(load_offset);
-    const LoadClock load_clock(clock_, load_offset);
+    const LoadTimes load_times{.offset = load_offset, .latest = newest.value_or(kMaxEpochSeconds)};
     AlertSnapshot saved;
     health_.user = loadUser(seams_.read_jsonl, config_.dir, core_, saved);
-    loadInventory(seams_.read_jsonl, config_.dir, load_clock, core_, health_);
-    health_.alerts =
-        loadAlerts(seams_.read_jsonl, config_.dir, load_clock, config_.max_alerts, saved);
+    restoreInventory(seams_.read_jsonl, config_.dir, load_times, core_, health_);
+    restoreAlerts(seams_.read_jsonl, config_.dir, load_times, config_.max_alerts, health_.alerts,
+                  saved);
+    if (newest) {
+        health_.previous_saved = wallTimeOf(*newest);
+    }
+    if (started) {
+        health_.previous_started = wallTimeOf(*started);
+    }
     if (health_.user.load == LoadState::kCorrupt) {
         logError("user.jsonl is damaged and kept for recovery: " + health_.user.detail);
     }
@@ -601,18 +609,11 @@ bool Persistence::saveInventory() {
             health_.devices_left_out = 0;
             health_.ports_left_out = 0;
             health_.interfaces_left_out = 0;
-            if (auto done = writer.append(newJsonlHeader()); !done) {
-                return done;
-            }
-            BlobBuilder runtime;
-            runtime.addString("type", "runtime");
-            runtime.addInt64("started", epochSeconds(clock_, started_));
-            runtime.addInt64("saved", epochSeconds(clock_, clock_.monotonicNow()));
-            if (auto done = writer.append(runtime); !done) {
+            if (auto done = writer.append(timedHeader()); !done) {
                 return done;
             }
 
-            // The budget counts what comes after the two lines above.
+            // The budget counts what comes after the header.
             BudgetedWriter out(writer, inventory_budget_);
             const Inventory& inventory = core_.inventory;
             std::vector<const Interface*> interfaces;
@@ -660,8 +661,7 @@ bool Persistence::saveAlerts() {
     }
     return writeFile("alerts.jsonl", [&](JsonlWriter& writer) -> std::expected<void, std::string> {
         health_.alerts_left_out = 0;
-        BlobBuilder header = newJsonlHeader();
-        if (auto done = writer.append(header); !done) {
+        if (auto done = writer.append(timedHeader()); !done) {
             return done;
         }
         // Open alerts first, then the others, newest first.

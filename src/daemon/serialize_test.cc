@@ -67,19 +67,19 @@ int64_t intAt(const BlobBuilder& builder, const char* key) {
 }
 
 Device deviceOf(const BlobBuilder& line, const Fixture& f) {
-    auto device = deviceFromBlob(line.view(), f.clock);
+    auto device = deviceFromBlob(line.view(), LoadTimes{.offset = f.clock.wallOffset()});
     REQUIRE(device.has_value());
     return std::move(device).value_or(Device(MacAddr{}));
 }
 
 Port portOf(const BlobBuilder& line, const Fixture& f) {
-    auto port = portFromBlob(line.view(), f.clock);
+    auto port = portFromBlob(line.view(), LoadTimes{.offset = f.clock.wallOffset()});
     REQUIRE(port.has_value());
     return std::move(port).value_or(Port(PortRef{}));
 }
 
 Alert alertOf(const BlobBuilder& line, const Fixture& f) {
-    const auto alert = alertFromBlob(line.view(), f.clock);
+    const auto alert = alertFromBlob(line.view(), LoadTimes{.offset = f.clock.wallOffset()});
     REQUIRE(alert.has_value());
     return alert.value_or(Alert{});
 }
@@ -197,6 +197,24 @@ TEST_CASE("the address that a device owns is marked, and read back as owned", "[
     CHECK(deviceOf(other, f).owned.empty());
 }
 
+TEST_CASE("a time after the latest second that is read is read as that second", "[serialize]") {
+    const Fixture f;
+    Alert alert;
+    alert.id = 42;
+    alert.first = f.at(-10);
+    alert.last = f.at(-200);
+    alert.resolved = f.at(-5);
+    const BlobBuilder line = roundTrip([&](BlobBuilder& out) { toBlob(alert, f.clock, out); });
+
+    const auto parsed = alertFromBlob(
+        line.view(), LoadTimes{.offset = f.clock.wallOffset(), .latest = kWallStart - 100});
+    REQUIRE(parsed.has_value());
+    const Alert restored = parsed.value_or(Alert{});
+    CHECK(restored.first == f.at(-100));
+    CHECK(restored.last == f.at(-200));
+    CHECK(restored.resolved == f.at(-100));
+}
+
 TEST_CASE("RAM-only state of a device is not stored", "[serialize]") {
     const Fixture f;
     Device device = fullDevice(f);
@@ -225,9 +243,11 @@ TEST_CASE("a device reads with defaults for missing members and ignores unknown 
 TEST_CASE("a device without a valid MAC address is rejected", "[serialize]") {
     const Fixture f;
     const BlobBuilder no_mac = json(R"({"first_seen":1})");
-    CHECK_FALSE(deviceFromBlob(no_mac.view(), f.clock).has_value());
+    CHECK_FALSE(
+        deviceFromBlob(no_mac.view(), LoadTimes{.offset = f.clock.wallOffset()}).has_value());
     const BlobBuilder bad_mac = json(R"({"mac":"nonsense"})");
-    CHECK_FALSE(deviceFromBlob(bad_mac.view(), f.clock).has_value());
+    CHECK_FALSE(
+        deviceFromBlob(bad_mac.view(), LoadTimes{.offset = f.clock.wallOffset()}).has_value());
 }
 
 TEST_CASE("invalid entries of a device are skipped", "[serialize]") {
@@ -276,7 +296,8 @@ TEST_CASE("a port survives the blob and the JSON line", "[serialize]") {
 TEST_CASE("a port without a name is rejected", "[serialize]") {
     const Fixture f;
     const BlobBuilder nameless = json(R"({"switch":"sw1"})");
-    CHECK_FALSE(portFromBlob(nameless.view(), f.clock).has_value());
+    CHECK_FALSE(
+        portFromBlob(nameless.view(), LoadTimes{.offset = f.clock.wallOffset()}).has_value());
 }
 
 TEST_CASE("an interface survives the blob and the JSON line", "[serialize]") {
@@ -290,7 +311,7 @@ TEST_CASE("an interface survives the blob and the JSON line", "[serialize]") {
     interface.prefixes.push_back(IpPrefix::parse("10.0.0.1/8").value_or(IpPrefix{}));
     const BlobBuilder line = roundTrip([&](BlobBuilder& out) { toBlob(interface, f.clock, out); });
 
-    auto parsed = interfaceFromBlob(line.view(), f.clock);
+    auto parsed = interfaceFromBlob(line.view(), LoadTimes{.offset = f.clock.wallOffset()});
     REQUIRE(parsed.has_value());
     const Interface restored = std::move(parsed).value_or(Interface(""));
     CHECK(restored.network == "lan");
@@ -443,7 +464,8 @@ TEST_CASE("an alert without a valid id, type or subject is rejected", "[serializ
                             R"({"id":1,"alert_type":"scan"})",
                             R"({"id":1,"alert_type":"scan","subject":{"kind":"ip","ip":"x"}})"}) {
         const BlobBuilder line = json(bad);
-        CHECK_FALSE(alertFromBlob(line.view(), f.clock).has_value());
+        CHECK_FALSE(
+            alertFromBlob(line.view(), LoadTimes{.offset = f.clock.wallOffset()}).has_value());
     }
 }
 
@@ -454,7 +476,8 @@ TEST_CASE("an alert with an id outside [1, 2^53) is rejected", "[serialize]") {
           R"({"id":9007199254740992,"alert_type":"scan","subject":{"kind":"none"}})",
           R"({"id":1.5,"alert_type":"scan","subject":{"kind":"none"}})"}) {
         const BlobBuilder line = json(bad);
-        CHECK_FALSE(alertFromBlob(line.view(), f.clock).has_value());
+        CHECK_FALSE(
+            alertFromBlob(line.view(), LoadTimes{.offset = f.clock.wallOffset()}).has_value());
     }
     const BlobBuilder last =
         json(R"({"id":9007199254740991,"alert_type":"scan","subject":{"kind":"none"}})");

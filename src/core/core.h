@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <functional>
@@ -45,13 +46,19 @@ class Core {
     Inventory inventory;  ///< What is known about the network.
     AlertManager alerts;  ///< The alert lifecycle.
 
+    /// Returns the start that the times loaded before the wall time is usable must lie before.
+    ///
+    /// It is the earliest start of the Inventory and the AlertManager, the limits that the
+    /// correction of the times is applied before.
+    TimePoint started() const { return std::min(inventory.started(), alerts.started()); }
+
     /// Tells the wall offset that the times about to be loaded are converted with.
     ///
     /// Call it before loading saved state with a clock that has that offset, so that the first
     /// correction is the change of the wall offset since the load, not since the construction.
-    /// The offset must be such that every loaded time lies before the process start. It only
-    /// matters before the first correction (see onWallTimeUsable()): after that, the offset to
-    /// use for loading is the current wall offset of the clock.
+    /// The offset must be such that every loaded time lies before started(). It only matters
+    /// before the first correction (see onWallTimeUsable()): after that, the offset to use for
+    /// loading is the current wall offset of the clock.
     void setLoadOffset(Duration offset) { offset_at_correction_ = offset; }
 
     /// Corrects the times loaded before the wall clock was usable.

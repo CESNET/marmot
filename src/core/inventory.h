@@ -197,6 +197,8 @@ class Inventory {
     const CappedMap<std::string, Interface>& interfaces() const { return interfaces_; }
     /// Returns the switches by id.
     const std::map<std::string, Switch>& switches() const { return switches_; }
+    /// Returns the process start, the limit that correctTimes() corrects times before.
+    TimePoint started() const { return start_; }
     /// Returns the user's annotations by MAC address (a device need not exist).
     const std::map<MacAddr, UserAnnotation>& annotations() const { return annotations_; }
 

@@ -142,6 +142,8 @@ class AlertManager {
     const Alert* find(uint64_t id) const { return alerts_.find(id); }
     /// Returns the history by id.
     const CappedMap<uint64_t, Alert>& alerts() const { return alerts_; }
+    /// Returns the construction time, the limit that correctTimes() corrects times before.
+    TimePoint started() const { return start_; }
     /// Returns the ignore rules.
     const std::vector<IgnoreRule>& ignoreRules() const { return rules_; }
     /// Returns how many new alerts were dropped because all history entries were open.

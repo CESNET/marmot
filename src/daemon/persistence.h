@@ -16,6 +16,7 @@
 #include "core/core.h"
 #include "core/timer.h"
 #include "daemon/jsonl.h"
+#include "openwrt/blob.h"
 
 namespace marmot {
 
@@ -61,7 +62,8 @@ struct PersistenceHealth {
     uint64_t writes_skipped = 0;                 ///< Writes skipped for lack of free space.
     uint64_t records_too_long = 0;  ///< Records left out because a line may not be so long.
     std::string last_error;         ///< The latest failure or skip, empty if none.
-    /// When the previous run started and last saved, from the `runtime` record.
+    /// When the previous run started and last saved, from the headers of the files with times.
+    /// previous_saved is the newest save of the files that loaded.
     std::optional<Clock::WallTime> previous_started;
     std::optional<Clock::WallTime> previous_saved;  ///< See previous_started.
 };
@@ -104,13 +106,6 @@ struct PersistenceSeams {
     std::string mounts_path = "/proc/mounts";  ///< The list of mounted filesystems.
 };
 
-/// Returns the newest modification time of the state files with times in @p dir, std::nullopt if
-/// there is none.
-///
-/// `user.jsonl` does not count, because it is written before the wall time is usable and so
-/// says nothing about it.
-std::optional<Clock::WallTime> newestStateFileTime(const std::string& dir);
-
 /// Tells whether @p storage is not under a mount point of @p fstab_targets that is missing from
 /// @p mounts_text, the content of /proc/mounts.
 bool storageMounted(const std::string& storage, const std::vector<std::string>& fstab_targets,
@@ -121,8 +116,9 @@ bool storageMounted(const std::string& storage, const std::vector<std::string>& 
 /// - `user.jsonl`: annotations and ignore rules. Written at once when they change, as soon as
 ///   the storage is ready.
 /// - `inventory.jsonl`: interfaces, ports and devices, most important first, within a byte
-///   budget, with a record of when the process ran.
-/// - `alerts.jsonl`: the open alerts, then the others newest first, within a budget.
+///   budget. Its header says when the process started and when the file was saved.
+/// - `alerts.jsonl`: the open alerts, then the others newest first, within a budget. Its header
+///   has the same times.
 ///
 /// The last two carry times, so nothing is written before the Core says that the wall time is
 /// usable. They are written every few hours (the snapshot interval), after important changes
@@ -132,13 +128,21 @@ bool storageMounted(const std::string& storage, const std::vector<std::string>& 
 /// 64 KiB), plus a reserve of the same size, because some filesystems report free space only
 /// approximately.
 ///
+/// The times of a file are those of the clock of the run that saved it, which may be behind the
+/// clock of this run until the sync. The newest save time in the headers bounds them: a later
+/// time in a file is read as that save time, and the times are converted so that all lie before
+/// the start of the Core, where the correction at the sync reaches them. A file with times whose
+/// header has no save time is damaged.
+///
 /// A file is read once, and its records are restored as they are read: the inventory and the
 /// annotations go straight into the Core, the alerts and the ignore rules into one snapshot that
-/// the history size and the rule limit bound. A line that cannot be read is left out and counted,
-/// and any problem with a file (a bad line, a failure to read) is reported as damage, with what
-/// could be read restored all the same. A damaged `inventory.jsonl` or `alerts.jsonl` is replaced
-/// by the next write, what it held is gathered again. A damaged `user.jsonl` holds what cannot be
-/// gathered again, so it is kept for a repair by hand: it is reported and never written, and
+/// the history size and the rule limit bound. The headers of the two files with times are read
+/// before that, for the times that bound the rest. A line that cannot be read is left out and
+/// counted, and any problem with a file (a bad line, a failure to read) is reported as damage,
+/// with what could be read restored all the same. A damaged `inventory.jsonl` or `alerts.jsonl`
+/// is replaced by the next write, what it held is gathered again. A damaged `user.jsonl` holds
+/// what cannot be gathered again, so it is kept for a repair by hand: it is reported and never
+/// written, and
 /// userWritable() is false, so the calls of the API that change user data refuse.
 ///
 /// A record that is longer than a line may be is left out and counted, and does not stop the
@@ -229,8 +233,11 @@ class Persistence {
     void becomeReady();
     /// Loads the three files and gives the state to the Core.
     void loadAll();
-    /// Returns the wall offset to convert the loaded times with, so that all lie before the start.
-    Duration loadOffset() const;
+    /// Returns the wall offset to convert the loaded times with, so that all lie before the start
+    /// of the Core, given the newest save time @p saved in epoch seconds of the files, if any.
+    Duration loadOffset(std::optional<int64_t> saved) const;
+    /// Returns the header of a file with times: the version and when the process started and now.
+    BlobBuilder timedHeader() const;
     /// Tells whether files with times may be written.
     bool canWriteTimed() const { return state_ == StorageState::kReady && core_.wallTimeUsable(); }
     /// Writes one file through @p fill, with the checks and the bookkeeping.
@@ -253,7 +260,7 @@ class Persistence {
     PersistenceSeams seams_;                    ///< Access to the system.
     PersistenceHealth health_;                  ///< Reported to the status.
     StorageState state_ = StorageState::kIdle;  ///< Where the storage stands.
-    TimePoint started_;                         ///< Process start, for the runtime record.
+    TimePoint started_;                         ///< Process start, for the file headers.
     TimePoint wait_deadline_;                   ///< When the waiting for the mount point ends.
     TimePoint last_snapshot_;        ///< When the inventory and alerts were last written.
     uint64_t inventory_budget_ = 0;  ///< Bytes of `inventory.jsonl` without its fixed records.

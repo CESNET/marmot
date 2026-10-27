@@ -53,6 +53,11 @@ using std::chrono::seconds;
 constexpr int64_t kWallStart = 1'800'000'000;  ///< Epoch seconds of the test clocks.
 constexpr uint64_t kGiB = 1024ULL * 1024 * 1024;
 
+/// Returns the header of a file with times that was saved at kWallStart.
+std::string timedHeader() {
+    return R"({"type":"header","version":1,"saved":)" + std::to_string(kWallStart) + "}\n";
+}
+
 MacAddr mac(uint8_t last) { return MacAddr{.bytes = {0x02, 0, 0, 0, 0, last}}; }
 
 /// Returns whether the file at @p path exists.
@@ -202,13 +207,13 @@ std::string inventoryText(const test::TempDir& dir) { return slurp(dir.file("inv
 
 TEST_CASE("the state survives a restart", "[persistence]") {
     const test::TempDir dir;
-    TimePoint last_seen;
+    int64_t last_seen = 0;
     {
         Node node(dir, Options());
         REQUIRE(node.start());
         node.addDevice(1, minutes{5});
         node.addDevice(2, hours{2});
-        last_seen = node.core.inventory.device(mac(1))->last_seen;
+        last_seen = toEpochSeconds(node.clock, node.core.inventory.device(mac(1))->last_seen);
         node.core.inventory.annotate(mac(2),
                                      {.name = "Printer", .important = true, .description = "hall"});
         node.core.alerts.set(AlertType::kDeviceGone, mac(1), "", true);
@@ -217,13 +222,16 @@ TEST_CASE("the state survives a restart", "[persistence]") {
         CHECK(node.persistence.userChanged().has_value());
         node.persistence.flush();
     }
-    Node node(dir, Options());
+    // The next start is later than the save, as a real one is.
+    Options later;
+    later.wall_start = kWallStart + 3600;
+    Node node(dir, later);
     REQUIRE(node.start());
     CHECK(node.persistence.health().inventory.load == LoadState::kLoaded);
     CHECK(node.persistence.health().alerts.load == LoadState::kLoaded);
     CHECK(node.persistence.health().user.load == LoadState::kLoaded);
     REQUIRE(node.core.inventory.device(mac(1)) != nullptr);
-    CHECK(node.core.inventory.device(mac(1))->last_seen == last_seen);
+    CHECK(toEpochSeconds(node.clock, node.core.inventory.device(mac(1))->last_seen) == last_seen);
     CHECK(node.core.inventory.devices().size() == 2);
     CHECK(node.core.inventory.displayName(mac(2)) == "Printer");
     CHECK(node.core.inventory.important(mac(2)));
@@ -252,8 +260,10 @@ TEST_CASE("an alert with an id out of range is skipped, and old counters are ign
           "[persistence]") {
     const test::TempDir dir;
     const std::string alert = R"({"type":"alert","alert_type":"scan","subject":{"kind":"none"},)";
-    dir.write("alerts.jsonl", R"({"type":"header","version":1,"next_id":50,"next_seq":9})"
-                              "\n" +
+    dir.write("alerts.jsonl", R"({"type":"header","version":1,"saved":)" +
+                                  std::to_string(kWallStart) +
+                                  R"(,"next_id":50,"next_seq":9})"
+                                  "\n" +
                                   alert +
                                   R"("id":-3})"
                                   "\n" +
@@ -366,11 +376,10 @@ TEST_CASE("times loaded while the clock is behind the state are right after the 
     const std::vector<std::string> saved = timedRecords(dir);
     REQUIRE(saved.size() == 6);
     // The run saved a few minutes after kWallStart. The next one starts with a clock that is
-    // far behind that, as a router without a battery clock does.
+    // far behind that, as a router without a battery clock does. The files were copied, so
+    // their modification time is older than what they hold.
     for (const char* name : {"inventory.jsonl", "alerts.jsonl"}) {
-        if (exists(dir.file(name))) {
-            setMtime(dir.file(name), kWallStart + 3600);
-        }
+        setMtime(dir.file(name), kWallStart - 100000);
     }
 
     Node node(dir, Options().behind(kWallStart - 5000));
@@ -391,11 +400,6 @@ TEST_CASE("state loaded after the time became usable is converted with the clock
           "[persistence]") {
     const test::TempDir dir;
     saveAllKinds(dir);
-    for (const char* name : {"inventory.jsonl", "alerts.jsonl"}) {
-        if (exists(dir.file(name))) {
-            setMtime(dir.file(name), kWallStart + 3600);
-        }
-    }
     Node node(dir, Options().behind(kWallStart - 5000));
     // The mount wait was long enough for the housekeeping to correct nothing yet.
     node.core.onWallTimeUsable();
@@ -404,6 +408,57 @@ TEST_CASE("state loaded after the time became usable is converted with the clock
     // Device 1 was last seen 5 minutes before the first wall time of the saved run.
     CHECK(toEpochSeconds(node.clock, node.core.inventory.device(mac(1))->last_seen) ==
           kWallStart - 300);
+}
+
+TEST_CASE("a file with times whose header has no save time is damaged", "[persistence]") {
+    const test::TempDir dir;
+    const std::string header = "{\"type\":\"header\",\"version\":1,\"started\":5}\n";
+    dir.write("inventory.jsonl", header + "{\"type\":\"device\",\"mac\":\"02:00:00:00:00:02\"}\n");
+    dir.write("alerts.jsonl", header);
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    CHECK(node.persistence.health().inventory.load == LoadState::kCorrupt);
+    CHECK(node.persistence.health().inventory.detail.find("no save time") != std::string::npos);
+    CHECK(node.persistence.health().alerts.load == LoadState::kCorrupt);
+    CHECK(node.core.inventory.devices().size() == 0);
+}
+
+TEST_CASE("a save time out of range is clamped and the newest of the files counts",
+          "[persistence]") {
+    const test::TempDir dir;
+    dir.write("inventory.jsonl", R"({"type":"header","version":1,"saved":9000000000000000000})"
+                                 "\n");
+    dir.write("alerts.jsonl", R"({"type":"header","version":1,"started":-5,"saved":-7})"
+                              "\n");
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    CHECK(node.persistence.health().inventory.load == LoadState::kLoaded);
+    CHECK(node.persistence.health().previous_saved == Clock::WallTime{seconds{kMaxEpochSeconds}});
+    CHECK(node.persistence.health().previous_started == Clock::WallTime{seconds{0}});
+}
+
+TEST_CASE("a time after the save is read as the save, and times keep their value",
+          "[persistence]") {
+    const test::TempDir dir;
+    const std::string saved = std::to_string(kWallStart - 1000);
+    dir.write("inventory.jsonl", R"({"type":"header","version":1,"started":5,"saved":)" + saved +
+                                     "}\n"
+                                     R"({"type":"device","mac":"02:00:00:00:00:01","last_seen":)" +
+                                     std::to_string(kWallStart - 1300) +
+                                     "}\n"
+                                     R"({"type":"device","mac":"02:00:00:00:00:02","last_seen":)" +
+                                     std::to_string(kWallStart + 5000) + "}\n");
+    // The clock is ahead of the save, so the times show right before the sync.
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    REQUIRE(node.core.inventory.device(mac(1)) != nullptr);
+    REQUIRE(node.core.inventory.device(mac(2)) != nullptr);
+    CHECK(toEpochSeconds(node.clock, node.core.inventory.device(mac(1))->last_seen) ==
+          kWallStart - 1300);
+    CHECK(toEpochSeconds(node.clock, node.core.inventory.device(mac(2))->last_seen) ==
+          kWallStart - 1000);
+    CHECK(node.persistence.health().previous_saved == Clock::WallTime{seconds{kWallStart - 1000}});
+    CHECK(node.persistence.health().previous_started == Clock::WallTime{seconds{5}});
 }
 
 /// Runs a process in which the devices 1 and 2 take the same address in the same second, device
@@ -499,8 +554,7 @@ TEST_CASE("ports and interfaces are stored too", "[persistence]") {
 /// strings are far longer than the live state allows.
 std::string oversizedInventory() {
     const std::string longer(300, 'x');
-    std::string text = R"({"type":"header","version":1})"
-                       "\n";
+    std::string text = timedHeader();
     for (size_t i = 0; i < Inventory::kMaxInterfaces + 3; ++i) {
         text += R"({"type":"interface","network":"net)" + std::to_string(i) + "\"}\n";
     }
@@ -540,7 +594,7 @@ TEST_CASE("a valid file with strings that are too long is cut like live input", 
     CHECK(service->banner.size() == 128);
 }
 
-TEST_CASE("the previous run is reported from the runtime record", "[persistence]") {
+TEST_CASE("the previous run is reported from the header", "[persistence]") {
     const test::TempDir dir;
     {
         Node node(dir, Options());
@@ -942,13 +996,12 @@ void saveDevices(const test::TempDir& dir) {
 TEST_CASE("a damaged inventory file is reported and the next write replaces it", "[persistence]") {
     const test::TempDir dir;
     saveDevices(dir);
-    dir.write("inventory.jsonl", std::string("{\"type\":\"header\",\"version\":1}\n") +
-                                     R"({"type":"device","mac":"02:00:00:00:00:01"})"
-                                     "\n"
-                                     R"({"type":"device")"
-                                     "\n"
-                                     R"({"type":"device","mac":"02:00:00:00:00:02"})"
-                                     "\n");
+    dir.write("inventory.jsonl", timedHeader() + R"({"type":"device","mac":"02:00:00:00:00:01"})"
+                                                 "\n"
+                                                 R"({"type":"device")"
+                                                 "\n"
+                                                 R"({"type":"device","mac":"02:00:00:00:00:02"})"
+                                                 "\n");
     {
         Node node(dir, Options());
         REQUIRE(node.start());
@@ -974,9 +1027,8 @@ TEST_CASE("a line over the limit is skipped and the others are restored", "[pers
     const std::string big(kMaxJsonlLineBytes, 'x');
     const std::string alert = R"({"type":"alert","alert_type":"scan","subject":{"kind":"none"},)"
                               R"("id":)";
-    dir.write("alerts.jsonl", std::string("{\"type\":\"header\",\"version\":1}\n") + alert +
-                                  "1}\n" + R"({"type":"alert","x":")" + big + "\"}\n" + alert +
-                                  "2}\n");
+    dir.write("alerts.jsonl", timedHeader() + alert + "1}\n" + R"({"type":"alert","x":")" + big +
+                                  "\"}\n" + alert + "2}\n");
     Node node(dir, Options());
     REQUIRE(node.start());
     CHECK(node.persistence.health().alerts.load == LoadState::kCorrupt);
@@ -1031,8 +1083,7 @@ TEST_CASE("invalid and surplus ignore rules are skipped", "[persistence]") {
 TEST_CASE("an alerts file with more alerts than the history holds is read up to its size",
           "[persistence]") {
     const test::TempDir dir;
-    std::string text = R"({"type":"header","version":1})"
-                       "\n";
+    std::string text = timedHeader();
     for (int i = 1; i <= 1001; ++i) {
         text += R"({"type":"alert","alert_type":"scan","subject":{"kind":"none"},"id":)" +
                 std::to_string(i) + "}\n";
@@ -1051,11 +1102,11 @@ TEST_CASE("a bad line in each file is skipped and counted, the rest is restored"
                                 "{\"type\":\"annotation\",\"mac\":\"02:00:00:00:00:01\","
                                 "\"name\":\"A\"}\nbroken\n"
                                 "{\"type\":\"ignore\",\"id\":1,\"alert_type\":\"scan\"}\n");
-    dir.write("inventory.jsonl", header +
+    dir.write("inventory.jsonl", timedHeader() +
                                      "{\"type\":\"device\",\"mac\":\"02:00:00:00:00:02\"}\nbroken\n"
                                      "{\"type\":\"device\",\"mac\":\"02:00:00:00:00:03\"}\n");
     dir.write("alerts.jsonl",
-              header +
+              timedHeader() +
                   "broken\n"
                   R"({"type":"alert","alert_type":"scan","subject":{"kind":"none"},)"
                   R"("id":1})"
@@ -1126,7 +1177,9 @@ void checkUserReadError(size_t records) {
     Node node(dir, Options().withReader(failingReader("user.jsonl", records)));
     REQUIRE(node.start());
     CHECK(node.persistence.health().user.load == LoadState::kCorrupt);
-    CHECK(node.core.inventory.annotations().size() == records / 2);
+    // The header is the first record, the annotations come after it.
+    const size_t annotations = records == 0 ? 0 : records - 1;
+    CHECK(node.core.inventory.annotations().size() == annotations);
     CHECK_FALSE(node.persistence.userWritable());
     node.core.inventory.annotate(mac(3), {.name = "C", .important = false, .description = ""});
     CHECK_FALSE(node.persistence.userChanged().has_value());
@@ -1137,6 +1190,20 @@ void checkUserReadError(size_t records) {
 TEST_CASE("a read error on the user file reports it and blocks writes", "[persistence]") {
     checkUserReadError(0);  // On open.
     checkUserReadError(2);  // After the header and one annotation.
+}
+
+TEST_CASE("a file that is gone after its header was read is damaged", "[persistence]") {
+    const test::TempDir dir;
+    saveDevices(dir);
+    int reads = 0;
+    Node node(dir, Options().withReader([&](const std::string& path, const JsonlHandler& handler) {
+        if (path.ends_with("/inventory.jsonl") && ++reads == 2) {
+            return JsonlResult{.status = JsonlStatus::kMissing, .detail = ""};
+        }
+        return readJsonl(path, handler);
+    }));
+    REQUIRE(node.start());
+    CHECK(node.persistence.health().inventory.load == LoadState::kCorrupt);
 }
 
 TEST_CASE("a record that is too long for a line is left out and the others are written",
@@ -1186,9 +1253,10 @@ TEST_CASE("a file from a newer version is not loaded", "[persistence]") {
 TEST_CASE("invalid records are dropped and counted", "[persistence]") {
     const test::TempDir dir;
     dir.write("inventory.jsonl",
-              "{\"type\":\"header\",\"version\":1}\n{\"type\":\"device\",\"mac\":\"bad\"}\n"
-              "{\"type\":\"device\",\"mac\":\"02:00:00:00:00:09\"}\n{\"type\":\"future\"}\n"
-              "{\"type\":\"device\",\"mac\":\"02:00:00:00:00:09\"}\n");
+              timedHeader() +
+                  "{\"type\":\"device\",\"mac\":\"bad\"}\n"
+                  "{\"type\":\"device\",\"mac\":\"02:00:00:00:00:09\"}\n{\"type\":\"future\"}\n"
+                  "{\"type\":\"device\",\"mac\":\"02:00:00:00:00:09\"}\n");
     Node node(dir, Options());
     REQUIRE(node.start());
     // Only the invalid one counts, the repeat of a known device is not damage.
@@ -1198,16 +1266,14 @@ TEST_CASE("invalid records are dropped and counted", "[persistence]") {
 
 TEST_CASE("invalid ports and interfaces are dropped and counted", "[persistence]") {
     const test::TempDir dir;
-    dir.write("inventory.jsonl", R"({"type":"header","version":1})"
-                                 "\n"
-                                 R"({"type":"port"})"
-                                 "\n"
-                                 R"({"type":"interface"})"
-                                 "\n"
-                                 R"({"type":"port","port":"p1"})"
-                                 "\n"
-                                 R"({"type":"interface","network":"lan"})"
-                                 "\n");
+    dir.write("inventory.jsonl", timedHeader() + R"({"type":"port"})"
+                                                 "\n"
+                                                 R"({"type":"interface"})"
+                                                 "\n"
+                                                 R"({"type":"port","port":"p1"})"
+                                                 "\n"
+                                                 R"({"type":"interface","network":"lan"})"
+                                                 "\n");
     Node node(dir, Options());
     REQUIRE(node.start());
     CHECK(node.persistence.health().inventory.records_skipped == 2);

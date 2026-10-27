@@ -20,11 +20,11 @@ bool SyncMarker::exists() const {
 }
 
 WallTimeFallback::WallTimeFallback(Core& core, TimerFactory& timers, const Clock& clock,
-                                   SyncMarker marker, std::string state_dir)
+                                   SyncMarker marker, const Persistence& persistence)
     : core_(core),
       clock_(clock),
       marker_(std::move(marker)),
-      state_dir_(std::move(state_dir)),
+      persistence_(persistence),
       timer_(timers.create([this] { check(); })) {}
 
 void WallTimeFallback::start() {
@@ -64,9 +64,16 @@ void WallTimeFallback::check() {
     if (marker_.exists()) {
         return;
     }
+    const StorageState storage = persistence_.health().storage;
+    if (storage == StorageState::kIdle || storage == StorageState::kWaiting) {
+        // The save time of the stored state is not known yet, and a clock that is behind it
+        // must not be accepted.
+        timer_->start(kStorageRetry);
+        return;
+    }
     waited_ = true;
-    const auto newest = newestStateFileTime(state_dir_);
-    if (!newest || clock_.wallNow() >= *newest) {
+    const auto saved = persistence_.health().previous_saved;
+    if (!saved || clock_.wallNow() >= *saved) {
         fallback_ = true;
         core_.onWallTimeUsable();
         return;

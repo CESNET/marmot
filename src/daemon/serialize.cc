@@ -29,9 +29,6 @@ namespace marmot {
 
 namespace {
 
-/// The latest time that is read back (the year 2100), which keeps conversions from overflowing.
-constexpr int64_t kMaxEpochSeconds = 4102444800;
-
 constexpr std::array<std::string_view, 4> kNameSources = {"dhcp", "mdns", "netbios", "ssdp"};
 constexpr std::array<std::string_view, 3> kDuplexes = {"unknown", "half", "full"};
 constexpr std::array<std::string_view, 3> kSeverities = {"info", "warning", "critical"};
@@ -53,10 +50,10 @@ std::optional<Enum> enumFromName(const std::array<std::string_view, N>& names,
     return static_cast<Enum>(it - names.begin());
 }
 
-/// Converts epoch seconds to a time, clamped to the years 1970 to 2100.
-TimePoint fromEpoch(const Clock& clock, int64_t seconds) {
-    const int64_t clamped = std::clamp<int64_t>(seconds, 0, kMaxEpochSeconds);
-    return clock.fromWall(Clock::WallTime{std::chrono::seconds{clamped}});
+/// Converts epoch seconds to a time, clamped to the years 1970 to times.latest.
+TimePoint fromEpoch(const LoadTimes& times, int64_t seconds) {
+    const int64_t clamped = std::clamp<int64_t>(seconds, 0, times.latest);
+    return TimePoint(std::chrono::seconds(clamped) - times.offset);
 }
 
 /// Returns the string member @p key, or an empty string.
@@ -96,20 +93,20 @@ bool getBool(const BlobView& in, std::string_view key, bool fallback = false) {
 
 /// Returns the time member @p key, or the oldest time that is read back (1970) if it is missing,
 /// so that a time that was lost never looks recent.
-TimePoint getTime(const BlobView& in, std::string_view key, const Clock& clock) {
+TimePoint getTime(const BlobView& in, std::string_view key, const LoadTimes& times) {
     const auto member = in.find(key);
-    return fromEpoch(clock, (member ? member->asInt64() : std::nullopt).value_or(0));
+    return fromEpoch(times, (member ? member->asInt64() : std::nullopt).value_or(0));
 }
 
 /// Returns the optional time member @p key.
 std::optional<TimePoint> getOptionalTime(const BlobView& in, std::string_view key,
-                                         const Clock& clock) {
+                                         const LoadTimes& times) {
     const auto member = in.find(key);
     const auto seconds = member ? member->asInt64() : std::nullopt;
     if (!seconds) {
         return std::nullopt;
     }
-    return fromEpoch(clock, *seconds);
+    return fromEpoch(times, *seconds);
 }
 
 /// Returns the items of the array member @p key, none if it is missing.
@@ -160,11 +157,11 @@ void addChangeLog(BlobBuilder& out, std::string_view key, const ChangeLog<T>& lo
 }
 
 /// Reads an IP history written by addHistory() with the address in `ip`.
-void readIpHistory(const BlobView& in, std::string_view key, const Clock& clock,
+void readIpHistory(const BlobView& in, std::string_view key, const LoadTimes& times,
                    History<IpAddr>& history) {
     for (const BlobView& item : getItems(in, key)) {
         if (const auto ip = getIp(item, "ip")) {
-            history.restore(*ip, getTime(item, "first", clock), getTime(item, "last", clock));
+            history.restore(*ip, getTime(item, "first", times), getTime(item, "last", times));
         }
     }
 }
@@ -268,45 +265,45 @@ void toBlob(const Device& device, const Inventory& inventory, const Clock& clock
     });
 }
 
-std::optional<Device> deviceFromBlob(const BlobView& in, const Clock& clock) {
+std::optional<Device> deviceFromBlob(const BlobView& in, const LoadTimes& times) {
     const auto mac = MacAddr::parse(getString(in, "mac"));
     if (!mac) {
         return std::nullopt;
     }
     Device device(*mac);
-    device.first_seen = getTime(in, "first_seen", clock);
-    device.last_seen = getTime(in, "last_seen", clock);
+    device.first_seen = getTime(in, "first_seen", times);
+    device.last_seen = getTime(in, "last_seen", times);
     for (const BlobView& item : getItems(in, "online")) {
-        device.online.restore(getBool(item, "online"), getTime(item, "since", clock));
+        device.online.restore(getBool(item, "online"), getTime(item, "since", times));
     }
     for (const BlobView& item : getItems(in, "names")) {
         const auto source = enumFromName<NameSource>(kNameSources, getString(item, "source"));
         if (source) {
             device.names.restore(Name{.source = *source, .text = getString(item, "text")},
-                                 getTime(item, "first", clock), getTime(item, "last", clock));
+                                 getTime(item, "first", times), getTime(item, "last", times));
         }
     }
-    readIpHistory(in, "addrs", clock, device.addrs);
+    readIpHistory(in, "addrs", times, device.addrs);
     for (const BlobView& item : getItems(in, "addrs")) {
         if (const auto address = getIp(item, "ip"); address && getBool(item, "owner")) {
             device.owned.push_back(*address);
         }
     }
-    readIpHistory(in, "leases", clock, device.leases);
+    readIpHistory(in, "leases", times, device.leases);
     device.client_id = getString(in, "client_id");
     for (const BlobView& item : getItems(in, "attached")) {
         PortRef port{.switch_id = getString(item, "switch"), .name = getString(item, "port")};
         if (!port.name.empty()) {
-            device.attached.restore(port, getTime(item, "since", clock));
+            device.attached.restore(port, getTime(item, "since", times));
         }
     }
-    device.attached_seen = getTime(in, "attached_seen", clock);
+    device.attached_seen = getTime(in, "attached_seen", times);
     for (const BlobView& item : getItems(in, "services")) {
         const uint32_t number = getUint(item, "port", std::numeric_limits<uint16_t>::max(), 0);
         if (number != 0 && device.services.find(static_cast<uint16_t>(number)) == nullptr) {
             device.services.insert(static_cast<uint16_t>(number),
-                                   ServiceInfo{.first_seen = getTime(item, "first", clock),
-                                               .last_seen = getTime(item, "last", clock),
+                                   ServiceInfo{.first_seen = getTime(item, "first", times),
+                                               .last_seen = getTime(item, "last", times),
                                                .banner = getString(item, "banner")});
         }
     }
@@ -324,20 +321,20 @@ void toBlob(const Port& port, const Clock& clock, BlobBuilder& out) {
     });
 }
 
-std::optional<Port> portFromBlob(const BlobView& in, const Clock& clock) {
+std::optional<Port> portFromBlob(const BlobView& in, const LoadTimes& times) {
     PortRef ref{.switch_id = getString(in, "switch"), .name = getString(in, "port")};
     if (ref.name.empty()) {
         return std::nullopt;
     }
     Port port(std::move(ref));
-    port.last_seen = getTime(in, "last_seen", clock);
+    port.last_seen = getTime(in, "last_seen", times);
     for (const BlobView& item : getItems(in, "link")) {
         LinkState link;
         link.carrier = getBool(item, "carrier");
         link.speed_mbps = getUint(item, "speed_mbps", std::numeric_limits<uint32_t>::max(), 0);
         link.duplex =
             enumFromName<Duplex>(kDuplexes, getString(item, "duplex")).value_or(Duplex::kUnknown);
-        port.link.restore(link, getTime(item, "since", clock));
+        port.link.restore(link, getTime(item, "since", times));
     }
     return port;
 }
@@ -350,20 +347,20 @@ void toBlob(const Interface& interface, const Clock& clock, BlobBuilder& out) {
                [&](const IpPrefix& prefix) { out.addString("prefix", prefix.toString()); });
 }
 
-std::optional<Interface> interfaceFromBlob(const BlobView& in, const Clock& clock) {
+std::optional<Interface> interfaceFromBlob(const BlobView& in, const LoadTimes& times) {
     std::string network = getString(in, "network");
     if (network.empty()) {
         return std::nullopt;
     }
     Interface interface(std::move(network));
-    interface.last_seen = getTime(in, "last_seen", clock);
+    interface.last_seen = getTime(in, "last_seen", times);
     for (const BlobView& item : getItems(in, "up")) {
-        interface.up.restore(getBool(item, "up"), getTime(item, "since", clock));
+        interface.up.restore(getBool(item, "up"), getTime(item, "since", times));
     }
     for (const BlobView& item : getItems(in, "addrs")) {
         if (const auto prefix = IpPrefix::parse(getString(item, "prefix"))) {
-            interface.addrs.restore(*prefix, getTime(item, "first", clock),
-                                    getTime(item, "last", clock));
+            interface.addrs.restore(*prefix, getTime(item, "first", times),
+                                    getTime(item, "last", times));
         }
     }
     return interface;
@@ -441,7 +438,7 @@ void toBlob(const Alert& alert, const Clock& clock, BlobBuilder& out) {
     }
 }
 
-std::optional<Alert> alertFromBlob(const BlobView& in, const Clock& clock) {
+std::optional<Alert> alertFromBlob(const BlobView& in, const LoadTimes& times) {
     Alert alert;
     const auto id = getAlertId(in);
     const auto type = alertTypeFromName(getString(in, "alert_type"));
@@ -456,11 +453,11 @@ std::optional<Alert> alertFromBlob(const BlobView& in, const Clock& clock) {
     alert.severity = enumFromName<Severity>(kSeverities, getString(in, "severity"))
                          .value_or(alertTypeInfo(*type).severity);
     alert.key = getString(in, "key");
-    alert.first = getTime(in, "first", clock);
-    alert.last = getTime(in, "last", clock);
+    alert.first = getTime(in, "first", times);
+    alert.last = getTime(in, "last", times);
     alert.count = getUint(in, "count", std::numeric_limits<uint32_t>::max(), 1);
-    alert.resolved = getOptionalTime(in, "resolved", clock);
-    alert.acked = getOptionalTime(in, "acked", clock);
+    alert.resolved = getOptionalTime(in, "resolved", times);
+    alert.acked = getOptionalTime(in, "acked", times);
     return alert;
 }
 

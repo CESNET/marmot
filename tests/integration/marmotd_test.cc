@@ -202,8 +202,8 @@ TEST_CASE("a SIGTERM writes the state and the next start loads it", "[marmotd]")
     daemon.call("device_set", R"({"mac":"02:00:00:00:00:01","name":"Laptop"})");
     CHECK(daemon.stop() == 0);
     CHECK(slurp(daemon.state("user.jsonl")).find("Laptop") != std::string::npos);
-    CHECK(slurp(daemon.state("inventory.jsonl")).find("\"runtime\"") != std::string::npos);
-    CHECK(slurp(daemon.state("alerts.jsonl")).find("\"header\"") != std::string::npos);
+    CHECK(slurp(daemon.state("inventory.jsonl")).find("\"saved\"") != std::string::npos);
+    CHECK(slurp(daemon.state("alerts.jsonl")).find("\"saved\"") != std::string::npos);
 
     REQUIRE(daemon.start());
     const BlobBuilder status = daemon.call("status");

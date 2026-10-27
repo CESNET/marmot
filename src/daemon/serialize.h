@@ -23,6 +23,17 @@
 
 namespace marmot {
 
+/// The latest time that is read back (the year 2100), which keeps conversions from overflowing.
+inline constexpr int64_t kMaxEpochSeconds = 4102444800;
+
+/// How the times of a file that is read are converted.
+struct LoadTimes {
+    Duration offset;                    ///< Wall time minus monotonic time of the times read.
+    int64_t latest = kMaxEpochSeconds;  ///< The latest epoch second that is read, a later one
+                                        ///< is read as this one, because a file is not newer
+                                        ///< than its save.
+};
+
 /// Converts a time to epoch seconds of the wall clock, as the files and the API show it.
 int64_t toEpochSeconds(const Clock& clock, TimePoint time);
 
@@ -39,19 +50,19 @@ std::optional<Subject> subjectFromBlob(const BlobView& in);
 void toBlob(const Device& device, const Inventory& inventory, const Clock& clock, BlobBuilder& out);
 
 /// Reads a device, or returns std::nullopt without a valid `mac`.
-std::optional<Device> deviceFromBlob(const BlobView& in, const Clock& clock);
+std::optional<Device> deviceFromBlob(const BlobView& in, const LoadTimes& times);
 
 /// Adds the members of @p port with its link timeline.
 void toBlob(const Port& port, const Clock& clock, BlobBuilder& out);
 
 /// Reads a port, or returns std::nullopt without a `name`.
-std::optional<Port> portFromBlob(const BlobView& in, const Clock& clock);
+std::optional<Port> portFromBlob(const BlobView& in, const LoadTimes& times);
 
 /// Adds the members of @p interface with its up timeline and the prefixes it had.
 void toBlob(const Interface& interface, const Clock& clock, BlobBuilder& out);
 
 /// Reads an interface, or returns std::nullopt without a `network`.
-std::optional<Interface> interfaceFromBlob(const BlobView& in, const Clock& clock);
+std::optional<Interface> interfaceFromBlob(const BlobView& in, const LoadTimes& times);
 
 /// Adds the annotation of the device @p mac.
 void toBlob(const MacAddr& mac, const UserAnnotation& annotation, BlobBuilder& out);
@@ -70,6 +81,6 @@ void toBlob(const Alert& alert, const Clock& clock, BlobBuilder& out);
 
 /// Reads an alert, or returns std::nullopt if its id, type or subject is not valid. The id must be
 /// in [1, kIdEnd).
-std::optional<Alert> alertFromBlob(const BlobView& in, const Clock& clock);
+std::optional<Alert> alertFromBlob(const BlobView& in, const LoadTimes& times);
 
 }  // namespace marmot

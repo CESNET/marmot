@@ -98,7 +98,7 @@ Daemon::Daemon(DaemonOptions options)
       device_added_(core_.bus.subscribe<DeviceAdded>(
           [this](const DeviceAdded&) { persistence_.importantChange(); })),
       modules_(core_, timers_, clock_),
-      wall_time_(core_, timers_, clock_, marker_, options_.state_dir.value_or(config_.storage)) {
+      wall_time_(core_, timers_, clock_, marker_, persistence_) {
     core_.inventory.setMonitoredNetworks(networksOf(config_));
     applyTuning(core_, config_);
 }

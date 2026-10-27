@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Builds libubox, ubus, uci and libnl-tiny (as in OpenWrt 25.12.5) and libtrap, libunirec and
-# ipfixprobe (as packaged by feed-the-marmots) into PREFIX, to run marmotd on a host without root.
+# Builds libubox, ubus, uci, libnl-tiny, ustream-ssl and uclient (as in OpenWrt 25.12.5) and
+# libtrap, libunirec and ipfixprobe (as packaged by feed-the-marmots) into PREFIX, to run marmotd on
+# a host without root.
 #
 #   FEED_DIR  feed-the-marmots checkout (required)
 #   PREFIX    install prefix (default: ~/.local/owrt-host)
@@ -63,6 +64,12 @@ fetch uci "$OPENWRT/uci.git" 66127cd76c5d0bd46d5a90302cc6110f53a4e2f8
 cmake_build uci -DBUILD_LUA=OFF
 fetch libnl-tiny "$OPENWRT/libnl-tiny.git" 40493a655d8caa2ccf5206dde1e733abe2920432
 cmake_build libnl-tiny
+# uclient includes the header of ustream-ssl, which the daemon loads at run time. Here it is built
+# with OpenSSL, on the router it is the mbedtls variant.
+fetch ustream-ssl "$OPENWRT/ustream-ssl.git" 99f1c0db5a729f615bc5114b3b52fd8ac8083f34
+cmake_build ustream-ssl
+fetch uclient "$OPENWRT/uclient.git" daad21fa2c17cae54d37149bf27bb3dd78e50a3f
+cmake_build uclient -DBUILD_UCODE=OFF
 
 fetch nemea-framework "$(feed_var nemea-framework PKG_SOURCE_URL)" \
     "$(feed_var nemea-framework PKG_SOURCE_VERSION)"

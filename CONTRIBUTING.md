@@ -63,12 +63,13 @@ links none of them and includes only headers, because `marmotd` exports the core
 
 To run marmotd on a development machine against a private `ubusd`, with no root and no OpenWrt,
 `FEED_DIR=<feed-the-marmots checkout> scripts/build-host-deps.sh` builds libubox, ubus, uci,
-libnl-tiny, libtrap, libunirec and ipfixprobe into `~/.local/owrt-host` (`PREFIX`), with the
-feed's patches and a host-only ubusd patch that trusts clients of its own user. The presets add
-that prefix to `CMAKE_PREFIX_PATH`. A git-ignored `CMakeUserPresets.json` can point elsewhere.
+libnl-tiny, ustream-ssl, uclient, libtrap, libunirec and ipfixprobe into `~/.local/owrt-host`
+(`PREFIX`), with the feed's patches and a host-only ubusd patch that trusts clients of its own
+user. The presets add that prefix to `CMAKE_PREFIX_PATH`. A git-ignored `CMakeUserPresets.json`
+can point elsewhere.
 
-The build needs the prefix, where CMake looks for libubox, ubus and uci (json-c comes from the
-system package `libjson-c-dev`). With the tests on, it also requires `ubusd` and the `ubus` tool
+The build needs the prefix, where CMake looks for libubox, ubus, uci and uclient (json-c comes from
+the system package `libjson-c-dev`). With the tests on, it also requires `ubusd` and the `ubus` tool
 from the prefix, and the configuration fails without them. `-DMARMOT_BUILD_TESTS=OFF` or the
 `daemon` preset builds without them. The script lists the packages that it needs. CI builds the
 prefix once and caches it.

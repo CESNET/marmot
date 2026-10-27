@@ -1,0 +1,98 @@
+#pragma once
+
+#include <chrono>
+#include <cstddef>
+#include <expected>
+#include <functional>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "core/clock.h"
+
+namespace marmot {
+
+/// What a server answered.
+struct HttpResponse {
+    int status = 0;           ///< The status code, such as 204.
+    std::string retry_after;  ///< The `Retry-After` header, empty if there was none.
+    std::string body;         ///< The start of the body, cut to HttpClient::kMaxBodyBytes.
+};
+
+/// A response, or the reason why there is none.
+///
+/// The error text never contains the URL, because it may hold a secret such as a webhook token.
+using HttpResult = std::expected<HttpResponse, std::string>;
+
+/// A header of a request, name and value.
+using HttpHeader = std::pair<std::string, std::string>;
+
+/// A request on its way. Destroying it cancels the request, and the callback is not called.
+class HttpRequest {
+  public:
+    HttpRequest(const HttpRequest&) = delete;
+    HttpRequest& operator=(const HttpRequest&) = delete;
+    virtual ~HttpRequest();
+
+  protected:
+    HttpRequest() = default;
+};
+
+/// Sends HTTP requests. A seam, so that the logic that uses it is tested without a network.
+class HttpTransport {
+  public:
+    /// Receives the end of a request, once. It may destroy the HttpRequest of its own request.
+    using Callback = std::move_only_function<void(HttpResult)>;
+
+    HttpTransport(const HttpTransport&) = delete;
+    HttpTransport& operator=(const HttpTransport&) = delete;
+    virtual ~HttpTransport();
+
+    /// Sends a POST of @p body to @p url with @p headers, without waiting.
+    ///
+    /// The callback never runs before this function returns.
+    virtual std::unique_ptr<HttpRequest> post(const std::string& url,
+                                              const std::vector<HttpHeader>& headers,
+                                              std::string body, Callback callback) = 0;
+
+  protected:
+    HttpTransport() = default;
+};
+
+/// An HTTP client on libuclient and the uloop.
+///
+/// HTTPS needs libustream-ssl, which is loaded at run time the way uclient-fetch does it, once.
+/// The certificates of /etc/ssl/certs/*.crt are trusted and the server must validate. Without the
+/// library an https request fails with a clear error. Redirects are not followed.
+///
+/// Limitation: libuclient resolves the name and connects synchronously. The timeout bounds only
+/// the connect, the lookup with getaddrinfo follows the timeouts and retries of resolv.conf, so a
+/// slow or dead DNS blocks the loop for that long. The Uloop must exist while the client and its
+/// requests do.
+class HttpClient final : public HttpTransport {
+  public:
+    /// The time that a request may wait for the connection and for the next data.
+    static constexpr Duration kDefaultTimeout = std::chrono::seconds{10};
+    /// The most bytes of a response body that are kept.
+    static constexpr size_t kMaxBodyBytes = 4096;
+
+    /// Creates a client whose requests give up after @p timeout (at least a millisecond).
+    explicit HttpClient(Duration timeout = kDefaultTimeout);
+
+    HttpClient(const HttpClient&) = delete;
+    HttpClient& operator=(const HttpClient&) = delete;
+    ~HttpClient() override;
+
+    std::unique_ptr<HttpRequest> post(const std::string& url,
+                                      const std::vector<HttpHeader>& headers, std::string body,
+                                      Callback callback) override;
+
+  private:
+    struct Tls;
+
+    Duration timeout_;          ///< The wait for the connection and the data.
+    std::unique_ptr<Tls> tls_;  ///< The TLS context, created by the first https request.
+};
+
+}  // namespace marmot

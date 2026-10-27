@@ -25,6 +25,15 @@ set_target_properties(owrt_ubus PROPERTIES
     INTERFACE_INCLUDE_DIRECTORIES "${UBUS_INCLUDE_DIR}"
     INTERFACE_LINK_LIBRARIES owrt_ubox)
 
+# The header of uclient includes libubox/ustream-ssl.h, which comes with ustream-ssl.
+find_library(UCLIENT_LIBRARY NAMES uclient REQUIRED)
+find_path(UCLIENT_INCLUDE_DIR libubox/uclient.h REQUIRED)
+add_library(owrt_uclient UNKNOWN IMPORTED)
+set_target_properties(owrt_uclient PROPERTIES
+    IMPORTED_LOCATION "${UCLIENT_LIBRARY}"
+    INTERFACE_INCLUDE_DIRECTORIES "${UCLIENT_INCLUDE_DIR}"
+    INTERFACE_LINK_LIBRARIES owrt_ubox)
+
 find_library(UCI_LIBRARY NAMES uci REQUIRED)
 find_path(UCI_INCLUDE_DIR uci.h REQUIRED)
 add_library(owrt_uci UNKNOWN IMPORTED)
@@ -35,6 +44,7 @@ set_target_properties(owrt_uci PROPERTIES
 add_library(marmot_openwrt STATIC
     blob.cc
     dynamic_library.cc
+    http_client.cc
     uci.cc
     ubus.cc
     netlink.cc
@@ -42,13 +52,14 @@ add_library(marmot_openwrt STATIC
 )
 target_link_libraries(marmot_openwrt
     PUBLIC marmot_core
-    PRIVATE marmot_defaults owrt_ubox owrt_blobmsg_json owrt_ubus owrt_uci
+    PRIVATE marmot_defaults owrt_ubox owrt_blobmsg_json owrt_ubus owrt_uci owrt_uclient
             ${CMAKE_DL_LIBS})
 
 marmot_add_unit_tests(marmot_openwrt_test
     SOURCES
         blob_test.cc
         dynamic_library_test.cc
+        http_client_test.cc
         uci_test.cc
         netlink_test.cc
         ubus_test.cc

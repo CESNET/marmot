@@ -1,13 +1,14 @@
 # Includes are relative to the repository root: #include "tests/support/...".
 add_library(marmot_test_support STATIC
     manual_clock.cc
+    http_test_server.cc
     manual_timer.cc
     private_ubusd.cc
     temp_dir.cc
 )
 target_include_directories(marmot_test_support PUBLIC "${PROJECT_SOURCE_DIR}")
 # Catch2 (without its main) for the helpers that check what they look up.
-target_link_libraries(marmot_test_support PUBLIC marmot_core Catch2::Catch2)
+target_link_libraries(marmot_test_support PUBLIC marmot_core marmot_openwrt Catch2::Catch2)
 target_link_libraries(marmot_test_support PRIVATE marmot_warnings)
 
 # The tests run a private ubusd from the host prefix.

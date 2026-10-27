@@ -1,0 +1,35 @@
+{
+  "admin/services/marmot": {
+    "title": "Marmot",
+    "order": 90,
+    "action": {
+      "type": "firstchild"
+    }
+  },
+  "admin/services/marmot/overview": {
+    "title": "Overview",
+    "order": 1,
+    "action": {
+      "type": "view",
+      "path": "marmot/overview"
+    },
+    "depends": {
+      "acl": [
+        "luci-app-marmot"
+      ]
+    }
+  },
+  "admin/services/marmot/configuration": {
+    "title": "Configuration",
+    "order": 2,
+    "action": {
+      "type": "view",
+      "path": "marmot/configuration"
+    },
+    "depends": {
+      "acl": [
+        "luci-app-marmot-config"
+      ]
+    }
+  }
+}

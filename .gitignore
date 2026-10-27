@@ -3,6 +3,8 @@
 !hotplug.d/
 !init.d/
 !keep.d/
+!menu.d/
+!acl.d/
 
 # Compiled Object files
 *.slo

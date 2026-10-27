@@ -1,1 +1,18 @@
 # Sources: netlink, ubus services and /proc.
+add_library(marmot_sources STATIC
+    links.cc
+)
+target_link_libraries(marmot_sources
+    PUBLIC marmot_openwrt marmot_core
+    PRIVATE marmot_defaults)
+
+marmot_add_unit_tests(marmot_sources_test
+    SOURCES
+        links_test.cc
+    LIBRARIES
+        marmot_sources
+        marmot_test_support
+        owrt_blobmsg_json
+        owrt_ubox
+        owrt_ubus
+)

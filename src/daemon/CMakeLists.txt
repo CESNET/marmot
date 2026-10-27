@@ -17,7 +17,7 @@ add_library(marmot_daemon STATIC
 target_compile_definitions(marmot_daemon PRIVATE MARMOT_VERSION="${PROJECT_VERSION}")
 target_link_libraries(marmot_daemon
     PUBLIC marmot_openwrt marmot_core
-    PRIVATE marmot_defaults)
+    PRIVATE marmot_sources marmot_defaults)
 # What plugins call is the core and the OpenWrt wrappers, so only they are exported by marmotd.
 # The daemon's own symbols stay hidden, which keeps the dynamic symbol table small.
 set_target_properties(marmot_daemon PROPERTIES

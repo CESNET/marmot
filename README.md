@@ -50,8 +50,24 @@ apk add --allow-untrusted ./marmotd-*.apk ./luci-app-marmot-*.apk
 ```
 
 `marmotd` alone (with `luci-app-marmot`) fits devices with 16 MB of flash. A plugin is enabled just
-by installing its package, for example `marmot-mod-snmp` for managed switches. Finish the setup in
-LuCI under Services → Marmot.
+by installing its package, for example `marmot-mod-snmp` for managed switches.
+
+Nothing has to be set up: every alert is written to the system log (`logread`) from the start. To
+get the alerts to a Discord channel as well, add a channel in LuCI under Services → Marmot →
+Configuration: paste the webhook URL, save and apply, then press "Send test".
+
+### Access for other users
+
+`luci-app-marmot` defines two ACL groups for logins other than root (for example made with
+`luci-app-acl`):
+- `luci-app-marmot`: the Overview tab. Read access shows it, write access also allows actions such
+  as acknowledging alerts. It never shows credentials.
+- `luci-app-marmot-config`: the Configuration tab, which reads and writes `/etc/config/marmot`,
+  credentials included, and sends the test messages. The login needs `luci-base` as well, as for any
+  LuCI page that saves a configuration.
+
+A dashboard-only login must not get `luci-mod-system-flash` either: the configuration backup it
+allows to download contains `/etc/config/marmot`.
 
 ### Running Marmotd locally
 

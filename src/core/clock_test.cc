@@ -29,18 +29,5 @@ TEST_CASE("SystemClock wall time follows the system clock", "[clock]") {
     CHECK(now <= after + minutes{1});
 }
 
-TEST_CASE("SystemClock is not synced without a sync source", "[clock]") {
-    const SystemClock clock;
-    CHECK_FALSE(clock.wallSynced());
-}
-
-TEST_CASE("SystemClock reports the sync of the predicate it was given", "[clock]") {
-    bool synced = false;
-    const SystemClock clock([&] { return synced; });
-    CHECK_FALSE(clock.wallSynced());
-    synced = true;
-    CHECK(clock.wallSynced());
-}
-
 }  // namespace
 }  // namespace marmot

@@ -1,8 +1,6 @@
 #pragma once
 
 #include <chrono>
-#include <functional>
-#include <utility>
 
 /// The domain model and logic of the Marmot daemon, free of OpenWrt libraries.
 namespace marmot {
@@ -30,9 +28,6 @@ class Clock {
     /// Returns the current wall time.
     virtual WallTime wallNow() const noexcept = 0;
 
-    /// Tells whether the wall time was set by an external sync since start.
-    virtual bool wallSynced() const noexcept = 0;
-
     /// Returns wall time minus monotonic time, now.
     ///
     /// Changes whenever the wall clock steps, so it is only an estimate before the sync.
@@ -54,18 +49,8 @@ using TimePoint = Clock::MonotonicTime;
 /// The clock of the running system.
 class SystemClock final : public Clock {
   public:
-    /// Creates the clock. @p synced tells whether the wall time was set by a sync, which only
-    /// the daemon knows (it is not set without one, and the wall time is then never synced).
-    explicit SystemClock(std::function<bool()> synced = nullptr) : synced_(std::move(synced)) {}
-
     MonotonicTime monotonicNow() const noexcept override;
     WallTime wallNow() const noexcept override;
-
-    /// Returns what the predicate of the constructor says, false without one.
-    bool wallSynced() const noexcept override;
-
-  private:
-    std::function<bool()> synced_;  ///< The sync source, may be empty.
 };
 
 }  // namespace marmot

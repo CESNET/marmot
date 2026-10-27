@@ -2,14 +2,12 @@
 
 #include <chrono>
 #include <cstdint>
-#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
 
 #include "core/clock.h"
 #include "core/core.h"
-#include "core/timer.h"
 #include "daemon/persistence.h"
 
 namespace marmot {
@@ -40,31 +38,30 @@ enum class TimeState : uint8_t {
     kUnusable,  ///< No sync for an hour, and the time is earlier than the stored state.
 };
 
-/// Makes the wall time usable when NTP does not come.
+/// Tells the Core when the wall time is usable, the only one that reads the sync marker.
 ///
-/// A router without a time source (no network, no NTP) would never persist anything. After an
-/// hour without a sync, the wall time counts as usable if it is not earlier than the newest save
-/// time recorded in the headers of the stored inventory and alert files, which a clock that
-/// restarted from a far past would be.
+/// The Core corrects its times when the marker exists, at the start or when it shows up on a
+/// housekeeping of the Core, which looks before the ageing. A router without a time source (no
+/// network, no NTP) would never persist anything, so after an hour without a sync the wall time
+/// counts as usable if it is not earlier than the newest save time recorded in the headers of the
+/// stored inventory and alert files, which a clock that restarted from a far past would be.
 /// Otherwise nothing is persisted and the status warns, and the check is repeated every hour. A
-/// sync that comes later is handled by the Core, which corrects the times once more.
-class WallTimeFallback {
+/// sync that comes later is still told to the Core, which corrects the times once more.
+class TimeSync {
   public:
-    /// How long the manager waits for a sync before it looks at the stored state.
+    /// How long the sync waits for the marker before it looks at the stored state.
     static constexpr Duration kDelay = std::chrono::hours{1};
-    /// How long the check waits again if the storage is not loaded yet.
-    static constexpr Duration kStorageRetry = std::chrono::minutes{1};
 
-    /// Creates the check against the save time that @p persistence loaded. Nothing happens before
-    /// start().
-    WallTimeFallback(Core& core, TimerFactory& timers, const Clock& clock, SyncMarker marker,
-                     const Persistence& persistence);
+    /// Creates the time sync, which compares with the save time that @p persistence loaded.
+    /// Nothing happens before start().
+    TimeSync(Core& core, const Clock& clock, SyncMarker marker, const Persistence& persistence);
 
-    WallTimeFallback(const WallTimeFallback&) = delete;
-    WallTimeFallback& operator=(const WallTimeFallback&) = delete;
-    ~WallTimeFallback() = default;
+    TimeSync(const TimeSync&) = delete;
+    TimeSync& operator=(const TimeSync&) = delete;
+    /// Removes the hook from the housekeeping of the Core, which may outlive the time sync.
+    ~TimeSync();
 
-    /// Makes the time usable at once if a sync happened already, else starts to wait.
+    /// Makes the time usable at once if a sync happened already, else starts to look for it.
     void start();
 
     /// Returns where the wall time stands.
@@ -74,14 +71,19 @@ class WallTimeFallback {
     std::optional<std::string> warning() const;
 
   private:
-    /// Looks at the save time of the stored state when the waiting is over.
+    /// Looks for the marker, called by the housekeeping of the Core, and, when the waiting is over,
+    /// at the save time of the stored state.
+    void poll();
+
+    /// Looks at the save time of the stored state, once it is loaded.
     void check();
 
     Core& core_;                      ///< Told when the wall time is usable.
     const Clock& clock_;              ///< The wall time to compare.
     SyncMarker marker_;               ///< Tells about a sync.
     const Persistence& persistence_;  ///< Knows the save time of the stored state.
-    std::unique_ptr<Timer> timer_;    ///< Fires when it is time to look.
+    TimePoint check_at_;              ///< When the fallback looks at the stored state.
+    bool synced_ = false;             ///< Set when the marker was seen.
     bool waited_ = false;             ///< Set when the hour passed without a sync.
     bool fallback_ = false;           ///< Set when the fallback made the time usable.
 };

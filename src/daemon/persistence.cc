@@ -436,7 +436,7 @@ BlobBuilder Persistence::timedHeader() const {
 Duration Persistence::loadOffset(std::optional<int64_t> saved) const {
     const Duration offset = clock_.wallOffset();
     if (core_.wallTimeUsable() || !saved) {
-        // Either a correction already ran (the mount wait outlasted a housekeeping) so the clock is
+        // Either a correction already ran (the time sync came before the load) so the clock is
         // trusted as it is, or nothing with times is loaded and there is nothing to keep before
         // the start. The times are converted with the offset of the clock.
         return offset;

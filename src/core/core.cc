@@ -33,11 +33,8 @@ void Core::onWallTimeUsable() {
 }
 
 void Core::housekeeping() {
-    // Once per sync, even if a fallback already made the wall time usable: the sync moves the
-    // wall offset.
-    if (clock_.wallSynced() && !sync_seen_) {
-        sync_seen_ = true;
-        onWallTimeUsable();
+    if (before_housekeeping_) {
+        before_housekeeping_();
     }
     inventory.expire();
     alerts.expire();

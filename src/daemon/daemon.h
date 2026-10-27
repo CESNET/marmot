@@ -28,8 +28,8 @@ namespace marmot {
 /// start() schedules the start-up on the loop, so that waiting for the storage and the loading
 /// run on timers and a signal during them is not lost. The order is: the configuration, the
 /// ubus object (so that the status shows the wait for the storage, reads return what there is and
-/// writes fail with `storage unavailable`), the storage with the wait for its mount point, the
-/// load, the cleanup of the alerts that no module can close, and the modules.
+/// writes fail with `storage unavailable`), the time sync, the storage with the wait for its mount
+/// point, the load, the cleanup of the alerts that no module can close, and the modules.
 class Daemon {
   public:
     /// Reads the configuration and builds the parts, which do not run yet.
@@ -66,8 +66,7 @@ class Daemon {
     DaemonOptions options_;      ///< The command line.
     Config config_;              ///< The configuration in use.
     Limits limits_;              ///< The effective limits of the inventory.
-    SyncMarker marker_;          ///< The file that the ntpd hotplug script creates.
-    SystemClock clock_;          ///< Time, with the sync state from the marker.
+    SystemClock clock_;          ///< Time.
     UloopTimerFactory timers_;   ///< The timers of everything below.
     Core core_;                  ///< The state.
     Persistence persistence_;    ///< Loads and writes the state.
@@ -78,7 +77,7 @@ class Daemon {
     std::unique_ptr<MarmotApi> api_;              ///< The `marmot` object.
     /// Declared after what the modules use, so that it is destroyed before it.
     ModuleManager modules_;
-    WallTimeFallback wall_time_;          ///< Makes the time usable without NTP.
+    TimeSync time_sync_;                  ///< Tells the Core when the time is usable.
     std::unique_ptr<Timer> start_timer_;  ///< Runs begin() on the loop.
     int exit_code_ = 0;                   ///< What main() returns.
 };

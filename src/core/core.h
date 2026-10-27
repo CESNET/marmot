@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <utility>
 
 #include "core/alert_manager.h"
 #include "core/clock.h"
@@ -52,6 +53,14 @@ class Core {
     /// correction of the times is applied before.
     TimePoint started() const { return std::min(inventory.started(), alerts.started()); }
 
+    /// Sets what the housekeeping calls first, before it expires and ages, or nothing if empty.
+    ///
+    /// The daemon uses it to look for the time sync, so that a correction of the times comes
+    /// before the ageing, whatever the timer order.
+    void setBeforeHousekeeping(std::move_only_function<void()> hook) {
+        before_housekeeping_ = std::move(hook);
+    }
+
     /// Tells the wall offset that the times about to be loaded are converted with.
     ///
     /// Call it before loading saved state with a clock that has that offset, so that the first
@@ -63,25 +72,26 @@ class Core {
 
     /// Corrects the times loaded before the wall clock was usable.
     ///
-    /// Called by the housekeeping once, when the clock first reports a sync, and by whatever
-    /// else decides the wall time is usable, such as a fallback. A sync after a fallback is
-    /// still corrected: the correction is the change of the wall offset since the previous
-    /// correction, or since setLoadOffset() or the construction for the first one. Until the
-    /// first call devices are not aged out.
+    /// Called by whatever decides the wall time is usable, such as the sync of the daemon or its
+    /// fallback. A sync after a fallback is still corrected: the correction is the change of the
+    /// wall offset since the previous correction, or since setLoadOffset() or the construction for
+    /// the first one. Until the first call devices are not aged out.
     void onWallTimeUsable();
 
     /// Tells whether onWallTimeUsable() has run.
     bool wallTimeUsable() const { return wall_time_usable_; }
 
   private:
-    /// Expires presence and alert holds and, once the wall time is usable, ages out.
+    /// Calls the hook, expires presence and alert holds and, once the wall time is usable, ages
+    /// out.
     void housekeeping();
 
-    const Clock& clock_;             ///< Reads the wall offset and the sync state.
+    const Clock& clock_;             ///< Reads the wall offset.
     Duration offset_at_correction_;  ///< Wall offset at the last correction, the load or start.
     bool wall_time_usable_ = false;  ///< Set by onWallTimeUsable().
-    bool sync_seen_ = false;         ///< Set when the housekeeping first sees a sync.
-    std::unique_ptr<Timer> timer_;   ///< Fires every kHousekeepingInterval.
+    /// Called first by the housekeeping, may be empty.
+    std::move_only_function<void()> before_housekeeping_;
+    std::unique_ptr<Timer> timer_;  ///< Fires every kHousekeepingInterval.
 };
 
 }  // namespace marmot

@@ -100,8 +100,6 @@ Daemon::Daemon(DaemonOptions options)
     : options_(std::move(options)),
       config_(loadConfig(options_.uci_confdir)),
       limits_(limitsFor(config_)),
-      marker_(options_.run_dir + "/time-synced"),
-      clock_([this] { return marker_.exists(); }),
       core_(
           clock_, timers_, limits_, [this](const Alert&) { persistence_.importantChange(); },
           randomId, maxAlertsOf(config_)),
@@ -109,7 +107,7 @@ Daemon::Daemon(DaemonOptions options)
       device_added_(core_.bus.subscribe<DeviceAdded>(
           [this](const DeviceAdded&) { persistence_.importantChange(); })),
       modules_(core_, timers_, clock_),
-      wall_time_(core_, timers_, clock_, marker_, persistence_) {
+      time_sync_(core_, clock_, SyncMarker(options_.run_dir + "/time-synced"), persistence_) {
     core_.inventory.setMonitoredNetworks(networksOf(config_));
     applyTuning(core_, config_);
 }
@@ -138,6 +136,8 @@ void Daemon::begin() {
         return;
     }
     api_ = std::move(*api);
+    // Before the load, so that a sync during the mount wait is seen.
+    time_sync_.start();
     persistence_.start([this] { onStorageReady(); });
 }
 
@@ -149,7 +149,6 @@ void Daemon::onStorageReady() {
     modules_.loadPlugins(options_.plugin_dir);
     persistence_.resolveOrphans(modules_.alertTypes(config_.modules));
     modules_.apply(config_.modules);
-    wall_time_.start();
 
     logInfo("started");
 }
@@ -196,8 +195,8 @@ void Daemon::fillStatus(BlobBuilder& out) {
                             .config = config_,
                             .persistence = persistence_.health(),
                             .modules = modules,
-                            .time = wall_time_.state(),
-                            .time_warning = wall_time_.warning(),
+                            .time = time_sync_.state(),
+                            .time_warning = time_sync_.warning(),
                             .device_limit = limits_.max_devices,
                             .annotation_limit = limits_.max_annotations,
                             .rss_bytes = readRssBytes(),

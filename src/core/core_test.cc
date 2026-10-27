@@ -94,14 +94,25 @@ TEST_CASE("devices are aged out only once the wall time is usable", "[core]") {
     CHECK_FALSE(f.core.wallTimeUsable());
     CHECK(f.core.inventory.device(mac(1)) != nullptr);
 
-    // A sync is noticed by the next housekeeping, which then ages and resolves.
+    // Once the wall time is usable, the next housekeeping ages and resolves.
     f.clock.setWallTime(Clock::WallTime{20000 * kDay});
-    CHECK_FALSE(f.core.wallTimeUsable());
+    f.core.onWallTimeUsable();
     f.timers.advance(minutes{1});
     CHECK(f.core.wallTimeUsable());
     CHECK(f.core.inventory.device(mac(1)) == nullptr);
     REQUIRE(f.notified.size() == 2);
     CHECK(f.notified[1].resolved.has_value());
+}
+
+TEST_CASE("the hook before the housekeeping runs before the ageing", "[core]") {
+    Fixture f;
+    f.seen(1);
+    f.timers.advance(31 * kDay);
+    REQUIRE(f.core.inventory.device(mac(1)) != nullptr);
+
+    f.core.setBeforeHousekeeping([&] { f.core.onWallTimeUsable(); });
+    f.timers.advance(minutes{1});
+    CHECK(f.core.inventory.device(mac(1)) == nullptr);
 }
 
 TEST_CASE("the wall time correction moves loaded times by the change of the offset", "[core]") {
@@ -146,11 +157,11 @@ TEST_CASE("a sync after the fallback is corrected too", "[core]") {
     CHECK(f.core.wallTimeUsable());
     CHECK(f.core.inventory.device(mac(1))->last_seen == loaded);
 
-    // The real sync arrives later and is applied once, by the housekeeping.
+    // The real sync arrives later and is applied once.
     const Duration offset_before = f.clock.wallOffset();
     f.clock.setWallTime(f.clock.wallNow() + seconds{5000});
     const Duration step = f.clock.wallOffset() - offset_before;
-    f.timers.advance(minutes{1});
+    f.core.onWallTimeUsable();
     CHECK(f.core.inventory.device(mac(1))->last_seen == loaded - step);
     f.timers.advance(minutes{3});
     CHECK(f.core.inventory.device(mac(1))->last_seen == loaded - step);

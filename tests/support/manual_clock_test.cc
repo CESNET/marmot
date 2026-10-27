@@ -24,7 +24,6 @@ TEST_CASE("ManualClock starts like a router before the first NTP sync", "[clock]
     const ManualClock clock;
     CHECK(clock.wallNow() == Clock::WallTime{});
     CHECK(clock.monotonicNow() > Clock::MonotonicTime{});
-    CHECK_FALSE(clock.wallSynced());
 }
 
 TEST_CASE("ManualClock starts at the given times", "[clock]") {
@@ -32,7 +31,6 @@ TEST_CASE("ManualClock starts at the given times", "[clock]") {
     const ManualClock clock(monotonic, kSyncedTime);
     CHECK(clock.monotonicNow() == monotonic);
     CHECK(clock.wallNow() == kSyncedTime);
-    CHECK_FALSE(clock.wallSynced());
 }
 
 TEST_CASE("ManualClock::advance moves both time lines", "[clock]") {
@@ -61,7 +59,6 @@ TEST_CASE("ManualClock::setWallTime steps only the wall clock", "[clock]") {
         CHECK(clock.wallNow() == kSyncedTime - hours{24});
     }
     CHECK(clock.monotonicNow() == monotonic);
-    CHECK(clock.wallSynced());
 
     const Clock::WallTime wall = clock.wallNow();
     clock.advance(seconds{1});

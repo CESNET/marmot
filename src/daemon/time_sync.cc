@@ -2,14 +2,12 @@
 
 #include <sys/stat.h>
 
-#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
 
 #include "core/clock.h"
 #include "core/core.h"
-#include "core/timer.h"
 #include "daemon/persistence.h"
 
 namespace marmot {
@@ -19,25 +17,25 @@ bool SyncMarker::exists() const {
     return stat(path_.c_str(), &info) == 0;
 }
 
-WallTimeFallback::WallTimeFallback(Core& core, TimerFactory& timers, const Clock& clock,
-                                   SyncMarker marker, const Persistence& persistence)
-    : core_(core),
-      clock_(clock),
-      marker_(std::move(marker)),
-      persistence_(persistence),
-      timer_(timers.create([this] { check(); })) {}
+TimeSync::TimeSync(Core& core, const Clock& clock, SyncMarker marker,
+                   const Persistence& persistence)
+    : core_(core), clock_(clock), marker_(std::move(marker)), persistence_(persistence) {}
 
-void WallTimeFallback::start() {
+TimeSync::~TimeSync() { core_.setBeforeHousekeeping(nullptr); }
+
+void TimeSync::start() {
     if (marker_.exists()) {
         // The sync happened before this start, so the time is right from the beginning.
+        synced_ = true;
         core_.onWallTimeUsable();
         return;
     }
-    timer_->start(kDelay);
+    check_at_ = clock_.monotonicNow() + kDelay;
+    core_.setBeforeHousekeeping([this] { poll(); });
 }
 
-TimeState WallTimeFallback::state() const {
-    if (marker_.exists()) {
+TimeState TimeSync::state() const {
+    if (synced_) {
         return TimeState::kSynced;
     }
     if (!waited_) {
@@ -46,7 +44,7 @@ TimeState WallTimeFallback::state() const {
     return fallback_ ? TimeState::kFallback : TimeState::kUnusable;
 }
 
-std::optional<std::string> WallTimeFallback::warning() const {
+std::optional<std::string> TimeSync::warning() const {
     switch (state()) {
         case TimeState::kSynced:
             return std::nullopt;
@@ -60,15 +58,26 @@ std::optional<std::string> WallTimeFallback::warning() const {
     return std::nullopt;
 }
 
-void WallTimeFallback::check() {
-    if (marker_.exists()) {
+void TimeSync::poll() {
+    if (synced_) {
         return;
     }
+    if (marker_.exists()) {
+        // Also after a fallback: the sync moves the wall offset, so the times are corrected again.
+        synced_ = true;
+        core_.onWallTimeUsable();
+        return;
+    }
+    if (!fallback_ && clock_.monotonicNow() >= check_at_) {
+        check();
+    }
+}
+
+void TimeSync::check() {
     const StorageState storage = persistence_.health().storage;
     if (storage == StorageState::kIdle || storage == StorageState::kWaiting) {
         // The save time of the stored state is not known yet, and a clock that is behind it
-        // must not be accepted.
-        timer_->start(kStorageRetry);
+        // must not be accepted. The next housekeeping looks again.
         return;
     }
     waited_ = true;
@@ -78,8 +87,7 @@ void WallTimeFallback::check() {
         core_.onWallTimeUsable();
         return;
     }
-    fallback_ = false;
-    timer_->start(kDelay);
+    check_at_ = clock_.monotonicNow() + kDelay;
 }
 
 }  // namespace marmot

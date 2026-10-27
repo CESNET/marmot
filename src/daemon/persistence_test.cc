@@ -77,12 +77,12 @@ struct Options {
     std::optional<uint64_t> inventory_kib;  ///< Budget override of the inventory file.
     std::optional<uint64_t> alerts_kib;     ///< Budget override of the alerts file.
     FsStats fs{.total_bytes = kGiB, .free_bytes = kGiB};  ///< What the filesystem reports.
-    bool synced = true;                                   ///< Whether the wall clock is set.
-    int64_t wall_start = kWallStart;                      ///< Epoch seconds of the clock at start.
-    std::vector<std::string> fstab_targets;               ///< Mount points of the system.
-    std::string subdir;        ///< Storage directory below the temp directory.
-    bool fs_fails = false;     ///< Makes the filesystem lookup fail.
-    bool falling_ids = false;  ///< Gives later alerts lower ids.
+    bool time_usable = true;                 ///< Whether start() makes the time usable.
+    int64_t wall_start = kWallStart;         ///< Epoch seconds of the clock at start.
+    std::vector<std::string> fstab_targets;  ///< Mount points of the system.
+    std::string subdir;                      ///< Storage directory below the temp directory.
+    bool fs_fails = false;                   ///< Makes the filesystem lookup fail.
+    bool falling_ids = false;                ///< Gives later alerts lower ids.
     Duration mount_wait = PersistenceConfig{}.mount_wait;  ///< How long to wait for the mount.
     ReadJsonlFn read_jsonl = readJsonl;                    ///< Reads the state files.
 
@@ -134,17 +134,18 @@ struct Options {
         copy.read_jsonl = std::move(read);
         return copy;
     }
-    /// Returns a copy whose wall clock starts at @p epoch_seconds after the epoch and is not set.
+    /// Returns a copy whose wall clock starts at @p epoch_seconds after the epoch and is not
+    /// usable.
     Options behind(int64_t epoch_seconds) const {
         Options copy = *this;
         copy.wall_start = epoch_seconds;
-        copy.synced = false;
+        copy.time_usable = false;
         return copy;
     }
-    /// Returns a copy whose wall clock is not set.
+    /// Returns a copy whose wall time is not usable.
     Options unsynced() const {
         Options copy = *this;
-        copy.synced = false;
+        copy.time_usable = false;
         return copy;
     }
     /// Returns a copy with the mount point @p target in the fstab.
@@ -188,16 +189,14 @@ struct Node {
                       }
                       return options.fs;
                   },
-                  .mounts_path = dir.file("mounts")}) {
-        if (options.synced) {
-            // The same wall time as before, so that the offset does not move.
-            clock.setWallTime(clock.wallNow());
-        }
-    }
+                  .mounts_path = dir.file("mounts")}) {}
 
     /// Starts the persistence and returns whether it called back at once.
     bool start() {
         persistence.start([this] { ++ready_calls; });
+        if (options.time_usable) {
+            core.onWallTimeUsable();
+        }
         return ready_calls > 0;
     }
 
@@ -404,9 +403,9 @@ TEST_CASE("times loaded while the clock is behind the state are right after the 
     // Whatever the clock says, what was loaded is in the past.
     CHECK(loadedBeforeStart(node));
 
-    // The sync steps the clock forward, and the housekeeping corrects what was loaded.
+    // The sync steps the clock forward, and the Core corrects what was loaded.
     node.clock.setWallTime(Clock::WallTime{seconds{kWallStart + 7200}});
-    node.timers.advance(minutes{1});
+    node.core.onWallTimeUsable();
     REQUIRE(node.core.wallTimeUsable());
     node.persistence.flush();
 
@@ -418,7 +417,7 @@ TEST_CASE("state loaded after the time became usable is converted with the clock
     const test::TempDir dir;
     saveAllKinds(dir);
     Node node(dir, Options().behind(kWallStart - 5000));
-    // The mount wait was long enough for the housekeeping to correct nothing yet.
+    // The mount wait was long enough for the sync to come before the load.
     node.core.onWallTimeUsable();
     REQUIRE(node.start());
 
@@ -659,7 +658,7 @@ TEST_CASE("user data is written at once but files with times wait for the wall t
     CHECK_FALSE(exists(dir.file("inventory.jsonl")));
     CHECK_FALSE(exists(dir.file("alerts.jsonl")));
 
-    node.clock.setWallTime(node.clock.wallNow());
+    node.core.onWallTimeUsable();
     node.timers.advance(minutes{1});
     CHECK(node.core.wallTimeUsable());
     CHECK(exists(dir.file("inventory.jsonl")));

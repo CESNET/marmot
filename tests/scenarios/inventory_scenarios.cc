@@ -316,6 +316,7 @@ TEST_CASE("devices are aged out after 30 days, but only once the wall time is us
     CHECK(inventory.device(mac(1)) != nullptr);
 
     s.clock.setWallTime(Clock::WallTime{days(20000)});
+    s.core->onWallTimeUsable();
     s.advance(minutes{1});
     CHECK(s.core->wallTimeUsable());
     CHECK(inventory.device(mac(1)) == nullptr);
@@ -368,7 +369,7 @@ TEST_CASE("times loaded before the sync are corrected and times since boot are n
 
     s.clock.setWallTime(s.clock.wallNow() + std::chrono::hours{2});
     const Duration step = s.clock.wallOffset() - offset_at_start;
-    s.advance(minutes{1});
+    s.core->onWallTimeUsable();
 
     CHECK(s.core->wallTimeUsable());
     CHECK(inventory.device(mac(1))->last_seen == loaded - step);

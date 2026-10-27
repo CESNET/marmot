@@ -13,8 +13,6 @@ Clock::MonotonicTime SystemClock::monotonicNow() const noexcept {
 
 Clock::WallTime SystemClock::wallNow() const noexcept { return std::chrono::system_clock::now(); }
 
-bool SystemClock::wallSynced() const noexcept { return synced_ && synced_(); }
-
 Duration Clock::wallOffset() const {
     return wallNow().time_since_epoch() - monotonicNow().time_since_epoch();
 }

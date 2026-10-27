@@ -69,97 +69,27 @@ std::string slurp(const std::string& path) {
     return {std::istreambuf_iterator<char>(file), {}};
 }
 
-/// What a test chooses about one process.
+/// What a test chooses about one process. Members without a default value get an explicit one,
+/// to keep -Wmissing-field-initializers quiet for designated initializers.
 struct Options {
     size_t max_devices = 100;               ///< Device limit.
     size_t max_annotations = SIZE_MAX;      ///< Limit of new annotations.
     size_t restore_annotations = SIZE_MAX;  ///< Limit of restored annotations.
-    std::optional<uint64_t> inventory_kib;  ///< Budget override of the inventory file.
-    std::optional<uint64_t> alerts_kib;     ///< Budget override of the alerts file.
+    /// Budget override of the inventory file.
+    std::optional<uint64_t> inventory_kib = std::nullopt;
+    /// Budget override of the alerts file.
+    std::optional<uint64_t> alerts_kib = std::nullopt;
     FsStats fs{.total_bytes = kGiB, .free_bytes = kGiB};  ///< What the filesystem reports.
-    bool time_usable = true;                 ///< Whether start() makes the time usable.
-    int64_t wall_start = kWallStart;         ///< Epoch seconds of the clock at start.
-    std::vector<std::string> fstab_targets;  ///< Mount points of the system.
-    std::string subdir;                      ///< Storage directory below the temp directory.
-    bool fs_fails = false;                   ///< Makes the filesystem lookup fail.
-    bool falling_ids = false;                ///< Gives later alerts lower ids.
+    bool time_usable = true;          ///< Whether start() makes the time usable.
+    int64_t wall_start = kWallStart;  ///< Epoch seconds of the clock at start.
+    /// Mount points of the system.
+    std::vector<std::string> fstab_targets = {};  // NOLINT(readability-redundant-member-init)
+    /// Storage directory below the temp directory.
+    std::string subdir = "";   // NOLINT(readability-redundant-string-init)
+    bool fs_fails = false;     ///< Makes the filesystem lookup fail.
+    bool falling_ids = false;  ///< Gives later alerts lower ids.
     Duration mount_wait = PersistenceConfig{}.mount_wait;  ///< How long to wait for the mount.
     ReadJsonlFn read_jsonl = readJsonl;                    ///< Reads the state files.
-
-    /// Returns a copy with the device limit @p count.
-    Options withMaxDevices(size_t count) const {
-        Options copy = *this;
-        copy.max_devices = count;
-        return copy;
-    }
-    /// Returns a copy with the limit @p count of new annotations.
-    Options withMaxAnnotations(size_t count) const {
-        Options copy = *this;
-        copy.max_annotations = count;
-        return copy;
-    }
-    /// Returns a copy with the limit @p count of restored annotations.
-    Options withRestoreAnnotations(size_t count) const {
-        Options copy = *this;
-        copy.restore_annotations = count;
-        return copy;
-    }
-    /// Returns a copy with the inventory budget @p kib.
-    Options withInventoryKib(uint64_t kib) const {
-        Options copy = *this;
-        copy.inventory_kib = kib;
-        return copy;
-    }
-    /// Returns a copy with the alerts budget @p kib.
-    Options withAlertsKib(uint64_t kib) const {
-        Options copy = *this;
-        copy.alerts_kib = kib;
-        return copy;
-    }
-    /// Returns a copy whose filesystem lookup fails.
-    Options withFailingFsStat() const {
-        Options copy = *this;
-        copy.fs_fails = true;
-        return copy;
-    }
-    /// Returns a copy whose alerts get falling ids, so that the id order is not the age order.
-    Options withFallingIds() const {
-        Options copy = *this;
-        copy.falling_ids = true;
-        return copy;
-    }
-    /// Returns a copy that reads the state files with @p read.
-    Options withReader(ReadJsonlFn read) const {
-        Options copy = *this;
-        copy.read_jsonl = std::move(read);
-        return copy;
-    }
-    /// Returns a copy whose wall clock starts at @p epoch_seconds after the epoch and is not
-    /// usable.
-    Options behind(int64_t epoch_seconds) const {
-        Options copy = *this;
-        copy.wall_start = epoch_seconds;
-        copy.time_usable = false;
-        return copy;
-    }
-    /// Returns a copy whose wall time is not usable.
-    Options unsynced() const {
-        Options copy = *this;
-        copy.time_usable = false;
-        return copy;
-    }
-    /// Returns a copy with the mount point @p target in the fstab.
-    Options withFstab(const std::string& target) const {
-        Options copy = *this;
-        copy.fstab_targets = {target};
-        return copy;
-    }
-    /// Returns a copy whose storage is the directory @p sub of the temporary directory.
-    Options withSubdir(const std::string& sub) const {
-        Options copy = *this;
-        copy.subdir = sub;
-        return copy;
-    }
 };
 
 /// One "process": clock, timers, Core and Persistence on a directory that outlives it.
@@ -398,7 +328,7 @@ TEST_CASE("times loaded while the clock is behind the state are right after the 
         setMtime(dir.file(name), kWallStart - 100000);
     }
 
-    Node node(dir, Options().behind(kWallStart - 5000));
+    Node node(dir, Options{.time_usable = false, .wall_start = kWallStart - 5000});
     REQUIRE(node.start());
     // Whatever the clock says, what was loaded is in the past.
     CHECK(loadedBeforeStart(node));
@@ -416,7 +346,7 @@ TEST_CASE("state loaded after the time became usable is converted with the clock
           "[persistence]") {
     const test::TempDir dir;
     saveAllKinds(dir);
-    Node node(dir, Options().behind(kWallStart - 5000));
+    Node node(dir, Options{.time_usable = false, .wall_start = kWallStart - 5000});
     // The mount wait was long enough for the sync to come before the load.
     node.core.onWallTimeUsable();
     REQUIRE(node.start());
@@ -643,7 +573,7 @@ TEST_CASE("a first start has nothing to load", "[persistence]") {
 TEST_CASE("user data is written at once but files with times wait for the wall time",
           "[persistence]") {
     const test::TempDir dir;
-    Node node(dir, Options().unsynced());
+    Node node(dir, Options{.time_usable = false});
     REQUIRE(node.start());
     node.core.inventory.annotate(mac(1), {.name = "A", .important = false, .description = ""});
     CHECK(node.persistence.userChanged().has_value());
@@ -740,7 +670,7 @@ TEST_CASE("a snapshot is not repeated before it is due", "[persistence]") {
 /// Writes 30 devices into a 4 KiB budget. Device 1 is the oldest and annotated, 2 to 30 get newer.
 /// Returns how many devices the write left out.
 uint64_t writeOverBudget(const test::TempDir& dir) {
-    Node node(dir, Options().withInventoryKib(4));
+    Node node(dir, Options{.inventory_kib = 4});
     REQUIRE(node.start());
     for (uint8_t i = 1; i <= 30; ++i) {
         node.addDevice(i, minutes{100 - i});
@@ -774,7 +704,7 @@ TEST_CASE("a full budget keeps the most important records", "[persistence]") {
 TEST_CASE("a full alerts budget keeps the open alerts and leaves out the oldest others",
           "[persistence]") {
     const test::TempDir dir;
-    Node node(dir, Options().withAlertsKib(1).withFallingIds());
+    Node node(dir, Options{.alerts_kib = 1, .falling_ids = true});
     REQUIRE(node.start());
     for (uint8_t i = 1; i <= 20; ++i) {
         node.core.alerts.fire(AlertType::kNewDevice, mac(i), "");
@@ -811,7 +741,7 @@ TEST_CASE("a device limit lower than before cuts the inventory and keeps the ann
         CHECK(node.persistence.userChanged().has_value());
         node.persistence.flush();
     }
-    Node node(dir, Options().withMaxDevices(2));
+    Node node(dir, Options{.max_devices = 2});
     REQUIRE(node.start());
     CHECK(node.core.inventory.devices().size() == 2);
     CHECK(node.core.inventory.device(mac(4)) != nullptr);
@@ -831,7 +761,7 @@ TEST_CASE("annotations load completely even for devices that did not fit", "[per
         }
         CHECK(node.persistence.userChanged().has_value());
     }
-    Node node(dir, Options().withMaxDevices(1));
+    Node node(dir, Options{.max_devices = 1});
     REQUIRE(node.start());
     CHECK(node.core.inventory.annotations().size() == 3);
 }
@@ -891,7 +821,7 @@ TEST_CASE("a write that fails leaves the files alone and is counted", "[persiste
 
 TEST_CASE("a storage directory that cannot be made means no persistence", "[persistence]") {
     const test::TempDir dir;
-    Node node(dir, Options().withSubdir("/missing/child"));
+    Node node(dir, Options{.subdir = "/missing/child"});
     CHECK(node.start());
     CHECK_FALSE(node.persistence.storageAvailable());
     CHECK(node.persistence.health().storage == StorageState::kUnavailable);
@@ -900,7 +830,7 @@ TEST_CASE("a storage directory that cannot be made means no persistence", "[pers
 
 TEST_CASE("a filesystem lookup that fails is reported and no file is written", "[persistence]") {
     const test::TempDir dir;
-    Node node(dir, Options().withFailingFsStat());
+    Node node(dir, Options{.fs_fails = true});
     REQUIRE(node.start());
     CHECK(node.persistence.health().last_error == "statvfs failed");
     node.core.onWallTimeUsable();
@@ -912,7 +842,7 @@ TEST_CASE("a filesystem lookup that fails is reported and no file is written", "
 TEST_CASE("a missing mount point holds the start back and then gives up", "[persistence]") {
     const test::TempDir dir;
     dir.write("mounts", "proc /proc proc rw 0 0\n");
-    Node node(dir, Options().withFstab(dir.path()).withSubdir("/state"));
+    Node node(dir, Options{.fstab_targets = {dir.path()}, .subdir = "/state"});
     CHECK_FALSE(node.start());
     CHECK(node.persistence.health().storage == StorageState::kWaiting);
 
@@ -933,9 +863,8 @@ TEST_CASE("a missing mount point holds the start back and then gives up", "[pers
 TEST_CASE("the wait for the mount point follows the configured time", "[persistence]") {
     const test::TempDir dir;
     dir.write("mounts", "proc /proc proc rw 0 0\n");
-    Options options = Options().withFstab(dir.path()).withSubdir("/state");
-    options.mount_wait = seconds{20};
-    Node node(dir, options);
+    Node node(
+        dir, Options{.fstab_targets = {dir.path()}, .subdir = "/state", .mount_wait = seconds{20}});
     CHECK_FALSE(node.start());
     node.timers.advance(seconds{15});
     CHECK(node.ready_calls == 0);
@@ -946,9 +875,9 @@ TEST_CASE("the wait for the mount point follows the configured time", "[persiste
 TEST_CASE("a mount wait of zero gives up at once", "[persistence]") {
     const test::TempDir dir;
     dir.write("mounts", "proc /proc proc rw 0 0\n");
-    Options options = Options().withFstab(dir.path()).withSubdir("/state");
-    options.mount_wait = Duration::zero();
-    Node node(dir, options);
+    Node node(
+        dir,
+        Options{.fstab_targets = {dir.path()}, .subdir = "/state", .mount_wait = Duration::zero()});
     CHECK(node.start());
     CHECK(node.persistence.health().storage == StorageState::kUnavailable);
 }
@@ -956,7 +885,7 @@ TEST_CASE("a mount wait of zero gives up at once", "[persistence]") {
 TEST_CASE("a mount point that shows up while waiting lets the start go on", "[persistence]") {
     const test::TempDir dir;
     dir.write("mounts", "proc /proc proc rw 0 0\n");
-    Node node(dir, Options().withFstab(dir.path()).withSubdir("/state"));
+    Node node(dir, Options{.fstab_targets = {dir.path()}, .subdir = "/state"});
     CHECK_FALSE(node.start());
     node.timers.advance(seconds{30});
     CHECK(node.ready_calls == 0);
@@ -971,7 +900,7 @@ TEST_CASE("a mount point that shows up while waiting lets the start go on", "[pe
 TEST_CASE("a storage outside the mount points of the system starts at once", "[persistence]") {
     const test::TempDir dir;
     dir.write("mounts", "proc /proc proc rw 0 0\n");
-    Node node(dir, Options().withFstab("/mnt/elsewhere"));
+    Node node(dir, Options{.fstab_targets = {"/mnt/elsewhere"}});
     CHECK(node.start());
     CHECK(node.persistence.storageAvailable());
 }
@@ -1067,7 +996,7 @@ TEST_CASE("a user file with many annotations restores at most the limit", "[pers
         text += annotation(std::format("02:00:00:00:{:02x}:{:02x}", 1 + (i / 256), i % 256), "n");
     }
     dir.write("user.jsonl", text);
-    Node node(dir, Options().withMaxAnnotations(10).withRestoreAnnotations(500));
+    Node node(dir, Options{.max_annotations = 10, .restore_annotations = 500});
     REQUIRE(node.start());
 
     const auto& annotations = node.core.inventory.annotations();
@@ -1086,7 +1015,7 @@ TEST_CASE("lowered limits keep the loaded annotations and refuse new ones", "[pe
               "{\"type\":\"annotation\",\"mac\":\"02:00:00:00:00:02\",\"name\":\"B\"}\n"
               "{\"type\":\"annotation\",\"mac\":\"02:00:00:00:00:03\",\"name\":\"C\"}\n");
     // The device limit and the annotation limit are below what the file holds.
-    Node node(dir, Options().withMaxDevices(2).withMaxAnnotations(1).withRestoreAnnotations(500));
+    Node node(dir, Options{.max_devices = 2, .max_annotations = 1, .restore_annotations = 500});
     REQUIRE(node.start());
     CHECK(node.core.inventory.annotations().size() == 3);
     CHECK(node.persistence.health().user.records_skipped == 0);
@@ -1206,7 +1135,7 @@ void checkUserReadError(size_t records) {
         "{\"type\":\"annotation\",\"mac\":\"02:00:00:00:00:02\",\"name\":\"B\"}\n";
     const test::TempDir dir;
     dir.write("user.jsonl", text);
-    Node node(dir, Options().withReader(failingReader("user.jsonl", records)));
+    Node node(dir, Options{.read_jsonl = failingReader("user.jsonl", records)});
     REQUIRE(node.start());
     CHECK(node.persistence.health().user.load == LoadState::kCorrupt);
     // The header is the first record, the annotations come after it.
@@ -1228,12 +1157,12 @@ TEST_CASE("a file that is gone after its header was read is damaged", "[persiste
     const test::TempDir dir;
     saveDevices(dir);
     int reads = 0;
-    Node node(dir, Options().withReader([&](const std::string& path, const JsonlHandler& handler) {
-        if (path.ends_with("/inventory.jsonl") && ++reads == 2) {
-            return JsonlResult{.status = JsonlStatus::kMissing, .detail = ""};
-        }
-        return readJsonl(path, handler);
-    }));
+    Node node(dir, Options{.read_jsonl = [&](const std::string& path, const JsonlHandler& handler) {
+                  if (path.ends_with("/inventory.jsonl") && ++reads == 2) {
+                      return JsonlResult{.status = JsonlStatus::kMissing, .detail = ""};
+                  }
+                  return readJsonl(path, handler);
+              }});
     REQUIRE(node.start());
     CHECK(node.persistence.health().inventory.load == LoadState::kCorrupt);
 }

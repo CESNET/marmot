@@ -112,9 +112,11 @@ class Inventory {
     ///
     /// A router port is ignored as an attachment while the device is on a switch port that was
     /// confirmed in the last 5 minutes, because it is also learned on the port towards the switch.
+    /// While the device has a Wi-Fi association, the report only counts as presence.
     void fdbEntry(const MacAddr& mac, const PortRef& port);
 
-    /// A Wi-Fi association: like fdbEntry() on the AP interface, plus the station data.
+    /// A Wi-Fi association: attaches the device to the AP interface, whatever the switch ports
+    /// reported, and stores the station data.
     void wifiStation(const MacAddr& mac, const WifiStation& station);
 
     /// Forgets the Wi-Fi association of an existing device.
@@ -240,7 +242,10 @@ class Inventory {
     /// Records an address of @p dev and gives it the address if it had another owner.
     void observeAddress(Device& dev, const IpAddr& ip);
     /// Observes @p reported, cut, as the attachment of @p mac, for fdbEntry() and wifiStation().
-    Device* observeAttachment(const MacAddr& mac, const PortRef& reported);
+    /// @p station is the association that wifiStation() reports, stored before the attachment
+    /// changes. Null for an FDB report, which leaves the attachment of a device with an
+    /// association.
+    void observeAttachment(const MacAddr& mac, const PortRef& reported, const WifiStation* station);
     /// Adds a name to @p dev.
     void addName(Device& dev, const Name& name);
     /// Removes a device and the ownership of its addresses, and tells the removal hook.

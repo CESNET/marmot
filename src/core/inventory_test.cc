@@ -15,6 +15,7 @@
 #include "core/address.h"
 #include "core/clock.h"
 #include "core/event_bus.h"
+#include "core/events.h"
 #include "core/inventory_types.h"
 #include "core/link_state.h"
 #include "core/subject.h"
@@ -422,6 +423,67 @@ TEST_CASE("a Wi-Fi station attaches to its AP interface and can be dropped", "[i
     f.inventory.wifiGone(mac(1));
     CHECK_FALSE(device->wifi.has_value());
     f.inventory.wifiGone(mac(9));
+}
+
+TEST_CASE("a Wi-Fi association wins over a switch port report", "[inventory]") {
+    Fixture f;
+    SECTION("the association comes after the report") {
+        f.inventory.fdbEntry(mac(1), switchPort("Gi1/0/3"));
+        f.events.clear();
+        f.inventory.wifiStation(mac(1), station("lan2"));
+        REQUIRE(f.events.attachment.size() == 1);
+        CHECK(f.events.attachment[0].before == switchPort("Gi1/0/3"));
+        CHECK(f.events.attachment[0].after == routerPort("lan2"));
+        CHECK(f.inventory.device(mac(1))->attached.current() == routerPort("lan2"));
+    }
+    SECTION("the report comes after the association") {
+        f.inventory.wifiStation(mac(1), station("lan2"));
+        f.events.clear();
+        f.advance(minutes{1});
+        f.inventory.fdbEntry(mac(1), switchPort("Gi1/0/3"));
+        CHECK(f.events.attachment.empty());
+        CHECK(f.inventory.device(mac(1))->attached.current() == routerPort("lan2"));
+        CHECK(f.inventory.device(mac(1))->last_seen == f.clock.monotonicNow());
+    }
+    SECTION("roaming between two access points moves the attachment once") {
+        f.inventory.wifiStation(mac(1), station("lan2"));
+        f.events.clear();
+        f.inventory.wifiStation(mac(1), station("lan3"));
+        REQUIRE(f.events.attachment.size() == 1);
+        CHECK(f.events.attachment[0].before == routerPort("lan2"));
+        CHECK(f.events.attachment[0].after == routerPort("lan3"));
+        CHECK(f.inventory.device(mac(1))->attached.current() == routerPort("lan3"));
+    }
+    SECTION("the report applies again after the association is gone") {
+        f.inventory.wifiStation(mac(1), station("lan2"));
+        f.inventory.wifiGone(mac(1));
+        f.inventory.fdbEntry(mac(1), switchPort("Gi1/0/3"));
+        REQUIRE_FALSE(f.events.attachment.empty());
+        CHECK(f.events.attachment.back().after == switchPort("Gi1/0/3"));
+        CHECK(f.inventory.device(mac(1))->attached.current() == switchPort("Gi1/0/3"));
+    }
+}
+
+TEST_CASE("the association is stored before the attachment change is published", "[inventory]") {
+    Fixture f;
+    std::string seen;  // The AP interface and SSID that a subscriber reads.
+    const Subscription subscription =
+        f.bus.subscribe<AttachmentChanged>([&](const AttachmentChanged& change) {
+            const Device* device = f.inventory.device(change.mac);
+            const WifiStation wifi = device->wifi.value_or(WifiStation{});
+            seen = wifi.ap_iface + " " + wifi.ssid;
+        });
+
+    SECTION("from a switch port to Wi-Fi") {
+        f.inventory.fdbEntry(mac(1), switchPort("Gi1/0/3"));
+        f.inventory.wifiStation(mac(1), station("lan2", "home"));
+        CHECK(seen == "lan2 home");
+    }
+    SECTION("roaming between access points") {
+        f.inventory.wifiStation(mac(1), station("lan2", "home"));
+        f.inventory.wifiStation(mac(1), station("lan3", "guest"));
+        CHECK(seen == "lan3 guest");
+    }
 }
 
 TEST_CASE("a device goes offline after 10 minutes without observation", "[inventory]") {

@@ -233,17 +233,27 @@ void Inventory::leaseSeen(const MacAddr& mac, const LeaseObservation& lease) {
     addName(*dev, Name{.source = NameSource::kDhcp, .text = std::string(lease.hostname)});
 }
 
-Device* Inventory::observeAttachment(const MacAddr& mac, const PortRef& reported) {
+void Inventory::observeAttachment(const MacAddr& mac, const PortRef& reported,
+                                  const WifiStation* station) {
     const PortRef port = cutPort(reported);
     if (!monitoredPort(port)) {
-        return nullptr;
+        return;
     }
     Device* dev = findOrCreate(mac);
     if (dev == nullptr) {
-        return nullptr;
+        return;
     }
     // The device was seen either way.
     markSeen(*dev);
+    // A current association is authoritative, a report from the FDB does not move the device.
+    if (station == nullptr && dev->wifi) {
+        return;
+    }
+    // Stored before the report, so that a subscriber sees the association.
+    if (station != nullptr) {
+        dev->wifi = *station;
+        dev->wifi->ssid = cutUtf8(station->ssid, kMaxTextBytes);
+    }
 
     const TimePoint now = clock_.monotonicNow();
     const std::optional<PortRef> current = dev->attached.current();
@@ -253,27 +263,21 @@ Device* Inventory::observeAttachment(const MacAddr& mac, const PortRef& reported
     const auto* newest = dev->attached.newest();
     const bool on_switch = newest != nullptr && !newest->value.switch_id.empty() &&
                            now - std::max(dev->attached_seen, start_) < kAttachmentHold;
-    if (port.switch_id.empty() && on_switch) {
-        return dev;
+    if (station == nullptr && port.switch_id.empty() && on_switch) {
+        return;
     }
     if (dev->attached.report(port, now)) {
         bus_.publish(AttachmentChanged{.mac = mac, .before = current, .after = port});
     }
     dev->attached_seen = now;
-    return dev;
 }
 
 void Inventory::fdbEntry(const MacAddr& mac, const PortRef& port) {
-    static_cast<void>(observeAttachment(mac, port));
+    observeAttachment(mac, port, nullptr);
 }
 
 void Inventory::wifiStation(const MacAddr& mac, const WifiStation& station) {
-    Device* dev = observeAttachment(mac, PortRef{.switch_id = "", .name = station.ap_iface});
-    if (dev == nullptr) {
-        return;
-    }
-    dev->wifi = station;
-    dev->wifi->ssid = cutUtf8(station.ssid, kMaxTextBytes);
+    observeAttachment(mac, PortRef{.switch_id = "", .name = station.ap_iface}, &station);
 }
 
 void Inventory::wifiGone(const MacAddr& mac) {

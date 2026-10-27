@@ -1,0 +1,151 @@
+#include "modules/sinks/renderers.h"
+
+#include <sys/syslog.h>
+
+#include <chrono>
+#include <string>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include "core/alert_manager.h"
+#include "core/alert_type.h"
+#include "core/clock.h"
+#include "modules/sinks/notification.h"
+
+namespace marmot {
+namespace {
+
+/// A notification about a new device at a wall time of the year 2027.
+Notification newDevice() {
+    return Notification{.kind = NotificationKind::kFiring,
+                        .title = "New device",
+                        .summary = "New device 192.168.1.23 (android-1234)",
+                        .severity = Severity::kInfo,
+                        .type = "new_device",
+                        .subject = "android-1234 (00:11:22:33:44:55)",
+                        .details = {{"ip", "192.168.1.23"}, {"interface", "br-lan"}},
+                        .time = Clock::WallTime{std::chrono::seconds{1'800'000'000}},
+                        .router = "router1"};
+}
+
+TEST_CASE("a new device renders as a Discord embed", "[render]") {
+    const std::string expected =
+        R"j({"username":"Marmot","embeds":[{"title":"New device",)j"
+        R"j("description":"New device 192.168.1.23 \\(android\\-1234\\)","color":3447003,)j"
+        R"j("fields":[{"name":"Subject","value":"android\\-1234 \\(00:11:22:33:44:55\\)",)j"
+        R"j("inline":true},{"name":"ip","value":"192.168.1.23","inline":true},)j"
+        R"j({"name":"interface","value":"br\\-lan","inline":true}],)j"
+        R"j("footer":{"text":"router1"},"timestamp":"2027-01-15T08:00:00Z"}],)j"
+        R"j("allowed_mentions":{"parse":[]}})j";
+    CHECK(renderDiscord(newDevice()) == expected);
+}
+
+TEST_CASE("a resolution and a test have their own look", "[render]") {
+    Notification resolved = newDevice();
+    resolved.kind = NotificationKind::kResolved;
+    resolved.time.reset();
+    resolved.details.clear();
+    resolved.subject.clear();
+    const std::string json = renderDiscord(resolved);
+    CHECK(json.find(R"("title":"Resolved: New device")") != std::string::npos);
+    CHECK(json.find(R"("color":3066993)") != std::string::npos);
+    CHECK(json.find("timestamp") == std::string::npos);
+    CHECK(json.find(R"("fields":[])") != std::string::npos);
+
+    Notification test = newDevice();
+    test.kind = NotificationKind::kTest;
+    CHECK(renderDiscord(test).find(R"("color":9807270)") != std::string::npos);
+}
+
+TEST_CASE("the colour follows the severity", "[render]") {
+    Notification warning = newDevice();
+    warning.severity = Severity::kWarning;
+    CHECK(renderDiscord(warning).find(R"("color":15105570)") != std::string::npos);
+    warning.severity = Severity::kCritical;
+    CHECK(renderDiscord(warning).find(R"("color":15158332)") != std::string::npos);
+}
+
+TEST_CASE("text from the network cannot format the message or mention anyone", "[render]") {
+    CHECK(escapeDiscord("*bold* _it_ ~s~ `c` |h| > # - [l](u)") ==
+          R"(\*bold\* \_it\_ \~s\~ \`c\` \|h\| \> \# \- \[l\]\(u\))");
+    CHECK(escapeDiscord(R"(a\b)") == R"(a\\b)");
+    CHECK(escapeDiscord("@everyone <@123>") ==
+          "@\xE2\x80\x8B"
+          "everyone <@\xE2\x80\x8B"
+          "123\\>");
+    CHECK(escapeDiscord("caf\xC3\xA9") == "caf\xC3\xA9");
+    // Bytes that are not UTF-8 would make the whole request invalid.
+    CHECK(escapeDiscord("a\xFF"
+                        "b") == "a?b");
+}
+
+TEST_CASE("every text of the embed is valid UTF-8", "[render]") {
+    Notification bad = newDevice();
+    bad.title = "T\xFF";
+    bad.router = "r\xFE";
+    bad.details = {{"k\xFF", "v"}};
+    const std::string json = renderDiscord(bad);
+    CHECK(json.find("T?") != std::string::npos);
+    CHECK(json.find("r?") != std::string::npos);
+    CHECK(json.find("k?") != std::string::npos);
+    CHECK(validUtf8("caf\xC3\xA9") == "caf\xC3\xA9");
+}
+
+TEST_CASE("the embed keeps to the limits of Discord", "[render]") {
+    Notification big = newDevice();
+    big.title = std::string(400, 't');
+    big.summary = std::string(5000, 's');
+    big.details.clear();
+    for (int i = 0; i < 40; ++i) {
+        big.details.push_back({std::string(300, 'k'), std::string(2000, 'v')});
+    }
+    const std::string json = renderDiscord(big);
+    // The title and description are cut, and the fields give way to the total of 6000.
+    CHECK(json.find(std::string(257, 't')) == std::string::npos);
+    CHECK(json.find(std::string(256, 't')) != std::string::npos);
+    CHECK(json.find(std::string(4097, 's')) == std::string::npos);
+    CHECK(json.size() < 7500);
+    CHECK(json.find(std::string(1025, 'v')) == std::string::npos);
+}
+
+TEST_CASE("at most 25 fields and no empty value", "[render]") {
+    Notification many = newDevice();
+    many.details.clear();
+    for (int i = 0; i < 30; ++i) {
+        many.details.push_back({"k" + std::to_string(i), ""});
+    }
+    const std::string json = renderDiscord(many);
+    CHECK(json.find(R"("name":"k23")") != std::string::npos);
+    CHECK(json.find(R"("name":"k24")") == std::string::npos);
+    CHECK(json.find(R"("value":"-")") != std::string::npos);
+}
+
+TEST_CASE("a cut never leaves a lone backslash", "[render]") {
+    Notification n = newDevice();
+    n.summary = std::string(4095, 'a') + "*";
+    const std::string json = renderDiscord(n);
+    CHECK(json.find(R"(a\\")") == std::string::npos);
+}
+
+TEST_CASE("the log line has the state, the type and the text on one line", "[render]") {
+    CHECK(renderSyslogLine(newDevice()) ==
+          "firing new_device: New device 192.168.1.23 (android-1234) "
+          "subject=android-1234 (00:11:22:33:44:55) ip=192.168.1.23 interface=br-lan");
+    Notification messy = newDevice();
+    messy.kind = NotificationKind::kResolved;
+    messy.summary = "a\nb\r\tc";
+    messy.subject.clear();
+    messy.details.clear();
+    CHECK(renderSyslogLine(messy) == "resolved new_device: a b  c");
+    messy.summary = std::string(3000, 'x');
+    CHECK(renderSyslogLine(messy).size() == 1000);
+}
+
+TEST_CASE("the severity sets the priority of the log line", "[render]") {
+    CHECK(syslogPriority(Severity::kInfo) == LOG_INFO);
+    CHECK(syslogPriority(Severity::kWarning) == LOG_WARNING);
+    CHECK(syslogPriority(Severity::kCritical) == LOG_CRIT);
+}
+
+}  // namespace
+}  // namespace marmot

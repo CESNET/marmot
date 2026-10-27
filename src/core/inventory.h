@@ -234,9 +234,12 @@ class Inventory {
     /// Tells whether @p network is in the monitored list.
     bool monitoredNetwork(const std::string& network) const;
 
-    /// Returns the device, creating it if new (publishes DeviceAdded).
+    /// Returns the device, creating it if new, and sets @p created if so, so that the caller ends
+    /// with publishAdded().
     /// @return nullptr if the device is new and the limit leaves no room.
-    Device* findOrCreate(const MacAddr& mac);
+    Device* findOrCreate(const MacAddr& mac, bool& created);
+    /// Publishes DeviceAdded if @p created, last, so that a subscriber sees the observation.
+    void publishAdded(const MacAddr& mac, bool created);
     /// Records a presence observation.
     void markSeen(Device& dev);
     /// Records an address of @p dev and gives it the address if it had another owner.
@@ -246,6 +249,8 @@ class Inventory {
     /// changes. Null for an FDB report, which leaves the attachment of a device with an
     /// association.
     void observeAttachment(const MacAddr& mac, const PortRef& reported, const WifiStation* station);
+    /// Records the already cut @p port as the attachment of @p dev, for observeAttachment().
+    void recordAttachment(Device& dev, const PortRef& port, const WifiStation* station);
     /// Adds a name to @p dev.
     void addName(Device& dev, const Name& name);
     /// Removes a device and the ownership of its addresses, and tells the removal hook.

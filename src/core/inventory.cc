@@ -109,7 +109,7 @@ bool Inventory::monitoredNetwork(const std::string& network) const {
                                [&](const NetworkName& name) { return name.name == network; });
 }
 
-Device* Inventory::findOrCreate(const MacAddr& mac) {
+Device* Inventory::findOrCreate(const MacAddr& mac, bool& created) {
     if (Device* known = devices_.find(mac)) {
         return known;
     }
@@ -139,8 +139,14 @@ Device* Inventory::findOrCreate(const MacAddr& mac) {
     }
     dev->first_seen = clock_.monotonicNow();
     dev->last_seen = dev->first_seen;
-    bus_.publish(DeviceAdded{.mac = mac});
+    created = true;
     return dev;
+}
+
+void Inventory::publishAdded(const MacAddr& mac, bool created) {
+    if (created) {
+        bus_.publish(DeviceAdded{.mac = mac});
+    }
 }
 
 void Inventory::markSeen(Device& dev) {
@@ -209,9 +215,11 @@ void Inventory::neighborSeen(const MacAddr& mac, const IpAddr& ip, std::string_v
     if (!monitoredNetdev(netdev)) {
         return;
     }
-    if (Device* dev = findOrCreate(mac)) {
+    bool created = false;
+    if (Device* dev = findOrCreate(mac, created)) {
         markSeen(*dev);
         observeAddress(*dev, ip);
+        publishAdded(mac, created);
     }
 }
 
@@ -219,7 +227,8 @@ void Inventory::leaseSeen(const MacAddr& mac, const LeaseObservation& lease) {
     if (!monitoredIp(lease.ip)) {
         return;
     }
-    Device* dev = findOrCreate(mac);
+    bool created = false;
+    Device* dev = findOrCreate(mac, created);
     if (dev == nullptr) {
         return;
     }
@@ -231,6 +240,7 @@ void Inventory::leaseSeen(const MacAddr& mac, const LeaseObservation& lease) {
     }
     dev->client_id = cutUtf8(lease.client_id, kMaxTextBytes);
     addName(*dev, Name{.source = NameSource::kDhcp, .text = std::string(lease.hostname)});
+    publishAdded(mac, created);
 }
 
 void Inventory::observeAttachment(const MacAddr& mac, const PortRef& reported,
@@ -239,37 +249,43 @@ void Inventory::observeAttachment(const MacAddr& mac, const PortRef& reported,
     if (!monitoredPort(port)) {
         return;
     }
-    Device* dev = findOrCreate(mac);
+    bool created = false;
+    Device* dev = findOrCreate(mac, created);
     if (dev == nullptr) {
         return;
     }
     // The device was seen either way.
     markSeen(*dev);
+    recordAttachment(*dev, port, station);
+    publishAdded(mac, created);
+}
+
+void Inventory::recordAttachment(Device& dev, const PortRef& port, const WifiStation* station) {
     // A current association is authoritative, a report from the FDB does not move the device.
-    if (station == nullptr && dev->wifi) {
+    if (station == nullptr && dev.wifi) {
         return;
     }
     // Stored before the report, so that a subscriber sees the association.
     if (station != nullptr) {
-        dev->wifi = *station;
-        dev->wifi->ssid = cutUtf8(station->ssid, kMaxTextBytes);
+        dev.wifi = *station;
+        dev.wifi->ssid = cutUtf8(station->ssid, kMaxTextBytes);
     }
 
     const TimePoint now = clock_.monotonicNow();
-    const std::optional<PortRef> current = dev->attached.current();
+    const std::optional<PortRef> current = dev.attached.current();
     // A device behind a switch is also learned on the router port towards the switch. After a
     // restart the newest loaded entry counts, and the hold starts at the process start, which
     // gives the switch source time to report.
-    const auto* newest = dev->attached.newest();
+    const auto* newest = dev.attached.newest();
     const bool on_switch = newest != nullptr && !newest->value.switch_id.empty() &&
-                           now - std::max(dev->attached_seen, start_) < kAttachmentHold;
+                           now - std::max(dev.attached_seen, start_) < kAttachmentHold;
     if (station == nullptr && port.switch_id.empty() && on_switch) {
         return;
     }
-    if (dev->attached.report(port, now)) {
-        bus_.publish(AttachmentChanged{.mac = mac, .before = current, .after = port});
+    if (dev.attached.report(port, now)) {
+        bus_.publish(AttachmentChanged{.mac = dev.mac, .before = current, .after = port});
     }
-    dev->attached_seen = now;
+    dev.attached_seen = now;
 }
 
 void Inventory::fdbEntry(const MacAddr& mac, const PortRef& port) {

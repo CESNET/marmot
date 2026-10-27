@@ -12,7 +12,8 @@ namespace marmot {
 // Domain events are raised when the Inventory observes a change. A `before` of nullopt means
 // the previous state is unknown, as for the first report after a start.
 
-/// A MAC address was observed for the first time.
+/// A MAC address was observed for the first time. The first observation is already recorded,
+/// so a subscriber reading the Inventory sees the address, the name or the attachment.
 struct DeviceAdded {
     MacAddr mac;  ///< The new device.
 };

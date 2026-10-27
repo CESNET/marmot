@@ -1,8 +1,11 @@
 #include <chrono>
+#include <cstddef>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include "core/address.h"
+#include "core/event_bus.h"
+#include "core/events.h"
 #include "core/inventory.h"
 #include "core/inventory_types.h"
 #include "core/link_state.h"
@@ -23,6 +26,35 @@ TEST_CASE("DeviceAdded is raised once, for a MAC address new to the Inventory", 
     REQUIRE(s.events->added.size() == 2);
     CHECK(s.events->added[0].mac == mac(1));
     CHECK(s.events->added[1].mac == mac(2));
+}
+
+TEST_CASE("DeviceAdded comes after the first observation is recorded", "[events]") {
+    Scenario s;
+    Inventory& inventory = s.core->inventory;
+    size_t addresses = 0;
+    size_t names = 0;
+    size_t attachments = 0;
+    const Subscription sub = s.core->bus.subscribe<DeviceAdded>([&](const DeviceAdded& added) {
+        const Device* dev = inventory.device(added.mac);
+        REQUIRE(dev != nullptr);
+        addresses = dev->addrs.size();
+        names = dev->names.size();
+        attachments = dev->attached.current() ? 1 : 0;
+    });
+
+    inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");
+    CHECK(addresses == 1);
+
+    const std::string_view host = "phone";
+    inventory.leaseSeen(mac(2), LeaseObservation{.ip = ip("192.168.1.11"),
+                                                 .hostname = host,
+                                                 .client_id = "",
+                                                 .expires = s.clock.monotonicNow() + minutes{60}});
+    CHECK(addresses == 1);
+    CHECK(names == 1);
+
+    inventory.fdbEntry(mac(3), routerPort("lan1"));
+    CHECK(attachments == 1);
 }
 
 TEST_CASE("PresenceChanged is raised on a transition, not on a repeat", "[events]") {

@@ -47,7 +47,8 @@ repos:
         # compile_commands.json may hold GCC-only warning options.
         entry: clang-tidy -p=build --quiet --extra-arg=-Wno-unknown-warning-option
         language: system
-        types_or: [c, c++]
+        # Headers are checked through the .cc files that include them (HeaderFilterRegex).
+        files: \.cc$
       - id: cppcheck
         name: cppcheck
         # The hook checks each header alone, so members used only by other files look unused.

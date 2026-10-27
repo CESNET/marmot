@@ -1,0 +1,185 @@
+#include "modules/sources/neighbors.h"
+
+#include <linux/neighbour.h>
+#include <linux/netlink.h>    // NOLINT(misc-include-cleaner)
+#include <linux/rtnetlink.h>  // NOLINT(misc-include-cleaner)
+#include <net/if.h>
+#include <sys/socket.h>
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <expected>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <utility>
+
+#include "core/address.h"
+#include "core/clock.h"
+#include "core/module.h"
+#include "openwrt/netlink.h"
+
+namespace marmot {
+
+namespace {
+
+/// The states of an entry that tell the device is there.
+constexpr uint16_t kLiveStates = NUD_REACHABLE | NUD_DELAY | NUD_PROBE;
+
+/// The multicast group of the neighbour events.
+constexpr std::array<unsigned, 1> kGroups = {RTNLGRP_NEIGH};
+
+/// Returns the MAC address in @p bytes, or nullopt if it is not a unicast, non-zero address.
+std::optional<MacAddr> unicastMac(std::span<const std::byte> bytes) {
+    MacAddr mac;
+    std::memcpy(mac.bytes.data(), bytes.data(), mac.bytes.size());
+    const bool multicast = (mac.bytes[0] & 0x01U) != 0;
+    const bool zero = std::ranges::all_of(mac.bytes, [](uint8_t byte) { return byte == 0; });
+    if (multicast || zero) {
+        return std::nullopt;
+    }
+    return mac;
+}
+
+}  // namespace
+
+std::expected<NeighborObservation, NeighborReject> parseNeighbor(
+    std::span<const std::byte> payload) {
+    ndmsg header{};
+    if (payload.size() < sizeof(header)) {
+        return std::unexpected(NeighborReject::kMalformed);
+    }
+    std::memcpy(&header, payload.data(), sizeof(header));
+    // The bridge sends its FDB entries to the same group, with the family AF_BRIDGE.
+    if (header.ndm_family != AF_INET && header.ndm_family != AF_INET6) {
+        return std::unexpected(NeighborReject::kIgnored);
+    }
+    if ((header.ndm_state & kLiveStates) == 0) {
+        return std::unexpected(NeighborReject::kIgnored);
+    }
+    const auto attrs = parseNetlinkAttrs(payload.subspan(sizeof(header)));
+    if (!attrs || header.ndm_ifindex <= 0) {
+        return std::unexpected(NeighborReject::kMalformed);
+    }
+    std::optional<std::span<const std::byte>> lladdr;
+    std::optional<std::span<const std::byte>> dst;
+    for (const NetlinkAttr& attr : *attrs) {
+        if (attr.type == NDA_LLADDR) {
+            lladdr = attr.data;
+        } else if (attr.type == NDA_DST) {
+            dst = attr.data;
+        }
+    }
+    const size_t dst_size = header.ndm_family == AF_INET ? 4 : 16;
+    if (!lladdr || lladdr->size() != 6 || !dst || dst->size() != dst_size) {
+        return std::unexpected(NeighborReject::kMalformed);
+    }
+    const std::optional<MacAddr> mac = unicastMac(*lladdr);
+    if (!mac) {
+        return std::unexpected(NeighborReject::kIgnored);
+    }
+    NeighborObservation observation{
+        .mac = *mac, .ip = IpAddr{}, .ifindex = static_cast<uint32_t>(header.ndm_ifindex)};
+    std::memcpy(observation.ip.bytes.data(), dst->data(), dst->size());
+    observation.ip.v6 = header.ndm_family == AF_INET6;
+    return observation;
+}
+
+std::expected<void, std::string> NeighborsSource::start(Context& context) {
+    auto socket = NetlinkSocket::create(
+        kGroups, [this](const NetlinkMessage& message) { onMessage(message); },
+        [this] {
+            // The kernel dropped events, so the table is read again.
+            ++status_.counters["resyncs"];
+            dump();
+        });
+    if (!socket) {
+        return std::unexpected(socket.error());
+    }
+    context_ = &context;
+    socket_ = std::move(*socket);
+    status_.state = ModuleState::kRunning;
+    timer_ = context.timers.create([this] { dump(); });
+    dump();
+    return {};
+}
+
+void NeighborsSource::reload(const ModuleConfig& /*config*/) {}
+
+void NeighborsSource::stop() {
+    timer_.reset();
+    socket_.reset();
+    ipv6_pending_ = false;
+    dumping_ = false;
+    context_ = nullptr;
+    status_.state = ModuleState::kStopped;
+}
+
+ModuleStatus NeighborsSource::status() const {
+    ModuleStatus status = status_;
+    if (socket_) {
+        status.counters["malformed"] += socket_->damaged();
+        status.counters["kernel_errors"] = socket_->kernelErrors();
+    }
+    return status;
+}
+
+void NeighborsSource::dump() {
+    timer_->start(kDumpInterval);
+    const TimePoint now = context_->clock.monotonicNow();
+    // The kernel runs one dump at a time on a socket, so a dump that is running is not disturbed.
+    // A resync after lost events waits for the next regular dump then. A dump that has not ended
+    // after a whole interval is taken as lost, and the next one replaces it.
+    if (dumping_ && now - dump_started_ < kDumpInterval) {
+        return;
+    }
+    ++status_.counters["dumps"];
+    dump_started_ = now;
+    dumping_ = true;
+    ipv6_pending_ = true;
+    if (const auto sent = socket_->requestDump(RTM_GETNEIGH, AF_INET); !sent) {
+        status_.message = sent.error();
+        dumping_ = false;
+    } else {
+        status_.message.clear();
+    }
+}
+
+void NeighborsSource::onMessage(const NetlinkMessage& message) {
+    if (message.type == NLMSG_DONE) {
+        if (ipv6_pending_) {
+            ipv6_pending_ = false;
+            if (const auto sent = socket_->requestDump(RTM_GETNEIGH, AF_INET6); !sent) {
+                status_.message = sent.error();
+                dumping_ = false;
+            }
+        } else {
+            dumping_ = false;
+            ++status_.counters["dumps_done"];
+        }
+        return;
+    }
+    if (message.type != RTM_NEWNEIGH) {
+        return;
+    }
+    ++status_.counters["events"];
+    const auto observation = parseNeighbor(message.payload);
+    if (!observation) {
+        if (observation.error() == NeighborReject::kMalformed) {
+            ++status_.counters["malformed"];
+        }
+        return;
+    }
+    std::array<char, IF_NAMESIZE> netdev{};
+    if (if_indextoname(observation->ifindex, netdev.data()) == nullptr) {
+        return;
+    }
+    context_->core.inventory.neighborSeen(observation->mac, observation->ip, netdev.data());
+    status_.last_data = context_->clock.monotonicNow();
+}
+
+}  // namespace marmot

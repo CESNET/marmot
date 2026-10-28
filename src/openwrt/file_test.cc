@@ -1,6 +1,8 @@
 #include "openwrt/file.h"
 
+#include <algorithm>
 #include <string>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -27,6 +29,20 @@ TEST_CASE("readFile fails on a missing, unreadable or too large file", "[file]")
     CHECK_FALSE(readFile(dir.file("f"), 9).has_value());
     dir.write("g", std::string(10000, 'x'));
     CHECK_FALSE(readFile(dir.file("g"), 5000).has_value());
+}
+
+TEST_CASE("listDirectory lists the entries or fails", "[file]") {
+    const test::TempDir dir;
+    CHECK(listDirectory(dir.path(), 10) == std::vector<std::string>{});
+    dir.write("a", "x");
+    dir.write("b", "x");
+    dir.write("c", "x");
+    auto names = listDirectory(dir.path(), 10).value_or(std::vector<std::string>{});
+    std::ranges::sort(names);
+    CHECK(names == std::vector<std::string>{"a", "b", "c"});
+    CHECK(listDirectory(dir.path(), 2).value_or(std::vector<std::string>{}).size() == 2);
+    CHECK_FALSE(listDirectory(dir.file("missing"), 10).has_value());
+    CHECK_FALSE(listDirectory(dir.file("a"), 10).has_value());
 }
 
 TEST_CASE("statFilesystem reports the size of the filesystem", "[file]") {

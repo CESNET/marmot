@@ -1,5 +1,6 @@
 #include "openwrt/file.h"
 
+#include <dirent.h>
 #include <fcntl.h>
 #include <sys/statvfs.h>
 #include <sys/types.h>
@@ -13,6 +14,7 @@
 #include <expected>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace marmot {
 
@@ -64,6 +66,23 @@ std::optional<std::string> readFile(const std::string& path, size_t max_bytes) {
         }
         content.append(chunk.data(), static_cast<size_t>(got));
     }
+}
+
+std::optional<std::vector<std::string>> listDirectory(const std::string& path, size_t max_entries) {
+    DIR* dir = opendir(path.c_str());
+    if (dir == nullptr) {
+        return std::nullopt;
+    }
+    std::vector<std::string> names;
+    // NOLINTNEXTLINE(concurrency-mt-unsafe): readdir is safe on a stream of its own.
+    while (const dirent* entry = readdir(dir)) {
+        const std::string name = entry->d_name;
+        if (name != "." && name != ".." && names.size() < max_entries) {
+            names.push_back(name);
+        }
+    }
+    closedir(dir);
+    return names;
 }
 
 std::expected<FsStats, std::string> statFilesystem(const std::string& path) {

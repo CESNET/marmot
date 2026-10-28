@@ -6,6 +6,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace marmot {
 
@@ -17,6 +18,13 @@ inline constexpr size_t kMaxSmallFileBytes = size_t{256} * 1024;
 /// Returns std::nullopt if the file cannot be read or is longer than @p max_bytes, so the
 /// memory used stays bounded whatever the file holds.
 std::optional<std::string> readFile(const std::string& path, size_t max_bytes);
+
+/// Returns the names of the entries of the directory @p path, in no particular order and
+/// without the entries for the directory itself and for its parent.
+///
+/// Returns std::nullopt if the directory cannot be read. A directory with more than
+/// @p max_entries entries gives the first ones only.
+std::optional<std::vector<std::string>> listDirectory(const std::string& path, size_t max_entries);
 
 /// The size of a filesystem, from statvfs.
 struct FsStats {

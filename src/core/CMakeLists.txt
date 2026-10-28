@@ -9,6 +9,7 @@ add_library(marmot_core STATIC
     inventory.cc
     module.cc
     random_id.cc
+    series.cc
     timer.cc
     utf8.cc
 )
@@ -27,6 +28,7 @@ marmot_add_unit_tests(marmot_core_test
         history_test.cc
         inventory_test.cc
         random_id_test.cc
+        series_test.cc
         subject_test.cc
         utf8_test.cc
     LIBRARIES

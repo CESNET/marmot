@@ -206,7 +206,9 @@ void Daemon::applyConfig(Config& next) {
     persistence_.setIntervals(settings.snapshot_interval, settings.important_interval);
     modules_.apply(next.modules);
     notifier_.configure(next.notifiers);
-    resolveAlertsOfOtherTypes(core_.alerts, modules_.alertTypes(next.modules));
+    // Nothing can close the alerts of a module that is no longer enabled.
+    const auto types = modules_.alertTypes(next.modules);
+    core_.alerts.resolveSilently([&](const Alert& alert) { return !types.contains(alert.type); });
 }
 
 void Daemon::fillStatus(BlobBuilder& out) {

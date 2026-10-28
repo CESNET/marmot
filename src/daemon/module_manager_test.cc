@@ -1,7 +1,5 @@
 #include "daemon/module_manager.h"
 
-#include <cstddef>
-#include <cstdint>
 #include <expected>
 #include <memory>
 #include <optional>
@@ -18,7 +16,6 @@
 #include "core/core.h"
 #include "core/inventory.h"
 #include "core/module.h"
-#include "core/subject.h"
 #include "daemon/config.h"
 #include "tests/support/counting_ids.h"
 #include "tests/support/manual_clock.h"
@@ -195,18 +192,6 @@ TEST_CASE("the alert types are those of the modules that are enabled", "[modules
     CHECK(f.manager.alertTypes({}) == std::set<AlertType>{AlertType::kScan, AlertType::kPortDown});
     CHECK(f.manager.alertTypes({setting("beta", false)}) == std::set<AlertType>{AlertType::kScan});
     CHECK(f.manager.alertTypes({setting("alpha", false), setting("beta", false)}).empty());
-}
-
-TEST_CASE("the open alerts of types that nobody lists any more are resolved", "[modules]") {
-    Fixture f;
-    f.core.alerts.set(AlertType::kCpuHigh, Subject{}, "", true);
-    f.core.alerts.set(AlertType::kPortDown, Subject{}, "", true);
-    f.core.alerts.set(AlertType::kWanDown, Subject{}, "", true);
-    const std::set<AlertType> types = f.manager.alertTypes({});
-    CHECK(resolveAlertsOfOtherTypes(f.core.alerts, types) == 2);
-    size_t open = 0;
-    f.core.alerts.alerts().forEach([&](uint64_t, const Alert& alert) { open += isOpen(alert); });
-    CHECK(open == 1);
 }
 
 TEST_CASE("a module name that is registered twice is refused and reported", "[modules]") {

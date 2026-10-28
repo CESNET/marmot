@@ -1,13 +1,11 @@
 #pragma once
 
-#include <cstddef>
 #include <memory>
 #include <set>
 #include <string>
 #include <utility>
 #include <vector>
 
-#include "core/alert_manager.h"
 #include "core/alert_type.h"
 #include "core/clock.h"
 #include "core/core.h"
@@ -61,7 +59,7 @@ class ModuleManager {
 
     /// Returns the alert types of the modules that @p settings enable.
     ///
-    /// For the orphan cleanup, before the modules run.
+    /// For the orphan cleanup at the start and the cleanup on a reload.
     std::set<AlertType> alertTypes(const std::vector<ModuleSetting>& settings) const;
 
     /// Starts the modules that @p settings enable, hands the settings to the running ones and
@@ -98,11 +96,5 @@ class ModuleManager {
     std::vector<std::unique_ptr<Entry>> entries_;  ///< The modules in registration order.
     std::vector<std::string> errors_;              ///< What was refused.
 };
-
-/// Resolves the open alerts of @p alerts whose type is not in @p types, without a message.
-///
-/// For a reload that switched a module off, whose alerts nothing can close any more.
-/// @return How many were resolved.
-size_t resolveAlertsOfOtherTypes(AlertManager& alerts, const std::set<AlertType>& types);
 
 }  // namespace marmot

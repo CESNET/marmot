@@ -13,7 +13,6 @@
 #include <utility>
 #include <vector>
 
-#include "core/alert_manager.h"
 #include "core/alert_type.h"
 #include "core/clock.h"
 #include "core/core.h"
@@ -198,10 +197,6 @@ ManagerStatus ModuleManager::status() const {
         result.modules.push_back(std::move(report));
     }
     return result;
-}
-
-size_t resolveAlertsOfOtherTypes(AlertManager& alerts, const std::set<AlertType>& types) {
-    return alerts.resolveSilently([&](const Alert& alert) { return !types.contains(alert.type); });
 }
 
 }  // namespace marmot

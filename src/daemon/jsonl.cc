@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstring>
 #include <expected>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -255,15 +256,12 @@ std::expected<void, std::string> JsonlWriter::flush() {
 }
 
 std::expected<void, std::string> JsonlWriter::append(const BlobBuilder& record) {
-    std::string line = record.toJson();
-    line.push_back('\n');
-    if (line.size() >= kMaxJsonlLineBytes) {
-        return std::unexpected("record longer than the line limit");
+    const auto result = appendWithin(record, std::numeric_limits<uint64_t>::max());
+    if (!result) {
+        return std::unexpected(result.error());
     }
-    bytes_ += line.size();
-    buffer_ += line;
-    if (buffer_.size() >= kBufferBytes) {
-        return flush();
+    if (*result == AppendResult::kTooLong) {
+        return std::unexpected("record longer than the line limit");
     }
     return {};
 }

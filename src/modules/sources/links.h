@@ -1,14 +1,19 @@
 #pragma once
 
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <memory>
+#include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "core/alert_type.h"
 #include "core/inventory.h"
+#include "core/inventory_types.h"
 #include "core/module.h"
 #include "core/timer.h"
 #include "openwrt/blob.h"
@@ -21,6 +26,28 @@ namespace marmot {
 /// An interface without a name or without a device is skipped, so is any member of another type
 /// than expected. The prefixes are the IPv4 and IPv6 addresses and the assigned IPv6 prefixes.
 std::vector<InterfaceState> parseInterfaceDump(const BlobView& reply);
+
+/// What an RTM_NEWLINK message says about a network device.
+struct LinkObservation {
+    uint32_t ifindex = 0;  ///< Index of the device.
+    std::string name;      ///< Name of the device, such as `lan1`.
+    bool carrier = false;  ///< Whether the link is up (IFF_LOWER_UP).
+    uint32_t master = 0;   ///< Index of the bridge it is a member of, 0 for none.
+    Counters64 counters;   ///< The 64 bit statistics.
+};
+
+/// Why parseLink() gives no device.
+enum class LinkError : uint8_t {
+    kMalformed,  ///< The message or an attribute is truncated or has an impossible size.
+    kForeign,    ///< The message is not of the family AF_UNSPEC, such as the bridge ones.
+};
+
+/// Reads the payload of an RTM_NEWLINK message.
+///
+/// The name and the statistics are required, the name at most as long as the kernel allows,
+/// the master is optional. The bridge sends messages of the family AF_BRIDGE on every change
+/// of its ports, which have no statistics and are not read.
+std::expected<LinkObservation, LinkError> parseLink(std::span<const std::byte> payload);
 
 /// The source `links`: tells the Inventory which logical networks exist, and their state.
 ///

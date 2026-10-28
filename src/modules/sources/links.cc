@@ -1,9 +1,19 @@
 #include "modules/sources/links.h"
 
+#include <linux/if.h>
+#include <linux/if_link.h>
+#include <linux/netlink.h>    // NOLINT(misc-include-cleaner)
+#include <linux/rtnetlink.h>  // NOLINT(misc-include-cleaner)
+#include <sys/socket.h>
+
+#include <algorithm>
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <expected>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -15,6 +25,7 @@
 #include "core/module.h"
 #include "core/utf8.h"
 #include "openwrt/blob.h"
+#include "openwrt/netlink.h"
 #include "openwrt/ubus.h"
 
 namespace marmot {
@@ -51,7 +62,81 @@ void addPrefixes(const BlobView& entry, std::string_view key, std::vector<IpPref
     }
 }
 
+/// Reads a 32 bit number from the attribute value @p data, or returns nullopt if it has
+/// another size.
+std::optional<uint32_t> number32(std::span<const std::byte> data) {
+    uint32_t value = 0;
+    if (data.size() != sizeof(value)) {
+        return std::nullopt;
+    }
+    std::memcpy(&value, data.data(), sizeof(value));
+    return value;
+}
+
+/// The size of the first six counters of rtnl_link_stats64, the ones that are read.
+constexpr size_t kStatsBytes = 6 * sizeof(uint64_t);
+
 }  // namespace
+
+std::expected<LinkObservation, LinkError> parseLink(std::span<const std::byte> payload) {
+    ifinfomsg header{};
+    if (payload.size() < sizeof(header)) {
+        return std::unexpected(LinkError::kMalformed);
+    }
+    std::memcpy(&header, payload.data(), sizeof(header));
+    if (header.ifi_family != AF_UNSPEC) {
+        return std::unexpected(LinkError::kForeign);
+    }
+    const auto attrs = parseNetlinkAttrs(payload.subspan(sizeof(header)));
+    if (!attrs || header.ifi_index <= 0) {
+        return std::unexpected(LinkError::kMalformed);
+    }
+    LinkObservation link;
+    link.ifindex = static_cast<uint32_t>(header.ifi_index);
+    link.carrier = (header.ifi_flags & IFF_LOWER_UP) != 0;
+    bool named = false;
+    bool counted = false;
+    for (const NetlinkAttr& attr : *attrs) {
+        if (attr.type == IFLA_IFNAME) {
+            // The name ends with a zero byte, which the kernel counts in IFNAMSIZ.
+            if (attr.data.empty() || attr.data.size() > IFNAMSIZ) {
+                return std::unexpected(LinkError::kMalformed);
+            }
+            std::string text(attr.data.size(), '\0');
+            std::memcpy(text.data(), attr.data.data(), text.size());
+            text.resize(std::min(text.find('\0'), text.size()));
+            if (text.empty()) {
+                return std::unexpected(LinkError::kMalformed);
+            }
+            link.name = std::move(text);
+            named = true;
+        } else if (attr.type == IFLA_MASTER) {
+            const auto master = number32(attr.data);
+            if (!master) {
+                return std::unexpected(LinkError::kMalformed);
+            }
+            link.master = *master;
+        } else if (attr.type == IFLA_STATS64) {
+            // The six counters that are used come first, a kernel may send fewer of the others.
+            rtnl_link_stats64 stats{};
+            if (attr.data.size() < kStatsBytes) {
+                return std::unexpected(LinkError::kMalformed);
+            }
+            std::memcpy(&stats, attr.data.data(), std::min(attr.data.size(), sizeof(stats)));
+            link.counters = Counters64{.rx_bytes = stats.rx_bytes,
+                                       .tx_bytes = stats.tx_bytes,
+                                       .rx_packets = stats.rx_packets,
+                                       .tx_packets = stats.tx_packets,
+                                       .rx_errors = stats.rx_errors,
+                                       .tx_errors = stats.tx_errors};
+            counted = true;
+        }
+    }
+    if (!named || !counted) {
+        return std::unexpected(LinkError::kMalformed);
+    }
+    return link;
+}
 
 std::vector<InterfaceState> parseInterfaceDump(const BlobView& reply) {
     std::vector<InterfaceState> states;

@@ -1,6 +1,14 @@
 #include "modules/sources/links.h"
 
+#include <linux/if.h>  // NOLINT(misc-include-cleaner)
+#include <linux/if_link.h>
+#include <sys/socket.h>
+
+#include <array>
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <utility>
@@ -84,6 +92,159 @@ TEST_CASE("odd members of a dump are skipped", "[links]") {
     CHECK_FALSE(states[0].up);
     REQUIRE(states[0].prefixes.size() == 1);
     CHECK(states[0].prefixes[0] == prefix("10.0.0.3/8"));
+}
+
+/// Appends the bytes of @p value in native order.
+template <typename T>
+void put(std::vector<std::byte>& out, T value) {
+    std::array<std::byte, sizeof(T)> bytes{};
+    std::memcpy(bytes.data(), &value, sizeof(T));
+    out.insert(out.end(), bytes.begin(), bytes.end());
+}
+
+/// Appends an attribute of type @p type with the value @p value, padded.
+void attr(std::vector<std::byte>& out, uint16_t type, const std::vector<std::byte>& value) {
+    put<uint16_t>(out, static_cast<uint16_t>(4 + value.size()));
+    put<uint16_t>(out, type);
+    out.insert(out.end(), value.begin(), value.end());
+    while (out.size() % 4 != 0) {
+        out.push_back(std::byte{0});
+    }
+}
+
+/// Returns the bytes of @p value.
+template <typename T>
+std::vector<std::byte> bytesOf(T value) {
+    std::vector<std::byte> bytes;
+    put(bytes, value);
+    return bytes;
+}
+
+/// Returns the bytes of the text @p text with its terminating zero.
+std::vector<std::byte> nameOf(const std::string& text) {
+    std::vector<std::byte> bytes;
+    for (const char letter : text) {
+        bytes.push_back(static_cast<std::byte>(letter));
+    }
+    bytes.push_back(std::byte{0});
+    return bytes;
+}
+
+/// What a test varies in a link message.
+struct Link {
+    int32_t ifindex = 3;                     ///< The index of the device.
+    uint32_t flags = IFF_UP | IFF_LOWER_UP;  ///< The flags of the device.
+    std::string name = "lan1";               ///< The name, empty for none.
+    uint32_t master = 0;                     ///< The bridge, 0 for none.
+    bool stats = true;                       ///< Whether the message carries IFLA_STATS64.
+    uint16_t family = 0;                     ///< The address family, AF_UNSPEC for the links.
+};
+
+/// Returns the payload of an RTM_NEWLINK message for @p link.
+std::vector<std::byte> linkPayload(const Link& link) {
+    std::vector<std::byte> bytes;
+    put<uint8_t>(bytes, static_cast<uint8_t>(link.family));
+    put<uint8_t>(bytes, 0);
+    put<uint16_t>(bytes, 1);
+    put<int32_t>(bytes, link.ifindex);
+    put<uint32_t>(bytes, link.flags);
+    put<uint32_t>(bytes, 0);
+    if (!link.name.empty()) {
+        attr(bytes, IFLA_IFNAME, nameOf(link.name));
+    }
+    if (link.master != 0) {
+        attr(bytes, IFLA_MASTER, bytesOf(link.master));
+    }
+    if (link.stats) {
+        rtnl_link_stats64 stats{};
+        stats.rx_bytes = 1000;
+        stats.tx_bytes = 2000;
+        stats.rx_packets = 10;
+        stats.tx_packets = 20;
+        stats.rx_errors = 1;
+        stats.tx_errors = 2;
+        std::vector<std::byte> value(sizeof(stats));
+        std::memcpy(value.data(), &stats, sizeof(stats));
+        attr(bytes, IFLA_STATS64, value);
+    }
+    return bytes;
+}
+
+TEST_CASE("a link message is read", "[links]") {
+    const auto parsed = parseLink(linkPayload(Link{.master = 7}));
+    REQUIRE(parsed.has_value());
+    const LinkObservation link = parsed.value_or(LinkObservation{});
+    CHECK(link.ifindex == 3);
+    CHECK(link.name == "lan1");
+    CHECK(link.carrier);
+    CHECK(link.master == 7);
+    const Counters64& counters = link.counters;
+    CHECK(counters.rx_bytes == 1000);
+    CHECK(counters.tx_bytes == 2000);
+    CHECK(counters.rx_packets == 10);
+    CHECK(counters.tx_packets == 20);
+    CHECK(counters.rx_errors == 1);
+    CHECK(counters.tx_errors == 2);
+}
+
+TEST_CASE("a link without a bridge and without the carrier is read", "[links]") {
+    const auto parsed = parseLink(linkPayload(Link{.flags = IFF_UP}));
+    REQUIRE(parsed.has_value());
+    const LinkObservation link = parsed.value_or(LinkObservation{});
+    CHECK_FALSE(link.carrier);
+    CHECK(link.master == 0);
+}
+
+TEST_CASE("statistics of the first six counters are enough", "[links]") {
+    std::vector<std::byte> bytes = linkPayload(Link{.stats = false});
+    std::vector<std::byte> value;
+    for (const uint64_t counter : {10UL, 20UL, 1000UL, 2000UL, 1UL, 2UL}) {
+        put<uint64_t>(value, counter);
+    }
+    attr(bytes, IFLA_STATS64, value);
+    const auto parsed = parseLink(bytes);
+    REQUIRE(parsed.has_value());
+    CHECK(parsed.value_or(LinkObservation{}).counters.rx_bytes == 1000);
+}
+
+TEST_CASE("a message of the bridge family is not read and not malformed", "[links]") {
+    const auto parsed = parseLink(linkPayload(Link{.stats = false, .family = AF_BRIDGE}));
+    REQUIRE_FALSE(parsed.has_value());
+    CHECK(parsed.error() == LinkError::kForeign);
+    const auto damaged = parseLink(linkPayload(Link{.name = ""}));
+    REQUIRE_FALSE(damaged.has_value());
+    CHECK(damaged.error() == LinkError::kMalformed);
+}
+
+TEST_CASE("a damaged link message is refused", "[links]") {
+    std::vector<std::byte> bytes = linkPayload(Link{.master = 7});
+    SECTION("a payload shorter than the header") { bytes.resize(11); }
+    SECTION("an attribute cut in the middle") { bytes.resize(bytes.size() - 3); }
+    SECTION("no index") { bytes = linkPayload(Link{.ifindex = 0}); }
+    SECTION("no name") { bytes = linkPayload(Link{.name = ""}); }
+    SECTION("a name that is too long") { bytes = linkPayload(Link{.name = "0123456789abcdef"}); }
+    SECTION("a name that is only the zero byte") {
+        bytes = linkPayload(Link{.name = ""});
+        attr(bytes, IFLA_IFNAME, std::vector<std::byte>(1, std::byte{0}));
+    }
+    SECTION("no statistics") { bytes = linkPayload(Link{.stats = false}); }
+    SECTION("a master of the wrong size") {
+        bytes = linkPayload(Link{});
+        attr(bytes, IFLA_MASTER, std::vector<std::byte>(2, std::byte{1}));
+    }
+    SECTION("statistics that are too short") {
+        bytes = linkPayload(Link{.stats = false});
+        attr(bytes, IFLA_STATS64, std::vector<std::byte>(8, std::byte{1}));
+    }
+    CHECK_FALSE(parseLink(bytes).has_value());
+}
+
+TEST_CASE("a name without the zero byte is read when it fits", "[links]") {
+    std::vector<std::byte> bytes = linkPayload(Link{.name = ""});
+    attr(bytes, IFLA_IFNAME, std::vector<std::byte>(15, std::byte{'a'}));
+    const auto link = parseLink(bytes);
+    REQUIRE(link.has_value());
+    CHECK(link.value_or(LinkObservation{}).name == std::string(15, 'a'));
 }
 
 /// How long the source waits for netifd in the tests, in real time.

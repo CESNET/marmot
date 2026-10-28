@@ -14,6 +14,7 @@
 #include "core/alert_type.h"
 #include "core/inventory.h"
 #include "core/inventory_types.h"
+#include "core/link_state.h"
 #include "core/module.h"
 #include "core/timer.h"
 #include "openwrt/blob.h"
@@ -48,6 +49,22 @@ enum class LinkError : uint8_t {
 /// the master is optional. The bridge sends messages of the family AF_BRIDGE on every change
 /// of its ports, which have no statistics and are not read.
 std::expected<LinkObservation, LinkError> parseLink(std::span<const std::byte> payload);
+
+/// The most router ports that are taken from board.json, far above what a router has.
+inline constexpr size_t kMaxBoardPorts = 64;
+
+/// Reads the router ports from the content of /etc/board.json, as LuCI does.
+///
+/// For every role under `network` (lan, wan and so on), each entry of `ports` is a port, or else
+/// the `device`. A name that is not a string, is empty or is longer than a netdev name is skipped,
+/// so are repeats, and the list stops at kMaxBoardPorts.
+std::vector<std::string> parseBoardPorts(const BlobView& board);
+
+/// Reads the state of the link of the netdev @p netdev from the sysfs at @p sys.
+///
+/// A link without carrier has no speed and no duplex. A speed or duplex that cannot be read or
+/// that the driver does not know (-1, `unknown`) stays 0 or Duplex::kUnknown.
+LinkState readLinkState(const std::string& sys, const std::string& netdev, bool carrier);
 
 /// The source `links`: tells the Inventory which logical networks exist, and their state.
 ///

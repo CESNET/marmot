@@ -3,8 +3,10 @@
 #include <linux/if.h>  // NOLINT(misc-include-cleaner)
 #include <linux/if_link.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 
 #include <array>
+#include <cerrno>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -21,6 +23,7 @@
 #include "core/core.h"
 #include "core/inventory.h"
 #include "core/inventory_types.h"
+#include "core/link_state.h"
 #include "core/module.h"
 #include "core/subject.h"
 #include "openwrt/blob.h"
@@ -32,6 +35,7 @@
 #include "tests/support/manual_timer.h"
 #include "tests/support/private_ubusd.h"
 #include "tests/support/run_loop.h"
+#include "tests/support/temp_dir.h"
 
 namespace marmot {
 namespace {
@@ -245,6 +249,100 @@ TEST_CASE("a name without the zero byte is read when it fits", "[links]") {
     const auto link = parseLink(bytes);
     REQUIRE(link.has_value());
     CHECK(link.value_or(LinkObservation{}).name == std::string(15, 'a'));
+}
+
+/// Parses @p json, which the test knows to be valid, and reads the ports from it.
+std::vector<std::string> boardPorts(const std::string& json) {
+    const auto built = BlobBuilder::fromJson(json);
+    REQUIRE(built.has_value());
+    return parseBoardPorts(built->view());
+}
+
+TEST_CASE("the ports of a board are the ports or the device of each role", "[links]") {
+    // The VM has devices, a switch has ports.
+    CHECK(boardPorts(R"({"network":{"lan":{"device":"eth0","protocol":"static"},
+                                    "wan":{"device":"eth1","protocol":"dhcp"}}})") ==
+          std::vector<std::string>{"eth0", "eth1"});
+    CHECK(boardPorts(R"({"model":{"id":"x"},"network":{"lan":{"ports":["lan1","lan2"]},
+                                                       "wan":{"device":"wan"}}})") ==
+          std::vector<std::string>{"lan1", "lan2", "wan"});
+    // The ports win over the device, and a repeat counts once.
+    CHECK(boardPorts(R"({"network":{"lan":{"ports":["a"],"device":"b"},
+                                    "wan":{"ports":["a","c"]}}})") ==
+          std::vector<std::string>{"a", "c"});
+}
+
+TEST_CASE("odd members of a board are skipped", "[links]") {
+    CHECK(boardPorts("{}").empty());
+    CHECK(boardPorts(R"({"network":[]})").empty());
+    CHECK(boardPorts(R"({"network":{"lan":5,"wan":{"device":7},"x":{"ports":"lan1"},
+                                    "y":{"ports":[1,"","0123456789abcdef",null,"ok"]}}})") ==
+          std::vector<std::string>{"ok"});
+}
+
+TEST_CASE("the list of ports is capped", "[links]") {
+    std::string json = R"({"network":{"lan":{"ports":[)";
+    for (size_t i = 0; i < kMaxBoardPorts + 10; ++i) {
+        json += (i == 0 ? "\"p" : ",\"p") + std::to_string(i) + "\"";
+    }
+    json += "]}}}";
+    const std::vector<std::string> ports = boardPorts(json);
+    REQUIRE(ports.size() == kMaxBoardPorts);
+    CHECK(ports.front() == "p0");
+    CHECK(ports.back() == "p63");
+}
+
+/// Creates the directory @p path, which may exist.
+void makeDir(const std::string& path) {
+    if (mkdir(path.c_str(), 0700) != 0) {
+        REQUIRE(errno == EEXIST);
+    }
+}
+
+/// Writes the file @p name of the netdev `eth0` in the sysfs at @p dir.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+void writeSysfs(const test::TempDir& dir, const std::string& name, const std::string& content) {
+    makeDir(dir.file("class"));
+    makeDir(dir.file("class/net"));
+    makeDir(dir.file("class/net/eth0"));
+    dir.write("class/net/eth0/" + name, content);
+}
+
+TEST_CASE("the speed and the duplex come from sysfs", "[links]") {
+    const test::TempDir dir;
+    writeSysfs(dir, "speed", "1000\n");
+    writeSysfs(dir, "duplex", "full\n");
+    const LinkState state = readLinkState(dir.path(), "eth0", true);
+    CHECK(state == LinkState{.carrier = true, .speed_mbps = 1000, .duplex = Duplex::kFull});
+}
+
+TEST_CASE("a link without carrier has no speed", "[links]") {
+    const test::TempDir dir;
+    writeSysfs(dir, "speed", "1000\n");
+    writeSysfs(dir, "duplex", "full\n");
+    CHECK(readLinkState(dir.path(), "eth0", false) == LinkState{});
+}
+
+TEST_CASE("an unknown or unreadable speed and duplex are left out", "[links]") {
+    const test::TempDir dir;
+    SECTION("unknown values") {
+        writeSysfs(dir, "speed", "-1\n");
+        writeSysfs(dir, "duplex", "unknown\n");
+    }
+    SECTION("nonsense") {
+        writeSysfs(dir, "speed", "fast\n");
+        writeSysfs(dir, "duplex", "both\n");
+    }
+    SECTION("no files") { makeDir(dir.file("class")); }
+    CHECK(readLinkState(dir.path(), "eth0", true) == LinkState{.carrier = true});
+}
+
+TEST_CASE("the duplex half is read", "[links]") {
+    const test::TempDir dir;
+    writeSysfs(dir, "speed", "100\n");
+    writeSysfs(dir, "duplex", "half\n");
+    const LinkState state = readLinkState(dir.path(), "eth0", true);
+    CHECK(state == LinkState{.carrier = true, .speed_mbps = 100, .duplex = Duplex::kHalf});
 }
 
 /// How long the source waits for netifd in the tests, in real time.

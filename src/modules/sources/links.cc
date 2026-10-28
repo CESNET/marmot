@@ -7,6 +7,7 @@
 #include <sys/socket.h>
 
 #include <algorithm>
+#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -16,15 +17,18 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
 #include "core/address.h"
 #include "core/inventory.h"
 #include "core/inventory_types.h"
+#include "core/link_state.h"
 #include "core/module.h"
 #include "core/utf8.h"
 #include "openwrt/blob.h"
+#include "openwrt/file.h"
 #include "openwrt/netlink.h"
 #include "openwrt/ubus.h"
 
@@ -73,10 +77,60 @@ std::optional<uint32_t> number32(std::span<const std::byte> data) {
     return value;
 }
 
+/// Adds the string @p item to @p ports unless it is not a netdev name, is there already or the
+/// list is full.
+void addPort(const BlobView& item, std::vector<std::string>& ports) {
+    const std::string name(item.asString().value_or(""));
+    if (!name.empty() && name.size() < IFNAMSIZ && ports.size() < kMaxBoardPorts &&
+        std::ranges::find(ports, name) == ports.end()) {
+        ports.push_back(name);
+    }
+}
+
 /// The size of the first six counters of rtnl_link_stats64, the ones that are read.
 constexpr size_t kStatsBytes = 6 * sizeof(uint64_t);
 
 }  // namespace
+
+std::vector<std::string> parseBoardPorts(const BlobView& board) {
+    std::vector<std::string> ports;
+    const auto roles = board.find("network");
+    if (!roles) {
+        return ports;
+    }
+    for (const auto& [role, entry] : roles->children()) {
+        const auto list = entry.find("ports");
+        if (list && list->isArray()) {
+            for (const auto& [index, item] : list->children()) {
+                addPort(item, ports);
+            }
+        } else if (const auto device = entry.find("device")) {
+            addPort(*device, ports);
+        }
+    }
+    return ports;
+}
+
+LinkState readLinkState(const std::string& sys, const std::string& netdev, bool carrier) {
+    LinkState state{.carrier = carrier};
+    if (!carrier) {
+        return state;
+    }
+    const std::string base = sys + "/class/net/" + netdev + "/";
+    const std::string speed = readFile(base + "speed", kMaxSmallFileBytes).value_or("");
+    // A speed that the driver does not know is -1, which is no number here.
+    uint32_t mbps = 0;
+    if (std::from_chars(speed.data(), speed.data() + speed.size(), mbps).ec == std::errc()) {
+        state.speed_mbps = mbps;
+    }
+    const std::string duplex = readFile(base + "duplex", kMaxSmallFileBytes).value_or("");
+    if (duplex.starts_with("full")) {
+        state.duplex = Duplex::kFull;
+    } else if (duplex.starts_with("half")) {
+        state.duplex = Duplex::kHalf;
+    }
+    return state;
+}
 
 std::expected<LinkObservation, LinkError> parseLink(std::span<const std::byte> payload) {
     ifinfomsg header{};

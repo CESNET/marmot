@@ -292,23 +292,33 @@ TEST_CASE("test_notification tests a channel and says when there is none", "[mar
     CHECK(missing.find("secret-token") == std::string::npos);
 }
 
+/// Asks for the status until the test message of the channel has failed, or three seconds passed.
+BlobBuilder statusAfterTest(Marmotd& daemon) {
+    BlobBuilder status = daemon.call("status");
+    for (int tries = 0; tries < 60 && status.toJson().find("failed") == std::string::npos;
+         ++tries) {
+        std::this_thread::sleep_for(milliseconds{50});
+        status = daemon.call("status");
+    }
+    return status;
+}
+
 TEST_CASE("the status lists the channels and never their URL", "[marmotd]") {
     const auto bus = startBus();
     Marmotd daemon(*bus, channelConfig());
     REQUIRE(daemon.start());
     daemon.call("test_notification", R"({"channel":"chat"})");
     // The failed request is reported on a later turn of the loop.
-    BlobBuilder status = daemon.call("status");
-    for (int tries = 0; tries < 60 && status.toJson().find("cannot connect") == std::string::npos;
-         ++tries) {
-        std::this_thread::sleep_for(milliseconds{50});
-        status = daemon.call("status");
-    }
+    const BlobBuilder status = statusAfterTest(daemon);
     const auto channels = test::itemsAt(status.view(), {"channels"});
     REQUIRE(channels.size() == 1);
     CHECK(stringAt(channels[0], {"type"}) == "discord");
     CHECK(test::flagAt(channels[0], {"credential_set"}));
-    CHECK(numberAt(channels[0], {"queued"}) == 1);
+    // The test message is no alert: it is not queued, and the error is the one of the test.
+    CHECK(numberAt(channels[0], {"queued"}) == 0);
+    CHECK(stringAt(channels[0], {"test_state"}) == "failed");
+    CHECK_FALSE(stringAt(channels[0], {"test_error"}).empty());
+    CHECK(stringAt(channels[0], {"last_error"}).empty());
     CHECK(status.toJson().find("secret-token") == std::string::npos);
 }
 

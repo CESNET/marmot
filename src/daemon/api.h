@@ -11,6 +11,7 @@
 #include "core/clock.h"
 #include "core/core.h"
 #include "daemon/persistence.h"
+#include "modules/sinks/notifier.h"
 #include "openwrt/blob.h"
 #include "openwrt/ubus.h"
 
@@ -31,9 +32,8 @@ struct ApiServices {
     std::function<void(BlobBuilder&)> status;
     /// Reloads the configuration and returns what it ignored.
     std::function<std::vector<std::string>()> reload;
-    /// Queues a test message on the channel with the given name. Returns false if there is no
-    /// such channel or it is disabled.
-    std::function<bool(const std::string&)> test_notification;
+    /// Starts a test message on the channel with the given name, and tells what happened.
+    std::function<TestStart(const std::string&)> test_notification;
 };
 
 /// The `marmot` object on ubus: the read calls `status`, `devices`, `device`, `ports` and

@@ -23,6 +23,7 @@
 #include "core/subject.h"
 #include "core/utf8.h"
 #include "daemon/serialize.h"
+#include "modules/sinks/notifier.h"
 #include "openwrt/blob.h"
 #include "openwrt/ubus.h"
 
@@ -402,8 +403,14 @@ UbusStatus MarmotApi::testNotification(const BlobView& request, BlobBuilder& rep
         textProblem("channel", *channel, kMaxTextBytes)) {
         return fail(reply, UbusStatus::kInvalidArgument, "channel must be the name of a channel");
     }
-    if (!services_.test_notification(*channel)) {
-        return fail(reply, UbusStatus::kNotFound, "no such channel, or it is disabled");
+    switch (services_.test_notification(*channel)) {
+        case TestStart::kStarted:
+            break;
+        case TestStart::kNoChannel:
+            return fail(reply, UbusStatus::kNotFound, "no such channel, or it is disabled");
+        case TestStart::kBusy:
+            return fail(reply, UbusStatus::kNotSupported,
+                        "a test of this channel is still running");
     }
     reply.addBool("ok", true);
     return UbusStatus::kOk;

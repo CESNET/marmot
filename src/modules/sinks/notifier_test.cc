@@ -140,7 +140,7 @@ TEST_CASE("a channel below the minimum severity still gets the log line", "[noti
 TEST_CASE("a test message is not logged", "[notifier]") {
     Fixture f;
     f.discord();
-    CHECK(f.notifier.test("chat", message()));
+    CHECK(f.notifier.test("chat", message()) == TestStart::kStarted);
     CHECK(f.lines.empty());
     CHECK(f.transport.calls.size() == 1);
 }
@@ -330,13 +330,18 @@ TEST_CASE("a success resets the wait after failures", "[notifier]") {
     CHECK(f.transport.calls.size() == 5);
 }
 
+/// Returns a test notification.
+Notification testMessage() {
+    Notification test = message(Severity::kInfo, "test");
+    test.kind = NotificationKind::kTest;
+    return test;
+}
+
 TEST_CASE("a test message goes to one channel whatever its minimum", "[notifier]") {
     Fixture f;
     f.discord(Severity::kCritical);
-    Notification test = message(Severity::kInfo, "test");
-    test.kind = NotificationKind::kTest;
-    CHECK_FALSE(f.notifier.test("other", test));
-    CHECK(f.notifier.test("chat", test));
+    CHECK(f.notifier.test("other", testMessage()) == TestStart::kNoChannel);
+    CHECK(f.notifier.test("chat", testMessage()) == TestStart::kStarted);
     CHECK(f.transport.calls.size() == 1);
 
     f.notifier.configure({ChannelConfig{.name = "chat",
@@ -344,7 +349,97 @@ TEST_CASE("a test message goes to one channel whatever its minimum", "[notifier]
                                         .enabled = false,
                                         .min_severity = Severity::kInfo,
                                         .url = "https://hook/1"}});
-    CHECK_FALSE(f.notifier.test("chat", test));
+    CHECK(f.notifier.test("chat", testMessage()) == TestStart::kNoChannel);
+}
+
+TEST_CASE("a test is sent at once, apart from the queue and the backoff", "[notifier]") {
+    Fixture f;
+    f.discord();
+    f.notifier.send(message());
+    f.transport.respond(0, 503);
+    f.notifier.send(message());
+    REQUIRE(f.first().queued == 2);
+    CHECK(f.first().test_state == TestState::kNone);
+
+    CHECK(f.notifier.test("chat", testMessage()) == TestStart::kStarted);
+    REQUIRE(f.transport.calls.size() == 2);
+    CHECK(f.first().test_state == TestState::kSending);
+    f.transport.respond(1, 204);
+
+    const ChannelStatus status = f.first();
+    CHECK(status.test_state == TestState::kSent);
+    CHECK(status.test_error.empty());
+    // The alerts are untouched: still queued behind the backoff, nothing counted for the test.
+    CHECK(status.queued == 2);
+    CHECK(status.sent == 0);
+    CHECK_FALSE(status.last_success.has_value());
+    CHECK(status.last_error == "HTTP 503");
+    f.timers.advance(Notifier::kInitialBackoff);
+    CHECK(f.transport.calls.size() == 3);
+}
+
+TEST_CASE("a failed test says why, is not tried again and leaves the alerts alone", "[notifier]") {
+    Fixture f;
+    f.discord();
+    SECTION("a client error") {
+        f.notifier.test("chat", testMessage());
+        f.transport.respond(0, 404);
+        CHECK(f.first().test_error == "HTTP 404");
+    }
+    SECTION("a rate limit") {
+        f.notifier.test("chat", testMessage());
+        f.transport.respond(0, 429, "5");
+        CHECK(f.first().test_error == "HTTP 429, rate limited");
+    }
+    SECTION("a transport error") {
+        f.notifier.test("chat", testMessage());
+        f.transport.answer(0, std::unexpected(std::string("cannot connect")));
+        CHECK(f.first().test_error == "cannot connect");
+    }
+    CHECK(f.first().test_state == TestState::kFailed);
+    CHECK(f.first().last_error.empty());
+    CHECK_FALSE(f.first().last_error_time.has_value());
+    CHECK(f.first().dropped == 0);
+    f.timers.advance(Notifier::kMaxRateLimitWait);
+    CHECK(f.transport.calls.size() == 1);
+
+    // A new test may follow, and clears the error.
+    CHECK(f.notifier.test("chat", testMessage()) == TestStart::kStarted);
+    CHECK(f.first().test_state == TestState::kSending);
+    CHECK(f.first().test_error.empty());
+}
+
+TEST_CASE("a second test is refused while the first one is sending", "[notifier]") {
+    Fixture f;
+    f.discord();
+    CHECK(f.notifier.test("chat", testMessage()) == TestStart::kStarted);
+    CHECK(f.notifier.test("chat", testMessage()) == TestStart::kBusy);
+    CHECK(f.transport.calls.size() == 1);
+    f.transport.respond(0, 204);
+    CHECK(f.notifier.test("chat", testMessage()) == TestStart::kStarted);
+}
+
+TEST_CASE("disabling a channel cancels its test, a reconfiguration keeps it", "[notifier]") {
+    Fixture f;
+    f.discord();
+    f.notifier.test("chat", testMessage());
+    f.discord(Severity::kCritical);
+    CHECK(f.first().test_state == TestState::kSending);
+    CHECK_FALSE(*f.transport.calls[0].cancelled);
+
+    f.notifier.configure({ChannelConfig{.name = "chat",
+                                        .type = ChannelType::kDiscord,
+                                        .enabled = false,
+                                        .min_severity = Severity::kInfo,
+                                        .url = "https://hook/1"}});
+    CHECK(*f.transport.calls[0].cancelled);
+    CHECK(f.first().test_state == TestState::kNone);
+
+    // A channel that starts anew has no test.
+    f.discord();
+    f.notifier.test("chat", testMessage());
+    f.discord(Severity::kInfo, "https://hook/2");
+    CHECK(f.first().test_state == TestState::kNone);
 }
 
 TEST_CASE("a new configuration keeps a channel that did not change", "[notifier]") {

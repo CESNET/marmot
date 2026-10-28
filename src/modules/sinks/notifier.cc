@@ -97,7 +97,9 @@ struct Notifier::Channel {
                              .dropped = dropped,
                              .last_success = last_success,
                              .last_error = last_error,
-                             .last_error_time = last_error_time};
+                             .last_error_time = last_error_time,
+                             .test_state = test_state,
+                             .test_error = test_error};
     }
 
     /// Records a problem.
@@ -164,26 +166,60 @@ struct Notifier::Channel {
         }
     }
 
-    /// Cancels what is on its way and forgets the queue, for a channel that is switched off.
+    /// Sends @p notification on a request of its own and keeps how it went.
+    void startTest(const Notification& notification) {
+        test_state = TestState::kSending;
+        test_error.clear();
+        test_request = owner.http_.post(
+            config.url, {{"Content-Type", "application/json"}}, renderDiscord(notification),
+            [this](HttpResult result) { onTestResult(std::move(result)); });
+    }
+
+    /// Handles the end of the test request.
+    void onTestResult(HttpResult result) {
+        test_request.reset();
+        if (result && result->status >= 200 && result->status < 300) {
+            test_state = TestState::kSent;
+            return;
+        }
+        test_state = TestState::kFailed;
+        if (!result) {
+            test_error = result.error();
+        } else {
+            test_error = "HTTP " + std::to_string(result->status);
+            if (result->status == 429) {
+                test_error += ", rate limited";
+            }
+        }
+    }
+
+    /// Cancels what is on its way and forgets the queue and the test, for a channel that is
+    /// switched off.
     void stop() {
+        test_request.reset();
+        test_state = TestState::kNone;
+        test_error.clear();
         request.reset();
         timer.reset();
         waiting = false;
         queue.clear();
     }
 
-    Notifier& owner;                           ///< The notifier that owns the channel.
-    ChannelConfig config;                      ///< The settings.
-    std::deque<std::string> queue;             ///< The bodies of the messages that wait.
-    std::unique_ptr<HttpRequest> request;      ///< The request for the first message, if any.
-    std::unique_ptr<Timer> timer;              ///< Ends a wait, created when first needed.
-    bool waiting = false;                      ///< Whether the timer is running.
-    Duration backoff = kInitialBackoff;        ///< The wait after the next failure.
-    uint64_t sent = 0;                         ///< Messages that went out.
-    uint64_t dropped = 0;                      ///< Messages that were given up.
-    std::optional<TimePoint> last_success;     ///< When a message last went out.
-    std::string last_error;                    ///< The last problem.
-    std::optional<TimePoint> last_error_time;  ///< When it happened.
+    Notifier& owner;                            ///< The notifier that owns the channel.
+    ChannelConfig config;                       ///< The settings.
+    std::deque<std::string> queue;              ///< The bodies of the messages that wait.
+    std::unique_ptr<HttpRequest> request;       ///< The request for the first message, if any.
+    std::unique_ptr<HttpRequest> test_request;  ///< The request of the test message, if any.
+    TestState test_state = TestState::kNone;    ///< How the last test went.
+    std::string test_error;                     ///< Why it failed.
+    std::unique_ptr<Timer> timer;               ///< Ends a wait, created when first needed.
+    bool waiting = false;                       ///< Whether the timer is running.
+    Duration backoff = kInitialBackoff;         ///< The wait after the next failure.
+    uint64_t sent = 0;                          ///< Messages that went out.
+    uint64_t dropped = 0;                       ///< Messages that were given up.
+    std::optional<TimePoint> last_success;      ///< When a message last went out.
+    std::string last_error;                     ///< The last problem.
+    std::optional<TimePoint> last_error_time;   ///< When it happened.
 };
 
 Notifier::Notifier(const Clock& clock, TimerFactory& timers, HttpTransport& http,
@@ -223,16 +259,19 @@ void Notifier::send(const Notification& notification) {
     }
 }
 
-bool Notifier::test(const std::string& name, const Notification& notification) {
+TestStart Notifier::test(const std::string& name, const Notification& notification) {
     const auto channel =
         std::ranges::find_if(channels_, [&](const std::unique_ptr<Channel>& other) {
             return other->config.name == name && other->config.enabled;
         });
     if (channel == channels_.end()) {
-        return false;
+        return TestStart::kNoChannel;
     }
-    (*channel)->deliver(notification);
-    return true;
+    if ((*channel)->test_request) {
+        return TestStart::kBusy;
+    }
+    (*channel)->startTest(notification);
+    return TestStart::kStarted;
 }
 
 std::vector<ChannelStatus> Notifier::status() const {

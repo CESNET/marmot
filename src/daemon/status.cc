@@ -23,6 +23,21 @@ namespace marmot {
 
 namespace {
 
+/// Returns the name of a test state.
+std::string_view testStateName(TestState state) {
+    switch (state) {
+        case TestState::kNone:
+            return "none";
+        case TestState::kSending:
+            return "sending";
+        case TestState::kSent:
+            return "sent";
+        case TestState::kFailed:
+            return "failed";
+    }
+    return "unknown";
+}
+
 /// Returns the name of a time state.
 std::string_view timeStateName(TimeState state) {
     switch (state) {
@@ -187,6 +202,8 @@ void addChannels(BlobBuilder& out, const StatusInput& input, const Clock& clock)
             out.addInt64("last_success", seconds(*channel.last_success));
         }
         out.addString("last_error", channel.last_error);
+        out.addString("test_state", testStateName(channel.test_state));
+        out.addString("test_error", channel.test_error);
         if (channel.last_error_time) {
             out.addInt64("last_error_time", seconds(*channel.last_error_time));
         }

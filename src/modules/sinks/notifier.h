@@ -38,6 +38,21 @@ struct ChannelConfig {
     std::string url;                           ///< The webhook, which holds a secret.
 };
 
+/// Where the test message of a channel stands.
+enum class TestState : uint8_t {
+    kNone,     ///< No test was made since the channel started.
+    kSending,  ///< The test message is on its way.
+    kSent,     ///< The last test message was accepted.
+    kFailed,   ///< The last test message failed, test_error says why.
+};
+
+/// What Notifier::test() did.
+enum class TestStart : uint8_t {
+    kStarted,    ///< The test message is on its way.
+    kNoChannel,  ///< There is no such channel, or it is disabled.
+    kBusy,       ///< The previous test of the channel is still on its way.
+};
+
 /// How a channel is doing. It never holds the URL.
 struct ChannelStatus {
     std::string name;                          ///< The channel.
@@ -51,6 +66,8 @@ struct ChannelStatus {
     std::optional<TimePoint> last_success;     ///< When a message last went out.
     std::string last_error;                    ///< The last problem, without the URL.
     std::optional<TimePoint> last_error_time;  ///< When it happened.
+    TestState test_state = TestState::kNone;   ///< How the last test message went.
+    std::string test_error;                    ///< Why it failed, without the URL.
 };
 
 /// Writes every alert to the system log and sends it to the configured channels.
@@ -63,6 +80,10 @@ struct ChannelStatus {
 /// after 30 seconds, doubled each time up to 15 minutes, with no limit of attempts. Any other
 /// answer means a wrong configuration: the message is dropped and the problem recorded. A full
 /// queue drops its oldest message.
+///
+/// A test message goes out at once, on its own request, whatever the queue and the waits of the
+/// channel are. It is tried once, and its outcome is kept apart from the alerts: it changes the
+/// counters and the last success or error of the channel no more than a log line does.
 ///
 /// The HttpTransport and the timers must outlive the Notifier.
 class Notifier {
@@ -92,17 +113,17 @@ class Notifier {
     Notifier& operator=(const Notifier&) = delete;
     ~Notifier();
 
-    /// Sets the channels. A channel with the same name, type and URL as before keeps its queue
-    /// and its health and takes the new minimum severity and switch. The other channels start
-    /// anew, and the ones that are gone have their request cancelled.
+    /// Sets the channels. A channel with the same name, type and URL as before keeps its queue,
+    /// its health and its test, and takes the new minimum severity and switch. The other channels
+    /// start anew, and the ones that are gone have their request cancelled.
     void configure(std::vector<ChannelConfig> channels);
 
     /// Writes @p notification to the system log and hands it to the channels that it passes.
     void send(const Notification& notification);
 
-    /// Queues @p notification on the channel @p name whatever its minimum severity.
-    /// @return False if there is no such channel or it is disabled.
-    bool test(const std::string& name, const Notification& notification);
+    /// Sends @p notification at once on the channel @p name, whatever its minimum severity, the
+    /// queue and the waits, and tries it once. The outcome is in the status of the channel.
+    TestStart test(const std::string& name, const Notification& notification);
 
     /// Returns how the channels are doing, in the order of the configuration.
     std::vector<ChannelStatus> status() const;

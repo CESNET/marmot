@@ -147,9 +147,7 @@ return view.extend({
             return;
         }
 
-        const before = channelsOf(await callStatus())[section_id];
-
-        if (!before) {
+        if (!channelsOf(await callStatus())[section_id]) {
             notify(_('Marmotd does not know this channel yet. Save and apply it, then send the test.'),
                 'warning');
             return;
@@ -162,8 +160,8 @@ return view.extend({
             return;
         }
 
-        // The request is made on the loop of marmotd, so its outcome comes a little later.
-        for (let tries = 0; tries < 15; tries++) {
+        // The request is made on the loop of marmotd, which gives up after 10 seconds.
+        for (let tries = 0; tries < 20; tries++) {
             await delay(1000);
             const now = channelsOf(await callStatus())[section_id];
 
@@ -172,12 +170,12 @@ return view.extend({
             this.channels[section_id] = now;
             this.updateDelivery();
 
-            if (now.sent > before.sent) {
+            if (now.test_state == 'sent') {
                 notify(_('The test message was sent.'), 'info');
                 return;
             }
-            if (now.last_error && now.last_error_time !== before.last_error_time) {
-                notify(_('The test message failed: %s').format(now.last_error), 'danger');
+            if (now.test_state == 'failed') {
+                notify(_('The test message failed: %s').format(now.test_error), 'danger');
                 return;
             }
         }

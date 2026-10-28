@@ -191,6 +191,25 @@ TEST_CASE("the status lists the modules with their counters", "[status]") {
     CHECK(numberAt(modules[0], {"counters", "seen"}) == 3);
 }
 
+/// Adds a channel that is sending its test message and one that sent it.
+void addTestChannels(std::vector<ChannelStatus>& channels) {
+    for (const TestState state : {TestState::kSending, TestState::kSent}) {
+        ChannelStatus channel;
+        channel.name = "test";
+        channel.test_state = state;
+        channels.push_back(channel);
+    }
+}
+
+/// Checks the test states of the four channels of the status test.
+void checkTestStates(const std::vector<BlobView>& items) {
+    CHECK(stringAt(items[0], {"test_state"}) == "failed");
+    CHECK(stringAt(items[0], {"test_error"}) == "HTTP 404");
+    CHECK(stringAt(items[1], {"test_state"}) == "none");
+    CHECK(stringAt(items[2], {"test_state"}) == "sending");
+    CHECK(stringAt(items[3], {"test_state"}) == "sent");
+}
+
 TEST_CASE("the status reports the channels and never their URL", "[status]") {
     Fixture f;
     f.config.notifiers = {ChannelConfig{.name = "chat",
@@ -208,7 +227,9 @@ TEST_CASE("the status reports the channels and never their URL", "[status]") {
                                 .dropped = 1,
                                 .last_success = f.clock.monotonicNow(),
                                 .last_error = "HTTP 503",
-                                .last_error_time = std::nullopt},
+                                .last_error_time = std::nullopt,
+                                .test_state = TestState::kFailed,
+                                .test_error = "HTTP 404"},
                   ChannelStatus{.name = "log",
                                 .type = ChannelType::kDiscord,
                                 .enabled = false,
@@ -219,10 +240,13 @@ TEST_CASE("the status reports the channels and never their URL", "[status]") {
                                 .dropped = 0,
                                 .last_success = std::nullopt,
                                 .last_error = "",
-                                .last_error_time = std::nullopt}};
+                                .last_error_time = std::nullopt,
+                                .test_state = TestState::kNone,
+                                .test_error = ""}};
+    addTestChannels(f.channels);
     const BlobBuilder built = f.build();
     const auto items = itemsAt(built.view(), {"channels"});
-    REQUIRE(items.size() == 2);
+    REQUIRE(items.size() == 4);
     CHECK(stringAt(items[0], {"name"}) == "chat");
     CHECK(stringAt(items[0], {"type"}) == "discord");
     CHECK(stringAt(items[0], {"min_severity"}) == "warning");
@@ -233,6 +257,7 @@ TEST_CASE("the status reports the channels and never their URL", "[status]") {
     CHECK(hasAt(items[0], {"last_success"}));
     CHECK(stringAt(items[0], {"last_error"}) == "HTTP 503");
     CHECK_FALSE(hasAt(items[0], {"last_error_time"}));
+    checkTestStates(items);
     CHECK_FALSE(flagAt(items[1], {"enabled"}));
     CHECK_FALSE(hasAt(items[1], {"last_success"}));
     CHECK(built.toJson().find("secret-token") == std::string::npos);

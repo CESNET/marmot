@@ -36,6 +36,7 @@ extern "C" {
 #include "core/subject.h"
 #include "core/tuning.h"
 #include "daemon/persistence.h"
+#include "modules/sinks/notifier.h"
 #include "openwrt/blob.h"
 #include "openwrt/ubus.h"
 #include "openwrt/uloop.h"
@@ -142,7 +143,11 @@ struct Env {
                            .test_notification =
                                [this](const std::string& channel) {
                                    tested.push_back(channel);
-                                   return channel == "chat";
+                                   if (channel == "busy") {
+                                       return TestStart::kBusy;
+                                   }
+                                   return channel == "chat" ? TestStart::kStarted
+                                                            : TestStart::kNoChannel;
                                }};
     }
 
@@ -448,6 +453,9 @@ TEST_CASE("test_notification asks the daemon to test a channel", "[api]") {
     const Reply unknown = env->callWith("test_notification", R"({"channel":"other"})");
     CHECK(unknown.status == UBUS_STATUS_NOT_FOUND);
     CHECK(stringAt(unknown.view(), {"error"}).find("no such channel") != std::string::npos);
+    const Reply busy = env->callWith("test_notification", R"({"channel":"busy"})");
+    CHECK(busy.status == UBUS_STATUS_NOT_SUPPORTED);
+    CHECK(stringAt(busy.view(), {"error"}).find("still running") != std::string::npos);
 }
 
 TEST_CASE("test_notification checks its argument", "[api]") {
@@ -746,12 +754,13 @@ TEST_CASE("forget_device removes the device with its annotation", "[api]") {
 void useIdlePersistence(Env& env, Persistence& idle) {
     env.api.reset();
     auto api = MarmotApi::create(
-        *env.server, ApiServices{.core = env.core,
-                                 .persistence = idle,
-                                 .clock = env.clock,
-                                 .status = [](BlobBuilder&) {},
-                                 .reload = [] { return std::vector<std::string>{}; },
-                                 .test_notification = [](const std::string&) { return false; }});
+        *env.server,
+        ApiServices{.core = env.core,
+                    .persistence = idle,
+                    .clock = env.clock,
+                    .status = [](BlobBuilder&) {},
+                    .reload = [] { return std::vector<std::string>{}; },
+                    .test_notification = [](const std::string&) { return TestStart::kNoChannel; }});
     REQUIRE(api.has_value());
     env.api = std::move(*api);
 }

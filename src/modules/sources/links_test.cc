@@ -16,7 +16,9 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -29,6 +31,7 @@
 #include "core/inventory_types.h"
 #include "core/link_state.h"
 #include "core/module.h"
+#include "core/series.h"
 #include "core/subject.h"
 #include "openwrt/blob.h"
 #include "openwrt/netlink.h"
@@ -160,6 +163,8 @@ struct Link {
     uint32_t master = 0;                     ///< The bridge, 0 for none.
     bool stats = true;                       ///< Whether the message carries IFLA_STATS64.
     uint16_t family = 0;                     ///< The address family, AF_UNSPEC for the links.
+    uint64_t rx_bytes = 1000;                ///< The received bytes in the statistics.
+    uint64_t tx_bytes = 2000;                ///< The sent bytes in the statistics.
 };
 
 /// Returns the payload of an RTM_NEWLINK message for @p link.
@@ -179,8 +184,8 @@ std::vector<std::byte> linkPayload(const Link& link) {
     }
     if (link.stats) {
         rtnl_link_stats64 stats{};
-        stats.rx_bytes = 1000;
-        stats.tx_bytes = 2000;
+        stats.rx_bytes = link.rx_bytes;
+        stats.tx_bytes = link.tx_bytes;
         stats.rx_packets = 10;
         stats.tx_packets = 20;
         stats.rx_errors = 1;
@@ -708,6 +713,76 @@ TEST_CASE("the router ports come from a real dump of the kernel", "[links]") {
     CHECK(status.counters["dumps"] == 1);
     CHECK(status.counters["events"] >= 1);
     CHECK(status.last_data.has_value());
+}
+
+/// Returns the latest value of the series @p id of the source, or -1 if there is none.
+double latest(const LinksSource& source, std::string_view id) {
+    const Series* series = source.series(id);
+    const auto sample = series != nullptr ? series->last() : std::nullopt;
+    return sample ? sample->value : -1;
+}
+
+/// Starts a dump and hands the source the statistics of `lan1`.
+void dumpWithTraffic(Env& env, uint64_t rx_bytes, uint64_t tx_bytes) {
+    env.timers.advance(LinksSource::kDumpInterval);
+    feedLink(env, Link{.ifindex = 11,
+                       .name = "lan1",
+                       .stats = true,
+                       .rx_bytes = rx_bytes,
+                       .tx_bytes = tx_bytes});
+}
+
+TEST_CASE("the series of a port are the bytes per second between two dumps", "[links]") {
+    Env env;
+    REQUIRE(env.source.start(env.context).has_value());
+    CHECK(env.source.seriesIds().empty());
+
+    // The first dump has nothing to compare with.
+    dumpWithTraffic(env, 1000, 2000);
+    CHECK(env.source.seriesIds() == std::vector<std::string>{"lan1/rx", "lan1/tx"});
+    CHECK(latest(env.source, "lan1/rx") == -1);
+
+    dumpWithTraffic(env, 11000, 2500);
+    CHECK(latest(env.source, "lan1/rx") == 1000);
+    CHECK(latest(env.source, "lan1/tx") == 50);
+
+    // A counter that went back was reset, and the sample is skipped.
+    dumpWithTraffic(env, 500, 100);
+    CHECK(latest(env.source, "lan1/rx") == 1000);
+    dumpWithTraffic(env, 10500, 100);
+    CHECK(latest(env.source, "lan1/rx") == 1000);
+    CHECK(latest(env.source, "lan1/tx") == 0);
+
+    // An event soon after a dump adds nothing and leaves the dump as the reference.
+    env.clock.advance(std::chrono::seconds{3});
+    feedLink(env, Link{.ifindex = 11, .name = "lan1", .stats = true, .rx_bytes = 90000});
+    CHECK(latest(env.source, "lan1/rx") == 1000);
+    dumpWithTraffic(env, 23500, 100);
+    CHECK(latest(env.source, "lan1/rx") == 1000);
+}
+
+TEST_CASE("only the ports of the board have series, and a port that leaves loses them", "[links]") {
+    Env env;
+    env.dir.write("board.json", R"({"network":{"lan":{"ports":["lan1","lan2"]}}})");
+    REQUIRE(env.source.start(env.context).has_value());
+    env.timers.advance(LinksSource::kDumpInterval);
+    feedLink(env, Link{.ifindex = 11, .name = "lan1", .stats = true});
+    feedLink(env, Link{.ifindex = 12, .name = "lan2", .stats = true});
+    feedLink(env, Link{.ifindex = 13, .name = "wan9", .stats = true});
+    CHECK(env.source.seriesIds() ==
+          std::vector<std::string>{"lan1/rx", "lan1/tx", "lan2/rx", "lan2/tx"});
+    CHECK(env.source.series("lan1/rx") != nullptr);
+    CHECK(env.source.series("lan1/tx") != nullptr);
+    CHECK(env.source.series("lan1") == nullptr);
+    CHECK(env.source.series("lan1/x") == nullptr);
+    CHECK(env.source.series("wan9/rx") == nullptr);
+
+    env.dir.write("board.json", R"({"network":{"lan":{"ports":["lan2"]}}})");
+    env.timers.advance(LinksSource::kDumpInterval);
+    CHECK(env.source.seriesIds() == std::vector<std::string>{"lan2/rx", "lan2/tx"});
+    CHECK(env.source.series("lan1/rx") == nullptr);
+    env.source.stop();
+    CHECK(env.source.seriesIds().empty());
 }
 
 }  // namespace

@@ -14,10 +14,12 @@
 #include <vector>
 
 #include "core/alert_type.h"
+#include "core/clock.h"
 #include "core/inventory.h"
 #include "core/inventory_types.h"
 #include "core/link_state.h"
 #include "core/module.h"
+#include "core/series.h"
 #include "core/timer.h"
 #include "openwrt/blob.h"
 #include "openwrt/netlink.h"
@@ -87,6 +89,10 @@ struct LinksPaths {
 /// on this one. The members of a network are the netdevs whose master is its device, as the links
 /// say, and they are reported again when they change. A removed link is ignored: the Inventory
 /// ages its port out.
+///
+/// For each router port it keeps the series `<netdev>/rx` and `<netdev>/tx`, the bytes per second
+/// between two dumps, for an hour at 10 s and for a day at 5 min. A port that leaves board.json
+/// loses its series.
 class LinksSource final : public Module {
   public:
     /// How often netifd is asked.
@@ -112,6 +118,8 @@ class LinksSource final : public Module {
     void stop() override;
     ModuleStatus status() const override;
     std::vector<AlertType> alertTypes() const override { return {}; }
+    std::vector<std::string> seriesIds() const override;
+    const Series* series(std::string_view id) const override;
 
   private:
     friend struct LinksSourceTest;  ///< Feeds crafted netlink messages.
@@ -121,6 +129,20 @@ class LinksSource final : public Module {
         std::string name;         ///< Name of the device.
         uint32_t master = 0;      ///< Index of its bridge, 0 for none.
         uint64_t generation = 0;  ///< The dump that last reported it.
+    };
+
+    /// The traffic of a router port, as it was when the last dump reported it.
+    struct Traffic {
+        TimePoint time;         ///< When the counters were read.
+        uint64_t rx_bytes = 0;  ///< Received bytes.
+        uint64_t tx_bytes = 0;  ///< Sent bytes.
+    };
+
+    /// The traffic series of a router port.
+    struct PortSeries {
+        Series rx;                    ///< Received bytes per second.
+        Series tx;                    ///< Sent bytes per second.
+        std::optional<Traffic> last;  ///< The counters of the last dump, none before the first.
     };
 
     /// Asks netifd, unless the last question is still open.
@@ -138,6 +160,8 @@ class LinksSource final : public Module {
     void readBoard();
     /// Reports the state of the link of a router port to the Inventory.
     void reportPort(const LinkObservation& link);
+    /// Adds the bytes per second since the last dump to the series of the port @p netdev.
+    void addRates(const std::string& netdev, const Counters64& counters);
     /// Reports the interfaces again if the members of one changed.
     void refreshMembers();
     /// Returns the netdevs whose master is the netdev @p device, sorted.
@@ -155,10 +179,11 @@ class LinksSource final : public Module {
     TimePoint dump_started_;                 ///< When the running dump started.
     bool dump_again_ = false;  ///< A dump was requested while one ran, it starts at its end.
     uint64_t generation_ = 0;  ///< Counts the dumps.
-    std::map<uint32_t, Netdev> netdevs_;      ///< The netdevs by index, at most kMaxNetdevs.
-    std::vector<std::string> ports_;          ///< The router ports of the last board.json.
-    std::vector<InterfaceState> interfaces_;  ///< The networks of the last reply of netifd.
-    std::string netifd_message_;              ///< What is wrong with netifd, empty if nothing.
+    std::map<uint32_t, Netdev> netdevs_;         ///< The netdevs by index, at most kMaxNetdevs.
+    std::vector<std::string> ports_;             ///< The router ports of the last board.json.
+    std::map<std::string, PortSeries> traffic_;  ///< The series of the router ports, by netdev.
+    std::vector<InterfaceState> interfaces_;     ///< The networks of the last reply of netifd.
+    std::string netifd_message_;                 ///< What is wrong with netifd, empty if nothing.
     std::string netlink_message_;  ///< What is wrong with the link dump, empty if nothing.
     std::string board_message_;    ///< What is wrong with board.json, empty if nothing.
     ModuleStatus status_;          ///< What status() returns, with the counters polls,

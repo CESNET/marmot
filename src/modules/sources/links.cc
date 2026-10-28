@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -29,6 +30,7 @@
 #include "core/inventory_types.h"
 #include "core/link_state.h"
 #include "core/module.h"
+#include "core/series.h"
 #include "core/subject.h"
 #include "core/utf8.h"
 #include "openwrt/blob.h"
@@ -39,6 +41,14 @@
 namespace marmot {
 
 namespace {
+
+/// The resolutions of the series of a port: an hour at 10 s and a day at 5 min.
+std::vector<SeriesTier> tiers() {
+    std::vector<SeriesTier> result;
+    result.push_back(SeriesTier{.step = std::chrono::seconds{10}, .capacity = 360});
+    result.push_back(SeriesTier{.step = std::chrono::minutes{5}, .capacity = 288});
+    return result;
+}
 
 /// The multicast group of the link events.
 constexpr std::array<unsigned, 1> kGroups = {RTNLGRP_LINK};
@@ -256,6 +266,7 @@ void LinksSource::stop() {
     dump_again_ = false;
     netdevs_.clear();
     ports_.clear();
+    traffic_.clear();
     interfaces_.clear();
     netifd_message_.clear();
     netlink_message_.clear();
@@ -330,6 +341,10 @@ void LinksSource::onReply(UbusStatus status, const BlobView& reply) {
 void LinksSource::dump() {
     dump_timer_->start(kDumpInterval);
     readBoard();
+    // A port that left the list loses its series.
+    std::erase_if(traffic_, [this](const auto& entry) {
+        return std::ranges::find(ports_, entry.first) == ports_.end();
+    });
     const TimePoint now = context_->clock.monotonicNow();
     // The kernel runs one dump at a time on a socket, so a dump that is running is not disturbed.
     // The request is kept and served when it ends. A dump that has not ended after a whole
@@ -414,7 +429,59 @@ void LinksSource::reportPort(const LinkObservation& link) {
     context_->core.inventory.portState(PortRef{.switch_id = "", .name = link.name},
                                        readLinkState(paths_.sys, link.name, link.carrier),
                                        link.counters);
+    addRates(link.name, link.counters);
     status_.last_data = context_->clock.monotonicNow();
+}
+
+std::vector<std::string> LinksSource::seriesIds() const {
+    std::vector<std::string> ids;
+    for (const auto& [netdev, port] : traffic_) {
+        ids.push_back(netdev + "/rx");
+        ids.push_back(netdev + "/tx");
+    }
+    return ids;
+}
+
+const Series* LinksSource::series(std::string_view id) const {
+    const size_t slash = id.rfind('/');
+    if (slash == std::string_view::npos) {
+        return nullptr;
+    }
+    const auto port = traffic_.find(std::string(id.substr(0, slash)));
+    const std::string_view direction = id.substr(slash + 1);
+    if (port == traffic_.end() || (direction != "rx" && direction != "tx")) {
+        return nullptr;
+    }
+    return direction == "rx" ? &port->second.rx : &port->second.tx;
+}
+
+void LinksSource::addRates(const std::string& netdev, const Counters64& counters) {
+    const TimePoint now = context_->clock.monotonicNow();
+    auto found = traffic_.find(netdev);
+    if (found == traffic_.end()) {
+        found = traffic_
+                    .emplace(netdev, PortSeries{.rx = Series(tiers()),
+                                                .tx = Series(tiers()),
+                                                .last = std::nullopt})
+                    .first;
+    }
+    PortSeries& port = found->second;
+    // An event right after a dump covers too short a span for a rate, and the dump stays the
+    // reference.
+    if (port.last && now - port.last->time < kDumpInterval / 2) {
+        return;
+    }
+    const std::optional<Traffic> before = std::exchange(
+        port.last,
+        Traffic{.time = now, .rx_bytes = counters.rx_bytes, .tx_bytes = counters.tx_bytes});
+    // A counter that went back was reset, and the first dump has nothing to compare with.
+    if (!before || now <= before->time || counters.rx_bytes < before->rx_bytes ||
+        counters.tx_bytes < before->tx_bytes) {
+        return;
+    }
+    const double seconds = std::chrono::duration<double>(now - before->time).count();
+    port.rx.add(now, static_cast<double>(counters.rx_bytes - before->rx_bytes) / seconds);
+    port.tx.add(now, static_cast<double>(counters.tx_bytes - before->tx_bytes) / seconds);
 }
 
 std::vector<std::string> LinksSource::membersOf(const std::string& device) const {

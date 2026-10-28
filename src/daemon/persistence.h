@@ -17,6 +17,7 @@
 #include "core/timer.h"
 #include "daemon/jsonl.h"
 #include "openwrt/blob.h"
+#include "openwrt/file.h"
 
 namespace marmot {
 
@@ -81,18 +82,6 @@ struct PersistenceConfig {
     /// How long start() waits for the mount point, zero to give up at once.
     Duration mount_wait = std::chrono::minutes{2};
 };
-
-/// The size of a filesystem, from statvfs.
-struct FsStats {
-    uint64_t total_bytes = 0;  ///< Size of the filesystem.
-    uint64_t free_bytes = 0;   ///< What a normal user can still write.
-};
-
-/// Looks up the filesystem that holds a path. Tests replace it.
-using FsStatFn = std::function<std::expected<FsStats, std::string>(const std::string& path)>;
-
-/// Returns the statistics of the filesystem of @p path with statvfs().
-std::expected<FsStats, std::string> statFilesystem(const std::string& path);
 
 /// Reads a JSON Lines file like readJsonl(). Tests replace it.
 using ReadJsonlFn = std::function<JsonlResult(const std::string& path, const JsonlHandler&)>;

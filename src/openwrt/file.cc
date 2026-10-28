@@ -1,12 +1,16 @@
 #include "openwrt/file.h"
 
 #include <fcntl.h>
+#include <sys/statvfs.h>
 #include <sys/types.h>
 #include <unistd.h>
 
 #include <array>
 #include <cerrno>
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <expected>
 #include <optional>
 #include <string>
 
@@ -60,6 +64,16 @@ std::optional<std::string> readFile(const std::string& path, size_t max_bytes) {
         }
         content.append(chunk.data(), static_cast<size_t>(got));
     }
+}
+
+std::expected<FsStats, std::string> statFilesystem(const std::string& path) {
+    struct statvfs info{};
+    if (statvfs(path.c_str(), &info) != 0) {
+        return std::unexpected("cannot stat the filesystem of " + path + ": " +
+                               std::strerror(errno));
+    }
+    return FsStats{.total_bytes = static_cast<uint64_t>(info.f_blocks) * info.f_frsize,
+                   .free_bytes = static_cast<uint64_t>(info.f_bavail) * info.f_frsize};
 }
 
 }  // namespace marmot

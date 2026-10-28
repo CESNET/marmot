@@ -1,6 +1,9 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <functional>
 #include <optional>
 #include <string>
 
@@ -14,5 +17,17 @@ inline constexpr size_t kMaxSmallFileBytes = size_t{256} * 1024;
 /// Returns std::nullopt if the file cannot be read or is longer than @p max_bytes, so the
 /// memory used stays bounded whatever the file holds.
 std::optional<std::string> readFile(const std::string& path, size_t max_bytes);
+
+/// The size of a filesystem, from statvfs.
+struct FsStats {
+    uint64_t total_bytes = 0;  ///< Size of the filesystem.
+    uint64_t free_bytes = 0;   ///< What a normal user can still write.
+};
+
+/// Returns the statistics of the filesystem of @p path with statvfs().
+std::expected<FsStats, std::string> statFilesystem(const std::string& path);
+
+/// Looks up the filesystem that holds a path. Tests replace statFilesystem() with their own.
+using FsStatFn = std::function<std::expected<FsStats, std::string>(const std::string& path)>;
 
 }  // namespace marmot

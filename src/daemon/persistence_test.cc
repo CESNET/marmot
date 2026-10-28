@@ -37,6 +37,7 @@
 #include "daemon/jsonl.h"
 #include "daemon/serialize.h"
 #include "openwrt/blob.h"
+#include "openwrt/file.h"
 #include "tests/support/counting_ids.h"
 #include "tests/support/manual_clock.h"
 #include "tests/support/manual_timer.h"
@@ -903,15 +904,6 @@ TEST_CASE("a storage outside the mount points of the system starts at once", "[p
     Node node(dir, Options{.fstab_targets = {"/mnt/elsewhere"}});
     CHECK(node.start());
     CHECK(node.persistence.storageAvailable());
-}
-
-TEST_CASE("statFilesystem reports the size of the filesystem", "[persistence]") {
-    const test::TempDir dir;
-    const auto stats = statFilesystem(dir.path());
-    REQUIRE(stats.has_value());
-    CHECK(stats->total_bytes > 0);
-    CHECK(stats->free_bytes <= stats->total_bytes);
-    CHECK_FALSE(statFilesystem("/nonexistent/dir").has_value());
 }
 
 TEST_CASE("storageMounted compares paths by component and decodes spaces", "[persistence]") {

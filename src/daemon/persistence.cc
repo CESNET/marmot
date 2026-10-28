@@ -1,10 +1,8 @@
 #include "daemon/persistence.h"
 
 #include <sys/stat.h>
-#include <sys/statvfs.h>
 
 #include <algorithm>
-#include <cerrno>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -328,16 +326,6 @@ std::expected<void, std::string> addRecords(BudgetedWriter& out,
 }
 
 }  // namespace
-
-std::expected<FsStats, std::string> statFilesystem(const std::string& path) {
-    struct statvfs info{};
-    if (statvfs(path.c_str(), &info) != 0) {
-        return std::unexpected("cannot stat the filesystem of " + path + ": " +
-                               std::strerror(errno));
-    }
-    return FsStats{.total_bytes = static_cast<uint64_t>(info.f_blocks) * info.f_frsize,
-                   .free_bytes = static_cast<uint64_t>(info.f_bavail) * info.f_frsize};
-}
 
 bool storageMounted(const std::string& storage, const std::vector<std::string>& fstab_targets,
                     const std::string& mounts_text) {

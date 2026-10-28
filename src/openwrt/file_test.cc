@@ -29,5 +29,14 @@ TEST_CASE("readFile fails on a missing, unreadable or too large file", "[file]")
     CHECK_FALSE(readFile(dir.file("g"), 5000).has_value());
 }
 
+TEST_CASE("statFilesystem reports the size of the filesystem", "[file]") {
+    const test::TempDir dir;
+    const auto stats = statFilesystem(dir.path());
+    REQUIRE(stats.has_value());
+    CHECK(stats->total_bytes > 0);
+    CHECK(stats->free_bytes <= stats->total_bytes);
+    CHECK_FALSE(statFilesystem("/nonexistent/dir").has_value());
+}
+
 }  // namespace
 }  // namespace marmot

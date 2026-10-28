@@ -42,6 +42,12 @@ inline int64_t numberAt(const BlobView& root, Path path) {
     return value ? value->asInt64().value_or(-1) : -1;
 }
 
+/// Returns the floating point number at @p path, -1 if there is none.
+inline double realAt(const BlobView& root, Path path) {
+    const auto value = valueAt(root, path);
+    return value ? value->asDouble().value_or(-1) : -1;
+}
+
 /// Returns the boolean at @p path, false if there is none.
 inline bool flagAt(const BlobView& root, Path path) {
     const auto value = valueAt(root, path);

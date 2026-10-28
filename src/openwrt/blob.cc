@@ -106,6 +106,13 @@ std::optional<int64_t> BlobView::asInt64() const {
     }
 }
 
+std::optional<double> BlobView::asDouble() const {
+    if (type() != BLOBMSG_TYPE_DOUBLE) {
+        return std::nullopt;
+    }
+    return blobmsg_get_double(const_cast<blob_attr*>(attr_));
+}
+
 std::optional<BlobView> BlobView::find(std::string_view name) const {
     if (!isTable()) {
         return std::nullopt;
@@ -193,6 +200,11 @@ void BlobBuilder::addBool(std::string_view name, bool value) {
 void BlobBuilder::addInt64(std::string_view name, int64_t value) {
     const std::string name_text(name);
     checkMemory(blobmsg_add_u64(buf_.get(), name_text.c_str(), static_cast<uint64_t>(value)) == 0);
+}
+
+void BlobBuilder::addDouble(std::string_view name, double value) {
+    const std::string name_text(name);
+    checkMemory(blobmsg_add_double(buf_.get(), name_text.c_str(), value) == 0);
 }
 
 BlobBuilder::Nested BlobBuilder::openTable(std::string_view name) {

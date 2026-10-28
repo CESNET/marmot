@@ -13,6 +13,7 @@
 #include "core/core.h"
 #include "core/inventory.h"
 #include "core/module.h"
+#include "core/plugin.h"
 #include "daemon/config.h"
 #include "daemon/module_manager.h"
 #include "tests/support/counting_ids.h"
@@ -79,7 +80,7 @@ TEST_CASE("a plugin with another API version is refused and reported", "[plugin]
     f.manager.loadPlugins(kPluginDir);
     const ManagerStatus status = f.manager.status();
     CHECK(mentions(status, "wrong_version"));
-    CHECK(mentions(status, "API version 1001"));
+    CHECK(mentions(status, "API version " + std::to_string(kPluginApiVersion + 1000)));
 }
 
 TEST_CASE("a library without the entry is refused and reported", "[plugin]") {

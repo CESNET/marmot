@@ -46,6 +46,12 @@ std::optional<int64_t> num(const BlobView& view, Path path) {
     return found ? found->asInt64() : std::nullopt;
 }
 
+/// Reads the floating point number at @p path, std::nullopt if it is missing or not one.
+std::optional<double> real(const BlobView& view, Path path) {
+    const auto found = at(view, path);
+    return found ? found->asDouble() : std::nullopt;
+}
+
 /// Reads the boolean at @p path, std::nullopt if it is missing or not a boolean.
 std::optional<bool> flag(const BlobView& view, Path path) {
     const auto found = at(view, path);
@@ -72,6 +78,17 @@ TEST_CASE("BlobBuilder builds members that BlobView reads back", "[blob]") {
     CHECK(num(view, {"big"}) == std::numeric_limits<int64_t>::max());
     CHECK(num(view, {"small"}) == -5);
     CHECK_FALSE(at(view, {"missing"}).has_value());
+}
+
+TEST_CASE("BlobBuilder adds a floating point number", "[blob]") {
+    BlobBuilder builder;
+    builder.addDouble("x", 12.5);
+    builder.addInt64("i", 3);
+    const BlobView view = builder.view();
+    CHECK(real(view, {"x"}) == 12.5);
+    CHECK_FALSE(num(view, {"x"}).has_value());
+    CHECK_FALSE(real(view, {"i"}).has_value());
+    CHECK(builder.toJson() == R"({"x":12.5,"i":3})");
 }
 
 TEST_CASE("BlobView getters return nullopt for another type", "[blob]") {

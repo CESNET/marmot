@@ -21,6 +21,7 @@ extern "C" {
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -33,9 +34,12 @@ extern "C" {
 #include "core/inventory.h"
 #include "core/inventory_types.h"
 #include "core/link_state.h"
+#include "core/module.h"
+#include "core/series.h"
 #include "core/subject.h"
 #include "core/tuning.h"
 #include "daemon/persistence.h"
+#include "daemon/serialize.h"
 #include "modules/sinks/notifier.h"
 #include "openwrt/blob.h"
 #include "openwrt/ubus.h"
@@ -57,6 +61,7 @@ using test::flagAt;
 using test::hasAt;
 using test::itemsAt;
 using test::numberAt;
+using test::realAt;
 using test::stringAt;
 
 MacAddr mac(uint8_t last) { return MacAddr{.bytes = {0x02, 0, 0, 0, 0, last}}; }
@@ -98,6 +103,27 @@ void onComplete(ubus_request* request, int status) {
     static_cast<Reply*>(request->priv)->status = status;
 }
 
+/// A module that has two series, one with samples and one without.
+class SeriesModule final : public Module {
+  public:
+    std::string_view name() const override { return "fake"; }
+    std::expected<void, std::string> start(Context& /*context*/) override { return {}; }
+    void reload(const ModuleConfig& /*config*/) override {}
+    void stop() override {}
+    ModuleStatus status() const override { return ModuleStatus{}; }
+    std::vector<AlertType> alertTypes() const override { return {}; }
+    std::vector<std::string> seriesIds() const override { return {"cpu", "idle"}; }
+    const Series* series(std::string_view id) const override {
+        if (id == "cpu") {
+            return &cpu;
+        }
+        return id == "idle" ? &idle : nullptr;
+    }
+
+    Series cpu{{{seconds{10}, 360}, {std::chrono::minutes{5}, 288}}};  ///< Has samples.
+    Series idle{{{seconds{10}, 6}}};                                   ///< Has none.
+};
+
 /// The API on a private ubusd, with a client that calls it, all on one loop.
 struct Env {
     /// Starts everything, or returns why it failed. Call only if ubusd is available.
@@ -132,24 +158,25 @@ struct Env {
 
     /// Returns what the API needs.
     ApiServices services() {
-        return ApiServices{.core = core,
-                           .persistence = persistence,
-                           .clock = clock,
-                           .status = [](BlobBuilder& out) { out.addString("version", "test"); },
-                           .reload =
-                               [this] {
-                                   ++reloads;
-                                   return std::vector<std::string>{"a warning"};
-                               },
-                           .test_notification =
-                               [this](const std::string& channel) {
-                                   tested.push_back(channel);
-                                   if (channel == "busy") {
-                                       return TestStart::kBusy;
-                                   }
-                                   return channel == "chat" ? TestStart::kStarted
-                                                            : TestStart::kNoChannel;
-                               }};
+        return ApiServices{
+            .core = core,
+            .persistence = persistence,
+            .clock = clock,
+            .status = [](BlobBuilder& out) { out.addString("version", "test"); },
+            .reload =
+                [this] {
+                    ++reloads;
+                    return std::vector<std::string>{"a warning"};
+                },
+            .test_notification =
+                [this](const std::string& channel) {
+                    tested.push_back(channel);
+                    if (channel == "busy") {
+                        return TestStart::kBusy;
+                    }
+                    return channel == "chat" ? TestStart::kStarted : TestStart::kNoChannel;
+                },
+            .module = [this](std::string_view name) { return name == "fake" ? &fake : nullptr; }};
     }
 
     /// Calls @p method with the arguments @p arguments and runs the loop until it ends.
@@ -200,6 +227,7 @@ struct Env {
     std::unique_ptr<MarmotApi> api;          ///< Under test.
     int reloads = 0;                         ///< How often reload was called.
     std::vector<std::string> tested;         ///< The channels that were tested.
+    SeriesModule fake;                       ///< The module that `metrics` finds.
 };
 
 /// Starts the environment of a test, and fails the test if ubusd does not work.
@@ -747,6 +775,96 @@ TEST_CASE("forget_device removes the device with its annotation", "[api]") {
           UBUS_STATUS_NOT_FOUND);
 }
 
+/// The distance of the samples that fillCpu() adds.
+constexpr seconds kStep(10);
+
+/// Fills the series `cpu` of @p env with a value every 10 s for the last @p count intervals.
+void fillCpu(Env& env, int count) {
+    const TimePoint now = env.clock.monotonicNow();
+    for (int i = count; i > 0; --i) {
+        env.fake.cpu.add(now - kStep * i, i % 2 == 0 ? 10.0 : 20.125);
+    }
+}
+
+TEST_CASE("metrics lists the series with their last value", "[api]") {
+    const auto env = startEnv();
+    env->clock.advance(seconds{1000});
+    fillCpu(*env, 3);
+    const Reply reply = env->callWith("metrics", R"({"module":"fake"})");
+    CHECK(reply.status == UBUS_STATUS_OK);
+    const auto items = itemsAt(reply.view(), {"series"});
+    REQUIRE(items.size() == 2);
+    CHECK(stringAt(items[0], {"id"}) == "cpu");
+    CHECK(realAt(items[0], {"last"}) == 20.125);
+    CHECK(numberAt(items[0], {"time"}) ==
+          toEpochSeconds(env->clock, env->clock.monotonicNow()) - 10);
+    CHECK(stringAt(items[1], {"id"}) == "idle");
+    CHECK_FALSE(hasAt(items[1], {"last"}));
+    CHECK_FALSE(hasAt(items[1], {"time"}));
+}
+
+TEST_CASE("metrics returns the points of a series", "[api]") {
+    const auto env = startEnv();
+    env->clock.advance(seconds{1000});
+    fillCpu(*env, 30);
+    const Reply reply =
+        env->callWith("metrics", R"({"module":"fake","series":"cpu","period":3600,"points":10})");
+    CHECK(reply.status == UBUS_STATUS_OK);
+    CHECK(stringAt(reply.view(), {"id"}) == "cpu");
+    // An hour of 10 s buckets merged to 10 points has a step of 6 minutes, so the last 5 minutes
+    // fall into one or two of them.
+    CHECK(numberAt(reply.view(), {"step"}) == 360);
+    const auto points = itemsAt(reply.view(), {"points"});
+    REQUIRE(!points.empty());
+    CHECK(points.size() <= 2);
+    const auto pair = points[0].children();
+    REQUIRE(pair.size() == 2);
+    CHECK(pair[0].second.asInt64().has_value());
+    CHECK(pair[1].second.asDouble().has_value());
+    const Reply all = env->callWith("metrics", R"({"module":"fake","series":"cpu","points":360})");
+    CHECK(numberAt(all.view(), {"step"}) == 10);
+    CHECK(itemsAt(all.view(), {"points"}).size() == 30);
+    CHECK(
+        itemsAt(env->callWith("metrics", R"({"module":"fake","series":"idle"})").view(), {"points"})
+            .empty());
+}
+
+TEST_CASE("metrics merges to a step that depends on the period only", "[api]") {
+    const auto env = startEnv();
+    env->clock.advance(seconds{1000});
+    fillCpu(*env, 30);
+    const Reply reply = env->callWith("metrics", R"({"module":"fake","series":"cpu"})");
+    CHECK(reply.status == UBUS_STATUS_OK);
+    CHECK(numberAt(reply.view(), {"step"}) == 30);
+}
+
+TEST_CASE("metrics answers an unknown module or series", "[api]") {
+    const auto env = startEnv();
+    const Reply module = env->callWith("metrics", R"({"module":"nope"})");
+    CHECK(module.status == UBUS_STATUS_NOT_FOUND);
+    CHECK(hasAt(module.view(), {"error"}));
+    const Reply series = env->callWith("metrics", R"({"module":"fake","series":"nope"})");
+    CHECK(series.status == UBUS_STATUS_NOT_FOUND);
+    CHECK(hasAt(series.view(), {"error"}));
+}
+
+TEST_CASE("metrics refuses bad arguments", "[api]") {
+    const auto env = startEnv();
+    for (const char* arguments : {R"({})", R"({"module":5})", R"({"module":"fake","series":5})",
+                                  R"({"module":"fake","series":"cpu","period":59})",
+                                  R"({"module":"fake","series":"cpu","period":86401})",
+                                  R"({"module":"fake","series":"cpu","period":-1})",
+                                  R"({"module":"fake","series":"cpu","points":0})",
+                                  R"({"module":"fake","series":"cpu","points":361})",
+                                  R"({"module":"fake","series":"cpu","points":"x"})"}) {
+        const Reply reply = env->callWith("metrics", arguments);
+        CHECK(reply.status == UBUS_STATUS_INVALID_ARGUMENT);
+        CHECK(hasAt(reply.view(), {"error"}));
+    }
+    CHECK(env->callWith("metrics", R"({"module":"fake","series":"cpu","period":60,"points":1})")
+              .status == UBUS_STATUS_OK);
+}
+
 /// Replaces the API of @p env with one on @p idle, a persistence that was never started and so
 /// cannot write.
 void useIdlePersistence(Env& env, Persistence& idle) {
@@ -758,7 +876,8 @@ void useIdlePersistence(Env& env, Persistence& idle) {
                     .clock = env.clock,
                     .status = [](BlobBuilder&) {},
                     .reload = [] { return std::vector<std::string>{}; },
-                    .test_notification = [](const std::string&) { return TestStart::kNoChannel; }});
+                    .test_notification = [](const std::string&) { return TestStart::kNoChannel; },
+                    .module = [](std::string_view) { return nullptr; }});
     REQUIRE(api.has_value());
     env.api = std::move(*api);
 }

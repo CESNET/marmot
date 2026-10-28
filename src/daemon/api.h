@@ -5,11 +5,13 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "core/clock.h"
 #include "core/core.h"
+#include "core/module.h"
 #include "daemon/persistence.h"
 #include "modules/sinks/notifier.h"
 #include "openwrt/blob.h"
@@ -34,10 +36,12 @@ struct ApiServices {
     std::function<std::vector<std::string>()> reload;
     /// Starts a test message on the channel with the given name, and tells what happened.
     std::function<TestStart(const std::string&)> test_notification;
+    /// Returns the running module with the given name, or nullptr if there is none.
+    std::function<const Module*(std::string_view)> module;
 };
 
-/// The `marmot` object on ubus: the read calls `status`, `devices`, `device`, `ports` and
-/// `alerts`, and the calls that change something: `reload`, `device_set`, `alert_ack`,
+/// The `marmot` object on ubus: the read calls `status`, `devices`, `device`, `ports`, `alerts`
+/// and `metrics`, and the calls that change something: `reload`, `device_set`, `alert_ack`,
 /// `ignore_add`, `ignore_del`, `forget_device` and `test_notification`.
 ///
 /// The handlers check their arguments and answer a bad one with `invalid argument` and an `error`
@@ -57,6 +61,16 @@ struct ApiServices {
 /// replies, nothing here reads one.
 ///
 /// `alerts` lists the newest alerts first, by when they opened.
+///
+/// `metrics` reads the measurement series of a running module. `{"module":"system"}` lists them
+/// as `{"series":[{"id","last","time"}]}`, where `time` is when the last value was taken (a
+/// series without a sample has neither `last` nor `time`). The list is bounded by what the module
+/// keeps, about 60 B per series, so even the 2000 or so series of a traffic module stay far below
+/// 1 MiB. `{"module":"system","series":"cpu","period":3600,"points":120}` returns
+/// `{"id","step","points":[[time,value],...]}`, with the times in epoch seconds, the step in
+/// seconds and the values rounded to two decimals. `period` is in seconds, from 60 to 86400
+/// (default 3600), and `points` is from 1 to 360 (default 120). An unknown or stopped module and
+/// an unknown series answer `not found`.
 class MarmotApi {
   public:
     /// Registers the object on @p connection, or returns why ubusd refused it.
@@ -84,6 +98,8 @@ class MarmotApi {
     UbusStatus ports(const BlobView& request, BlobBuilder& reply) const;
     /// Handles `alerts`.
     UbusStatus alerts(const BlobView& request, BlobBuilder& reply) const;
+    /// Handles `metrics`.
+    UbusStatus metrics(const BlobView& request, BlobBuilder& reply) const;
     /// Handles `reload`.
     UbusStatus reload(const BlobView& request, BlobBuilder& reply) const;
     /// Handles `test_notification`.

@@ -3,6 +3,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -73,6 +74,9 @@ class ModuleManager {
 
     /// Returns the status of all modules.
     ManagerStatus status() const;
+
+    /// Returns the running module called @p name, or nullptr if there is none.
+    const Module* running(std::string_view name) const;
 
   private:
     /// A registered module with what the manager knows about it.

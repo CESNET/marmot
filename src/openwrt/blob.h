@@ -45,6 +45,11 @@ class BlobView {
     /// A boolean is not an integer.
     std::optional<int64_t> asInt64() const;
 
+    /// Returns the floating point number, or std::nullopt if the value is not one.
+    ///
+    /// An integer is not a floating point number.
+    std::optional<double> asDouble() const;
+
     /// Returns the member @p name of a table, or std::nullopt if there is none.
     ///
     /// For a duplicate name the first one wins. A value that is not a table has no members.
@@ -123,6 +128,9 @@ class BlobBuilder {
 
     /// Adds an integer member. It reads back as an int64 through BlobView::asInt64().
     void addInt64(std::string_view name, int64_t value);
+
+    /// Adds a floating point member. It reads back through BlobView::asDouble().
+    void addDouble(std::string_view name, double value);
 
     /// Opens a table member that gets the following adds until the result is destroyed.
     [[nodiscard]] Nested openTable(std::string_view name);

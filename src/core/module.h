@@ -11,6 +11,7 @@
 #include "core/alert_type.h"
 #include "core/clock.h"
 #include "core/core.h"
+#include "core/series.h"
 #include "core/timer.h"
 
 namespace marmot {
@@ -77,6 +78,17 @@ class Module {
     /// Returns the alert types that the module raises, so that alerts of other types can be
     /// told apart as orphans of a module that is gone.
     virtual std::vector<AlertType> alertTypes() const = 0;
+
+    /// Returns the ids of the measurement series that the module keeps, none by default.
+    virtual std::vector<std::string> seriesIds() const { return {}; }
+
+    /// Returns the series @p id, or nullptr if the module has none of that id.
+    ///
+    /// The series stays valid until the module stops, and the caller uses it at once.
+    virtual const Series* series(std::string_view id) const {
+        static_cast<void>(id);
+        return nullptr;
+    }
 
   protected:
     Module() = default;

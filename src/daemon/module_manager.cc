@@ -199,4 +199,11 @@ ManagerStatus ModuleManager::status() const {
     return result;
 }
 
+const Module* ModuleManager::running(std::string_view name) const {
+    const auto found = std::ranges::find_if(entries_, [name](const std::unique_ptr<Entry>& entry) {
+        return entry->running && entry->module->name() == name;
+    });
+    return found == entries_.end() ? nullptr : (*found)->module.get();
+}
+
 }  // namespace marmot

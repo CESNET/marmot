@@ -9,6 +9,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -139,17 +140,18 @@ void Daemon::begin() {
     }
     connection_ = std::move(*connection);
     auto api = MarmotApi::create(
-        *connection_, ApiServices{.core = core_,
-                                  .persistence = persistence_,
-                                  .clock = clock_,
-                                  .status = [this](BlobBuilder& out) { fillStatus(out); },
-                                  .reload = [this] { return reload(); },
-                                  .test_notification =
-                                      [this](const std::string& channel) {
-                                          return notifier_.test(
-                                              channel,
-                                              makeTestNotification(core_, clock_, router_));
-                                      }});
+        *connection_,
+        ApiServices{.core = core_,
+                    .persistence = persistence_,
+                    .clock = clock_,
+                    .status = [this](BlobBuilder& out) { fillStatus(out); },
+                    .reload = [this] { return reload(); },
+                    .test_notification =
+                        [this](const std::string& channel) {
+                            return notifier_.test(channel,
+                                                  makeTestNotification(core_, clock_, router_));
+                        },
+                    .module = [this](std::string_view name) { return modules_.running(name); }});
     if (!api) {
         fail(api.error());
         return;

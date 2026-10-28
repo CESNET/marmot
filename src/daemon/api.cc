@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -20,6 +21,8 @@
 #include "core/clock.h"
 #include "core/inventory.h"
 #include "core/inventory_types.h"
+#include "core/module.h"
+#include "core/series.h"
 #include "core/subject.h"
 #include "core/utf8.h"
 #include "daemon/serialize.h"
@@ -257,6 +260,15 @@ std::optional<std::string> subjectProblem(const Subject& subject) {
     return std::nullopt;
 }
 
+/// The shortest and the longest period of a `metrics` query, in seconds.
+constexpr uint64_t kMinMetricsPeriod = 60;
+constexpr uint64_t kMaxMetricsPeriod = 86400;
+/// The period of a `metrics` query that names none, in seconds.
+constexpr uint64_t kDefaultMetricsPeriod = 3600;
+/// The most points that a `metrics` query returns, and how many it returns by default.
+constexpr uint64_t kMaxMetricsPoints = 360;
+constexpr uint64_t kDefaultMetricsPoints = 120;
+
 }  // namespace
 
 MarmotApi::~MarmotApi() = default;
@@ -274,12 +286,13 @@ std::expected<std::unique_ptr<MarmotApi>, std::string> MarmotApi::create(UbusCon
 
 std::vector<UbusObject::Method> MarmotApi::methods() {
     using Handler = UbusStatus (MarmotApi::*)(const BlobView&, BlobBuilder&) const;
-    const std::array<std::pair<const char*, Handler>, 12> table = {{
+    const std::array<std::pair<const char*, Handler>, 13> table = {{
         {"status", &MarmotApi::status},
         {"devices", &MarmotApi::devices},
         {"device", &MarmotApi::device},
         {"ports", &MarmotApi::ports},
         {"alerts", &MarmotApi::alerts},
+        {"metrics", &MarmotApi::metrics},
         {"reload", &MarmotApi::reload},
         {"device_set", &MarmotApi::deviceSet},
         {"alert_ack", &MarmotApi::alertAck},
@@ -383,6 +396,62 @@ UbusStatus MarmotApi::alerts(const BlobView& request, BlobBuilder& reply) const 
         toBlob(*alert, services_.clock, reply);
         reply.addBool("open", isOpen(*alert));
         reply.addBool("resolution_pending", alert->resolving_since.has_value());
+    }
+    return UbusStatus::kOk;
+}
+
+UbusStatus MarmotApi::metrics(const BlobView& request, BlobBuilder& reply) const {
+    std::optional<std::string> name;
+    std::optional<std::string> id;
+    std::optional<uint64_t> period;
+    std::optional<uint64_t> points;
+    if (!readString(request, "module", name) || !name || !readString(request, "series", id) ||
+        !readCount(request, "period", period) || !readCount(request, "points", points)) {
+        return fail(reply, UbusStatus::kInvalidArgument,
+                    "module and series must be names, period and points counts");
+    }
+    if (period.value_or(kDefaultMetricsPeriod) < kMinMetricsPeriod ||
+        period.value_or(kDefaultMetricsPeriod) > kMaxMetricsPeriod ||
+        points.value_or(kDefaultMetricsPoints) < 1 ||
+        points.value_or(kDefaultMetricsPoints) > kMaxMetricsPoints) {
+        return fail(reply, UbusStatus::kInvalidArgument,
+                    "period must be 60 to 86400 seconds, points 1 to 360");
+    }
+    const Module* module = services_.module(*name);
+    if (module == nullptr) {
+        return fail(reply, UbusStatus::kNotFound, "no such running module");
+    }
+    if (!id) {
+        const auto list = reply.openArray("series");
+        for (const std::string& series_id : module->seriesIds()) {
+            const Series* series = module->series(series_id);
+            if (series == nullptr) {
+                continue;
+            }
+            const auto entry = reply.openTable("");
+            reply.addString("id", series_id);
+            if (const auto last = series->last()) {
+                reply.addDouble("last", last->value);
+                reply.addInt64("time", toEpochSeconds(services_.clock, last->time));
+            }
+        }
+        return UbusStatus::kOk;
+    }
+    const Series* series = module->series(*id);
+    if (series == nullptr) {
+        return fail(reply, UbusStatus::kNotFound, "no such series");
+    }
+    const TimePoint now = services_.clock.monotonicNow();
+    const auto result = series->query(
+        now - std::chrono::seconds(static_cast<int64_t>(period.value_or(kDefaultMetricsPeriod))),
+        now, static_cast<size_t>(points.value_or(kDefaultMetricsPoints)));
+    reply.addString("id", *id);
+    reply.addInt64("step", std::chrono::duration_cast<std::chrono::seconds>(result.step).count());
+    const auto list = reply.openArray("points");
+    for (const SeriesPoint& point : result.points) {
+        const auto pair = reply.openArray("");
+        reply.addInt64("", toEpochSeconds(services_.clock, point.time));
+        reply.addDouble("", point.value);
     }
     return UbusStatus::kOk;
 }

@@ -84,9 +84,7 @@ return view.extend({
         o.default = 'discord';
         o.rmempty = false;
 
-        o = s.option(form.Value, 'url', _('Webhook URL'),
-            _('The address of the webhook. It contains a secret token, so it is hidden until shown with the button.'));
-        o.password = true;
+        o = s.option(form.Value, 'url', _('Webhook URL'), _('The address of the webhook.'));
         o.rmempty = false;
         o.modalonly = true;
         o.validate = (section_id, value) =>

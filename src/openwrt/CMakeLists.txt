@@ -45,6 +45,7 @@ add_library(marmot_openwrt STATIC
     blob.cc
     dynamic_library.cc
     http_client.cc
+    http_helper.cc
     uci.cc
     ubus.cc
     netlink.cc

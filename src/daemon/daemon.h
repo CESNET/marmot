@@ -17,7 +17,7 @@
 #include "daemon/time_sync.h"
 #include "modules/sinks/notifier.h"
 #include "openwrt/blob.h"
-#include "openwrt/http_client.h"
+#include "openwrt/http_helper.h"
 #include "openwrt/ubus.h"
 #include "openwrt/uloop.h"
 
@@ -72,7 +72,9 @@ class Daemon {
     UloopTimerFactory timers_;  ///< The timers of everything below.
     std::string router_;        ///< The host name, which the notifications carry.
     /// Before the Core, whose alerts it is handed, so that it outlives them.
-    HttpClient http_;            ///< Sends the webhooks.
+    /// Sends the webhooks, from the daemon started again. /proc/self/exe is the running program
+    /// even after an upgrade replaced the file.
+    HelperHttpClient http_{"/proc/self/exe"};
     Notifier notifier_;          ///< Sends the alerts to the channels.
     Core core_;                  ///< The state.
     Persistence persistence_;    ///< Loads and writes the state.

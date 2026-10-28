@@ -1,7 +1,7 @@
 # marmotd as a process: against a private ubusd, driven with the `ubus` command line tool.
 find_program(UBUS_TOOL ubus REQUIRED)
 
-add_executable(marmot_integration_test marmotd_test.cc)
+add_executable(marmot_integration_test marmotd_test.cc http_helper_test.cc)
 target_compile_definitions(marmot_integration_test PRIVATE
     MARMOTD_PATH="$<TARGET_FILE:marmotd>"
     UBUS_TOOL_PATH="${UBUS_TOOL}")

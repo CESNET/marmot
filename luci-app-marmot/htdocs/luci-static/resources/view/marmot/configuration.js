@@ -161,7 +161,8 @@ return view.extend({
             return;
         }
 
-        // The request is made on the loop of marmotd, which gives up after 10 seconds.
+        // A helper process of marmotd sends the request. It gives up after 10 seconds and is
+        // killed after 15.
         for (let tries = 0; tries < 20; tries++) {
             await delay(1000);
             const now = channelsOf(await callStatus())[section_id];

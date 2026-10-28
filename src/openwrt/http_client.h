@@ -68,8 +68,9 @@ class HttpTransport {
 ///
 /// Limitation: libuclient resolves the name and connects synchronously. The timeout bounds only
 /// the connect, the lookup with getaddrinfo follows the timeouts and retries of resolv.conf, so a
-/// slow or dead DNS blocks the loop for that long. The Uloop must exist while the client and its
-/// requests do.
+/// slow or dead DNS blocks the loop for that long. The daemon therefore sends its requests with a
+/// HelperHttpClient, which runs this client in a process of its own. The Uloop must exist while
+/// the client and its requests do.
 class HttpClient final : public HttpTransport {
   public:
     /// The time that a request may wait for the connection and for the next data.

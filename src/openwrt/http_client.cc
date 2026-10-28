@@ -33,8 +33,9 @@ HttpTransport::~HttpTransport() = default;
 
 /// The TLS context of libustream-ssl, or the reason why there is none.
 ///
-/// It is created once by the first https request. A failed setup is kept until the daemon is
-/// restarted, so the library or the certificates have to be there before then.
+/// It is created once by the first https request. A failed setup is kept as long as the client
+/// lives, so the library or the certificates have to be there before then. The helper process of
+/// the daemon has a client of its own for each request, which sees them as soon as they exist.
 struct HttpClient::Tls {
     Tls() {
         ctx = uclient_new_ssl_context(&ops);

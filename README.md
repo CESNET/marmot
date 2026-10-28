@@ -54,7 +54,9 @@ by installing its package, for example `marmot-mod-snmp` for managed switches.
 
 Nothing has to be set up: every alert is written to the system log (`logread`) from the start. To
 get the alerts to a Discord channel as well, add a channel in LuCI under Services → Marmot →
-Configuration: paste the webhook URL, save and apply, then press "Send test".
+Configuration: paste the webhook URL, save and apply, then press "Send test". HTTPS needs a
+libustream-ssl variant (the default images have libustream-mbedtls, a missing one is reported in the
+status of the channel) and the CA certificates (`ca-bundle`, a dependency of the package).
 
 ### Access for other users
 

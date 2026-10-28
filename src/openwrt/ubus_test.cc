@@ -24,6 +24,7 @@ extern "C" {
 #include "openwrt/uloop.h"
 #include "tests/support/deferred_ubus_object.h"
 #include "tests/support/private_ubusd.h"
+#include "tests/support/run_loop.h"
 
 namespace marmot {
 namespace {
@@ -101,10 +102,7 @@ struct Env {
         request.data_cb = onData;
         request.complete_cb = onComplete;
         ubus_complete_request_async(context, &request);
-        const auto deadline = std::chrono::steady_clock::now() + seconds{5};
-        while (reply.status == -1 && std::chrono::steady_clock::now() < deadline) {
-            Uloop::runOnce(milliseconds{10});
-        }
+        test::runUntil([&] { return reply.status != -1; });
         if (reply.status == -1) {
             ubus_abort_request(context, &request);
         }
@@ -266,14 +264,6 @@ TEST_CASE("UbusObject leaves the bus when it is destroyed", "[ubus]") {
     CHECK(env->call("nested", BlobBuilder()).status == UBUS_STATUS_NOT_FOUND);
 }
 
-/// Runs the loop until @p done is true or five seconds passed.
-void runUntil(const bool& done) {
-    const auto deadline = std::chrono::steady_clock::now() + seconds{5};
-    while (!done && std::chrono::steady_clock::now() < deadline) {
-        Uloop::runOnce(milliseconds{10});
-    }
-}
-
 TEST_CASE("UbusConnection::call hands the reply to the callback", "[ubus]") {
     const auto env = startEnv();
     auto object = UbusObject::add(*env->server, kObject, testMethods());
@@ -293,7 +283,7 @@ TEST_CASE("UbusConnection::call hands the reply to the callback", "[ubus]") {
                                   });
     REQUIRE(call.has_value());
     CHECK_FALSE(done);
-    runUntil(done);
+    REQUIRE(test::runUntil([&] { return done; }));
     CHECK(status == UbusStatus::kOk);
     CHECK(json == "hi");
 }
@@ -312,7 +302,7 @@ TEST_CASE("UbusConnection::call reports a failed call and an empty reply", "[ubu
                                       done = true;
                                   });
     REQUIRE(call.has_value());
-    runUntil(done);
+    REQUIRE(test::runUntil([&] { return done; }));
     CHECK(status == UbusStatus::kPermissionDenied);
 }
 
@@ -340,8 +330,7 @@ TEST_CASE("a destroyed UbusCall never calls back", "[ubus]") {
     auto other = env->client->call(kObject, "nested", BlobBuilder(), seconds{5},
                                    [&](UbusStatus, const BlobView&) { later = true; });
     REQUIRE(other.has_value());
-    runUntil(later);
-    CHECK(later);
+    REQUIRE(test::runUntil([&] { return later; }));
     CHECK_FALSE(called);
 }
 
@@ -359,8 +348,7 @@ TEST_CASE("a UbusCall may be destroyed by its own callback", "[ubus]") {
                                      });
     REQUIRE(started.has_value());
     call = std::move(*started);
-    runUntil(done);
-    CHECK(done);
+    REQUIRE(test::runUntil([&] { return done; }));
     CHECK(call == nullptr);
 }
 
@@ -381,7 +369,7 @@ TEST_CASE("a call that gets no reply ends with kTimeout and an empty reply", "[u
                                      });
     REQUIRE(started.has_value());
     call = std::move(*started);
-    runUntil(done);
+    REQUIRE(test::runUntil([&] { return done; }));
     CHECK(status == UbusStatus::kTimeout);
     CHECK(call == nullptr);
 }
@@ -396,10 +384,7 @@ TEST_CASE("destroying a call before its deadline cancels the deadline", "[ubus]"
                                   [&](UbusStatus, const BlobView&) { ++calls; });
     REQUIRE(call.has_value());
     call->reset();
-    const auto end = std::chrono::steady_clock::now() + milliseconds{150};
-    while (std::chrono::steady_clock::now() < end) {
-        Uloop::runOnce(milliseconds{10});
-    }
+    test::runFor(milliseconds{150});
     CHECK(calls == 0);
 }
 
@@ -418,18 +403,12 @@ TEST_CASE("a reply before the deadline cancels it", "[ubus]") {
                                       done = true;
                                   });
     REQUIRE(call.has_value());
-    const auto limit = std::chrono::steady_clock::now() + seconds{5};
-    while ((*object)->pending() == 0 && std::chrono::steady_clock::now() < limit) {
-        Uloop::runOnce(milliseconds{10});
-    }
+    REQUIRE(test::runUntil([&] { return (*object)->pending() != 0; }));
     REQUIRE((*object)->pending() == 1);
     (*object)->complete(BlobBuilder());
-    runUntil(done);
+    REQUIRE(test::runUntil([&] { return done; }));
     // The deadline has passed by now, if the reply had not cancelled it.
-    const auto end = std::chrono::steady_clock::now() + milliseconds{700};
-    while (std::chrono::steady_clock::now() < end) {
-        Uloop::runOnce(milliseconds{10});
-    }
+    test::runFor(milliseconds{700});
     CHECK(status == UbusStatus::kOk);
     CHECK(calls == 1);
 }

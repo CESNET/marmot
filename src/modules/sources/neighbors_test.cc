@@ -24,6 +24,7 @@
 #include "tests/support/counting_ids.h"
 #include "tests/support/manual_clock.h"
 #include "tests/support/manual_timer.h"
+#include "tests/support/run_loop.h"
 
 namespace marmot {
 namespace {
@@ -177,9 +178,7 @@ TEST_CASE("the source dumps the table at the start and every minute", "[neighbor
     REQUIRE(source.start(env.context).has_value());
     CHECK(source.status().state == ModuleState::kRunning);
     CHECK(source.status().counters["dumps"] == 1);
-    for (int i = 0; i < 20; ++i) {
-        Uloop::runOnce(milliseconds{5});
-    }
+    test::runFor(milliseconds{100});
     CHECK(source.status().message.empty());
     // The IPv6 dump followed the IPv4 one, and nothing was damaged.
     CHECK(source.status().counters["dumps_done"] == 1);
@@ -189,13 +188,11 @@ TEST_CASE("the source dumps the table at the start and every minute", "[neighbor
     CHECK(source.status().counters["dumps"] == 2);
 }
 
-/// Runs the loop until the source has finished @p done dumps, or a second passed.
-void runUntilDone(const NeighborsSource& source, uint64_t done) {
-    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds{1};
-    while (source.status().counters["dumps_done"] < done &&
-           std::chrono::steady_clock::now() < end) {
-        Uloop::runOnce(milliseconds{5});
-    }
+/// Runs the loop until the source has finished @p done dumps, or a second passed. Returns whether
+/// it got there.
+bool runUntilDone(const NeighborsSource& source, uint64_t done) {
+    return test::runUntil([&] { return source.status().counters["dumps_done"] >= done; },
+                          std::chrono::seconds{1});
 }
 
 /// Reports the state of the interface `lan` on `lo` to the Inventory of @p core.
@@ -209,12 +206,12 @@ TEST_CASE("an interface that comes up makes the source dump the table", "[neighb
     env.core.inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
     NeighborsSource source;
     REQUIRE(source.start(env.context).has_value());
-    runUntilDone(source, 1);
+    REQUIRE(runUntilDone(source, 1));
     REQUIRE(source.status().counters["dumps_done"] == 1);
 
     setLan(env.core, true);
     CHECK(source.status().counters["dumps"] == 2);
-    runUntilDone(source, 2);
+    REQUIRE(runUntilDone(source, 2));
     CHECK(source.status().counters["dumps_done"] == 2);
 
     // Going down, or staying up, asks for nothing.
@@ -238,12 +235,10 @@ TEST_CASE("a dump requested while one runs follows it once", "[neighbors]") {
     setLan(env.core, false);
     setLan(env.core, true);
     CHECK(source.status().counters["dumps"] == 1);
-    runUntilDone(source, 2);
+    REQUIRE(runUntilDone(source, 2));
     CHECK(source.status().counters["dumps"] == 2);
     CHECK(source.status().counters["dumps_done"] == 2);
-    for (int i = 0; i < 20; ++i) {
-        Uloop::runOnce(milliseconds{5});
-    }
+    test::runFor(milliseconds{100});
     CHECK(source.status().counters["dumps"] == 2);
 }
 

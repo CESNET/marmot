@@ -5,6 +5,7 @@ add_library(marmot_test_support STATIC
     manual_timer.cc
     deferred_ubus_object.cc
     private_ubusd.cc
+    run_loop.cc
     temp_dir.cc
 )
 target_include_directories(marmot_test_support PUBLIC "${PROJECT_SOURCE_DIR}")
@@ -21,6 +22,7 @@ marmot_add_unit_tests(marmot_test_support_test
         manual_clock_test.cc
         manual_timer_test.cc
         private_ubusd_test.cc
+        run_loop_test.cc
         temp_dir_test.cc
     LIBRARIES
         marmot_test_support

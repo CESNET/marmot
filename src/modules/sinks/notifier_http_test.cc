@@ -12,6 +12,7 @@
 #include "openwrt/http_client.h"
 #include "openwrt/uloop.h"
 #include "tests/support/http_test_server.h"
+#include "tests/support/run_loop.h"
 
 namespace marmot {
 namespace {
@@ -43,15 +44,6 @@ struct Env {
     Env(const Env&) = delete;
     Env& operator=(const Env&) = delete;
 
-    /// Runs the loop until @p done says so, for at most five seconds.
-    template <typename Done>
-    void runUntil(Done done) {
-        const auto end = std::chrono::steady_clock::now() + seconds{5};
-        while (!done() && std::chrono::steady_clock::now() < end) {
-            Uloop::runOnce(milliseconds{5});
-        }
-    }
-
     std::unique_ptr<Uloop> loop;                   ///< Lives longest.
     std::unique_ptr<test::HttpTestServer> server;  ///< Answers the requests.
     SystemClock clock;                             ///< Real time.
@@ -82,7 +74,7 @@ TEST_CASE("a rate limit is waited out and the message goes through", "[notifier-
                        .silent = false},
          ScriptedReply{.status = 204, .headers = {}, .body = "", .silent = false}});
     env.notifier.send(message());
-    env.runUntil([&] { return env.notifier.status().front().sent == 1; });
+    REQUIRE(test::runUntil([&] { return env.notifier.status().front().sent == 1; }));
 
     const ChannelStatus status = env.notifier.status().front();
     CHECK(status.sent == 1);
@@ -98,7 +90,7 @@ TEST_CASE("a 404 drops the message and is not tried again", "[notifier-http]") {
     Env env;
     env.server->script({ScriptedReply{.status = 404, .headers = {}, .body = "", .silent = false}});
     env.notifier.send(message());
-    env.runUntil([&] { return env.notifier.status().front().dropped == 1; });
+    REQUIRE(test::runUntil([&] { return env.notifier.status().front().dropped == 1; }));
 
     const ChannelStatus status = env.notifier.status().front();
     CHECK(status.dropped == 1);
@@ -106,10 +98,7 @@ TEST_CASE("a 404 drops the message and is not tried again", "[notifier-http]") {
     CHECK(status.last_error.find("404") != std::string::npos);
     CHECK(status.last_error.find("secret-token") == std::string::npos);
     // Nothing else comes.
-    const auto end = std::chrono::steady_clock::now() + milliseconds{300};
-    while (std::chrono::steady_clock::now() < end) {
-        Uloop::runOnce(milliseconds{5});
-    }
+    test::runFor(milliseconds{300});
     CHECK(env.server->requests().size() == 1);
 }
 

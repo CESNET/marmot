@@ -14,6 +14,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "openwrt/uloop.h"
+#include "tests/support/run_loop.h"
 
 namespace marmot {
 namespace {
@@ -172,11 +173,7 @@ TEST_CASE("a neighbour dump ends with a message that says so", "[netlink]") {
         [&] { ++overruns; });
     REQUIRE(socket.has_value());
     REQUIRE((*socket)->requestDump(kGetNeigh, AF_INET).has_value());
-    const auto end = std::chrono::steady_clock::now() + seconds{5};
-    while (!done && std::chrono::steady_clock::now() < end) {
-        Uloop::runOnce(milliseconds{10});
-    }
-    CHECK(done);
+    CHECK(test::runUntil([&] { return done; }));
     CHECK(overruns == 0);
     CHECK((*socket)->damaged() == 0);
     CHECK((*socket)->kernelErrors() == 0);

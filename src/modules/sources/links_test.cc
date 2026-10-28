@@ -1,7 +1,6 @@
 #include "modules/sources/links.h"
 
 #include <chrono>
-#include <cstddef>
 #include <memory>
 #include <string>
 #include <utility>
@@ -24,6 +23,7 @@
 #include "tests/support/manual_clock.h"
 #include "tests/support/manual_timer.h"
 #include "tests/support/private_ubusd.h"
+#include "tests/support/run_loop.h"
 
 namespace marmot {
 namespace {
@@ -86,14 +86,6 @@ TEST_CASE("odd members of a dump are skipped", "[links]") {
     CHECK(states[0].prefixes[0] == prefix("10.0.0.3/8"));
 }
 
-/// Runs the loop for @p duration.
-void runFor(milliseconds duration) {
-    const auto end = std::chrono::steady_clock::now() + duration;
-    while (std::chrono::steady_clock::now() < end) {
-        Uloop::runOnce(milliseconds{5});
-    }
-}
-
 /// How long the source waits for netifd in the tests, in real time.
 constexpr milliseconds kTestTimeout{200};
 
@@ -149,7 +141,7 @@ TEST_CASE("the source reports the interfaces at the start and every minute", "[l
     env.core.inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
     env.serve(kDump);
     REQUIRE(env.source.start(env.context).has_value());
-    runFor(milliseconds{200});
+    test::runFor(milliseconds{200});
 
     const Interface* lan = env.core.inventory.interfaces().find("lan");
     REQUIRE(lan != nullptr);
@@ -162,13 +154,13 @@ TEST_CASE("the source reports the interfaces at the start and every minute", "[l
     CHECK(status.counters["interfaces"] == 2);
 
     env.timers.advance(LinksSource::kPollInterval);
-    runFor(milliseconds{200});
+    test::runFor(milliseconds{200});
     CHECK(env.calls == 2);
 
     env.source.stop();
     CHECK(env.source.status().state == ModuleState::kStopped);
     env.timers.advance(LinksSource::kPollInterval);
-    runFor(milliseconds{100});
+    test::runFor(milliseconds{100});
     CHECK(env.calls == 2);
 }
 
@@ -179,13 +171,13 @@ TEST_CASE("an interface with a name that is too long is refused and reported", "
                                {"interface":")" +
               name + R"(","up":true,"l3_device":"eth9"}]})");
     REQUIRE(env.source.start(env.context).has_value());
-    runFor(milliseconds{200});
+    test::runFor(milliseconds{200});
 
     ModuleStatus status = env.source.status();
     CHECK(status.counters["rejected"] == 1);
     // The counter is the one of the last dump, not a sum.
     env.timers.advance(LinksSource::kPollInterval);
-    runFor(milliseconds{200});
+    test::runFor(milliseconds{200});
     CHECK(env.source.status().counters["rejected"] == 1);
     CHECK(status.counters["interfaces"] == 2);
     CHECK(status.message.starts_with("network name longer than 64 bytes: nnnn"));
@@ -203,20 +195,12 @@ TEST_CASE("the source says so when netifd is not there and recovers", "[links]")
 
     env.serve(kDump);
     env.timers.advance(LinksSource::kPollInterval);
-    runFor(milliseconds{200});
+    test::runFor(milliseconds{200});
     CHECK(env.source.status().message.empty());
     CHECK(env.source.status().last_data.has_value());
     CHECK(env.source.alertTypes().empty());
     env.source.reload(ModuleConfig{});
     env.source.stop();
-}
-
-/// Runs the loop until @p object has @p count calls without a reply, or five seconds passed.
-void runUntilPending(const test::DeferredUbusObject& object, size_t count) {
-    const auto end = std::chrono::steady_clock::now() + seconds{5};
-    while (object.pending() < count && std::chrono::steady_clock::now() < end) {
-        Uloop::runOnce(milliseconds{5});
-    }
 }
 
 TEST_CASE("an unanswered question is a failure after the timeout and is asked again", "[links]") {
@@ -225,17 +209,17 @@ TEST_CASE("an unanswered question is a failure after the timeout and is asked ag
         test::DeferredUbusObject::add(*env.server, "network.interface", "dump").value_or(nullptr);
     REQUIRE(env.silent != nullptr);
     REQUIRE(env.source.start(env.context).has_value());
-    runUntilPending(*env.silent, 1);
+    REQUIRE(test::runUntil([&] { return env.silent->pending() >= 1; }));
     CHECK(env.silent->pending() == 1);
     CHECK(env.source.status().counters["failures"] == 0);
 
-    runFor(kTestTimeout * 2);
+    test::runFor(kTestTimeout * 2);
     ModuleStatus status = env.source.status();
     CHECK(status.counters["failures"] == 1);
     CHECK(status.message == "netifd did not answer network.interface dump");
 
     env.timers.advance(LinksSource::kPollInterval);
-    runUntilPending(*env.silent, 2);
+    REQUIRE(test::runUntil([&] { return env.silent->pending() >= 2; }));
     CHECK(env.source.status().counters["polls"] == 2);
     CHECK(env.silent->pending() == 2);
 }

@@ -10,20 +10,13 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "core/timer.h"
+#include "tests/support/run_loop.h"
 
 namespace marmot {
 namespace {
 
 using std::chrono::milliseconds;
 using std::chrono::seconds;
-
-/// Runs the loop for about @p duration of wall time.
-void runFor(milliseconds duration) {
-    const auto end = std::chrono::steady_clock::now() + duration;
-    while (std::chrono::steady_clock::now() < end) {
-        Uloop::runOnce(milliseconds{5});
-    }
-}
 
 TEST_CASE("uloopMilliseconds rounds up and clamps", "[uloop]") {
     using std::chrono::hours;
@@ -52,11 +45,11 @@ TEST_CASE("UloopTimer fires once after its delay", "[uloop]") {
     Fixture f;
     auto timer = f.factory.create([&] { ++f.fired; });
     timer->start(milliseconds{200});
-    runFor(milliseconds{20});
+    test::runFor(milliseconds{20});
     CHECK(f.fired == 0);
-    runFor(milliseconds{600});
+    test::runFor(milliseconds{600});
     CHECK(f.fired == 1);
-    runFor(milliseconds{30});
+    test::runFor(milliseconds{30});
     CHECK(f.fired == 1);
 }
 
@@ -69,7 +62,7 @@ TEST_CASE("UloopTimer stop and destruction cancel a pending shot", "[uloop]") {
     auto destroyed = f.factory.create([&] { ++f.fired; });
     destroyed->start(milliseconds{10});
     destroyed.reset();
-    runFor(milliseconds{60});
+    test::runFor(milliseconds{60});
     CHECK(f.fired == 0);
 }
 
@@ -78,10 +71,10 @@ TEST_CASE("UloopTimer start replaces a pending shot", "[uloop]") {
     auto timer = f.factory.create([&] { ++f.fired; });
     timer->start(milliseconds{10});
     timer->start(seconds{60});
-    runFor(milliseconds{60});
+    test::runFor(milliseconds{60});
     CHECK(f.fired == 0);
     timer->start(milliseconds{1});
-    runFor(milliseconds{60});
+    test::runFor(milliseconds{60});
     CHECK(f.fired == 1);
 }
 
@@ -99,7 +92,7 @@ TEST_CASE("UloopTimer callback may re-arm its own timer and start others", "[ulo
         }
     });
     timer->start(milliseconds{1});
-    runFor(milliseconds{100});
+    test::runFor(milliseconds{100});
     CHECK(f.fired == 3);
     CHECK(other_fired == 1);
 }
@@ -108,7 +101,7 @@ TEST_CASE("UloopTimer treats a negative delay as due now", "[uloop]") {
     Fixture f;
     auto timer = f.factory.create([&] { ++f.fired; });
     timer->start(-seconds{5});
-    runFor(milliseconds{50});
+    test::runFor(milliseconds{50});
     CHECK(f.fired == 1);
 }
 
@@ -142,16 +135,16 @@ TEST_CASE("UloopFd calls back while the descriptor is readable", "[uloop]") {
     });
     REQUIRE(watch.has_value());
 
-    runFor(milliseconds{20});
+    test::runFor(milliseconds{20});
     CHECK(f.fired == 0);
     CHECK(write(pipe_fds[1], "x", 1) == 1);
-    runFor(milliseconds{50});
+    test::runFor(milliseconds{50});
     CHECK(f.fired == 1);
 
     // After the registration is gone nothing is called.
     watch->reset();
     CHECK(write(pipe_fds[1], "x", 1) == 1);
-    runFor(milliseconds{50});
+    test::runFor(milliseconds{50});
     CHECK(f.fired == 1);
     close(pipe_fds[0]);
     close(pipe_fds[1]);

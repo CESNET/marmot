@@ -19,6 +19,7 @@
 #include "openwrt/http_client.h"
 #include "openwrt/uloop.h"
 #include "tests/support/http_test_server.h"
+#include "tests/support/run_loop.h"
 #include "tests/support/temp_dir.h"
 
 namespace marmot {
@@ -37,14 +38,6 @@ struct Env {
           server(HttpTestServer::start().value()),
           client(MARMOTD_PATH, timeout) {}
 
-    /// Runs the loop until @p done is true or five seconds passed.
-    static void runUntil(const bool& done) {
-        const auto end = std::chrono::steady_clock::now() + seconds{5};
-        while (!done && std::chrono::steady_clock::now() < end) {
-            Uloop::runOnce(milliseconds{5});
-        }
-    }
-
     /// Posts @p body to @p url with @p transport and runs the loop until the request ends.
     static HttpResult post(HttpTransport& transport, const std::string& url,
                            std::string body = "{}") {
@@ -55,7 +48,7 @@ struct Env {
                                                 result = std::move(r);
                                                 done = true;
                                             });
-        runUntil(done);
+        test::runUntil([&] { return done; });
         return result.value_or(std::unexpected("no result"));
     }
 
@@ -174,7 +167,7 @@ TEST_CASE("the loop runs while a request waits for a silent server", "[helper]")
         result = std::move(r);
         done = true;
     });
-    Env::runUntil(done);
+    CHECK(test::runUntil([&] { return done; }));
     CHECK(ticked_before_end);
     const bool failed = result && !*result;
     CHECK(failed);
@@ -186,16 +179,10 @@ TEST_CASE("destroying a request kills its helper and calls nothing", "[helper]")
     bool called = false;
     auto request = env.client.post(env.server->url(), {}, "{}", [&](HttpResult) { called = true; });
     // The helper has the request and waits for the server.
-    const auto end = std::chrono::steady_clock::now() + milliseconds{300};
-    while (std::chrono::steady_clock::now() < end) {
-        Uloop::runOnce(milliseconds{5});
-    }
+    test::runFor(milliseconds{300});
     REQUIRE_FALSE(noChildren());
     request.reset();
-    const auto later = std::chrono::steady_clock::now() + milliseconds{300};
-    while (std::chrono::steady_clock::now() < later) {
-        Uloop::runOnce(milliseconds{5});
-    }
+    test::runFor(milliseconds{300});
     CHECK_FALSE(called);
     CHECK(noChildren());
 }
@@ -208,8 +195,7 @@ TEST_CASE("the callback may destroy its request", "[helper]") {
         request.reset();
         done = true;
     });
-    Env::runUntil(done);
-    CHECK(done);
+    CHECK(test::runUntil([&] { return done; }));
     CHECK(request == nullptr);
 }
 

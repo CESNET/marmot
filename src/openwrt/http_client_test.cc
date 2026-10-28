@@ -12,6 +12,7 @@
 
 #include "openwrt/uloop.h"
 #include "tests/support/http_test_server.h"
+#include "tests/support/run_loop.h"
 
 namespace marmot {
 namespace {
@@ -35,10 +36,7 @@ struct Env {
         const auto request =
             client.post(url, {{"Content-Type", "application/json"}}, std::move(body),
                         [&](HttpResult r) { result = std::move(r); });
-        const auto end = std::chrono::steady_clock::now() + seconds{5};
-        while (!result && std::chrono::steady_clock::now() < end) {
-            Uloop::runOnce(milliseconds{5});
-        }
+        test::runUntil([&] { return result.has_value(); });
         return result.value_or(std::unexpected("no result"));
     }
 
@@ -143,10 +141,7 @@ TEST_CASE("a destroyed request never calls back", "[http]") {
     bool called = false;
     auto request = env.client.post(env.server->url(), {}, "{}", [&](HttpResult) { called = true; });
     request.reset();
-    const auto end = std::chrono::steady_clock::now() + milliseconds{150};
-    while (std::chrono::steady_clock::now() < end) {
-        Uloop::runOnce(milliseconds{5});
-    }
+    test::runFor(milliseconds{150});
     CHECK_FALSE(called);
 }
 
@@ -158,11 +153,7 @@ TEST_CASE("the callback may destroy its own request", "[http]") {
         called = true;
         request.reset();
     });
-    const auto end = std::chrono::steady_clock::now() + seconds{5};
-    while (!called && std::chrono::steady_clock::now() < end) {
-        Uloop::runOnce(milliseconds{5});
-    }
-    CHECK(called);
+    CHECK(test::runUntil([&] { return called; }));
     CHECK(request == nullptr);
     // The deferred free runs.
     Uloop::runOnce(milliseconds{10});

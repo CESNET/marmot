@@ -44,6 +44,7 @@ extern "C" {
 #include "tests/support/counting_ids.h"
 #include "tests/support/manual_clock.h"
 #include "tests/support/private_ubusd.h"
+#include "tests/support/run_loop.h"
 #include "tests/support/stored_alert.h"
 #include "tests/support/temp_dir.h"
 
@@ -171,10 +172,7 @@ struct Env {
         request.data_cb = onData;
         request.complete_cb = onComplete;
         ubus_complete_request_async(context, &request);
-        const auto deadline = std::chrono::steady_clock::now() + seconds{5};
-        while (reply.status == -1 && std::chrono::steady_clock::now() < deadline) {
-            Uloop::runOnce(milliseconds{10});
-        }
+        test::runUntil([&] { return reply.status != -1; });
         if (reply.status == -1) {
             ubus_abort_request(context, &request);
         }

@@ -21,6 +21,7 @@
 #include "tests/support/manual_clock.h"
 #include "tests/support/manual_timer.h"
 #include "tests/support/private_ubusd.h"
+#include "tests/support/run_loop.h"
 
 namespace marmot {
 namespace {
@@ -37,20 +38,10 @@ ModuleStatus statusOf(const ModuleManager& manager, const std::string& module) {
     return ModuleStatus{};
 }
 
-/// Runs the loop until @p done is true or five seconds passed.
-template <typename Done>
-void runUntil(Done done) {
-    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds{5};
-    while (!done() && std::chrono::steady_clock::now() < end) {
-        Uloop::runOnce(milliseconds{5});
-    }
-}
-
-/// Runs the loop for @p duration.
-void runFor(milliseconds duration) {
-    const auto end = std::chrono::steady_clock::now() + duration;
-    while (std::chrono::steady_clock::now() < end) {
-        Uloop::runOnce(milliseconds{5});
+/// Adds the built-in modules, created with @p connection, to @p manager.
+void addBuiltIns(ModuleManager& manager, UbusConnection& connection) {
+    for (std::unique_ptr<Module>& module : builtInModules(connection)) {
+        manager.add(std::move(module));
     }
 }
 
@@ -69,27 +60,24 @@ TEST_CASE("the neighbours are dumped again when the delayed dump of netifd bring
     REQUIRE(netifd != nullptr);
 
     ModuleManager manager(core, timers, clock);
-    for (std::unique_ptr<Module>& module : builtInModules(*client)) {
-        manager.add(std::move(module));
-    }
+    addBuiltIns(manager, *client);
     manager.apply({});
 
     // The first dump of the neighbours comes before netifd answered, and nothing follows.
-    runUntil([&] {
+    REQUIRE(test::runUntil([&] {
         return netifd->pending() == 1 && statusOf(manager, "neighbors").counters["dumps_done"] == 1;
-    });
-    runFor(milliseconds{200});
+    }));
+    test::runFor(milliseconds{200});
     REQUIRE(netifd->pending() == 1);
     CHECK(statusOf(manager, "neighbors").counters["dumps"] == 1);
 
-    const auto reply =
-        BlobBuilder::fromJson(R"({"interface":[{"interface":"lan","up":true,"l3_device":"lo"}]})");
-    REQUIRE(reply.has_value());
-    netifd->complete(*reply);
-    runUntil([&] { return statusOf(manager, "neighbors").counters["dumps_done"] == 2; });
+    netifd->complete(
+        BlobBuilder::fromJson(R"({"interface":[{"interface":"lan","up":true,"l3_device":"lo"}]})")
+            .value());
+    REQUIRE(
+        test::runUntil([&] { return statusOf(manager, "neighbors").counters["dumps_done"] == 2; }));
     CHECK(statusOf(manager, "links").counters["interfaces"] == 1);
     CHECK(statusOf(manager, "neighbors").counters["dumps"] == 2);
-    CHECK(statusOf(manager, "neighbors").counters["dumps_done"] == 2);
 }
 
 }  // namespace

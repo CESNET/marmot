@@ -509,8 +509,7 @@ UbusStatus MarmotApi::ignoreAdd(const BlobView& request, BlobBuilder& reply) con
         }
     }
     if (!valid || (!type && !subject)) {
-        return fail(reply, UbusStatus::kInvalidArgument,
-                    "give a known alert_type, a subject or both");
+        return fail(reply, UbusStatus::kInvalidArgument, "invalid alert_type, subject or both");
     }
     if (!services_.persistence.storageAvailable()) {
         return storageUnavailable(reply);

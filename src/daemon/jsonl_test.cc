@@ -335,15 +335,5 @@ TEST_CASE("a writer cannot be created in a directory that does not exist", "[jso
     CHECK_FALSE(JsonlWriter::create("/nonexistent/dir/state.jsonl").has_value());
 }
 
-TEST_CASE("readFile returns the whole file or nothing", "[jsonl]") {
-    const Fixture f;
-    const std::string big(100000, 'x');
-    f.dir.write("big", big + "\nend");
-    CHECK(readFile(f.dir.file("big")) == big + "\nend");
-    f.dir.write("empty", "");
-    CHECK(readFile(f.dir.file("empty")) == "");
-    CHECK_FALSE(readFile(f.dir.file("missing")).has_value());
-}
-
 }  // namespace
 }  // namespace marmot

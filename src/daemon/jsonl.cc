@@ -13,7 +13,6 @@
 #include <expected>
 #include <limits>
 #include <memory>
-#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -303,28 +302,6 @@ std::expected<void, std::string> JsonlWriter::commit() {
         return std::unexpected(errnoText("cannot sync the directory of " + path_));
     }
     return {};
-}
-
-std::optional<std::string> readFile(const std::string& path) {
-    const Fd file(open(path.c_str(), O_RDONLY | O_CLOEXEC));
-    if (file.get() < 0) {
-        return std::nullopt;
-    }
-    std::string content;
-    std::array<char, kBufferBytes> chunk{};
-    while (true) {
-        const ssize_t got = read(file.get(), chunk.data(), chunk.size());
-        if (got < 0 && errno == EINTR) {
-            continue;
-        }
-        if (got < 0) {
-            return std::nullopt;
-        }
-        if (got == 0) {
-            return content;
-        }
-        content.append(chunk.data(), static_cast<size_t>(got));
-    }
 }
 
 }  // namespace marmot

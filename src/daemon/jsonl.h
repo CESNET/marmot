@@ -111,8 +111,4 @@ class JsonlWriter {
     bool committed_ = false;  ///< Set when commit() renamed the file.
 };
 
-/// Reads the whole file at @p path, for the small files of /proc, or returns std::nullopt if it
-/// cannot be read.
-std::optional<std::string> readFile(const std::string& path);
-
 }  // namespace marmot

@@ -20,8 +20,8 @@
 #include "core/clock.h"
 #include "core/inventory_types.h"
 #include "core/tuning.h"
-#include "daemon/jsonl.h"
 #include "modules/sinks/notifier.h"
+#include "openwrt/file.h"
 #include "openwrt/uci.h"
 
 namespace marmot {
@@ -307,7 +307,7 @@ void readFstab(const std::string& confdir, Config& config) {
 
 /// Reads the number of kilobytes after @p key in a /proc file, in bytes.
 std::optional<uint64_t> readKilobytes(const std::string& path, std::string_view key) {
-    const auto content = readFile(path);
+    const auto content = readFile(path, kMaxSmallFileBytes);
     if (!content) {
         return std::nullopt;
     }

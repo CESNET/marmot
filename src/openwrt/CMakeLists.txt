@@ -43,6 +43,7 @@ set_target_properties(owrt_uci PROPERTIES
 
 add_library(marmot_openwrt STATIC
     blob.cc
+    file.cc
     dynamic_library.cc
     http_client.cc
     http_helper.cc
@@ -60,6 +61,7 @@ marmot_add_unit_tests(marmot_openwrt_test
     SOURCES
         blob_test.cc
         dynamic_library_test.cc
+        file_test.cc
         http_client_test.cc
         uci_test.cc
         netlink_test.cc

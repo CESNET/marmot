@@ -35,6 +35,7 @@
 #include "daemon/log.h"
 #include "daemon/serialize.h"
 #include "openwrt/blob.h"
+#include "openwrt/file.h"
 
 namespace marmot {
 
@@ -368,7 +369,7 @@ Persistence::Persistence(Core& core, const Clock& clock, TimerFactory& timers,
       last_snapshot_(started_) {}
 
 bool Persistence::mounted() const {
-    const auto text = readFile(seams_.mounts_path);
+    const auto text = readFile(seams_.mounts_path, kMaxSmallFileBytes);
     if (!text) {
         // Without the list there is no telling, and refusing to write would be worse.
         return true;

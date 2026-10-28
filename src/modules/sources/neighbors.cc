@@ -20,6 +20,9 @@
 
 #include "core/address.h"
 #include "core/clock.h"
+#include "core/core.h"
+#include "core/event_bus.h"
+#include "core/events.h"
 #include "core/module.h"
 #include "openwrt/netlink.h"
 
@@ -104,6 +107,14 @@ std::expected<void, std::string> NeighborsSource::start(Context& context) {
     socket_ = std::move(*socket);
     status_.state = ModuleState::kRunning;
     timer_ = context.timers.create([this] { dump(); });
+    // The entries of an interface that is not known yet are dropped, so the table is read again
+    // when one comes up.
+    interface_changed_ =
+        context.core.bus.subscribe<InterfaceChanged>([this](const InterfaceChanged& changed) {
+            if (changed.up) {
+                dump();
+            }
+        });
     dump();
     return {};
 }
@@ -111,9 +122,11 @@ std::expected<void, std::string> NeighborsSource::start(Context& context) {
 void NeighborsSource::reload(const ModuleConfig& /*config*/) {}
 
 void NeighborsSource::stop() {
+    interface_changed_.reset();
     timer_.reset();
     socket_.reset();
     ipv6_pending_ = false;
+    dump_again_ = false;
     dumping_ = false;
     context_ = nullptr;
     status_.state = ModuleState::kStopped;
@@ -132,11 +145,13 @@ void NeighborsSource::dump() {
     timer_->start(kDumpInterval);
     const TimePoint now = context_->clock.monotonicNow();
     // The kernel runs one dump at a time on a socket, so a dump that is running is not disturbed.
-    // A resync after lost events waits for the next regular dump then. A dump that has not ended
-    // after a whole interval is taken as lost, and the next one replaces it.
+    // The request is kept and served when it ends. A dump that has not ended after a whole
+    // interval is taken as lost, and the next one replaces it.
     if (dumping_ && now - dump_started_ < kDumpInterval) {
+        dump_again_ = true;
         return;
     }
+    dump_again_ = false;
     ++status_.counters["dumps"];
     dump_started_ = now;
     dumping_ = true;
@@ -160,6 +175,9 @@ void NeighborsSource::onMessage(const NetlinkMessage& message) {
         } else {
             dumping_ = false;
             ++status_.counters["dumps_done"];
+            if (dump_again_) {
+                dump();
+            }
         }
         return;
     }

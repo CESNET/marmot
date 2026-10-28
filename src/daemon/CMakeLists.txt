@@ -27,6 +27,7 @@ set_target_properties(marmot_daemon PROPERTIES
 marmot_add_unit_tests(marmot_daemon_test
     SOURCES
         api_test.cc
+        builtin_modules_test.cc
         config_test.cc
         jsonl_test.cc
         module_manager_test.cc

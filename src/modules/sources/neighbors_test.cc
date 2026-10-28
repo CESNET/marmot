@@ -19,6 +19,7 @@
 #include "core/core.h"
 #include "core/inventory.h"
 #include "core/module.h"
+#include "core/subject.h"
 #include "openwrt/uloop.h"
 #include "tests/support/counting_ids.h"
 #include "tests/support/manual_clock.h"
@@ -185,6 +186,64 @@ TEST_CASE("the source dumps the table at the start and every minute", "[neighbor
     CHECK(source.status().counters["malformed"] == 0);
     CHECK(source.status().counters["kernel_errors"] == 0);
     env.timers.advance(NeighborsSource::kDumpInterval);
+    CHECK(source.status().counters["dumps"] == 2);
+}
+
+/// Runs the loop until the source has finished @p done dumps, or a second passed.
+void runUntilDone(const NeighborsSource& source, uint64_t done) {
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds{1};
+    while (source.status().counters["dumps_done"] < done &&
+           std::chrono::steady_clock::now() < end) {
+        Uloop::runOnce(milliseconds{5});
+    }
+}
+
+/// Reports the state of the interface `lan` on `lo` to the Inventory of @p core.
+void setLan(Core& core, bool up) {
+    core.inventory.interfaceState(
+        InterfaceState{.network = "lan", .device = "lo", .up = up, .prefixes = {}, .members = {}});
+}
+
+TEST_CASE("an interface that comes up makes the source dump the table", "[neighbors]") {
+    Env env;
+    env.core.inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
+    NeighborsSource source;
+    REQUIRE(source.start(env.context).has_value());
+    runUntilDone(source, 1);
+    REQUIRE(source.status().counters["dumps_done"] == 1);
+
+    setLan(env.core, true);
+    CHECK(source.status().counters["dumps"] == 2);
+    runUntilDone(source, 2);
+    CHECK(source.status().counters["dumps_done"] == 2);
+
+    // Going down, or staying up, asks for nothing.
+    setLan(env.core, true);
+    setLan(env.core, false);
+    CHECK(source.status().counters["dumps"] == 2);
+
+    source.stop();
+    setLan(env.core, true);
+    CHECK(source.status().counters["dumps"] == 2);
+}
+
+TEST_CASE("a dump requested while one runs follows it once", "[neighbors]") {
+    Env env;
+    env.core.inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
+    NeighborsSource source;
+    REQUIRE(source.start(env.context).has_value());
+
+    // The first dump has not ended, so the requests wait and make one more dump.
+    setLan(env.core, true);
+    setLan(env.core, false);
+    setLan(env.core, true);
+    CHECK(source.status().counters["dumps"] == 1);
+    runUntilDone(source, 2);
+    CHECK(source.status().counters["dumps"] == 2);
+    CHECK(source.status().counters["dumps_done"] == 2);
+    for (int i = 0; i < 20; ++i) {
+        Uloop::runOnce(milliseconds{5});
+    }
     CHECK(source.status().counters["dumps"] == 2);
 }
 

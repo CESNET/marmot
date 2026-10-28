@@ -32,9 +32,6 @@ constexpr size_t kBufferBytes = size_t{64} * 1024;
 /// The size of the receive buffer in the kernel, so that a burst of events fits.
 constexpr int kReceiveBufferBytes = 256 * 1024;
 
-/// The size of the body of a dump request, which is that of struct ndmsg.
-constexpr size_t kDumpBodyBytes = 12;
-
 /// Returns @p length rounded up to the alignment of netlink.
 constexpr size_t align(size_t length) { return (length + 3U) & ~size_t{3U}; }
 
@@ -135,8 +132,10 @@ NetlinkSocket::~NetlinkSocket() {
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-std::expected<void, std::string> NetlinkSocket::requestDump(uint16_t type, uint8_t family) {
-    std::array<std::byte, sizeof(nlmsghdr) + kDumpBodyBytes> request{};
+std::expected<void, std::string> NetlinkSocket::requestDump(uint16_t type, uint8_t family,
+                                                            size_t body_bytes) {
+    // The body is zeros but for the family, which is its first byte in every rtnetlink header.
+    std::vector<std::byte> request(sizeof(nlmsghdr) + body_bytes);
     nlmsghdr header{};
     header.nlmsg_len = static_cast<uint32_t>(request.size());
     header.nlmsg_type = type;

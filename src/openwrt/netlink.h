@@ -66,9 +66,13 @@ class NetlinkSocket {
     ~NetlinkSocket();
 
     /// Asks for a dump of the entries of the message type @p type (such as RTM_GETNEIGH) of the
-    /// address @p family. The body of the request has the size of struct ndmsg, so it suits the
-    /// neighbour dumps.
-    std::expected<void, std::string> requestDump(uint16_t type, uint8_t family);
+    /// address @p family.
+    /// @param type The request type, such as RTM_GETNEIGH.
+    /// @param family The address family, the first byte of the body.
+    /// @param body_bytes The size of the fixed header after the netlink header, which is that of
+    /// the struct of the type (ndmsg for the neighbours, ifinfomsg for the links). It is
+    /// zero but for the family, so it is at least one byte.
+    std::expected<void, std::string> requestDump(uint16_t type, uint8_t family, size_t body_bytes);
 
     /// Returns how many datagrams were damaged: too long, truncated or with a bad length.
     uint64_t damaged() const { return damaged_; }

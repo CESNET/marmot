@@ -1,6 +1,8 @@
 #include "openwrt/netlink.h"
 
+#include <linux/neighbour.h>
 #include <linux/netlink.h>
+#include <linux/rtnetlink.h>
 #include <sys/socket.h>
 
 #include <array>
@@ -172,9 +174,33 @@ TEST_CASE("a neighbour dump ends with a message that says so", "[netlink]") {
         },
         [&] { ++overruns; });
     REQUIRE(socket.has_value());
-    REQUIRE((*socket)->requestDump(kGetNeigh, AF_INET).has_value());
+    REQUIRE((*socket)->requestDump(kGetNeigh, AF_INET, sizeof(ndmsg)).has_value());
     CHECK(test::runUntil([&] { return done; }));
     CHECK(overruns == 0);
+    CHECK((*socket)->damaged() == 0);
+    CHECK((*socket)->kernelErrors() == 0);
+}
+
+TEST_CASE("a link dump returns the links, loopback among them", "[netlink]") {
+    auto loop = Uloop::create();
+    REQUIRE(loop.has_value());
+    bool done = false;
+    int links = 0;
+    const std::array<unsigned, 1> groups = {RTNLGRP_LINK};
+    auto socket = NetlinkSocket::create(
+        groups,
+        [&](const NetlinkMessage& received) {
+            if (received.type == RTM_NEWLINK) {
+                ++links;
+            } else if (received.type == NLMSG_DONE) {
+                done = true;
+            }
+        },
+        [] {});
+    REQUIRE(socket.has_value());
+    REQUIRE((*socket)->requestDump(RTM_GETLINK, AF_UNSPEC, sizeof(ifinfomsg)).has_value());
+    CHECK(test::runUntil([&] { return done; }));
+    CHECK(links >= 1);
     CHECK((*socket)->damaged() == 0);
     CHECK((*socket)->kernelErrors() == 0);
 }

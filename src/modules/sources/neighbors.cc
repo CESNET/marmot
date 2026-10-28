@@ -156,7 +156,7 @@ void NeighborsSource::dump() {
     dump_started_ = now;
     dumping_ = true;
     ipv6_pending_ = true;
-    if (const auto sent = socket_->requestDump(RTM_GETNEIGH, AF_INET); !sent) {
+    if (const auto sent = socket_->requestDump(RTM_GETNEIGH, AF_INET, sizeof(ndmsg)); !sent) {
         status_.message = sent.error();
         dumping_ = false;
     } else {
@@ -168,7 +168,8 @@ void NeighborsSource::onMessage(const NetlinkMessage& message) {
     if (message.type == NLMSG_DONE) {
         if (ipv6_pending_) {
             ipv6_pending_ = false;
-            if (const auto sent = socket_->requestDump(RTM_GETNEIGH, AF_INET6); !sent) {
+            if (const auto sent = socket_->requestDump(RTM_GETNEIGH, AF_INET6, sizeof(ndmsg));
+                !sent) {
                 status_.message = sent.error();
                 dumping_ = false;
             }

@@ -58,7 +58,8 @@ struct ChannelStatus {
 /// The log line is written whatever the channels are. A message passes a channel when its severity
 /// reaches the minimum of the channel, and a resolution passes when its alert did. A Discord
 /// channel keeps a queue of 100 messages and sends one at a time. A rate limit (429) waits for the
-/// time that the server gives and tries again. A server error or a network error is tried again
+/// time that the server gives, up to an hour, and tries again, and does not change the backoff
+/// of the errors. A server error or a network error is tried again
 /// after 30 seconds, doubled each time up to 15 minutes, with no limit of attempts. Any other
 /// answer means a wrong configuration: the message is dropped and the problem recorded. A full
 /// queue drops its oldest message.
@@ -72,6 +73,8 @@ class Notifier {
     static constexpr Duration kInitialBackoff = std::chrono::seconds{30};
     /// The longest wait after failures.
     static constexpr Duration kMaxBackoff = std::chrono::minutes{15};
+    /// The longest wait that a rate limit may ask for.
+    static constexpr Duration kMaxRateLimitWait = std::chrono::hours{1};
     /// The wait after a rate limit that does not say how long.
     static constexpr Duration kDefaultRateLimitWait = std::chrono::seconds{5};
 

@@ -53,9 +53,11 @@ Duration rateLimitWait(const HttpResponse& response) {
     if (!seconds) {
         return Notifier::kDefaultRateLimitWait;
     }
+    // Clamped as a number first, so that no value can overflow the conversion.
+    const double longest = std::chrono::duration<double>(Notifier::kMaxRateLimitWait).count();
     const auto wait =
-        std::chrono::ceil<Duration>(std::chrono::duration<double>(std::min(*seconds, 3600.0)));
-    return std::clamp(wait, Duration{std::chrono::milliseconds{100}}, Notifier::kMaxBackoff);
+        std::chrono::ceil<Duration>(std::chrono::duration<double>(std::min(*seconds, longest)));
+    return std::clamp(wait, Duration{std::chrono::milliseconds{100}}, Notifier::kMaxRateLimitWait);
 }
 
 }  // namespace

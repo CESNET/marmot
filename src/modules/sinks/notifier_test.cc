@@ -202,6 +202,33 @@ TEST_CASE("a rate limit waits for the time that the server gives", "[notifier]")
     CHECK(f.first().sent == 1);
 }
 
+TEST_CASE("a rate limit may wait up to an hour, more is cut", "[notifier]") {
+    Fixture f;
+    f.discord();
+    f.notifier.send(message());
+    f.transport.respond(0, 429, "", R"({"retry_after":3600})");
+    f.timers.advance(seconds{3599});
+    CHECK(f.transport.calls.size() == 1);
+    f.timers.advance(seconds{1});
+    REQUIRE(f.transport.calls.size() == 2);
+
+    // Huge or odd values stay within the hour, the header counts without a body.
+    f.transport.respond(1, 429, "1e9");
+    f.timers.advance(Notifier::kMaxRateLimitWait - seconds{1});
+    CHECK(f.transport.calls.size() == 2);
+    f.timers.advance(seconds{1});
+    REQUIRE(f.transport.calls.size() == 3);
+    f.transport.respond(2, 429, "inf");
+    f.timers.advance(Notifier::kMaxRateLimitWait);
+    REQUIRE(f.transport.calls.size() == 4);
+
+    // A rate limit leaves the backoff of the errors alone.
+    f.transport.respond(3, 503);
+    f.timers.advance(Notifier::kInitialBackoff);
+    CHECK(f.transport.calls.size() == 5);
+    CHECK(f.first().last_error == "HTTP 503");
+}
+
 /// Fails the call @p call with a 503 and checks that the next try comes after @p wait.
 void failAndWait(Fixture& f, size_t call, Duration wait) {
     REQUIRE(f.transport.calls.size() == call + 1);

@@ -66,7 +66,8 @@ return view.extend({
 
             tdEl.lastChild.prepend(E('button', {
                 'class': 'cbi-button cbi-button-neutral',
-                'click': ui.createHandlerFn(this, 'handleTest', s, section_id)
+                'click': ui.createHandlerFn(this, 'handleTest', s, section_id),
+                'disabled': s.map.readonly || null
             }, [ _('Send test') ]), ' ');
 
             return tdEl;

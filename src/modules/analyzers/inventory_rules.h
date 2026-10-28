@@ -14,8 +14,7 @@ namespace marmot {
 
 /// The analyzer `inventory-rules`: alerts about what the Inventory learns.
 ///
-/// For now one rule: a device that is seen for the first time raises a `new_device` alert, unless
-/// the Core is still learning the network (see Core::learning()).
+/// For now one rule: a device that is seen for the first time raises a `new_device` alert.
 class InventoryRules final : public Module {
   public:
     std::string_view name() const override { return "inventory-rules"; }

@@ -595,67 +595,6 @@ TEST_CASE("user data is written at once but files with times wait for the wall t
     CHECK(exists(dir.file("alerts.jsonl")));
 }
 
-TEST_CASE("the learning start is written by the next tick and survives a restart as a wall time",
-          "[persistence]") {
-    const test::TempDir dir;
-    {
-        Node node(dir, Options());
-        REQUIRE(node.start());
-        CHECK_FALSE(exists(dir.file("user.jsonl")));
-        node.timers.advance(minutes{1});
-        CHECK(slurp(dir.file("user.jsonl"))
-                  .find("{\"type\":\"setup\",\"learning_started\":" + std::to_string(kWallStart) +
-                        "}") != std::string::npos);
-    }
-    // A later start, with a clock that is corrected once the wall time is usable.
-    Options later;
-    later.wall_start = kWallStart + 7200;
-    later.time_usable = false;
-    Node node(dir, later);
-    REQUIRE(node.start());
-    CHECK(node.core.learningStart() == Clock::WallTime{std::chrono::seconds{kWallStart}});
-    node.clock.setWallTime(node.clock.wallNow() + hours{1});
-    node.core.onWallTimeUsable();
-    CHECK(node.core.learningStart() == Clock::WallTime{std::chrono::seconds{kWallStart}});
-    CHECK(node.persistence.health().user.records_skipped == 0);
-}
-
-TEST_CASE("a learning start set before the load is written when the file has none",
-          "[persistence]") {
-    const test::TempDir dir;
-    Node node(dir, Options{.time_usable = false});
-    // As in the daemon, where the time sync may come before the storage.
-    node.core.onWallTimeUsable();
-    node.persistence.start([] {});
-    CHECK_FALSE(exists(dir.file("user.jsonl")));
-    node.timers.advance(minutes{1});
-    CHECK(slurp(dir.file("user.jsonl")).find("\"type\":\"setup\"") != std::string::npos);
-}
-
-TEST_CASE("a learning start ahead of the clock is moved back and written", "[persistence]") {
-    const test::TempDir dir;
-    dir.write("user.jsonl",
-              "{\"type\":\"header\",\"version\":1}\n"
-              "{\"type\":\"setup\",\"learning_started\":" +
-                  std::to_string(kWallStart + 100000) + "}\n");
-    Node node(dir, Options());
-    REQUIRE(node.start());
-    CHECK(node.core.learningStart() == Clock::WallTime{std::chrono::seconds{kWallStart}});
-    node.timers.advance(minutes{1});
-    CHECK(slurp(dir.file("user.jsonl")).find(std::to_string(kWallStart)) != std::string::npos);
-}
-
-TEST_CASE("a learning start that is no epoch time is skipped", "[persistence]") {
-    const test::TempDir dir;
-    dir.write("user.jsonl",
-              "{\"type\":\"header\",\"version\":1}\n"
-              "{\"type\":\"setup\",\"learning_started\":\"x\"}\n");
-    Node node(dir, Options{.time_usable = false});
-    REQUIRE(node.start());
-    CHECK_FALSE(node.core.learningStart().has_value());
-    CHECK(node.persistence.health().user.records_skipped == 1);
-}
-
 TEST_CASE("an acknowledgement is written at once", "[persistence]") {
     const test::TempDir dir;
     Node node(dir, Options());
@@ -691,8 +630,8 @@ TEST_CASE("without changes a snapshot comes every four hours", "[persistence]") 
     CHECK_FALSE(exists(dir.file("inventory.jsonl")));
     node.timers.advance(minutes{1});
     CHECK(exists(dir.file("inventory.jsonl")));
-    // The inventory and the alerts, and the user file once for the learning start.
-    CHECK(node.persistence.health().writes == 3);
+    // The inventory and the alerts.
+    CHECK(node.persistence.health().writes == 2);
 }
 
 TEST_CASE("changed intervals apply from the next run and keep a pending snapshot",

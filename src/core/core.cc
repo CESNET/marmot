@@ -30,27 +30,6 @@ void Core::onWallTimeUsable() {
     alerts.correctTimes(correction);
     offset_at_correction_ = offset;
     wall_time_usable_ = true;
-    // Only the first call starts the learning, a later sync does not move it.
-    if (!learning_start_) {
-        learning_start_ = clock_.wallNow();
-    }
-    clampLearningStart();
-}
-
-void Core::restoreLearningStart(Clock::WallTime start) {
-    learning_start_ = start;
-    clampLearningStart();
-}
-
-void Core::clampLearningStart() {
-    if (wall_time_usable_ && learning_start_ && *learning_start_ > clock_.wallNow()) {
-        learning_start_ = clock_.wallNow();
-    }
-}
-
-bool Core::learning() const {
-    return !wall_time_usable_ || !learning_start_ ||
-           clock_.wallNow() < *learning_start_ + kLearningPeriod;
 }
 
 void Core::housekeeping() {

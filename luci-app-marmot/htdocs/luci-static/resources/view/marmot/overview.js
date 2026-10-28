@@ -140,21 +140,13 @@ return view.extend({
         ]), _('No modules'));
     },
 
-    /* Shows the learning notice and the warnings of the daemon. */
+    /* Shows the warnings of the daemon. */
     updateNotices(status) {
         const notices = [];
 
         if (!status.version)
             notices.push(E('div', { 'class': 'alert-message warning' }, [
                 _('marmotd is not running.')
-            ]));
-
-        if (status.learning)
-            notices.push(E('div', { 'class': 'alert-message info' }, [
-                status.learning_until
-                    ? _('Learning the network until %s. Devices found until then are recorded without notifications.')
-                        .format(formatTime(status.learning_until))
-                    : _('Learning the network. Devices found now are recorded without notifications.')
             ]));
 
         for (const warning of status.warnings || [])

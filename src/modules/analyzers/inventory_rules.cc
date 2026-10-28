@@ -35,10 +35,6 @@ ModuleStatus InventoryRules::status() const { return status_; }
 
 void InventoryRules::onDeviceAdded(const MacAddr& mac) {
     Core& core = context_->core;
-    // New devices of the learning period are the network as it is, not news.
-    if (core.learning()) {
-        return;
-    }
     const std::string mac_text = mac.toString();
     const std::string display = core.inventory.displayName(mac);
     Details details = {{"mac", mac_text}};

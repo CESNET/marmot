@@ -5,7 +5,6 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
-#include <optional>
 #include <utility>
 
 #include "core/alert_manager.h"
@@ -25,9 +24,6 @@ class Core {
   public:
     /// How often the housekeeping runs.
     static constexpr Duration kHousekeepingInterval = std::chrono::minutes{1};
-
-    /// How long after the first use of the wall time new devices are learned without an alert.
-    static constexpr Duration kLearningPeriod = std::chrono::hours{24};
 
     /// Default size of the alert history.
     static constexpr size_t kDefaultMaxAlerts = 1000;
@@ -85,29 +81,7 @@ class Core {
     /// Tells whether onWallTimeUsable() has run.
     bool wallTimeUsable() const { return wall_time_usable_; }
 
-    /// Tells whether new devices are still being learned.
-    ///
-    /// True until the wall time is usable and a learning start is known, and then for
-    /// kLearningPeriod after that start.
-    bool learning() const;
-
-    /// Returns the wall time that the learning period started at, if it is known.
-    ///
-    /// The first onWallTimeUsable() sets it if none is known, and restoreLearningStart() replaces
-    /// it. A start that lies after the wall time is moved back to it.
-    std::optional<Clock::WallTime> learningStart() const { return learning_start_; }
-
-    /// Sets the learning start that an earlier run saved, replacing the one that
-    /// onWallTimeUsable() set before the load. It stays a wall time, the corrections of the times
-    /// do not move it.
-    void restoreLearningStart(Clock::WallTime start);
-
   private:
-    /// Moves a learning start that lies after the wall time back to it, once the wall time is
-    /// usable. An RTC that was ahead, or a saved start of a clock that was ahead, would otherwise
-    /// extend the learning.
-    void clampLearningStart();
-
     /// Calls the hook, expires presence and alert holds and, once the wall time is usable, ages
     /// out.
     void housekeeping();
@@ -115,8 +89,6 @@ class Core {
     const Clock& clock_;             ///< Reads the wall offset.
     Duration offset_at_correction_;  ///< Wall offset at the last correction, the load or start.
     bool wall_time_usable_ = false;  ///< Set by onWallTimeUsable().
-    /// When the learning period started, set once.
-    std::optional<Clock::WallTime> learning_start_;
     /// Called first by the housekeeping, may be empty.
     std::move_only_function<void()> before_housekeeping_;
     std::unique_ptr<Timer> timer_;  ///< Fires every kHousekeepingInterval.

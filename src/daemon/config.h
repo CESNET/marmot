@@ -46,7 +46,6 @@ struct Config {
     std::optional<uint64_t> max_devices;             ///< Override of the device limit.
     std::optional<uint64_t> inventory_max_kib;       ///< Override of the inventory file budget.
     std::optional<uint64_t> alerts_max_kib;          ///< Override of the alerts file budget.
-    bool setup_done = false;                         ///< Whether the user finished the setup.
     /// Advanced: time unseen until a device is offline.
     Duration offline_after = Tuning{}.offline_after;
     /// Advanced: time unseen until it is forgotten.

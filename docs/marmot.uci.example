@@ -29,9 +29,6 @@
 	#option inventory_max_kib '256'
 	#option alerts_max_kib '128'
 
-	# Set by the setup in LuCI when it is finished.
-	#option setup_done '0'
-
 	# Advanced options. The defaults suit most networks. An invalid value is skipped.
 
 	# Minutes without a sighting until a device counts as offline. Default: 10, from 2 to 1440.

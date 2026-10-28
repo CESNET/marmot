@@ -186,14 +186,6 @@ void readMain(const UciSection& section, Config& config) {
     readNumber(section, "inventory_max_kib", 64, kMaxKib, config.inventory_max_kib, config);
     readNumber(section, "alerts_max_kib", 64, kMaxKib, config.alerts_max_kib, config);
     readAdvanced(section, config);
-    if (const auto done = section.option("setup_done")) {
-        const auto value = parseBool(*done);
-        if (value) {
-            config.setup_done = *value;
-        } else {
-            config.warnings.emplace_back("option setup_done must be 0 or 1, ignored");
-        }
-    }
 }
 
 /// Reads a `module` section, which has to be named, because the name is the module.

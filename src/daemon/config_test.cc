@@ -51,7 +51,6 @@ TEST_CASE("a missing configuration gives the defaults without a warning", "[conf
     CHECK(config.networks == std::vector<std::string>{"lan"});
     CHECK(config.sensitivity == Sensitivity::kMedium);
     CHECK_FALSE(config.max_devices.has_value());
-    CHECK_FALSE(config.setup_done);
     CHECK(config.modules.empty());
     CHECK(config.warnings.empty());
 }
@@ -65,8 +64,7 @@ TEST_CASE("the main section is read", "[config]") {
               "\toption sensitivity 'high'\n"
               "\toption max_devices '300'\n"
               "\toption inventory_max_kib '512'\n"
-              "\toption alerts_max_kib '128'\n"
-              "\toption setup_done '1'\n");
+              "\toption alerts_max_kib '128'\n");
     const Config config = loadConfig(dir.path());
     CHECK(config.storage == "/mnt/usb/marmot");
     CHECK(config.networks == std::vector<std::string>{"lan", "guest"});
@@ -74,7 +72,6 @@ TEST_CASE("the main section is read", "[config]") {
     CHECK(config.max_devices == 300);
     CHECK(config.inventory_max_kib == 512);
     CHECK(config.alerts_max_kib == 128);
-    CHECK(config.setup_done);
     CHECK(config.warnings.empty());
 }
 
@@ -86,16 +83,14 @@ TEST_CASE("bad options are skipped and reported", "[config]") {
               "\toption sensitivity 'extreme'\n"
               "\toption max_devices 'many'\n"
               "\toption inventory_max_kib '10'\n"
-              "\toption alerts_max_kib '-5'\n"
-              "\toption setup_done 'maybe'\n");
+              "\toption alerts_max_kib '-5'\n");
     const Config config = loadConfig(dir.path());
     CHECK(config.storage == Config::kDefaultStorage);
     CHECK(config.sensitivity == Sensitivity::kMedium);
     CHECK_FALSE(config.max_devices.has_value());
     CHECK_FALSE(config.inventory_max_kib.has_value());
     CHECK_FALSE(config.alerts_max_kib.has_value());
-    CHECK_FALSE(config.setup_done);
-    CHECK(config.warnings.size() == 6);
+    CHECK(config.warnings.size() == 5);
 }
 
 TEST_CASE("the size options stop where their value in bytes still fits", "[config]") {

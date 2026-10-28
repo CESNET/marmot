@@ -1,6 +1,7 @@
 #include "modules/sources/links.h"
 
 #include <chrono>
+#include <cstddef>
 #include <memory>
 #include <string>
 #include <utility>
@@ -19,6 +20,7 @@
 #include "openwrt/ubus.h"
 #include "openwrt/uloop.h"
 #include "tests/support/counting_ids.h"
+#include "tests/support/deferred_ubus_object.h"
 #include "tests/support/manual_clock.h"
 #include "tests/support/manual_timer.h"
 #include "tests/support/private_ubusd.h"
@@ -92,6 +94,9 @@ void runFor(milliseconds duration) {
     }
 }
 
+/// How long the source waits for netifd in the tests, in real time.
+constexpr milliseconds kTestTimeout{200};
+
 /// A private ubusd, a server that may serve `network.interface`, and a running source on manual
 /// time.
 struct Env {
@@ -104,7 +109,7 @@ struct Env {
           core(
               clock, timers, Limits{.max_devices = 10}, [](const Alert&) {}, test::countingIds()),
           context{.core = core, .timers = timers, .clock = clock, .config = ModuleConfig{}},
-          source(*client) {}
+          source(*client, kTestTimeout) {}
 
     /// Serves `network.interface dump` with @p json, and counts the calls.
     void serve(const std::string& json) {
@@ -125,17 +130,18 @@ struct Env {
         REQUIRE(object != nullptr);
     }
 
-    std::unique_ptr<Uloop> loop;                ///< Lives longest.
-    std::unique_ptr<test::PrivateUbusd> ubusd;  ///< The bus.
-    std::unique_ptr<UbusConnection> server;     ///< Serves netifd.
-    std::unique_ptr<UbusConnection> client;     ///< Asks.
-    test::ManualClock clock;                    ///< Time of the Core and the source.
-    test::ManualTimerFactory timers{clock};     ///< Timers of the Core and the source.
-    Core core;                                  ///< Receives the observations.
-    Context context;                            ///< What the source runs with.
-    LinksSource source;                         ///< Under test.
-    std::unique_ptr<UbusObject> object;         ///< The fake netifd.
-    int calls = 0;                              ///< How often the dump was asked for.
+    std::unique_ptr<Uloop> loop;                       ///< Lives longest.
+    std::unique_ptr<test::PrivateUbusd> ubusd;         ///< The bus.
+    std::unique_ptr<UbusConnection> server;            ///< Serves netifd.
+    std::unique_ptr<UbusConnection> client;            ///< Asks.
+    test::ManualClock clock;                           ///< Time of the Core and the source.
+    test::ManualTimerFactory timers{clock};            ///< Timers of the Core and the source.
+    Core core;                                         ///< Receives the observations.
+    Context context;                                   ///< What the source runs with.
+    LinksSource source;                                ///< Under test.
+    std::unique_ptr<UbusObject> object;                ///< The fake netifd.
+    std::unique_ptr<test::DeferredUbusObject> silent;  ///< A fake netifd that never answers.
+    int calls = 0;                                     ///< How often the dump was asked for.
 };
 
 TEST_CASE("the source reports the interfaces at the start and every minute", "[links]") {
@@ -182,6 +188,35 @@ TEST_CASE("the source says so when netifd is not there and recovers", "[links]")
     CHECK(env.source.alertTypes().empty());
     env.source.reload(ModuleConfig{});
     env.source.stop();
+}
+
+/// Runs the loop until @p object has @p count calls without a reply, or five seconds passed.
+void runUntilPending(const test::DeferredUbusObject& object, size_t count) {
+    const auto end = std::chrono::steady_clock::now() + seconds{5};
+    while (object.pending() < count && std::chrono::steady_clock::now() < end) {
+        Uloop::runOnce(milliseconds{5});
+    }
+}
+
+TEST_CASE("an unanswered question is a failure after the timeout and is asked again", "[links]") {
+    Env env;
+    env.silent =
+        test::DeferredUbusObject::add(*env.server, "network.interface", "dump").value_or(nullptr);
+    REQUIRE(env.silent != nullptr);
+    REQUIRE(env.source.start(env.context).has_value());
+    runUntilPending(*env.silent, 1);
+    CHECK(env.silent->pending() == 1);
+    CHECK(env.source.status().counters["failures"] == 0);
+
+    runFor(kTestTimeout * 2);
+    ModuleStatus status = env.source.status();
+    CHECK(status.counters["failures"] == 1);
+    CHECK(status.message == "netifd did not answer network.interface dump");
+
+    env.timers.advance(LinksSource::kPollInterval);
+    runUntilPending(*env.silent, 2);
+    CHECK(env.source.status().counters["polls"] == 2);
+    CHECK(env.silent->pending() == 2);
 }
 
 }  // namespace

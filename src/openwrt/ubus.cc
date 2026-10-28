@@ -3,10 +3,14 @@
 extern "C" {
 #include <libubox/blob.h>
 #include <libubox/blobmsg.h>
+#include <libubox/uloop.h>
 #include <libubus.h>
 #include <ubusmsg.h>
 }
 
+#include <algorithm>
+#include <chrono>
+#include <climits>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -18,6 +22,7 @@ extern "C" {
 #include <utility>
 #include <vector>
 
+#include "core/clock.h"
 #include "openwrt/blob.h"
 
 namespace marmot {
@@ -37,6 +42,8 @@ int toUbusCode(UbusStatus status) {
             return UBUS_STATUS_PERMISSION_DENIED;
         case UbusStatus::kNotSupported:
             return UBUS_STATUS_NOT_SUPPORTED;
+        case UbusStatus::kTimeout:
+            return UBUS_STATUS_TIMEOUT;
         case UbusStatus::kUnknownError:
             break;
     }
@@ -57,6 +64,8 @@ UbusStatus fromUbusCode(int code) {
             return UbusStatus::kPermissionDenied;
         case UBUS_STATUS_NOT_SUPPORTED:
             return UbusStatus::kNotSupported;
+        case UBUS_STATUS_TIMEOUT:
+            return UbusStatus::kTimeout;
         default:
             break;
     }
@@ -97,15 +106,29 @@ struct UbusCall::Impl : ubus_request {
         std::memcpy(self.reply.data(), message, blob_pad_len(message));
     }
 
-    /// Ends the call: hands the reply to the callback, which may destroy the call.
+    /// Ends the call with the code that libubus reports.
     static void onComplete(ubus_request* request, int code) {
         Impl& self = *static_cast<Impl*>(request);
-        self.finished = true;
+        uloop_timeout_cancel(&self.deadline);
+        self.finish(fromUbusCode(code));
+    }
+
+    /// Ends the call that got no reply in time. Aborting sends nothing and runs no callback.
+    static void onDeadline(uloop_timeout* timer) {
+        Impl& self = *static_cast<Deadline*>(timer)->impl;
+        ubus_abort_request(self.owner, &self);
+        self.reply.clear();
+        self.finish(UbusStatus::kTimeout);
+    }
+
+    /// Hands the reply to the callback, which may destroy the call.
+    void finish(UbusStatus status) {
+        finished = true;
         // Moved out, because the callback may destroy this struct and itself with it.
-        UbusConnection::CallCallback callback = std::move(self.callback);
-        std::vector<uint32_t> reply = std::move(self.reply);
+        UbusConnection::CallCallback done = std::move(callback);
+        std::vector<uint32_t> data = std::move(reply);
         const blob_attr* head =
-            reply.empty() ? nullptr : reinterpret_cast<const blob_attr*>(reply.data());
+            data.empty() ? nullptr : reinterpret_cast<const blob_attr*>(data.data());
         std::optional<BlobView> view = BlobView::parse(head);
         if (!view) {
             // A reply that is not well formed counts as no reply.
@@ -113,19 +136,26 @@ struct UbusCall::Impl : ubus_request {
         }
         // An empty table always parses, the check only keeps the optional honest.
         if (view) {
-            callback(fromUbusCode(code), *view);
+            done(status, *view);
         }
     }
+
+    /// The deadline timer, which knows its call so that the C callback can find it again.
+    struct Deadline : uloop_timeout {
+        Impl* impl = nullptr;  ///< The call that this timer belongs to.
+    };
 
     ubus_context* owner = nullptr;          ///< Connection that the request was sent on.
     UbusConnection::CallCallback callback;  ///< Receives the end of the call.
     std::vector<uint32_t> reply;            ///< Copy of the reply data, empty if there was none.
-    bool finished = false;  ///< Whether onComplete() ran, so the request is not pending.
+    bool finished = false;  ///< Whether the call ended, so the request is not pending.
+    Deadline deadline{};    ///< Ends the call with kTimeout if no reply comes.
 };
 
 UbusCall::UbusCall(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
 
 UbusCall::~UbusCall() {
+    uloop_timeout_cancel(&impl_->deadline);
     // Aborting does not run the completion callback.
     if (!impl_->finished) {
         ubus_abort_request(impl_->owner, impl_.get());
@@ -134,7 +164,7 @@ UbusCall::~UbusCall() {
 
 std::expected<std::unique_ptr<UbusCall>, UbusStatus> UbusConnection::call(
     const std::string& object, std::string_view method, const BlobBuilder& arguments,
-    CallCallback callback) {
+    Duration timeout, CallCallback callback) {
     uint32_t id = 0;
     if (ubus_lookup_id(context_, object.c_str(), &id) != 0) {
         return std::unexpected(UbusStatus::kNotFound);
@@ -150,6 +180,10 @@ std::expected<std::unique_ptr<UbusCall>, UbusStatus> UbusConnection::call(
     impl->data_cb = &UbusCall::Impl::onData;
     impl->complete_cb = &UbusCall::Impl::onComplete;
     ubus_complete_request_async(context_, impl.get());
+    impl->deadline.impl = impl.get();
+    impl->deadline.cb = &UbusCall::Impl::onDeadline;
+    const auto ms = std::chrono::ceil<std::chrono::milliseconds>(timeout).count();
+    uloop_timeout_set(&impl->deadline, static_cast<int>(std::clamp<int64_t>(ms, 1, INT_MAX)));
     return std::unique_ptr<UbusCall>(new UbusCall(std::move(impl)));
 }
 

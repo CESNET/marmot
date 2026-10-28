@@ -8,6 +8,7 @@
 #include <string_view>
 #include <vector>
 
+#include "core/clock.h"
 #include "openwrt/blob.h"
 #include "openwrt/c_types.h"
 
@@ -20,6 +21,7 @@ enum class UbusStatus : uint8_t {
     kNotFound,          ///< The thing that the request names does not exist.
     kPermissionDenied,  ///< The request is not allowed.
     kNotSupported,      ///< The method cannot do this now.
+    kTimeout,           ///< The call got no reply in time.
     kUnknownError,      ///< Anything else.
 };
 
@@ -47,14 +49,17 @@ class UbusConnection {
 
     /// Calls @p method of @p object without waiting, and runs @p callback once when it ends.
     ///
-    /// The callback never runs before this function returns. Destroying the result before then
-    /// cancels the call, and the callback does not run. The lookup of the object is synchronous
-    /// and may run the callbacks of other pending calls.
+    /// libubus has no deadline of its own, so a call that gets no reply within @p timeout is
+    /// aborted and ends with kTimeout and an empty reply. The callback never runs before this
+    /// function returns. Destroying the result before the callback ran cancels the call, and the
+    /// callback does not run. The lookup of the object is synchronous and may run the callbacks of
+    /// other pending calls.
     /// @return The pending call, or kNotFound if the object is not on the bus, or kUnknownError
     /// if the request could not be sent.
     std::expected<std::unique_ptr<UbusCall>, UbusStatus> call(const std::string& object,
                                                               std::string_view method,
                                                               const BlobBuilder& arguments,
+                                                              Duration timeout,
                                                               CallCallback callback);
 
     /// Returns the libubus context, for the other wrappers and for tests.

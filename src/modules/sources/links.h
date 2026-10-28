@@ -30,9 +30,14 @@ class LinksSource final : public Module {
   public:
     /// How often netifd is asked.
     static constexpr Duration kPollInterval = std::chrono::seconds{60};
+    /// How long netifd has to answer, shorter than the poll interval.
+    static constexpr Duration kCallTimeout = std::chrono::seconds{10};
 
-    /// Creates the source, which asks @p connection. The connection must outlive the source.
-    explicit LinksSource(UbusConnection& connection) : connection_(connection) {}
+    /// Creates the source, which asks @p connection.
+    /// @param connection Where netifd is asked, it must outlive the source.
+    /// @param call_timeout How long netifd has to answer, a parameter for the tests.
+    explicit LinksSource(UbusConnection& connection, Duration call_timeout = kCallTimeout)
+        : connection_(connection), call_timeout_(call_timeout) {}
 
     std::string_view name() const override { return "links"; }
     std::expected<void, std::string> start(Context& context) override;
@@ -48,6 +53,7 @@ class LinksSource final : public Module {
     void onReply(UbusStatus status, const BlobView& reply);
 
     UbusConnection& connection_;      ///< Where netifd is asked.
+    Duration call_timeout_;           ///< How long netifd has to answer.
     Context* context_ = nullptr;      ///< Set while running.
     std::unique_ptr<Timer> timer_;    ///< Runs poll() every kPollInterval.
     std::unique_ptr<UbusCall> call_;  ///< The open question, if any.

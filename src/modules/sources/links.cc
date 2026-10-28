@@ -99,7 +99,7 @@ void LinksSource::poll() {
     }
     ++status_.counters["polls"];
     auto call = connection_.call(
-        "network.interface", "dump", BlobBuilder(),
+        "network.interface", "dump", BlobBuilder(), call_timeout_,
         [this](UbusStatus result, const BlobView& reply) { onReply(result, reply); });
     if (!call) {
         ++status_.counters["failures"];
@@ -115,7 +115,9 @@ void LinksSource::onReply(UbusStatus status, const BlobView& reply) {
     call_.reset();
     if (status != UbusStatus::kOk) {
         ++status_.counters["failures"];
-        status_.message = "network.interface dump failed";
+        status_.message = status == UbusStatus::kTimeout
+                              ? "netifd did not answer network.interface dump"
+                              : "network.interface dump failed";
         return;
     }
     const std::vector<InterfaceState> states = parseInterfaceDump(reply);

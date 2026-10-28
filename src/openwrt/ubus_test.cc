@@ -22,6 +22,7 @@ extern "C" {
 
 #include "openwrt/blob.h"
 #include "openwrt/uloop.h"
+#include "tests/support/deferred_ubus_object.h"
 #include "tests/support/private_ubusd.h"
 
 namespace marmot {
@@ -283,7 +284,7 @@ TEST_CASE("UbusConnection::call hands the reply to the callback", "[ubus]") {
     std::string json;
     const auto arguments = BlobBuilder::fromJson(R"({"text":"hi","n":1})");
     REQUIRE(arguments.has_value());
-    auto call = env->client->call(kObject, "echo", *arguments,
+    auto call = env->client->call(kObject, "echo", *arguments, seconds{5},
                                   [&](UbusStatus result, const BlobView& reply) {
                                       status = result;
                                       const auto text = reply.find("text");
@@ -304,7 +305,7 @@ TEST_CASE("UbusConnection::call reports a failed call and an empty reply", "[ubu
 
     bool done = false;
     UbusStatus status = UbusStatus::kOk;
-    auto call = env->client->call(kObject, "denied", BlobBuilder(),
+    auto call = env->client->call(kObject, "denied", BlobBuilder(), seconds{5},
                                   [&](UbusStatus result, const BlobView& reply) {
                                       status = result;
                                       CHECK(reply.children().empty());
@@ -318,7 +319,7 @@ TEST_CASE("UbusConnection::call reports a failed call and an empty reply", "[ubu
 TEST_CASE("UbusConnection::call reports a missing object at once", "[ubus]") {
     const auto env = startEnv();
     bool called = false;
-    const auto call = env->client->call(kObject, "echo", BlobBuilder(),
+    const auto call = env->client->call(kObject, "echo", BlobBuilder(), seconds{5},
                                         [&](UbusStatus, const BlobView&) { called = true; });
     REQUIRE_FALSE(call.has_value());
     CHECK(call.error() == UbusStatus::kNotFound);
@@ -331,12 +332,12 @@ TEST_CASE("a destroyed UbusCall never calls back", "[ubus]") {
     REQUIRE(object.has_value());
 
     bool called = false;
-    auto call = env->client->call(kObject, "nested", BlobBuilder(),
+    auto call = env->client->call(kObject, "nested", BlobBuilder(), seconds{5},
                                   [&](UbusStatus, const BlobView&) { called = true; });
     REQUIRE(call.has_value());
     call->reset();
     bool later = false;
-    auto other = env->client->call(kObject, "nested", BlobBuilder(),
+    auto other = env->client->call(kObject, "nested", BlobBuilder(), seconds{5},
                                    [&](UbusStatus, const BlobView&) { later = true; });
     REQUIRE(other.has_value());
     runUntil(later);
@@ -351,16 +352,86 @@ TEST_CASE("a UbusCall may be destroyed by its own callback", "[ubus]") {
 
     bool done = false;
     std::unique_ptr<UbusCall> call;
-    auto started =
-        env->client->call(kObject, "nested", BlobBuilder(), [&](UbusStatus, const BlobView&) {
-            call.reset();
-            done = true;
-        });
+    auto started = env->client->call(kObject, "nested", BlobBuilder(), seconds{5},
+                                     [&](UbusStatus, const BlobView&) {
+                                         call.reset();
+                                         done = true;
+                                     });
     REQUIRE(started.has_value());
     call = std::move(*started);
     runUntil(done);
     CHECK(done);
     CHECK(call == nullptr);
+}
+
+TEST_CASE("a call that gets no reply ends with kTimeout and an empty reply", "[ubus]") {
+    const auto env = startEnv();
+    auto object = test::DeferredUbusObject::add(*env->server, kObject, "late");
+    REQUIRE(object.has_value());
+
+    bool done = false;
+    UbusStatus status = UbusStatus::kOk;
+    std::unique_ptr<UbusCall> call;
+    auto started = env->client->call(kObject, "late", BlobBuilder(), milliseconds{50},
+                                     [&](UbusStatus result, const BlobView& reply) {
+                                         status = result;
+                                         CHECK(reply.children().empty());
+                                         call.reset();
+                                         done = true;
+                                     });
+    REQUIRE(started.has_value());
+    call = std::move(*started);
+    runUntil(done);
+    CHECK(status == UbusStatus::kTimeout);
+    CHECK(call == nullptr);
+}
+
+TEST_CASE("destroying a call before its deadline cancels the deadline", "[ubus]") {
+    const auto env = startEnv();
+    auto object = test::DeferredUbusObject::add(*env->server, kObject, "late");
+    REQUIRE(object.has_value());
+
+    int calls = 0;
+    auto call = env->client->call(kObject, "late", BlobBuilder(), milliseconds{30},
+                                  [&](UbusStatus, const BlobView&) { ++calls; });
+    REQUIRE(call.has_value());
+    call->reset();
+    const auto end = std::chrono::steady_clock::now() + milliseconds{150};
+    while (std::chrono::steady_clock::now() < end) {
+        Uloop::runOnce(milliseconds{10});
+    }
+    CHECK(calls == 0);
+}
+
+TEST_CASE("a reply before the deadline cancels it", "[ubus]") {
+    const auto env = startEnv();
+    auto object = test::DeferredUbusObject::add(*env->server, kObject, "late");
+    REQUIRE(object.has_value());
+
+    int calls = 0;
+    bool done = false;
+    UbusStatus status = UbusStatus::kUnknownError;
+    auto call = env->client->call(kObject, "late", BlobBuilder(), milliseconds{500},
+                                  [&](UbusStatus result, const BlobView&) {
+                                      status = result;
+                                      ++calls;
+                                      done = true;
+                                  });
+    REQUIRE(call.has_value());
+    const auto limit = std::chrono::steady_clock::now() + seconds{5};
+    while ((*object)->pending() == 0 && std::chrono::steady_clock::now() < limit) {
+        Uloop::runOnce(milliseconds{10});
+    }
+    REQUIRE((*object)->pending() == 1);
+    (*object)->complete(BlobBuilder());
+    runUntil(done);
+    // The deadline has passed by now, if the reply had not cancelled it.
+    const auto end = std::chrono::steady_clock::now() + milliseconds{700};
+    while (std::chrono::steady_clock::now() < end) {
+        Uloop::runOnce(milliseconds{10});
+    }
+    CHECK(status == UbusStatus::kOk);
+    CHECK(calls == 1);
 }
 
 TEST_CASE("UbusConnection reports a socket that nobody listens on", "[ubus]") {

@@ -1186,6 +1186,72 @@ TEST_CASE("a damaged user file is kept as it is and never written", "[persistenc
     CHECK(exists(dir.file("inventory.jsonl")));
 }
 
+/// Checks that the good records of the user file in @p node are restored and that the file is
+/// corrupt for @p detail.
+void checkUserRestored(const Node& node, const std::string& detail) {
+    const FileHealth& user = node.persistence.health().user;
+    CHECK(user.load == LoadState::kCorrupt);
+    CHECK(user.detail == detail);
+    CHECK(user.records_skipped == 1);
+    CHECK(node.core.inventory.annotations().size() == 1);
+    CHECK_FALSE(node.core.alerts.ignoreRules().empty());
+}
+
+/// Loads a `user.jsonl` of two good records and @p records, with room for @p restore_annotations
+/// annotations, and checks that what is good is restored, the file is corrupt for @p detail and
+/// it is kept as it is.
+void checkUserKept(const std::string& records, size_t restore_annotations,
+                   const std::string& detail) {
+    const test::TempDir dir;
+    const std::string text =
+        "{\"type\":\"header\",\"version\":1}\n"
+        "{\"type\":\"annotation\",\"mac\":\"02:00:00:00:00:01\",\"name\":\"A\"}\n"
+        "{\"type\":\"ignore\",\"id\":1,\"alert_type\":\"scan\"}\n" +
+        records;
+    dir.write("user.jsonl", text);
+    Node node(dir, Options{.restore_annotations = restore_annotations});
+    REQUIRE(node.start());
+    checkUserRestored(node, detail);
+
+    const auto refused = node.persistence.userChanged();
+    REQUIRE_FALSE(refused.has_value());
+    CHECK(refused.error() == "user data could not be completely restored");
+    node.core.onWallTimeUsable();
+    node.persistence.flush();
+    CHECK(slurp(dir.file("user.jsonl")) == text);
+}
+
+TEST_CASE("a user record that cannot be restored keeps the file as it is", "[persistence]") {
+    checkUserKept(R"({"type":"annotation","mac":"nonsense"})"
+                  "\n",
+                  500, "an annotation is not valid");
+    checkUserKept(R"({"type":"annotation","mac":"02:00:00:00:00:02","name":"B"})"
+                  "\n",
+                  1, "an annotation cannot be restored");
+    checkUserKept(R"({"type":"ignore","id":9,"alert_type":"nonsense"})"
+                  "\n",
+                  500, "an ignore rule is not valid");
+    checkUserKept(R"({"type":"ignore","id":9,"subject":{"kind":"network","network":")" +
+                      std::string(65, 'n') +
+                      R"("}})"
+                      "\n",
+                  500, "an ignore rule is not valid");
+    checkUserKept(R"({"type":"mystery"})"
+                  "\n",
+                  500, "a record has an unknown type");
+    checkUserKept(R"({"id":1})"
+                  "\n",
+                  500, "a record has an unknown type");
+    // The good rule and these fill the limit, and the last one is over it.
+    std::string rules;
+    for (size_t i = 0; i < AlertManager::kMaxIgnoreRules; ++i) {
+        rules += R"({"type":"ignore","id":)" + std::to_string(i + 2) +
+                 R"(,"alert_type":"scan"})"
+                 "\n";
+    }
+    checkUserKept(rules, 500, "an ignore rule cannot be restored");
+}
+
 /// Returns a reader that fails the read of the file @p name after it handed over @p records
 /// records (none means a failure to open), and reads the other files as usual.
 ReadJsonlFn failingReader(const std::string& name, size_t records) {

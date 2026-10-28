@@ -159,21 +159,37 @@ void noteRead(const JsonlResult& result, FileHealth& health) {
 
 /// Loads `user.jsonl` from @p dir into @p core, the ignore rules at most
 /// AlertManager::kMaxIgnoreRules of them.
+///
+/// A record that cannot be restored is counted, and makes the file corrupt, so that it is kept as
+/// it is instead of being rewritten without the record.
 FileHealth loadUser(const ReadJsonlFn& read, const std::string& dir, Core& core) {
     FileHealth health;
     health.load = LoadState::kLoaded;
+    std::string problem;  // The first record that could not be restored.
+    const auto skip = [&](const char* detail) {
+        ++health.records_skipped;
+        if (problem.empty()) {
+            problem = detail;
+        }
+    };
     const JsonlResult result = read(dir + "/user.jsonl", [&](const BlobView& record) {
         const std::string type = typeOf(record);
         if (type == "annotation") {
             auto item = annotationFromBlob(record);
-            if (!item || !core.inventory.restoreAnnotation(item->first, std::move(item->second))) {
-                ++health.records_skipped;
+            if (!item) {
+                skip("an annotation is not valid");
+            } else if (!core.inventory.restoreAnnotation(item->first, std::move(item->second))) {
+                skip("an annotation cannot be restored");
             }
         } else if (type == "ignore") {
             auto rule = ignoreRuleFromBlob(record);
-            if (!rule || !core.alerts.restoreRule(std::move(*rule))) {
-                ++health.records_skipped;
+            if (!rule) {
+                skip("an ignore rule is not valid");
+            } else if (!core.alerts.restoreRule(std::move(*rule))) {
+                skip("an ignore rule cannot be restored");
             }
+        } else if (type != "header") {
+            skip("a record has an unknown type");
         }
         return true;
     });
@@ -182,6 +198,10 @@ FileHealth loadUser(const ReadJsonlFn& read, const std::string& dir, Core& core)
         return health;
     }
     noteRead(result, health);
+    if (health.load == LoadState::kLoaded && !problem.empty()) {
+        health.load = LoadState::kCorrupt;
+        health.detail = problem;
+    }
     return health;
 }
 
@@ -477,7 +497,8 @@ void Persistence::loadAll() {
         health_.previous_started = wallTimeOf(*started);
     }
     if (health_.user.load == LoadState::kCorrupt) {
-        logError("user.jsonl is damaged and kept for recovery: " + health_.user.detail);
+        logError("user data could not be completely restored, user.jsonl is kept: " +
+                 health_.user.detail);
     }
     if (health_.inventory.load == LoadState::kCorrupt) {
         logError("inventory.jsonl is damaged, restored what could be read: " +
@@ -692,7 +713,7 @@ std::expected<void, std::string> Persistence::userChanged() {
         return std::unexpected("storage unavailable");
     }
     if (!userWritable()) {
-        return std::unexpected("user.jsonl is damaged and kept for recovery");
+        return std::unexpected("user data could not be completely restored");
     }
     if (!saveUser()) {
         return std::unexpected(health_.last_error);

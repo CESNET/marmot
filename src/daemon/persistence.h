@@ -33,7 +33,7 @@ enum class LoadState : uint8_t {
     kNotLoaded,  ///< Nothing was loaded yet.
     kNew,        ///< The file does not exist.
     kLoaded,     ///< Loaded from the file.
-    kCorrupt,    ///< The file is damaged, and only what could be read was loaded.
+    kCorrupt,    ///< The file is damaged or has records that were not restored.
 };
 
 /// What loading one file did.
@@ -140,9 +140,10 @@ bool storageMounted(const std::string& storage, const std::vector<std::string>& 
 /// cannot be read is left out and counted, and any problem with a file (a bad line, a failure to
 /// read) is reported as damage, with what could be read restored all the same. A damaged
 /// `inventory.jsonl` or `alerts.jsonl` is replaced by the next write, what it held is gathered
-/// again. A damaged `user.jsonl` holds what cannot be gathered again, so it is kept for a repair
-/// by hand: it is reported and never written, and userWritable() is false, so the calls of the
-/// API that change user data refuse.
+/// again. `user.jsonl` holds what cannot be gathered again, so a damaged one, or one with a record
+/// that cannot be restored (not valid, over a limit, of an unknown type), is kept for a repair by
+/// hand: it is reported and never written, and userWritable() is false, so the calls of the API
+/// that change user data refuse.
 ///
 /// A record that is longer than a line may be is left out and counted, and does not stop the
 /// others. The API that sets annotations must keep its fields far below that.
@@ -212,7 +213,7 @@ class Persistence {
     bool storageAvailable() const { return state_ == StorageState::kReady; }
 
     /// Tells whether `user.jsonl` can be written: the storage is ready and the file was not found
-    /// damaged when it was loaded.
+    /// damaged or incompletely restored when it was loaded.
     bool userWritable() const {
         return storageAvailable() && health_.user.load != LoadState::kCorrupt;
     }

@@ -647,7 +647,7 @@ TEST_CASE("a damaged user file blocks the calls that change user data", "[api]")
     const Reply set = env->callWith("device_set", R"({"mac":"02:00:00:00:00:01","name":"x"})");
     CHECK(set.status == UBUS_STATUS_NOT_SUPPORTED);
     CHECK(
-        stringAt(set.view(), {"error"}).starts_with("user.jsonl is damaged and kept for recovery"));
+        stringAt(set.view(), {"error"}).starts_with("user data could not be completely restored"));
     CHECK(env->callWith("ignore_add", R"({"alert_type":"scan"})").status ==
           UBUS_STATUS_NOT_SUPPORTED);
     CHECK(env->callWith("ignore_del", R"({"id":1})").status == UBUS_STATUS_NOT_SUPPORTED);

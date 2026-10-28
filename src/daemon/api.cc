@@ -41,11 +41,11 @@ UbusStatus storageUnavailable(BlobBuilder& reply) {
     return fail(reply, UbusStatus::kNotSupported, "storage unavailable");
 }
 
-/// Answers a call that changes user data while `user.jsonl` is damaged and not written.
+/// Answers a call that changes user data while `user.jsonl` is kept as it is.
 UbusStatus userFileDamaged(BlobBuilder& reply) {
     return fail(reply, UbusStatus::kNotSupported,
-                "user.jsonl is damaged and kept for recovery: fix or remove it, then restart "
-                "marmotd");
+                "user data could not be completely restored: fix or remove user.jsonl, then "
+                "restart marmotd");
 }
 
 /// Answers a call whose change is made in RAM but could not be written.

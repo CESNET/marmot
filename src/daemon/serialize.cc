@@ -354,7 +354,8 @@ void toBlob(const Interface& interface, const Clock& clock, BlobBuilder& out) {
 
 std::optional<Interface> interfaceFromBlob(const BlobView& in, const LoadTimes& times) {
     std::string network = getString(in, "network");
-    if (network.empty()) {
+    // The name is an identity, so a longer one is not restored instead of cut.
+    if (network.empty() || network.size() > kMaxTextBytes) {
         return std::nullopt;
     }
     Interface interface(std::move(network));

@@ -223,6 +223,15 @@ TEST_CASE("bad network names are skipped and the rest are kept", "[config]") {
     CHECK(warned(config, "bad name"));
 }
 
+TEST_CASE("a network name above 64 bytes is skipped with a warning", "[config]") {
+    const test::TempDir dir;
+    dir.write("marmot", "config main\n\tlist network '" + std::string(64, 'n') +
+                            "'\n\tlist network '" + std::string(65, 'n') + "'\n");
+    const Config config = loadConfig(dir.path());
+    CHECK(config.networks == std::vector<std::string>{std::string(64, 'n')});
+    CHECK(warned(config, "longer than 64 bytes"));
+}
+
 TEST_CASE("module sections give the settings of the modules", "[config]") {
     const test::TempDir dir;
     dir.write(

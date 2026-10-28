@@ -62,7 +62,8 @@ std::optional<Port> portFromBlob(const BlobView& in, const LoadTimes& times);
 /// Adds the members of @p interface with its up timeline and the prefixes it had.
 void toBlob(const Interface& interface, const Clock& clock, BlobBuilder& out);
 
-/// Reads an interface, or returns std::nullopt without a `network`.
+/// Reads an interface, or returns std::nullopt without a `network` or with one longer than
+/// kMaxTextBytes.
 std::optional<Interface> interfaceFromBlob(const BlobView& in, const LoadTimes& times);
 
 /// Adds the annotation of the device @p mac.

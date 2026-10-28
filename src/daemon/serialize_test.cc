@@ -322,6 +322,26 @@ TEST_CASE("an interface survives the blob and the JSON line", "[serialize]") {
     CHECK(restored.prefixes.empty());
 }
 
+TEST_CASE("the network of an interface may have 64 bytes and no more", "[serialize]") {
+    const Fixture f;
+    for (const size_t length : {size_t{64}, size_t{65}}) {
+        BlobBuilder line;
+        line.addString("network", std::string(length, 'n'));
+        CHECK(
+            interfaceFromBlob(line.view(), LoadTimes{.offset = f.clock.wallOffset()}).has_value() ==
+            (length == 64));
+    }
+}
+
+TEST_CASE("an interface with a name of 64 bytes survives the JSON line", "[serialize]") {
+    const Fixture f;
+    const Interface interface(std::string(64, 'n'));
+    const BlobBuilder line = roundTrip([&](BlobBuilder& out) { toBlob(interface, f.clock, out); });
+    const auto restored = interfaceFromBlob(line.view(), LoadTimes{.offset = f.clock.wallOffset()});
+    REQUIRE(restored.has_value());
+    CHECK(restored.value_or(Interface("")).network == std::string(64, 'n'));
+}
+
 TEST_CASE("an annotation survives the blob and the JSON line", "[serialize]") {
     const UserAnnotation annotation{.name = "Printer", .important = true, .description = "hall"};
     const BlobBuilder line = roundTrip([&](BlobBuilder& out) { toBlob(mac(9), annotation, out); });

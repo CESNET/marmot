@@ -1,5 +1,6 @@
 #include "modules/sources/links.h"
 
+#include <cstddef>
 #include <expected>
 #include <memory>
 #include <optional>
@@ -10,13 +11,18 @@
 
 #include "core/address.h"
 #include "core/inventory.h"
+#include "core/inventory_types.h"
 #include "core/module.h"
+#include "core/utf8.h"
 #include "openwrt/blob.h"
 #include "openwrt/ubus.h"
 
 namespace marmot {
 
 namespace {
+
+/// How much of a refused network name the message shows.
+constexpr size_t kMessageNameBytes = 24;
 
 /// Returns the string member @p key of @p table, empty if there is none.
 std::string stringOf(const BlobView& table, std::string_view key) {
@@ -121,12 +127,22 @@ void LinksSource::onReply(UbusStatus status, const BlobView& reply) {
         return;
     }
     const std::vector<InterfaceState> states = parseInterfaceDump(reply);
+    std::string refused;
+    size_t rejected = 0;
     for (const InterfaceState& state : states) {
-        context_->core.inventory.interfaceState(state);
+        if (!context_->core.inventory.interfaceState(state)) {
+            ++rejected;
+            refused = state.network;
+        }
     }
     status_.counters["interfaces"] = states.size();
+    status_.counters["rejected"] = rejected;
     status_.last_data = context_->clock.monotonicNow();
     status_.message.clear();
+    if (!refused.empty()) {
+        status_.message = "network name longer than " + std::to_string(kMaxTextBytes) +
+                          " bytes: " + cutUtf8(refused, kMessageNameBytes) + "...";
+    }
 }
 
 }  // namespace marmot

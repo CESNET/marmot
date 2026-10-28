@@ -58,7 +58,7 @@ class LinksSource final : public Module {
     std::unique_ptr<Timer> timer_;    ///< Runs poll() every kPollInterval.
     std::unique_ptr<UbusCall> call_;  ///< The open question, if any.
     ModuleStatus status_;             ///< What status() returns, with the counters polls,
-                                      ///< failures and interfaces.
+                           ///< failures, interfaces and rejected (the last two of the last dump).
 };
 
 }  // namespace marmot

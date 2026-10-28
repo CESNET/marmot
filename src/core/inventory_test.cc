@@ -592,6 +592,19 @@ TEST_CASE("interface and port state changes are reported from unknown", "[invent
     CHECK(f.events.link[1].before == gigabit);
 }
 
+TEST_CASE("an interface name of 64 bytes is kept, a longer or empty one is refused",
+          "[inventory]") {
+    Fixture f;
+    const size_t before = f.inventory.interfaces().size();
+    CHECK(f.inventory.interfaceState(interfaceState(std::string(64, 'n'), true, "")));
+    REQUIRE(f.events.interface.size() == 1);
+    for (const std::string& name : {std::string(65, 'n'), std::string()}) {
+        CHECK_FALSE(f.inventory.interfaceState(interfaceState(name, true, "")));
+    }
+    CHECK(f.events.interface.size() == 1);
+    CHECK(f.inventory.interfaces().size() == before + 1);
+}
+
 TEST_CASE("an interface remembers the prefixes it had", "[inventory]") {
     Fixture f;
     f.inventory.interfaceState(interfaceState("wan", true, "203.0.113.5/24"));

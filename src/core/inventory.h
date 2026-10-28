@@ -134,7 +134,11 @@ class Inventory {
     void trafficSeen(const MacAddr& mac, const IpAddr& ip);
 
     /// Creates or updates an interface and reports its up state.
-    void interfaceState(const InterfaceState& state);
+    ///
+    /// The name of the network is an identity, so an empty one or one longer than kMaxTextBytes is
+    /// refused, nothing is stored and no event is published.
+    /// @return False if the name was refused, true otherwise (even if there was no room).
+    bool interfaceState(const InterfaceState& state);
 
     /// Creates or updates a port, reports its link state and replaces its counters.
     void portState(const PortRef& reported, const LinkState& link, const Counters64& counters);

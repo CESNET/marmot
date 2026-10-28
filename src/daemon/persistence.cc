@@ -281,8 +281,8 @@ class BudgetedWriter {
 
     /// Appends @p record, or counts it in @p left_out if the budget is gone.
     ///
-    /// A record that is too long for a line is skipped and counted by tooLong(), and the next
-    /// one is tried.
+    /// A record that is too long for a line is skipped, and the next one is tried. No valid
+    /// record is that long, the skip only keeps the file readable.
     std::expected<void, std::string> add(const BlobBuilder& record, uint64_t& left_out) {
         if (!full_) {
             const auto written = writer_.appendWithin(record, limit_);
@@ -293,7 +293,6 @@ class BudgetedWriter {
                 return {};
             }
             if (*written == AppendResult::kTooLong) {
-                ++too_long_;
                 return {};
             }
             full_ = true;
@@ -302,14 +301,10 @@ class BudgetedWriter {
         return {};
     }
 
-    /// Returns how many records were skipped for their length.
-    uint64_t tooLong() const { return too_long_; }
-
   private:
-    JsonlWriter& writer_;    ///< The file.
-    uint64_t limit_;         ///< Total size of the file that must not be exceeded.
-    bool full_ = false;      ///< Set when a record did not fit.
-    uint64_t too_long_ = 0;  ///< Records skipped for their length.
+    JsonlWriter& writer_;  ///< The file.
+    uint64_t limit_;       ///< Total size of the file that must not be exceeded.
+    bool full_ = false;    ///< Set when a record did not fit.
 };
 
 /// Appends a record of kind @p type for each of @p items, within the budget.
@@ -579,18 +574,11 @@ bool Persistence::saveUser() {
         if (auto done = writer.append(newJsonlHeader()); !done) {
             return done;
         }
-        // The user's data has no budget, but a record over the line limit is left out, because
-        // it could not be read back and would make the file corrupt.
-        uint64_t too_long = 0;
+        // The user's data has no budget. A record over the line limit is left out, because it
+        // could not be read back, but no valid record is that long.
         const auto add = [&](const BlobBuilder& record) -> std::expected<void, std::string> {
             const auto written = writer.appendWithin(record, std::numeric_limits<uint64_t>::max());
-            if (!written) {
-                return std::unexpected(written.error());
-            }
-            if (*written == AppendResult::kTooLong) {
-                ++too_long;
-            }
-            return {};
+            return written ? std::expected<void, std::string>{} : std::unexpected(written.error());
         };
         for (const auto& [mac, annotation] : core_.inventory.annotations()) {
             BlobBuilder record;
@@ -608,8 +596,6 @@ bool Persistence::saveUser() {
                 return done;
             }
         }
-        too_long_user_ = too_long;
-        health_.records_too_long = too_long_user_ + too_long_inventory_ + too_long_alerts_;
         return {};
     });
 }
@@ -662,10 +648,7 @@ bool Persistence::saveInventory() {
             if (auto done = addRecords(out, ports, "port", fill, health_.ports_left_out); !done) {
                 return done;
             }
-            auto done = addRecords(out, devices, "device", fill_device, health_.devices_left_out);
-            too_long_inventory_ = out.tooLong();
-            health_.records_too_long = too_long_user_ + too_long_inventory_ + too_long_alerts_;
-            return done;
+            return addRecords(out, devices, "device", fill_device, health_.devices_left_out);
         });
 }
 
@@ -689,10 +672,7 @@ bool Persistence::saveAlerts() {
         const auto fill = [&](const Alert& item, BlobBuilder& record) {
             toBlob(item, clock_, record);
         };
-        auto done = addRecords(out, alerts, "alert", fill, health_.alerts_left_out);
-        too_long_alerts_ = out.tooLong();
-        health_.records_too_long = too_long_user_ + too_long_inventory_ + too_long_alerts_;
-        return done;
+        return addRecords(out, alerts, "alert", fill, health_.alerts_left_out);
     });
 }
 

@@ -1307,28 +1307,6 @@ TEST_CASE("a file that is gone after its header was read is damaged", "[persiste
     CHECK(node.persistence.health().inventory.load == LoadState::kCorrupt);
 }
 
-TEST_CASE("a record that is too long for a line is left out and the others are written",
-          "[persistence]") {
-    const test::TempDir dir;
-    Node node(dir, Options());
-    REQUIRE(node.start());
-    const auto state = [](const std::string& network) {
-        return InterfaceState{
-            .network = network, .device = "eth0", .up = true, .prefixes = {}, .members = {}};
-    };
-    node.core.inventory.interfaceState(state("first"));
-    node.core.inventory.interfaceState(state(std::string(70000, 'x')));
-    node.core.inventory.interfaceState(state("third"));
-    node.core.onWallTimeUsable();
-    node.persistence.flush();
-
-    CHECK(node.persistence.health().records_too_long == 1);
-    const std::string text = slurp(dir.file("inventory.jsonl"));
-    CHECK(text.find("\"first\"") != std::string::npos);
-    CHECK(text.find("xxxxxxxx") == std::string::npos);
-    CHECK(text.find("\"third\"") != std::string::npos);
-}
-
 TEST_CASE("new budgets apply from the next write", "[persistence]") {
     const test::TempDir dir;
     Node node(dir, Options());

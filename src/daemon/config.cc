@@ -18,6 +18,7 @@
 #include "core/alert_manager.h"
 #include "core/alert_type.h"
 #include "core/clock.h"
+#include "core/inventory_types.h"
 #include "core/tuning.h"
 #include "daemon/jsonl.h"
 #include "modules/sinks/notifier.h"
@@ -164,7 +165,11 @@ void readMain(const UciSection& section, Config& config) {
     if (!section.list("network").empty()) {
         config.networks.clear();
         for (const std::string_view network : section.list("network")) {
-            if (isPlainName(network, "_.-")) {
+            if (network.size() > kMaxTextBytes) {
+                // Such a name never matches an interface, which the Inventory refuses.
+                config.warnings.emplace_back("network name longer than " +
+                                             std::to_string(kMaxTextBytes) + " bytes ignored");
+            } else if (isPlainName(network, "_.-")) {
                 config.networks.emplace_back(network);
             } else {
                 config.warnings.emplace_back("network name '" + std::string(network) + "' ignored");

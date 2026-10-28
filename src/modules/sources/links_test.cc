@@ -172,6 +172,27 @@ TEST_CASE("the source reports the interfaces at the start and every minute", "[l
     CHECK(env.calls == 2);
 }
 
+TEST_CASE("an interface with a name that is too long is refused and reported", "[links]") {
+    Env env;
+    const std::string name(65, 'n');
+    env.serve(R"({"interface":[{"interface":"lan","up":true,"l3_device":"br-lan"},
+                               {"interface":")" +
+              name + R"(","up":true,"l3_device":"eth9"}]})");
+    REQUIRE(env.source.start(env.context).has_value());
+    runFor(milliseconds{200});
+
+    ModuleStatus status = env.source.status();
+    CHECK(status.counters["rejected"] == 1);
+    // The counter is the one of the last dump, not a sum.
+    env.timers.advance(LinksSource::kPollInterval);
+    runFor(milliseconds{200});
+    CHECK(env.source.status().counters["rejected"] == 1);
+    CHECK(status.counters["interfaces"] == 2);
+    CHECK(status.message.starts_with("network name longer than 64 bytes: nnnn"));
+    CHECK(status.message.size() < 100);
+    CHECK(env.core.inventory.interfaces().size() == 1);
+}
+
 TEST_CASE("the source says so when netifd is not there and recovers", "[links]") {
     Env env;
     REQUIRE(env.source.start(env.context).has_value());

@@ -348,7 +348,10 @@ void Inventory::trafficSeen(const MacAddr& mac, const IpAddr& ip) {
     }
 }
 
-void Inventory::interfaceState(const InterfaceState& state) {
+bool Inventory::interfaceState(const InterfaceState& state) {
+    if (state.network.empty() || state.network.size() > kMaxTextBytes) {
+        return false;
+    }
     const TimePoint now = clock_.monotonicNow();
     Interface* interface = interfaces_.find(state.network);
     if (interface == nullptr) {
@@ -362,14 +365,14 @@ void Inventory::interfaceState(const InterfaceState& state) {
                     return other.last_seen;
                 });
             if (!oldest) {
-                return;
+                return true;
             }
             interfaces_.erase(*oldest);
             notifyRemoved(NetworkName{.name = *oldest});
         }
         interface = interfaces_.insert(state.network, Interface(state.network));
         if (interface == nullptr) {
-            return;
+            return true;
         }
     }
     interface->device = state.device;
@@ -384,6 +387,7 @@ void Inventory::interfaceState(const InterfaceState& state) {
         bus_.publish(InterfaceChanged{
             .network = NetworkName{.name = state.network}, .before = before, .up = state.up});
     }
+    return true;
 }
 
 void Inventory::portState(const PortRef& reported, const LinkState& link,

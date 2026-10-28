@@ -126,7 +126,6 @@ void addPersistence(BlobBuilder& out, const PersistenceHealth& health) {
     out.addInt64("ports_left_out", static_cast<int64_t>(health.ports_left_out));
     out.addInt64("interfaces_left_out", static_cast<int64_t>(health.interfaces_left_out));
     out.addInt64("alerts_left_out", static_cast<int64_t>(health.alerts_left_out));
-    out.addInt64("records_too_long", static_cast<int64_t>(health.records_too_long));
     out.addInt64("writes", static_cast<int64_t>(health.writes));
     out.addInt64("write_failures", static_cast<int64_t>(health.write_failures));
     out.addInt64("writes_skipped", static_cast<int64_t>(health.writes_skipped));

@@ -60,8 +60,7 @@ struct PersistenceHealth {
     uint64_t writes = 0;                         ///< Files written.
     uint64_t write_failures = 0;                 ///< Writes that failed and left the files alone.
     uint64_t writes_skipped = 0;                 ///< Writes skipped for lack of free space.
-    uint64_t records_too_long = 0;  ///< Records left out because a line may not be so long.
-    std::string last_error;         ///< The latest failure or skip, empty if none.
+    std::string last_error;                      ///< The latest failure or skip, empty if none.
     /// When the previous run started and last saved, from the headers of the files with times.
     /// previous_saved is the newest save of the files that loaded.
     std::optional<Clock::WallTime> previous_started;
@@ -145,8 +144,8 @@ bool storageMounted(const std::string& storage, const std::vector<std::string>& 
 /// hand: it is reported and never written, and userWritable() is false, so the calls of the API
 /// that change user data refuse.
 ///
-/// A record that is longer than a line may be is left out and counted, and does not stop the
-/// others. The API that sets annotations must keep its fields far below that.
+/// Every text of a record is bounded, so no valid record is longer than a line may be. One that
+/// still is would be left out when writing, to keep the file readable.
 ///
 /// start() waits for the storage if its mount point is not there yet. The waiting is done with
 /// timers, so the daemon runs it on the loop and starts the sources from the callback.
@@ -266,12 +265,9 @@ class Persistence {
     uint64_t inventory_budget_ = 0;  ///< Bytes of `inventory.jsonl` without its fixed records.
     uint64_t alerts_budget_ = 0;     ///< Bytes of `alerts.jsonl` without its fixed records.
     uint64_t fs_total_bytes_ = 0;    ///< Size of the filesystem, which the default budgets follow.
-    uint64_t too_long_user_ = 0;     ///< Records the last write of `user.jsonl` left out.
-    uint64_t too_long_inventory_ = 0;  ///< Records the last write of `inventory.jsonl` left out.
-    uint64_t too_long_alerts_ = 0;     ///< Records the last write of `alerts.jsonl` left out.
-    bool user_dirty_ = false;          ///< `user.jsonl` has to be written.
-    bool alerts_dirty_ = false;        ///< `alerts.jsonl` has to be written.
-    bool snapshot_pending_ = false;    ///< An important change waits for a snapshot.
+    bool user_dirty_ = false;        ///< `user.jsonl` has to be written.
+    bool alerts_dirty_ = false;      ///< `alerts.jsonl` has to be written.
+    bool snapshot_pending_ = false;  ///< An important change waits for a snapshot.
     std::move_only_function<void()> ready_;  ///< Called when the storage is decided.
     std::unique_ptr<Timer> poll_timer_;      ///< Polls the mount point.
     std::unique_ptr<Timer> tick_timer_;      ///< Runs tick().

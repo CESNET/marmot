@@ -4,11 +4,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "core/alert_type.h"
@@ -18,6 +20,7 @@
 #include "core/module.h"
 #include "core/timer.h"
 #include "openwrt/blob.h"
+#include "openwrt/netlink.h"
 #include "openwrt/ubus.h"
 
 namespace marmot {
@@ -66,22 +69,42 @@ std::vector<std::string> parseBoardPorts(const BlobView& board);
 /// that the driver does not know (-1, `unknown`) stays 0 or Duplex::kUnknown.
 LinkState readLinkState(const std::string& sys, const std::string& netdev, bool carrier);
 
-/// The source `links`: tells the Inventory which logical networks exist, and their state.
+/// Where the source `links` reads from. The defaults are the real system, tests point them at a
+/// directory of their own.
+struct LinksPaths {
+    std::string board = "/etc/board.json";  ///< Lists the router ports.
+    std::string sys = "/sys";               ///< Holds `class/net`.
+};
+
+/// The source `links`: the logical networks, the router ports and which netdevs are bridge
+/// members.
 ///
-/// Asks netifd at the start and every minute. The Inventory keeps the observations of a network
-/// only when it knows its device, so the source of the neighbours depends on this one.
+/// Asks netifd at the start and every minute for the logical networks. Dumps the links of the
+/// kernel at the start and every 10 seconds, and listens for changes in between. For the netdevs
+/// that /etc/board.json lists, which is read again with every dump, it reports the state of the
+/// link and the counters to the Inventory. The Inventory keeps the observations of a network
+/// only when it knows its device or one of its members, so the source of the neighbours depends
+/// on this one. The members of a network are the netdevs whose master is its device, as the links
+/// say, and they are reported again when they change. A removed link is ignored: the Inventory
+/// ages its port out.
 class LinksSource final : public Module {
   public:
     /// How often netifd is asked.
     static constexpr Duration kPollInterval = std::chrono::seconds{60};
     /// How long netifd has to answer, shorter than the poll interval.
     static constexpr Duration kCallTimeout = std::chrono::seconds{10};
+    /// How often the links are dumped again, which also picks up a changed speed.
+    static constexpr Duration kDumpInterval = std::chrono::seconds{10};
+    /// The most netdevs that are remembered for the members, far above what a router has.
+    static constexpr size_t kMaxNetdevs = 1024;
 
     /// Creates the source, which asks @p connection.
     /// @param connection Where netifd is asked, it must outlive the source.
+    /// @param paths Where the board and the sysfs are.
     /// @param call_timeout How long netifd has to answer, a parameter for the tests.
-    explicit LinksSource(UbusConnection& connection, Duration call_timeout = kCallTimeout)
-        : connection_(connection), call_timeout_(call_timeout) {}
+    explicit LinksSource(UbusConnection& connection, LinksPaths paths = LinksPaths{},
+                         Duration call_timeout = kCallTimeout)
+        : connection_(connection), paths_(std::move(paths)), call_timeout_(call_timeout) {}
 
     std::string_view name() const override { return "links"; }
     std::expected<void, std::string> start(Context& context) override;
@@ -91,18 +114,57 @@ class LinksSource final : public Module {
     std::vector<AlertType> alertTypes() const override { return {}; }
 
   private:
+    friend struct LinksSourceTest;  ///< Feeds crafted netlink messages.
+
+    /// What is remembered of a netdev.
+    struct Netdev {
+        std::string name;         ///< Name of the device.
+        uint32_t master = 0;      ///< Index of its bridge, 0 for none.
+        uint64_t generation = 0;  ///< The dump that last reported it.
+    };
+
     /// Asks netifd, unless the last question is still open.
     void poll();
     /// Handles the end of the question.
     void onReply(UbusStatus status, const BlobView& reply);
+    /// Reads the router ports again and starts the dump of the links. A dump that is running
+    /// is not disturbed, another one follows it.
+    void dump();
+    /// Handles one message of the socket.
+    void onMessage(const NetlinkMessage& message);
+    /// Handles an RTM_NEWLINK message.
+    void onLink(const NetlinkMessage& message);
+    /// Reads /etc/board.json into ports_, and tells what is wrong with it.
+    void readBoard();
+    /// Reports the state of the link of a router port to the Inventory.
+    void reportPort(const LinkObservation& link);
+    /// Reports the interfaces again if the members of one changed.
+    void refreshMembers();
+    /// Returns the netdevs whose master is the netdev @p device, sorted.
+    std::vector<std::string> membersOf(const std::string& device) const;
 
-    UbusConnection& connection_;      ///< Where netifd is asked.
-    Duration call_timeout_;           ///< How long netifd has to answer.
-    Context* context_ = nullptr;      ///< Set while running.
-    std::unique_ptr<Timer> timer_;    ///< Runs poll() every kPollInterval.
-    std::unique_ptr<UbusCall> call_;  ///< The open question, if any.
-    ModuleStatus status_;             ///< What status() returns, with the counters polls,
-                           ///< failures, interfaces and rejected (the last two of the last dump).
+    UbusConnection& connection_;             ///< Where netifd is asked.
+    LinksPaths paths_;                       ///< Where the board and the sysfs are.
+    Duration call_timeout_;                  ///< How long netifd has to answer.
+    Context* context_ = nullptr;             ///< Set while running.
+    std::unique_ptr<Timer> timer_;           ///< Runs poll() every kPollInterval.
+    std::unique_ptr<UbusCall> call_;         ///< The open question, if any.
+    std::unique_ptr<Timer> dump_timer_;      ///< Runs dump() every kDumpInterval.
+    std::unique_ptr<NetlinkSocket> socket_;  ///< Dumps and events of the kernel.
+    bool dumping_ = false;                   ///< A dump is running, from the request to the end.
+    TimePoint dump_started_;                 ///< When the running dump started.
+    bool dump_again_ = false;  ///< A dump was requested while one ran, it starts at its end.
+    uint64_t generation_ = 0;  ///< Counts the dumps.
+    std::map<uint32_t, Netdev> netdevs_;      ///< The netdevs by index, at most kMaxNetdevs.
+    std::vector<std::string> ports_;          ///< The router ports of the last board.json.
+    std::vector<InterfaceState> interfaces_;  ///< The networks of the last reply of netifd.
+    std::string netifd_message_;              ///< What is wrong with netifd, empty if nothing.
+    std::string netlink_message_;  ///< What is wrong with the link dump, empty if nothing.
+    std::string board_message_;    ///< What is wrong with board.json, empty if nothing.
+    ModuleStatus status_;          ///< What status() returns, with the counters polls,
+                           ///< failures, interfaces and rejected (the last two of the last dump),
+                           ///< ports, dumps, dumps_done, events (which counts the replies of a
+                           ///< dump too), malformed and kernel_errors.
 };
 
 }  // namespace marmot

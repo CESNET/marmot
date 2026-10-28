@@ -2,14 +2,18 @@
 
 #include <linux/if.h>  // NOLINT(misc-include-cleaner)
 #include <linux/if_link.h>
+#include <linux/netlink.h>
+#include <linux/rtnetlink.h>  // NOLINT(misc-include-cleaner)
 #include <sys/socket.h>
 #include <sys/stat.h>
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <memory>
 #include <string>
@@ -27,10 +31,12 @@
 #include "core/module.h"
 #include "core/subject.h"
 #include "openwrt/blob.h"
+#include "openwrt/netlink.h"
 #include "openwrt/ubus.h"
 #include "openwrt/uloop.h"
 #include "tests/support/counting_ids.h"
 #include "tests/support/deferred_ubus_object.h"
+#include "tests/support/event_recorder.h"
 #include "tests/support/manual_clock.h"
 #include "tests/support/manual_timer.h"
 #include "tests/support/private_ubusd.h"
@@ -38,6 +44,18 @@
 #include "tests/support/temp_dir.h"
 
 namespace marmot {
+
+/// Gives the tests the message handler of the source.
+struct LinksSourceTest {
+    /// Hands the source a message as if the kernel had sent it.
+    static void feed(LinksSource& source, uint16_t type, const std::vector<std::byte>& payload) {
+        source.onMessage(NetlinkMessage{.type = type, .payload = payload});
+    }
+
+    /// Asks the source for a dump, as the loss of events does.
+    static void dump(LinksSource& source) { source.dump(); }
+};
+
 namespace {
 
 using std::chrono::milliseconds;
@@ -360,7 +378,11 @@ struct Env {
           core(
               clock, timers, Limits{.max_devices = 10}, [](const Alert&) {}, test::countingIds()),
           context{.core = core, .timers = timers, .clock = clock, .config = ModuleConfig{}},
-          source(*client, kTestTimeout) {}
+          source(*client, LinksPaths{.board = dir.file("board.json"), .sys = dir.file("sys")},
+                 kTestTimeout) {
+        // A port that the host has no netdev of, so that the real links never match it.
+        dir.write("board.json", R"({"network":{"lan":{"ports":["lan1"]}}})");
+    }
 
     /// Serves `network.interface dump` with @p json, and counts the calls.
     void serve(const std::string& json) {
@@ -385,6 +407,7 @@ struct Env {
     std::unique_ptr<test::PrivateUbusd> ubusd;         ///< The bus.
     std::unique_ptr<UbusConnection> server;            ///< Serves netifd.
     std::unique_ptr<UbusConnection> client;            ///< Asks.
+    test::TempDir dir;                                 ///< The board and the sysfs of the source.
     test::ManualClock clock;                           ///< Time of the Core and the source.
     test::ManualTimerFactory timers{clock};            ///< Timers of the Core and the source.
     Core core;                                         ///< Receives the observations.
@@ -462,6 +485,14 @@ TEST_CASE("the source says so when netifd is not there and recovers", "[links]")
     env.source.stop();
 }
 
+TEST_CASE("a stopped source has no message", "[links]") {
+    Env env;
+    REQUIRE(env.source.start(env.context).has_value());
+    CHECK_FALSE(env.source.status().message.empty());
+    env.source.stop();
+    CHECK(env.source.status().message.empty());
+}
+
 TEST_CASE("an unanswered question is a failure after the timeout and is asked again", "[links]") {
     Env env;
     env.silent =
@@ -481,6 +512,202 @@ TEST_CASE("an unanswered question is a failure after the timeout and is asked ag
     REQUIRE(test::runUntil([&] { return env.silent->pending() >= 2; }));
     CHECK(env.source.status().counters["polls"] == 2);
     CHECK(env.silent->pending() == 2);
+}
+
+/// Hands the source an RTM_NEWLINK message for @p link.
+void feedLink(Env& env, const Link& link) {
+    LinksSourceTest::feed(env.source, RTM_NEWLINK, linkPayload(link));
+}
+
+/// Returns the members of the interface `lan`, none if it is not known.
+std::vector<std::string> lanMembers(const Env& env) {
+    const Interface* lan = env.core.inventory.interfaces().find("lan");
+    return lan != nullptr ? lan->members : std::vector<std::string>{};
+}
+
+/// Runs the loop until netifd answered and the first dump of the links ended.
+void runUntilStarted(Env& env) {
+    REQUIRE(test::runUntil([&] {
+        return env.source.status().counters["dumps_done"] == 1 && env.calls == 1 &&
+               env.source.status().counters["interfaces"] == 2;
+    }));
+}
+
+TEST_CASE("the members of a network are the netdevs of its bridge", "[links]") {
+    Env env;
+    env.core.inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
+    env.serve(kDump);
+    REQUIRE(env.source.start(env.context).has_value());
+    runUntilStarted(env);
+    test::EventRecorder events(env.core.bus);
+    CHECK(lanMembers(env).empty());
+
+    feedLink(env, Link{.ifindex = 1001, .name = "br-lan"});
+    feedLink(env, Link{.ifindex = 1002, .name = "lan1", .master = 1001});
+    feedLink(env, Link{.ifindex = 1003, .name = "phy0-ap0", .master = 1001});
+    feedLink(env, Link{.ifindex = 1004, .name = "eth1"});
+    CHECK(lanMembers(env) == std::vector<std::string>{"lan1", "phy0-ap0"});
+    // The bridge ports are monitored now, which the entries of the bridge depend on.
+    env.core.inventory.fdbEntry(MacAddr{.bytes = {2, 0, 0, 0, 0, 1}},
+                                PortRef{.switch_id = "", .name = "phy0-ap0"});
+    CHECK(env.core.inventory.devices().size() == 1);
+    // Reporting the interface again is no event.
+    CHECK(events.interface.empty());
+
+    feedLink(env, Link{.ifindex = 1002, .name = "lan1"});
+    CHECK(lanMembers(env) == std::vector<std::string>{"phy0-ap0"});
+    CHECK(events.interface.empty());
+}
+
+TEST_CASE("the members change at the end of a dump, not during it", "[links]") {
+    Env env;
+    env.serve(kDump);
+    REQUIRE(env.source.start(env.context).has_value());
+    runUntilStarted(env);
+    feedLink(env, Link{.ifindex = 1001, .name = "br-lan"});
+    feedLink(env, Link{.ifindex = 1002, .name = "lan1", .master = 1001});
+    feedLink(env, Link{.ifindex = 1003, .name = "lan2", .master = 1001});
+    CHECK(lanMembers(env) == std::vector<std::string>{"lan1", "lan2"});
+
+    // The next dump reports lan1 only, and lan2 is gone at its end.
+    env.timers.advance(LinksSource::kDumpInterval);
+    feedLink(env, Link{.ifindex = 1001, .name = "br-lan"});
+    feedLink(env, Link{.ifindex = 1002, .name = "lan1", .master = 1001});
+    CHECK(lanMembers(env) == std::vector<std::string>{"lan1", "lan2"});
+    LinksSourceTest::feed(env.source, NLMSG_DONE, {});
+    CHECK(lanMembers(env) == std::vector<std::string>{"lan1"});
+}
+
+TEST_CASE("a dump requested while one runs follows it once", "[links]") {
+    Env env;
+    REQUIRE(env.source.start(env.context).has_value());
+    CHECK(env.source.status().counters["dumps"] == 1);
+    LinksSourceTest::dump(env.source);
+    LinksSourceTest::dump(env.source);
+    CHECK(env.source.status().counters["dumps"] == 1);
+    LinksSourceTest::feed(env.source, NLMSG_DONE, {});
+    CHECK(env.source.status().counters["dumps"] == 2);
+    LinksSourceTest::feed(env.source, NLMSG_DONE, {});
+    CHECK(env.source.status().counters["dumps"] == 2);
+}
+
+TEST_CASE("the netdevs that are remembered are bounded", "[links]") {
+    Env env;
+    env.serve(kDump);
+    REQUIRE(env.source.start(env.context).has_value());
+    runUntilStarted(env);
+    feedLink(env, Link{.ifindex = 1, .name = "br-lan"});
+    for (int32_t i = 0; i < static_cast<int32_t>(LinksSource::kMaxNetdevs) + 5; ++i) {
+        feedLink(env, Link{.ifindex = 100 + i, .name = "d" + std::to_string(i), .master = 1});
+    }
+    // The netdevs of the real dump took some room.
+    const std::vector<std::string> members = lanMembers(env);
+    CHECK(members.size() < LinksSource::kMaxNetdevs);
+    CHECK(members.size() > LinksSource::kMaxNetdevs - 100);
+    CHECK(std::ranges::find(members, "d" + std::to_string(LinksSource::kMaxNetdevs + 4)) ==
+          members.end());
+}
+
+TEST_CASE("a router port is reported with its link state and counters", "[links]") {
+    Env env;
+    env.dir.write("board.json", R"({"network":{"lan":{"ports":["lan1","lan2"]}}})");
+    REQUIRE(env.source.start(env.context).has_value());
+    CHECK(env.source.status().counters["ports"] == 2);
+    CHECK_FALSE(env.source.status().last_data.has_value());
+    test::EventRecorder events(env.core.bus);
+
+    feedLink(env, Link{.ifindex = 11, .name = "lan1", .stats = true});
+    feedLink(env, Link{.ifindex = 12, .name = "wan9", .stats = true});
+    const Port* port = env.core.inventory.ports().find(PortRef{.switch_id = "", .name = "lan1"});
+    REQUIRE(port != nullptr);
+    CHECK(port->counters.rx_bytes == 1000);
+    CHECK(port->counters.tx_errors == 2);
+    // Without sysfs files there is the carrier only.
+    CHECK(port->link.current() == LinkState{.carrier = true});
+    CHECK(env.core.inventory.ports().size() == 1);
+    CHECK(env.source.status().last_data.has_value());
+    CHECK(events.link.size() == 1);
+}
+
+TEST_CASE("a changed speed is picked up by the next report", "[links]") {
+    Env env;
+    REQUIRE(env.source.start(env.context).has_value());
+    makeDir(env.dir.file("sys"));
+    makeDir(env.dir.file("sys/class"));
+    makeDir(env.dir.file("sys/class/net"));
+    makeDir(env.dir.file("sys/class/net/lan1"));
+    env.dir.write("sys/class/net/lan1/speed", "100\n");
+    env.dir.write("sys/class/net/lan1/duplex", "full\n");
+    feedLink(env, Link{.ifindex = 11, .name = "lan1"});
+    env.dir.write("sys/class/net/lan1/speed", "1000\n");
+    feedLink(env, Link{.ifindex = 11, .name = "lan1"});
+    const Port* port = env.core.inventory.ports().find(PortRef{.switch_id = "", .name = "lan1"});
+    REQUIRE(port != nullptr);
+    CHECK(port->link.current() ==
+          LinkState{.carrier = true, .speed_mbps = 1000, .duplex = Duplex::kFull});
+    // The carrier is gone, and so are the speed and the duplex.
+    feedLink(env, Link{.ifindex = 11, .flags = IFF_UP, .name = "lan1"});
+    CHECK(port->link.current() == LinkState{});
+}
+
+TEST_CASE("a damaged link message is counted", "[links]") {
+    Env env;
+    REQUIRE(env.source.start(env.context).has_value());
+    LinksSourceTest::feed(env.source, RTM_NEWLINK, std::vector<std::byte>(5));
+    CHECK(env.source.status().counters["malformed"] == 1);
+    CHECK(env.source.status().counters["events"] == 1);
+    // A removed link says nothing.
+    LinksSourceTest::feed(env.source, RTM_DELLINK, linkPayload(Link{.name = "lan1"}));
+    CHECK(env.source.status().counters["events"] == 1);
+    CHECK(env.core.inventory.ports().size() == 0);
+}
+
+TEST_CASE("the board is read again with every dump", "[links]") {
+    Env env;
+    env.serve(kDump);
+    REQUIRE(env.source.start(env.context).has_value());
+    runUntilStarted(env);
+    CHECK(env.source.status().counters["ports"] == 1);
+    CHECK(env.source.status().message.empty());
+
+    env.dir.write("board.json",
+                  R"({"network":{"lan":{"ports":["lan1","lan2"]},"wan":{"device":"wan"}}})");
+    env.timers.advance(LinksSource::kDumpInterval);
+    CHECK(env.source.status().counters["ports"] == 3);
+
+    env.dir.write("board.json", "{");
+    env.timers.advance(LinksSource::kDumpInterval);
+    CHECK(env.source.status().counters["ports"] == 0);
+    CHECK(env.source.status().message ==
+          "board.json is not valid JSON, so there are no router ports");
+
+    REQUIRE(std::remove(env.dir.file("board.json").c_str()) == 0);
+    env.timers.advance(LinksSource::kDumpInterval);
+    CHECK(env.source.status().message == "cannot read board.json, so there are no router ports");
+    CHECK(env.source.status().state == ModuleState::kRunning);
+}
+
+TEST_CASE("the router ports come from a real dump of the kernel", "[links]") {
+    Env env;
+    env.dir.write("board.json", R"({"network":{"lan":{"device":"lo"}}})");
+    makeDir(env.dir.file("sys"));
+    makeDir(env.dir.file("sys/class"));
+    makeDir(env.dir.file("sys/class/net"));
+    makeDir(env.dir.file("sys/class/net/lo"));
+    env.dir.write("sys/class/net/lo/speed", "1000\n");
+    env.dir.write("sys/class/net/lo/duplex", "full\n");
+    REQUIRE(env.source.start(env.context).has_value());
+    REQUIRE(test::runUntil([&] { return env.source.status().counters["dumps_done"] == 1; }));
+
+    const Port* port = env.core.inventory.ports().find(PortRef{.switch_id = "", .name = "lo"});
+    REQUIRE(port != nullptr);
+    CHECK(port->link.current() ==
+          LinkState{.carrier = true, .speed_mbps = 1000, .duplex = Duplex::kFull});
+    ModuleStatus status = env.source.status();
+    CHECK(status.counters["malformed"] == 0);
+    CHECK(status.counters["dumps"] == 1);
+    CHECK(status.counters["events"] >= 1);
+    CHECK(status.last_data.has_value());
 }
 
 }  // namespace

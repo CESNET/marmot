@@ -7,6 +7,7 @@
 #include <sys/socket.h>
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
@@ -22,10 +23,13 @@
 #include <vector>
 
 #include "core/address.h"
+#include "core/clock.h"
+#include "core/core.h"
 #include "core/inventory.h"
 #include "core/inventory_types.h"
 #include "core/link_state.h"
 #include "core/module.h"
+#include "core/subject.h"
 #include "core/utf8.h"
 #include "openwrt/blob.h"
 #include "openwrt/file.h"
@@ -35,6 +39,9 @@
 namespace marmot {
 
 namespace {
+
+/// The multicast group of the link events.
+constexpr std::array<unsigned, 1> kGroups = {RTNLGRP_LINK};
 
 /// How much of a refused network name the message shows.
 constexpr size_t kMessageNameBytes = 24;
@@ -219,9 +226,21 @@ std::vector<InterfaceState> parseInterfaceDump(const BlobView& reply) {
 }
 
 std::expected<void, std::string> LinksSource::start(Context& context) {
+    auto socket = NetlinkSocket::create(
+        kGroups, [this](const NetlinkMessage& message) { onMessage(message); },
+        [this] {
+            // The kernel dropped events, so the links are read again.
+            dump();
+        });
+    if (!socket) {
+        return std::unexpected(socket.error());
+    }
     context_ = &context;
+    socket_ = std::move(*socket);
     status_.state = ModuleState::kRunning;
     timer_ = context.timers.create([this] { poll(); });
+    dump_timer_ = context.timers.create([this] { dump(); });
+    dump();
     poll();
     return {};
 }
@@ -229,13 +248,36 @@ std::expected<void, std::string> LinksSource::start(Context& context) {
 void LinksSource::reload(const ModuleConfig& /*config*/) {}
 
 void LinksSource::stop() {
+    dump_timer_.reset();
     timer_.reset();
     call_.reset();
+    socket_.reset();
+    dumping_ = false;
+    dump_again_ = false;
+    netdevs_.clear();
+    ports_.clear();
+    interfaces_.clear();
+    netifd_message_.clear();
+    netlink_message_.clear();
+    board_message_.clear();
     context_ = nullptr;
     status_.state = ModuleState::kStopped;
 }
 
-ModuleStatus LinksSource::status() const { return status_; }
+ModuleStatus LinksSource::status() const {
+    ModuleStatus status = status_;
+    for (const std::string* message : {&netifd_message_, &netlink_message_, &board_message_}) {
+        if (status.message.empty()) {
+            status.message = *message;
+        }
+    }
+    status.counters["ports"] = ports_.size();
+    if (socket_) {
+        status.counters["malformed"] += socket_->damaged();
+        status.counters["kernel_errors"] = socket_->kernelErrors();
+    }
+    return status;
+}
 
 void LinksSource::poll() {
     timer_->start(kPollInterval);
@@ -248,7 +290,7 @@ void LinksSource::poll() {
         [this](UbusStatus result, const BlobView& reply) { onReply(result, reply); });
     if (!call) {
         ++status_.counters["failures"];
-        status_.message = call.error() == UbusStatus::kNotFound
+        netifd_message_ = call.error() == UbusStatus::kNotFound
                               ? "netifd is not on ubus (network.interface)"
                               : "cannot ask netifd";
         return;
@@ -260,27 +302,144 @@ void LinksSource::onReply(UbusStatus status, const BlobView& reply) {
     call_.reset();
     if (status != UbusStatus::kOk) {
         ++status_.counters["failures"];
-        status_.message = status == UbusStatus::kTimeout
+        netifd_message_ = status == UbusStatus::kTimeout
                               ? "netifd did not answer network.interface dump"
                               : "network.interface dump failed";
         return;
     }
-    const std::vector<InterfaceState> states = parseInterfaceDump(reply);
+    interfaces_ = parseInterfaceDump(reply);
     std::string refused;
     size_t rejected = 0;
-    for (const InterfaceState& state : states) {
+    for (InterfaceState& state : interfaces_) {
+        state.members = membersOf(state.device);
         if (!context_->core.inventory.interfaceState(state)) {
             ++rejected;
             refused = state.network;
         }
     }
-    status_.counters["interfaces"] = states.size();
+    status_.counters["interfaces"] = interfaces_.size();
     status_.counters["rejected"] = rejected;
     status_.last_data = context_->clock.monotonicNow();
-    status_.message.clear();
+    netifd_message_.clear();
     if (!refused.empty()) {
-        status_.message = "network name longer than " + std::to_string(kMaxTextBytes) +
+        netifd_message_ = "network name longer than " + std::to_string(kMaxTextBytes) +
                           " bytes: " + cutUtf8(refused, kMessageNameBytes) + "...";
+    }
+}
+
+void LinksSource::dump() {
+    dump_timer_->start(kDumpInterval);
+    readBoard();
+    const TimePoint now = context_->clock.monotonicNow();
+    // The kernel runs one dump at a time on a socket, so a dump that is running is not disturbed.
+    // The request is kept and served when it ends. A dump that has not ended after a whole
+    // interval is taken as lost and requested again. The kernel refuses that (EBUSY) while the
+    // old one still runs, which counts as a kernel error.
+    if (dumping_ && now - dump_started_ < kDumpInterval) {
+        dump_again_ = true;
+        return;
+    }
+    dump_again_ = false;
+    ++status_.counters["dumps"];
+    dump_started_ = now;
+    ++generation_;
+    dumping_ = true;
+    if (const auto sent = socket_->requestDump(RTM_GETLINK, AF_UNSPEC, sizeof(ifinfomsg)); !sent) {
+        netlink_message_ = sent.error();
+        dumping_ = false;
+    } else {
+        netlink_message_.clear();
+    }
+}
+
+void LinksSource::readBoard() {
+    ports_.clear();
+    board_message_.clear();
+    const auto text = readFile(paths_.board, kMaxSmallFileBytes);
+    if (!text) {
+        board_message_ = "cannot read board.json, so there are no router ports";
+        return;
+    }
+    const auto board = BlobBuilder::fromJson(*text);
+    if (!board) {
+        board_message_ = "board.json is not valid JSON, so there are no router ports";
+        return;
+    }
+    ports_ = parseBoardPorts(board->view());
+}
+
+void LinksSource::onMessage(const NetlinkMessage& message) {
+    if (message.type == NLMSG_DONE) {
+        dumping_ = false;
+        ++status_.counters["dumps_done"];
+        // What the dump did not report is gone.
+        std::erase_if(netdevs_,
+                      [this](const auto& entry) { return entry.second.generation < generation_; });
+        refreshMembers();
+        if (dump_again_) {
+            dump();
+        }
+    } else if (message.type == RTM_NEWLINK) {
+        onLink(message);
+    }
+}
+
+void LinksSource::onLink(const NetlinkMessage& message) {
+    ++status_.counters["events"];
+    const auto link = parseLink(message.payload);
+    if (!link) {
+        // The messages of the bridge itself are no error.
+        if (link.error() == LinkError::kMalformed) {
+            ++status_.counters["malformed"];
+        }
+        return;
+    }
+    const auto known = netdevs_.find(link->ifindex);
+    if (known != netdevs_.end() || netdevs_.size() < kMaxNetdevs) {
+        Netdev& netdev = netdevs_[link->ifindex];
+        const bool changed = netdev.name != link->name || netdev.master != link->master;
+        netdev = Netdev{.name = link->name, .master = link->master, .generation = generation_};
+        // A dump ends with a refresh, which one message of it need not trigger.
+        if (changed && !dumping_) {
+            refreshMembers();
+        }
+    }
+    reportPort(*link);
+}
+
+void LinksSource::reportPort(const LinkObservation& link) {
+    if (std::ranges::find(ports_, link.name) == ports_.end()) {
+        return;
+    }
+    context_->core.inventory.portState(PortRef{.switch_id = "", .name = link.name},
+                                       readLinkState(paths_.sys, link.name, link.carrier),
+                                       link.counters);
+    status_.last_data = context_->clock.monotonicNow();
+}
+
+std::vector<std::string> LinksSource::membersOf(const std::string& device) const {
+    std::vector<std::string> members;
+    const auto bridge = std::ranges::find_if(
+        netdevs_, [&](const auto& entry) { return entry.second.name == device; });
+    if (bridge == netdevs_.end()) {
+        return members;
+    }
+    for (const auto& [index, netdev] : netdevs_) {
+        if (netdev.master == bridge->first) {
+            members.push_back(netdev.name);
+        }
+    }
+    std::ranges::sort(members);
+    return members;
+}
+
+void LinksSource::refreshMembers() {
+    for (InterfaceState& state : interfaces_) {
+        std::vector<std::string> members = membersOf(state.device);
+        if (members != state.members) {
+            state.members = std::move(members);
+            context_->core.inventory.interfaceState(state);
+        }
     }
 }
 

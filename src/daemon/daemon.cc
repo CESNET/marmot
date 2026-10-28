@@ -86,7 +86,6 @@ PersistenceConfig persistenceConfig(const DaemonOptions& options, const Config& 
                              .fstab_targets = config.fstab_targets,
                              .inventory_max_kib = config.inventory_max_kib,
                              .alerts_max_kib = config.alerts_max_kib,
-                             .max_alerts = config.max_alerts,
                              .snapshot_interval = config.snapshot_interval,
                              .important_interval = config.important_snapshot_interval,
                              .mount_wait = config.mount_wait};

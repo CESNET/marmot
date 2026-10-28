@@ -109,7 +109,6 @@ struct Node {
                                 .fstab_targets = options.fstab_targets,
                                 .inventory_max_kib = options.inventory_kib,
                                 .alerts_max_kib = options.alerts_kib,
-                                .max_alerts = 1000,
                                 .mount_wait = options.mount_wait},
               PersistenceSeams{
                   .read_jsonl = options.read_jsonl,
@@ -1057,6 +1056,80 @@ TEST_CASE("an alerts file with more alerts than the history holds is read up to 
     CHECK(node.persistence.health().alerts.load == LoadState::kLoaded);
 }
 
+TEST_CASE("an alert with an id that is there already is skipped and counted", "[persistence]") {
+    const test::TempDir dir;
+    const std::string alert = R"({"type":"alert","alert_type":"scan","subject":{"kind":"none"},)"
+                              R"("id":1})"
+                              "\n";
+    dir.write("alerts.jsonl", timedHeader() + alert + alert);
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    CHECK(node.core.alerts.alerts().size() == 1);
+    CHECK(node.persistence.health().alerts.records_skipped == 1);
+}
+
+TEST_CASE("an alert with a key or a subject that is too long is skipped and counted",
+          "[persistence]") {
+    const test::TempDir dir;
+    const std::string start = R"({"type":"alert","alert_type":"scan","id":)";
+    dir.write("alerts.jsonl", timedHeader() + start + R"(1,"subject":{"kind":"none"},"key":")" +
+                                  std::string(65, 'k') + "\"}\n" + start +
+                                  R"(2,"subject":{"kind":"switch","switch":")" +
+                                  std::string(65, 's') + "\"}}\n" + start +
+                                  R"(3,"subject":{"kind":"none"}})"
+                                  "\n");
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    CHECK(node.core.alerts.alerts().size() == 1);
+    CHECK(node.persistence.health().alerts.records_skipped == 2);
+}
+
+TEST_CASE("a restored alert keeps no more details than the limit, and no memory for more",
+          "[persistence]") {
+    const test::TempDir dir;
+    std::string details;
+    for (int i = 0; i < 3000; ++i) {
+        details += std::format(R"("k{}":"v",)", i);
+    }
+    details.pop_back();
+    dir.write("alerts.jsonl", timedHeader() + std::format(R"({{"type":"alert","alert_type":"scan",)"
+                                                          R"("subject":{{"kind":"none"}},"id":1,)"
+                                                          R"("details":{{{}}}}})"
+                                                          "\n",
+                                                          details));
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    const Alert* alert = node.core.alerts.find(1);
+    REQUIRE(alert != nullptr);
+    CHECK(alert->details.size() == AlertManager::kMaxDetails);
+    CHECK(alert->details.capacity() == AlertManager::kMaxDetails);
+}
+
+TEST_CASE("a restored alert is cut to the limits of its content", "[persistence]") {
+    const test::TempDir dir;
+    std::string details;
+    for (size_t i = 0; i < AlertManager::kMaxDetails + 5; ++i) {
+        details +=
+            std::format(R"("{}{}":"{}",)", std::string(AlertManager::kMaxDetailKeyBytes, 'k'), i,
+                        std::string(AlertManager::kMaxDetailValueBytes + 50, 'v'));
+    }
+    details.pop_back();
+    dir.write("alerts.jsonl",
+              timedHeader() +
+                  std::format(R"({{"type":"alert","alert_type":"scan","subject":{{"kind":"none"}},)"
+                              R"("id":1,"summary":"{}","details":{{{}}}}})"
+                              "\n",
+                              std::string(AlertManager::kMaxSummaryBytes + 100, 's'), details));
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    const Alert* alert = node.core.alerts.find(1);
+    REQUIRE(alert != nullptr);
+    CHECK(alert->summary.size() == AlertManager::kMaxSummaryBytes);
+    REQUIRE(alert->details.size() == AlertManager::kMaxDetails);
+    CHECK(alert->details[0].key.size() == AlertManager::kMaxDetailKeyBytes);
+    CHECK(alert->details[0].value.size() == AlertManager::kMaxDetailValueBytes);
+}
+
 TEST_CASE("a bad line in each file is skipped and counted, the rest is restored", "[persistence]") {
     const test::TempDir dir;
     const std::string header = "{\"type\":\"header\",\"version\":1}\n";
@@ -1173,19 +1246,21 @@ TEST_CASE("a record that is too long for a line is left out and the others are w
     const test::TempDir dir;
     Node node(dir, Options());
     REQUIRE(node.start());
-    node.core.alerts.set(AlertType::kDeviceGone, mac(1), "first", true);
-    // The key of an alert is not cut.
-    node.core.alerts.set(AlertType::kDeviceGone, mac(2), std::string(70000, 'x'), true);
-    node.core.alerts.set(AlertType::kDeviceGone, mac(3), "third", true);
+    const auto state = [](const std::string& network) {
+        return InterfaceState{
+            .network = network, .device = "eth0", .up = true, .prefixes = {}, .members = {}};
+    };
+    node.core.inventory.interfaceState(state("first"));
+    node.core.inventory.interfaceState(state(std::string(70000, 'x')));
+    node.core.inventory.interfaceState(state("third"));
     node.core.onWallTimeUsable();
     node.persistence.flush();
 
     CHECK(node.persistence.health().records_too_long == 1);
-    CHECK(node.persistence.health().alerts_left_out == 0);
-    const std::string text = slurp(dir.file("alerts.jsonl"));
-    CHECK(text.find("02:00:00:00:00:01") != std::string::npos);
-    CHECK(text.find("02:00:00:00:00:02") == std::string::npos);
-    CHECK(text.find("02:00:00:00:00:03") != std::string::npos);
+    const std::string text = slurp(dir.file("inventory.jsonl"));
+    CHECK(text.find("\"first\"") != std::string::npos);
+    CHECK(text.find("xxxxxxxx") == std::string::npos);
+    CHECK(text.find("\"third\"") != std::string::npos);
 }
 
 TEST_CASE("new budgets apply from the next write", "[persistence]") {

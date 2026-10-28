@@ -92,9 +92,10 @@ class Scenario {
             interfaces.push_back(interface);
         });
         const auto annotations = core->inventory.annotations();
-        AlertSnapshot snapshot{.alerts = {}, .rules = core->alerts.ignoreRules()};
+        const std::vector<IgnoreRule> rules = core->alerts.ignoreRules();
+        std::vector<Alert> alerts;
         core->alerts.alerts().forEach(
-            [&](uint64_t, const Alert& alert) { snapshot.alerts.push_back(alert); });
+            [&](uint64_t, const Alert& alert) { alerts.push_back(alert); });
 
         notified.clear();
         stub_.reset();
@@ -114,7 +115,12 @@ class Scenario {
         for (const auto& [address, note] : annotations) {
             core->inventory.restoreAnnotation(address, note);
         }
-        core->alerts.restore(std::move(snapshot));
+        for (const IgnoreRule& rule : rules) {
+            core->alerts.restoreRule(rule);
+        }
+        for (Alert& alert : alerts) {
+            core->alerts.restore(std::move(alert));
+        }
         configureLan();
     }
 

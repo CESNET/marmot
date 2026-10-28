@@ -217,15 +217,20 @@ std::optional<Subject> subjectFromBlob(const BlobView& in) {
     }
     if (kind == "port") {
         PortRef port{.switch_id = getString(in, "switch"), .name = getString(in, "port")};
-        return port.name.empty() ? std::nullopt : std::optional<Subject>(std::move(port));
+        return port.name.empty() || !subjectWithinBounds(port)
+                   ? std::nullopt
+                   : std::optional<Subject>(std::move(port));
     }
     if (kind == "switch") {
         SwitchId sw{.id = getString(in, "switch")};
-        return sw.id.empty() ? std::nullopt : std::optional<Subject>(std::move(sw));
+        return sw.id.empty() || !subjectWithinBounds(sw) ? std::nullopt
+                                                         : std::optional<Subject>(std::move(sw));
     }
     if (kind == "network") {
         NetworkName network{.name = getString(in, "network")};
-        return network.name.empty() ? std::nullopt : std::optional<Subject>(std::move(network));
+        return network.name.empty() || !subjectWithinBounds(network)
+                   ? std::nullopt
+                   : std::optional<Subject>(std::move(network));
     }
     return std::nullopt;
 }
@@ -460,10 +465,17 @@ std::optional<Alert> alertFromBlob(const BlobView& in, const LoadTimes& times) {
     alert.severity = enumFromName<Severity>(kSeverities, getString(in, "severity"))
                          .value_or(alertTypeInfo(*type).severity);
     alert.key = getString(in, "key");
+    if (alert.key.size() > AlertManager::kMaxKeyBytes) {
+        return std::nullopt;
+    }
     alert.summary = getString(in, "summary");
     if (const auto details = in.find("details")) {
-        // The limits are applied by AlertManager::restore().
+        // The details beyond the limit are dropped here, so that a long line does not allocate
+        // them. The cut of the texts is left to AlertManager::restore().
         for (const auto& [key, value] : details->children()) {
+            if (alert.details.size() >= AlertManager::kMaxDetails) {
+                break;
+            }
             if (const auto text = value.asString()) {
                 alert.details.push_back(
                     Detail{.key = std::string(key), .value = std::string(*text)});

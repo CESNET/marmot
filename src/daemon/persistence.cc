@@ -157,10 +157,9 @@ void noteRead(const JsonlResult& result, FileHealth& health) {
         result.status == JsonlStatus::kMissing ? "cannot read, the file is gone" : result.detail;
 }
 
-/// Loads `user.jsonl` from @p dir. The annotations go into @p core, the ignore rules into
-/// @p snapshot, at most AlertManager::kMaxIgnoreRules of them.
-FileHealth loadUser(const ReadJsonlFn& read, const std::string& dir, Core& core,
-                    AlertSnapshot& snapshot) {
+/// Loads `user.jsonl` from @p dir into @p core, the ignore rules at most
+/// AlertManager::kMaxIgnoreRules of them.
+FileHealth loadUser(const ReadJsonlFn& read, const std::string& dir, Core& core) {
     FileHealth health;
     health.load = LoadState::kLoaded;
     const JsonlResult result = read(dir + "/user.jsonl", [&](const BlobView& record) {
@@ -172,10 +171,8 @@ FileHealth loadUser(const ReadJsonlFn& read, const std::string& dir, Core& core,
             }
         } else if (type == "ignore") {
             auto rule = ignoreRuleFromBlob(record);
-            if (!rule || snapshot.rules.size() >= AlertManager::kMaxIgnoreRules) {
+            if (!rule || !core.alerts.restoreRule(std::move(*rule))) {
                 ++health.records_skipped;
-            } else {
-                snapshot.rules.push_back(std::move(*rule));
             }
         }
         return true;
@@ -228,10 +225,10 @@ void restoreInventory(const ReadJsonlFn& read, const std::string& dir, const Loa
     noteRead(result, report.inventory);
 }
 
-/// Restores the alerts of `alerts.jsonl` in @p dir into @p snapshot, at most @p max_alerts of
-/// them, and notes what is skipped in @p health. Does nothing unless the header was good.
+/// Restores the alerts of `alerts.jsonl` in @p dir into @p core one by one, until its history is
+/// full, and notes what is skipped in @p health. Does nothing unless the header was good.
 void restoreAlerts(const ReadJsonlFn& read, const std::string& dir, const LoadTimes& times,
-                   size_t max_alerts, FileHealth& health, AlertSnapshot& snapshot) {
+                   Core& core, FileHealth& health) {
     if (health.load != LoadState::kLoaded) {
         return;
     }
@@ -239,12 +236,12 @@ void restoreAlerts(const ReadJsonlFn& read, const std::string& dir, const LoadTi
         if (typeOf(record) != "alert") {
             return true;
         }
-        if (snapshot.alerts.size() >= max_alerts) {
+        if (core.alerts.alerts().full()) {
             return false;
         }
-        if (auto alert = alertFromBlob(record, times)) {
-            snapshot.alerts.push_back(std::move(*alert));
-        } else {
+        // An alert that is not valid, or whose id is there already, is left out and counted.
+        auto alert = alertFromBlob(record, times);
+        if (!alert || !core.alerts.restore(std::move(*alert))) {
             ++health.records_skipped;
         }
         return true;
@@ -470,11 +467,9 @@ void Persistence::loadAll() {
     const Duration load_offset = loadOffset(newest);
     core_.setLoadOffset(load_offset);
     const LoadTimes load_times{.offset = load_offset, .latest = newest.value_or(kMaxEpochSeconds)};
-    AlertSnapshot saved;
-    health_.user = loadUser(seams_.read_jsonl, config_.dir, core_, saved);
+    health_.user = loadUser(seams_.read_jsonl, config_.dir, core_);
     restoreInventory(seams_.read_jsonl, config_.dir, load_times, core_, health_);
-    restoreAlerts(seams_.read_jsonl, config_.dir, load_times, config_.max_alerts, health_.alerts,
-                  saved);
+    restoreAlerts(seams_.read_jsonl, config_.dir, load_times, core_, health_.alerts);
     if (newest) {
         health_.previous_saved = wallTimeOf(*newest);
     }
@@ -491,7 +486,6 @@ void Persistence::loadAll() {
     if (health_.alerts.load == LoadState::kCorrupt) {
         logError("alerts.jsonl is damaged, restored what could be read: " + health_.alerts.detail);
     }
-    core_.alerts.restore(std::move(saved));
 }
 
 void Persistence::setBudgets(std::optional<uint64_t> inventory_max_kib,

@@ -11,6 +11,7 @@
 #include "core/alert_type.h"
 #include "core/capped.h"
 #include "core/clock.h"
+#include "core/inventory_types.h"
 #include "core/subject.h"
 #include "core/tuning.h"
 
@@ -28,13 +29,21 @@ struct Detail {
 /// The details of an alert, in the order that the producer gave.
 using Details = std::vector<Detail>;
 
+/// Tells whether the strings of @p subject are at most kMaxTextBytes long, which is what the
+/// Inventory cuts the names of switches, ports and networks to.
+///
+/// The subject of an alert is an identity, so a longer one is refused instead of cut, which could
+/// make two subjects one.
+bool subjectWithinBounds(const Subject& subject);
+
 /// A problem or an event worth the user's attention.
 struct Alert {
     uint64_t id = 0;  ///< Identifies the alert, random and unique in the history.
-    AlertType type = AlertType::kNewDevice;    ///< What happened.
-    Severity severity = Severity::kInfo;       ///< Copied from the type when the alert opens.
-    Subject subject;                           ///< What it is about.
-    std::string key;                           ///< Tells apart several alerts of a subject.
+    AlertType type = AlertType::kNewDevice;  ///< What happened.
+    Severity severity = Severity::kInfo;     ///< Copied from the type when the alert opens.
+    Subject subject;                         ///< What it is about, within subjectWithinBounds().
+    /// Tells apart several alerts of a subject, at most AlertManager::kMaxKeyBytes.
+    std::string key;
     std::string summary;                       ///< One line for people (may be empty).
     Details details;                           ///< More lines for people (may be empty).
     TimePoint first;                           ///< When it opened.
@@ -64,12 +73,6 @@ struct IgnoreRule {
 /// Ids are random, so the age of an alert is told by when it opened.
 bool openedLater(const Alert& a, const Alert& b);
 
-/// The saved state of an AlertManager.
-struct AlertSnapshot {
-    std::vector<Alert> alerts;      ///< The history.
-    std::vector<IgnoreRule> rules;  ///< The ignore rules.
-};
-
 /// Hands out the ids of new alerts, each in [1, kIdEnd). randomId() is the real one.
 using IdSource = std::move_only_function<uint64_t()>;
 
@@ -82,6 +85,9 @@ class AlertManager {
   public:
     /// Most ignore rules that a restore holds, and the largest limit of setMaxIgnoreRules().
     static constexpr size_t kMaxIgnoreRules = 1000;
+    /// Longest key of an alert in bytes. Keys are fixed names of the producers, so a longer one is
+    /// a programming error, and a saved alert with a longer one is not restored.
+    static constexpr size_t kMaxKeyBytes = 64;
     /// Longest summary of an alert in bytes, longer text is cut.
     static constexpr size_t kMaxSummaryBytes = 256;
     /// Most details of an alert, further ones are dropped.
@@ -108,7 +114,9 @@ class AlertManager {
     AlertManager& operator=(const AlertManager&) = delete;
     ~AlertManager() = default;
 
-    /// Reports whether a condition holds. The type must be a condition (aborts otherwise).
+    /// Reports whether a condition holds. The type must be a condition (aborts otherwise), the
+    /// subject must be within subjectWithinBounds() and the key at most kMaxKeyBytes (aborts
+    /// otherwise), because the Inventory has cut the subjects and the keys are fixed names.
     ///
     /// Active: folds into the open alert of the same type, subject and key, cancelling a held
     /// resolution silently, or else opens an alert unless an ignore rule matches. Inactive:
@@ -124,7 +132,8 @@ class AlertManager {
     /// lower limit than the number of rules keeps them and refuses new ones.
     void setMaxIgnoreRules(size_t count) { max_ignore_rules_ = count; }
 
-    /// Reports an event. The type must be a one-off type (aborts otherwise).
+    /// Reports an event. The type must be a one-off type (aborts otherwise), the subject and the
+    /// key must be within the bounds that set() states (aborts otherwise).
     ///
     /// A repeat of an unacknowledged alert of the same type, subject and key within the type's
     /// window only counts and keeps the summary and details of the alert. Otherwise a new alert
@@ -160,11 +169,16 @@ class AlertManager {
     /// @return False if there is no such alert.
     bool acknowledge(uint64_t id);
 
-    /// Loads saved state, without notifying. Call it on a fresh manager.
+    /// Loads a saved ignore rule, without notifying. Call it on a fresh manager, before restore().
+    /// @return False if the rule was not kept because kMaxIgnoreRules rules are held.
+    bool restoreRule(IgnoreRule rule);
+
+    /// Loads a saved alert, without notifying. Call it on a fresh manager, after the rules.
     ///
-    /// Open alerts stay open. The summaries and details are cut to the limits.
-    /// @return False if the alerts or rules did not all fit.
-    bool restore(AlertSnapshot snapshot);
+    /// The summary and the details are cut to the limits before the alert is kept, and a hold of
+    /// the resolution is dropped. An open alert that a restored rule matches is resolved.
+    /// @return False if the alert was not kept because its id is in the history or it is full.
+    bool restore(Alert alert);
 
     /// Moves every stored time earlier than the construction of the manager back by
     /// @p correction, for times loaded with an estimated clock offset.

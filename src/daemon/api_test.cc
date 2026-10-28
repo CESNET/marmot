@@ -64,8 +64,7 @@ PersistenceConfig storageIn(const std::string& dir) {
     return PersistenceConfig{.dir = dir,
                              .fstab_targets = {},
                              .inventory_max_kib = std::nullopt,
-                             .alerts_max_kib = std::nullopt,
-                             .max_alerts = 1000};
+                             .alerts_max_kib = std::nullopt};
 }
 
 /// Parses the JSON object @p text, which the test knows to be valid.

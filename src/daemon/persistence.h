@@ -70,11 +70,10 @@ struct PersistenceHealth {
 
 /// The settings of the persistence.
 struct PersistenceConfig {
-    std::string dir;                              ///< Directory of the state files.
-    std::vector<std::string> fstab_targets;       ///< Mount points that the system mounts at boot.
-    std::optional<uint64_t> inventory_max_kib;    ///< Override of the inventory budget.
-    std::optional<uint64_t> alerts_max_kib;       ///< Override of the alerts budget.
-    size_t max_alerts = Core::kDefaultMaxAlerts;  ///< Size of the alert history.
+    std::string dir;                            ///< Directory of the state files.
+    std::vector<std::string> fstab_targets;     ///< Mount points that the system mounts at boot.
+    std::optional<uint64_t> inventory_max_kib;  ///< Override of the inventory budget.
+    std::optional<uint64_t> alerts_max_kib;     ///< Override of the alerts budget.
     /// How often the inventory and the alerts are written regardless of changes.
     Duration snapshot_interval = std::chrono::hours{4};
     /// The shortest time between two writes after important changes, at most the snapshot
@@ -134,16 +133,16 @@ bool storageMounted(const std::string& storage, const std::vector<std::string>& 
 /// the start of the Core, where the correction at the sync reaches them. A file with times whose
 /// header has no save time is damaged.
 ///
-/// A file is read once, and its records are restored as they are read: the inventory and the
-/// annotations go straight into the Core, the alerts and the ignore rules into one snapshot that
-/// the history size and the rule limit bound. The headers of the two files with times are read
-/// before that, for the times that bound the rest. A line that cannot be read is left out and
-/// counted, and any problem with a file (a bad line, a failure to read) is reported as damage,
-/// with what could be read restored all the same. A damaged `inventory.jsonl` or `alerts.jsonl`
-/// is replaced by the next write, what it held is gathered again. A damaged `user.jsonl` holds
-/// what cannot be gathered again, so it is kept for a repair by hand: it is reported and never
-/// written, and
-/// userWritable() is false, so the calls of the API that change user data refuse.
+/// A file is read once, and its records are restored as they are read: the inventory, the
+/// annotations, the ignore rules and the alerts go straight into the Core, which bounds them by
+/// the rule limit and the history size, and cuts the alerts to their limits. The headers of the
+/// two files with times are read before that, for the times that bound the rest. A line that
+/// cannot be read is left out and counted, and any problem with a file (a bad line, a failure to
+/// read) is reported as damage, with what could be read restored all the same. A damaged
+/// `inventory.jsonl` or `alerts.jsonl` is replaced by the next write, what it held is gathered
+/// again. A damaged `user.jsonl` holds what cannot be gathered again, so it is kept for a repair
+/// by hand: it is reported and never written, and userWritable() is false, so the calls of the
+/// API that change user data refuse.
 ///
 /// A record that is longer than a line may be is left out and counted, and does not stop the
 /// others. The API that sets annotations must keep its fields far below that.

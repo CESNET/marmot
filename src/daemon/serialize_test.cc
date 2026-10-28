@@ -2,6 +2,7 @@
 
 #include <array>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -492,6 +493,31 @@ TEST_CASE("an alert without a valid id, type or subject is rejected", "[serializ
         const BlobBuilder line = json(bad);
         CHECK_FALSE(
             alertFromBlob(line.view(), LoadTimes{.offset = f.clock.wallOffset()}).has_value());
+    }
+}
+
+TEST_CASE("the key and the subject of an alert may have 64 bytes and no more", "[serialize]") {
+    const Fixture f;
+    const std::string start = R"({"id":1,"alert_type":"scan",)";
+    const auto accepted = [&](const std::string& rest) {
+        const BlobBuilder line = json((start + rest + "}").c_str());
+        return alertFromBlob(line.view(), LoadTimes{.offset = f.clock.wallOffset()}).has_value();
+    };
+    // The text before and after the string that is long.
+    const std::array<std::pair<std::string, std::string>, 5> shapes = {{
+        {R"("subject":{"kind":"none"},"key":")", "\""},
+        {R"("subject":{"kind":"port","switch":")", R"(","port":"p"})"},
+        {R"("subject":{"kind":"port","port":")", R"("})"},
+        {R"("subject":{"kind":"switch","switch":")", R"("})"},
+        {R"("subject":{"kind":"network","network":")", R"("})"},
+    }};
+    for (const auto& [before, after] : shapes) {
+        for (const size_t length : {size_t{64}, size_t{65}}) {
+            std::string rest = before;
+            rest += std::string(length, 'x');
+            rest += after;
+            CHECK(accepted(rest) == (length == 64));
+        }
     }
 }
 

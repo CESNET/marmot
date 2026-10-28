@@ -219,7 +219,7 @@ TEST_CASE("a restore cuts the summary and details to the limits", "[alerts]") {
     alert.summary = std::string(AlertManager::kMaxSummaryBytes + 5, 's');
     alert.details.assign(AlertManager::kMaxDetails + 1, Detail{.key = "k", .value = "v"});
     alert.details[0].value = std::string(AlertManager::kMaxDetailValueBytes + 5, 'v');
-    REQUIRE(f.manager.restore(AlertSnapshot{.alerts = {alert}, .rules = {}}));
+    REQUIRE(f.manager.restore(alert));
 
     const Alert* restored = f.manager.find(7);
     REQUIRE(restored != nullptr);
@@ -326,13 +326,12 @@ TEST_CASE("a lowered rule limit keeps the rules, refuses new ones and returns eq
 TEST_CASE("a restore keeps rules up to the hard maximum whatever the limit", "[alerts]") {
     Fixture f;
     f.manager.setMaxIgnoreRules(1);
-    AlertSnapshot snapshot;
-    for (uint32_t i = 1; i <= AlertManager::kMaxIgnoreRules + 1; ++i) {
-        snapshot.rules.push_back(
-            IgnoreRule{.id = i, .type = AlertType::kScan, .subject = std::nullopt});
+    for (uint32_t i = 1; i <= AlertManager::kMaxIgnoreRules; ++i) {
+        REQUIRE(f.manager.restoreRule(
+            IgnoreRule{.id = i, .type = AlertType::kScan, .subject = std::nullopt}));
     }
-    const bool complete = f.manager.restore(std::move(snapshot));
-    CHECK_FALSE(complete);
+    CHECK_FALSE(f.manager.restoreRule(
+        IgnoreRule{.id = 5000, .type = AlertType::kScan, .subject = std::nullopt}));
     CHECK(f.manager.ignoreRules().size() == AlertManager::kMaxIgnoreRules);
     CHECK_FALSE(f.manager.addIgnore(AlertType::kScan, device(1)).has_value());
 }
@@ -434,7 +433,8 @@ TEST_CASE("restoring keeps open alerts open and notifies nothing", "[alerts]") {
     open.resolving_since = t0;
     const IgnoreRule rule{.id = 3, .type = AlertType::kScan, .subject = std::nullopt};
 
-    CHECK(f.manager.restore(AlertSnapshot{.alerts = {open}, .rules = {rule}}));
+    CHECK(f.manager.restoreRule(rule));
+    CHECK(f.manager.restore(open));
 
     CHECK(f.notified.empty());
     const Alert* restored = f.manager.find(7);
@@ -456,7 +456,9 @@ TEST_CASE("restoring resolves the open alerts that a restored rule matches", "[a
     other.subject = device(2);
     const IgnoreRule rule{.id = 3, .type = AlertType::kDeviceGone, .subject = device(1)};
 
-    CHECK(f.manager.restore(AlertSnapshot{.alerts = {matched, other}, .rules = {rule}}));
+    CHECK(f.manager.restoreRule(rule));
+    CHECK(f.manager.restore(matched));
+    CHECK(f.manager.restore(other));
 
     CHECK(f.notified.empty());
     CHECK_FALSE(isOpen(*f.manager.find(7)));
@@ -486,7 +488,8 @@ TEST_CASE("a new alert after a restore does not take an id of the history", "[al
     old.id = 1;
     Alert older = old;
     older.id = 2;
-    REQUIRE(f.manager.restore(AlertSnapshot{.alerts = {old, older}, .rules = {}}));
+    REQUIRE(f.manager.restore(old));
+    REQUIRE(f.manager.restore(older));
 
     f.manager.fire(AlertType::kScan, device(2), "", "", {});
 
@@ -519,13 +522,58 @@ TEST_CASE("after a restore the same condition folds into the loaded alert", "[al
     open.subject = device(1);
     open.first = f.clock.monotonicNow() - hours{5};
     open.last = open.first;
-    REQUIRE(f.manager.restore(AlertSnapshot{.alerts = {open}, .rules = {}}));
+    REQUIRE(f.manager.restore(open));
 
     f.manager.set(AlertType::kDeviceGone, device(1), "", true);
 
     CHECK(f.notified.empty());
     CHECK(f.manager.alerts().size() == 1);
     CHECK(test::storedAlert(f.manager, 7).count == 2);
+}
+
+TEST_CASE("a subject is within bounds up to 64 bytes in each string", "[alerts]") {
+    const std::string fits(64, 'x');
+    const std::string longer(65, 'x');
+    CHECK(subjectWithinBounds(Subject{}));
+    CHECK(subjectWithinBounds(Subject{PortRef{.switch_id = fits, .name = fits}}));
+    CHECK(subjectWithinBounds(Subject{SwitchId{.id = fits}}));
+    CHECK(subjectWithinBounds(Subject{NetworkName{.name = fits}}));
+    CHECK_FALSE(subjectWithinBounds(Subject{PortRef{.switch_id = longer, .name = "p"}}));
+    CHECK_FALSE(subjectWithinBounds(Subject{PortRef{.switch_id = "", .name = longer}}));
+    CHECK_FALSE(subjectWithinBounds(Subject{SwitchId{.id = longer}}));
+    CHECK_FALSE(subjectWithinBounds(Subject{NetworkName{.name = longer}}));
+}
+
+TEST_CASE("restoring refuses an id that is in the history", "[alerts]") {
+    Fixture f;
+    Alert first;
+    first.id = 1;
+    first.type = AlertType::kScan;
+    first.summary = "first";
+    Alert same = first;
+    same.summary = "same";
+    REQUIRE(f.manager.restore(first));
+    CHECK_FALSE(f.manager.restore(same));
+    CHECK(f.manager.find(1)->summary == "first");
+}
+
+TEST_CASE("restoring an alert that a restored rule matches notifies nothing", "[alerts]") {
+    Fixture f;
+    REQUIRE(f.manager.restoreRule(
+        IgnoreRule{.id = 1, .type = AlertType::kDeviceGone, .subject = std::nullopt}));
+    Alert open;
+    open.id = 7;
+    open.type = AlertType::kDeviceGone;
+    Alert closed = open;
+    closed.id = 8;
+    closed.resolved = f.clock.monotonicNow() - seconds{5};
+    REQUIRE(f.manager.restore(open));
+    REQUIRE(f.manager.restore(closed));
+
+    CHECK(f.notified.empty());
+    REQUIRE(f.manager.find(7) != nullptr);
+    CHECK(f.manager.find(7)->resolved.has_value());
+    CHECK(f.manager.find(8)->resolved == f.clock.monotonicNow() - seconds{5});
 }
 
 TEST_CASE("restoring stops at the limits", "[alerts]") {
@@ -535,7 +583,8 @@ TEST_CASE("restoring stops at the limits", "[alerts]") {
     first.type = AlertType::kScan;
     Alert second = first;
     second.id = 2;
-    CHECK_FALSE(f.manager.restore(AlertSnapshot{.alerts = {first, second}, .rules = {}}));
+    CHECK(f.manager.restore(first));
+    CHECK_FALSE(f.manager.restore(second));
     CHECK(f.manager.alerts().size() == 1);
 }
 
@@ -549,7 +598,7 @@ TEST_CASE("correcting times moves only times before the construction", "[alerts]
     old_alert.first = loaded;
     old_alert.last = loaded;
     old_alert.acked = loaded;
-    REQUIRE(f.manager.restore(AlertSnapshot{.alerts = {old_alert}, .rules = {}}));
+    REQUIRE(f.manager.restore(old_alert));
     f.clock.advance(seconds{10});
     f.manager.set(AlertType::kDeviceGone, device(2), "", true);
     const TimePoint now = f.clock.monotonicNow();

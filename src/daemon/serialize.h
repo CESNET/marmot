@@ -40,7 +40,8 @@ int64_t toEpochSeconds(const Clock& clock, TimePoint time);
 /// Adds the members of @p subject: `kind` and what identifies it.
 void toBlob(const Subject& subject, BlobBuilder& out);
 
-/// Reads a subject, or returns std::nullopt if the kind is unknown or an identity is missing.
+/// Reads a subject, or returns std::nullopt if the kind is unknown, an identity is missing or one
+/// is longer than subjectWithinBounds() allows.
 std::optional<Subject> subjectFromBlob(const BlobView& in);
 
 /// Adds the members of @p device with its timelines and open services.
@@ -79,8 +80,8 @@ std::optional<IgnoreRule> ignoreRuleFromBlob(const BlobView& in);
 /// Adds the members of @p alert, without its RAM-only hold.
 void toBlob(const Alert& alert, const Clock& clock, BlobBuilder& out);
 
-/// Reads an alert, or returns std::nullopt if its id, type or subject is not valid. The id must be
-/// in [1, kIdEnd).
+/// Reads an alert, or returns std::nullopt if its id, type, subject or key is not valid. The id
+/// must be in [1, kIdEnd), and the key at most AlertManager::kMaxKeyBytes.
 std::optional<Alert> alertFromBlob(const BlobView& in, const LoadTimes& times);
 
 }  // namespace marmot

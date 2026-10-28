@@ -4,16 +4,19 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "core/alert_type.h"
 #include "core/capped.h"
 #include "core/clock.h"
 #include "core/contract.h"
+#include "core/inventory_types.h"
 #include "core/subject.h"
 #include "core/utf8.h"
 
@@ -35,7 +38,9 @@ bool ruleMatches(const IgnoreRule& rule, AlertType type, const Subject& subject)
 void limitContent(std::string& summary, Details& details) {
     summary = cutUtf8(summary, AlertManager::kMaxSummaryBytes);
     if (details.size() > AlertManager::kMaxDetails) {
-        details.resize(AlertManager::kMaxDetails);
+        // A new vector, so that the allocation of a long list is freed.
+        details = Details(std::make_move_iterator(details.begin()),
+                          std::make_move_iterator(details.begin() + AlertManager::kMaxDetails));
     }
     for (Detail& detail : details) {
         detail.key = cutUtf8(detail.key, AlertManager::kMaxDetailKeyBytes);
@@ -43,7 +48,27 @@ void limitContent(std::string& summary, Details& details) {
     }
 }
 
+/// Aborts unless @p subject and @p key are within the bounds that set() and fire() state.
+void checkIdentity(const Subject& subject, std::string_view key) {
+    if (!subjectWithinBounds(subject) || key.size() > AlertManager::kMaxKeyBytes) {
+        contractViolation("AlertManager: the subject or the key is too long");
+    }
+}
+
 }  // namespace
+
+bool subjectWithinBounds(const Subject& subject) {
+    if (const auto* port = std::get_if<PortRef>(&subject)) {
+        return port->switch_id.size() <= kMaxTextBytes && port->name.size() <= kMaxTextBytes;
+    }
+    if (const auto* sw = std::get_if<SwitchId>(&subject)) {
+        return sw->id.size() <= kMaxTextBytes;
+    }
+    if (const auto* network = std::get_if<NetworkName>(&subject)) {
+        return network->name.size() <= kMaxTextBytes;
+    }
+    return true;
+}
 
 bool openedLater(const Alert& a, const Alert& b) {
     return a.first != b.first ? a.first > b.first : a.id > b.id;
@@ -117,6 +142,7 @@ void AlertManager::set(AlertType type, const Subject& subject, std::string_view 
     if (alertTypeInfo(type).kind != AlertKind::kCondition) {
         contractViolation("AlertManager::set: not a condition type");
     }
+    checkIdentity(subject, key);
     const TimePoint now = clock_.monotonicNow();
     Alert* open = findOpen(type, subject, key);
     if (active) {
@@ -147,6 +173,7 @@ void AlertManager::fire(AlertType type, const Subject& subject, std::string_view
     if (info.kind != AlertKind::kOneOff) {
         contractViolation("AlertManager::fire: not a one-off type");
     }
+    checkIdentity(subject, key);
     const TimePoint now = clock_.monotonicNow();
     // The newest unacknowledged alert of the same kind, if it is still inside the window.
     Alert* recent = nullptr;
@@ -241,29 +268,28 @@ bool AlertManager::acknowledge(uint64_t id) {
     return true;
 }
 
-bool AlertManager::restore(AlertSnapshot snapshot) {
-    bool complete = true;
-    for (Alert& alert : snapshot.alerts) {
-        alert.resolving_since.reset();
-        limitContent(alert.summary, alert.details);
-        if (alerts_.find(alert.id) == nullptr && !alerts_.full()) {
-            const uint64_t id = alert.id;
-            alerts_.insert(id, std::move(alert));
-        } else {
-            complete = false;
-        }
+bool AlertManager::restoreRule(IgnoreRule rule) {
+    if (rules_.size() >= kMaxIgnoreRules) {
+        return false;
     }
-    for (IgnoreRule& rule : snapshot.rules) {
-        if (rules_.size() < kMaxIgnoreRules) {
-            next_rule_id_ = std::max(next_rule_id_, rule.id + 1);
-            rules_.push_back(std::move(rule));
-        } else {
-            complete = false;
-        }
+    next_rule_id_ = std::max(next_rule_id_, rule.id + 1);
+    rules_.push_back(std::move(rule));
+    return true;
+}
+
+bool AlertManager::restore(Alert alert) {
+    if (alerts_.full() || alerts_.find(alert.id) != nullptr) {
+        return false;
     }
-    // The alerts may be older than the rules, which are saved as soon as they are added.
-    resolveMatching([&](const Alert& alert) { return ignored(alert.type, alert.subject); }, false);
-    return complete;
+    limitContent(alert.summary, alert.details);
+    alert.resolving_since.reset();
+    // The alert may be older than the rules, which are saved as soon as they are added.
+    if (isOpen(alert) && ignored(alert.type, alert.subject)) {
+        alert.resolved = clock_.monotonicNow();
+    }
+    const uint64_t id = alert.id;
+    alerts_.insert(id, std::move(alert));
+    return true;
 }
 
 void AlertManager::correctTimes(Duration correction) {

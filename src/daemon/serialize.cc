@@ -31,7 +31,6 @@ namespace {
 
 constexpr std::array<std::string_view, 4> kNameSources = {"dhcp", "mdns", "netbios", "ssdp"};
 constexpr std::array<std::string_view, 3> kDuplexes = {"unknown", "half", "full"};
-constexpr std::array<std::string_view, 3> kSeverities = {"info", "warning", "critical"};
 
 /// Returns the name of the enumerator @p value of an enum with consecutive values from zero.
 template <typename Enum, size_t N>
@@ -427,7 +426,7 @@ std::optional<IgnoreRule> ignoreRuleFromBlob(const BlobView& in) {
 void toBlob(const Alert& alert, const Clock& clock, BlobBuilder& out) {
     out.addInt64("id", static_cast<int64_t>(alert.id));
     out.addString("alert_type", alertTypeInfo(alert.type).name);
-    out.addString("severity", enumName(kSeverities, alert.severity));
+    out.addString("severity", severityName(alert.severity));
     {
         const auto subject = out.openTable("subject");
         toBlob(alert.subject, out);
@@ -463,8 +462,8 @@ std::optional<Alert> alertFromBlob(const BlobView& in, const LoadTimes& times) {
     alert.id = *id;
     alert.type = *type;
     alert.subject = *subject;
-    alert.severity = enumFromName<Severity>(kSeverities, getString(in, "severity"))
-                         .value_or(alertTypeInfo(*type).severity);
+    alert.severity =
+        severityFromName(getString(in, "severity")).value_or(alertTypeInfo(*type).severity);
     alert.key = getString(in, "key");
     if (alert.key.size() > AlertManager::kMaxKeyBytes) {
         return std::nullopt;

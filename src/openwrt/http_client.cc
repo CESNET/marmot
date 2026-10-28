@@ -12,10 +12,7 @@ extern "C" {
 
 #include <algorithm>
 #include <array>
-#include <chrono>
-#include <climits>
 #include <cstddef>
-#include <cstdint>
 #include <expected>
 #include <memory>
 #include <string>
@@ -24,6 +21,7 @@ extern "C" {
 #include <vector>
 
 #include "core/clock.h"
+#include "openwrt/uloop.h"
 
 namespace marmot {
 
@@ -112,12 +110,6 @@ void release(uclient* client) {
     uloop_timeout_set(reaper, 1);
 }
 
-/// Converts @p duration to the milliseconds of libuclient, at least 1.
-int milliseconds(Duration duration) {
-    const auto ms = std::chrono::ceil<std::chrono::milliseconds>(duration).count();
-    return static_cast<int>(std::clamp<int64_t>(ms, 1, INT_MAX));
-}
-
 /// A request that libuclient runs.
 class UclientRequest final : public HttpRequest {
   public:
@@ -149,7 +141,7 @@ class UclientRequest final : public HttpRequest {
             return;
         }
         client_->priv = this;
-        uclient_set_timeout(client_, milliseconds(timeout));
+        uclient_set_timeout(client_, uloopMilliseconds(timeout, 1));
         if (url.starts_with("https:")) {
             if (ssl_ctx == nullptr) {
                 fail(tls_error);

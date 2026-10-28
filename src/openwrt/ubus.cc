@@ -8,9 +8,6 @@ extern "C" {
 #include <ubusmsg.h>
 }
 
-#include <algorithm>
-#include <chrono>
-#include <climits>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -24,6 +21,7 @@ extern "C" {
 
 #include "core/clock.h"
 #include "openwrt/blob.h"
+#include "openwrt/uloop.h"
 
 namespace marmot {
 
@@ -182,8 +180,7 @@ std::expected<std::unique_ptr<UbusCall>, UbusStatus> UbusConnection::call(
     ubus_complete_request_async(context_, impl.get());
     impl->deadline.impl = impl.get();
     impl->deadline.cb = &UbusCall::Impl::onDeadline;
-    const auto ms = std::chrono::ceil<std::chrono::milliseconds>(timeout).count();
-    uloop_timeout_set(&impl->deadline, static_cast<int>(std::clamp<int64_t>(ms, 1, INT_MAX)));
+    uloop_timeout_set(&impl->deadline, uloopMilliseconds(timeout, 1));
     return std::unique_ptr<UbusCall>(new UbusCall(std::move(impl)));
 }
 

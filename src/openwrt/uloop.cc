@@ -4,8 +4,10 @@ extern "C" {
 #include <libubox/uloop.h>
 }
 
+#include <algorithm>
 #include <chrono>
 #include <climits>
+#include <cstdint>
 #include <expected>
 #include <functional>
 #include <memory>
@@ -17,19 +19,15 @@ extern "C" {
 
 namespace marmot {
 
+int uloopMilliseconds(Duration duration, int minimum) {
+    const auto ms = std::chrono::ceil<std::chrono::milliseconds>(duration).count();
+    return static_cast<int>(std::clamp<int64_t>(ms, minimum, INT_MAX));
+}
+
 namespace {
 
 /// Tells whether an instance exists, because the loop of libubox is global.
 bool g_exists = false;  // NOLINT(readability-identifier-naming)
-
-/// Converts @p delay to the milliseconds of uloop, rounded up and clamped to what an int holds.
-int toMilliseconds(Duration delay) {
-    const auto ms = std::chrono::ceil<std::chrono::milliseconds>(delay).count();
-    if (ms < 0) {
-        return 0;
-    }
-    return ms > INT_MAX ? INT_MAX : static_cast<int>(ms);
-}
 
 /// A timer on a uloop_timeout.
 class UloopTimer final : public Timer {
@@ -45,7 +43,7 @@ class UloopTimer final : public Timer {
     UloopTimer(const UloopTimer&) = delete;
     UloopTimer& operator=(const UloopTimer&) = delete;
 
-    void start(Duration delay) override { uloop_timeout_set(&node_, toMilliseconds(delay)); }
+    void start(Duration delay) override { uloop_timeout_set(&node_, uloopMilliseconds(delay)); }
 
     void stop() override { uloop_timeout_cancel(&node_); }
 
@@ -84,7 +82,7 @@ Uloop::~Uloop() {
 
 int Uloop::run() { return uloop_run(); }
 
-void Uloop::runOnce(Duration max_wait) { uloop_run_timeout(toMilliseconds(max_wait)); }
+void Uloop::runOnce(Duration max_wait) { uloop_run_timeout(uloopMilliseconds(max_wait)); }
 
 void Uloop::stop() { uloop_end(); }
 

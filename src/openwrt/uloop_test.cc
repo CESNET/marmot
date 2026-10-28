@@ -4,6 +4,7 @@
 
 #include <array>
 #include <chrono>
+#include <climits>
 #include <memory>
 
 #include <catch2/catch_test_macros.hpp>
@@ -22,6 +23,20 @@ void runFor(milliseconds duration) {
     while (std::chrono::steady_clock::now() < end) {
         Uloop::runOnce(milliseconds{5});
     }
+}
+
+TEST_CASE("uloopMilliseconds rounds up and clamps", "[uloop]") {
+    using std::chrono::hours;
+    using std::chrono::microseconds;
+    CHECK(uloopMilliseconds(milliseconds{-5}) == 0);
+    CHECK(uloopMilliseconds(Duration::zero()) == 0);
+    CHECK(uloopMilliseconds(microseconds{1}) == 1);
+    CHECK(uloopMilliseconds(microseconds{1001}) == 2);
+    CHECK(uloopMilliseconds(seconds{2}) == 2000);
+    CHECK(uloopMilliseconds(hours{24 * 365 * 10}) == INT_MAX);
+    CHECK(uloopMilliseconds(Duration::zero(), 1) == 1);
+    CHECK(uloopMilliseconds(milliseconds{-5}, 1) == 1);
+    CHECK(uloopMilliseconds(milliseconds{7}, 1) == 7);
 }
 
 /// A real loop, initialized for the length of a test.

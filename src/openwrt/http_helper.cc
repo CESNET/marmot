@@ -10,14 +10,11 @@ extern "C" {
 #include <sys/types.h>
 #include <unistd.h>
 
-#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <charconv>
 #include <chrono>
-#include <climits>
 #include <cstddef>
-#include <cstdint>
 #include <expected>
 #include <memory>
 #include <optional>
@@ -34,12 +31,6 @@ extern "C" {
 namespace marmot {
 
 namespace {
-
-/// Converts @p duration to the milliseconds of uloop, at least 1.
-int milliseconds(Duration duration) {
-    const auto ms = std::chrono::ceil<std::chrono::milliseconds>(duration).count();
-    return static_cast<int>(std::clamp<int64_t>(ms, 1, INT_MAX));
-}
 
 /// Writes all of @p text to @p fd. Returns false on a failure. A socket is written with
 /// MSG_NOSIGNAL, so that a helper that is gone does not end this process with SIGPIPE.
@@ -147,7 +138,7 @@ class HelperRequest final : public HttpRequest {
         alive_ = true;
         input_.fd = parent;
         uloop_fd_add(&input_, ULOOP_READ);
-        uloop_timeout_set(&deadline_, milliseconds(deadline));
+        uloop_timeout_set(&deadline_, uloopMilliseconds(deadline, 1));
         // The helper reads until the end of its input, which is the shutdown of this side.
         if (!writeAll(parent, request, true) || shutdown(parent, SHUT_WR) != 0) {
             kill();
@@ -297,7 +288,7 @@ std::unique_ptr<HttpRequest> HelperHttpClient::post(const std::string& url,
                                                     const std::vector<HttpHeader>& headers,
                                                     std::string body, Callback callback) {
     auto request = std::make_unique<HelperRequest>(std::move(callback));
-    request->start(program_, std::to_string(milliseconds(timeout_)),
+    request->start(program_, std::to_string(uloopMilliseconds(timeout_, 1)),
                    requestJson(url, headers, body), timeout_ + margin_);
     return request;
 }

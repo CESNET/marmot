@@ -10,6 +10,12 @@
 
 namespace marmot {
 
+/// Converts @p duration to the milliseconds of uloop and libuclient timeouts.
+///
+/// The result is rounded up and clamped to [@p minimum, INT_MAX]. A timeout that must not
+/// fire at once passes 1.
+int uloopMilliseconds(Duration duration, int minimum = 0);
+
 /// The libubox main loop (uloop) of the process.
 ///
 /// The loop is global in libubox, so the functions are static and only one instance may exist

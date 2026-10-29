@@ -503,6 +503,14 @@ TEST_CASE("a Wi-Fi association is dropped only by the AP interface it is on", "[
     CHECK_FALSE(f.inventory.device(mac(1))->wifi.has_value());
 }
 
+TEST_CASE("an interface without a device matches no netdev", "[inventory]") {
+    Fixture f;
+    f.inventory.interfaceState(
+        InterfaceState{.network = "lan", .device = "", .up = false, .prefixes = {}, .members = {}});
+    f.inventory.neighborSeen(mac(1), IpAddr::parse("192.168.1.7").value_or(IpAddr{}), "");
+    CHECK(f.inventory.device(mac(1)) == nullptr);
+}
+
 TEST_CASE("the AP interface of an association is cut like the port", "[inventory]") {
     Fixture f;
     const std::string name(kMaxTextBytes + 10, 'a');

@@ -201,24 +201,25 @@ std::expected<LinkObservation, LinkError> parseLink(std::span<const std::byte> p
     return link;
 }
 
-std::vector<InterfaceState> parseInterfaceDump(const BlobView& reply) {
-    std::vector<InterfaceState> states;
+std::optional<std::vector<InterfaceState>> parseInterfaceDump(const BlobView& reply) {
     const auto list = reply.find("interface");
-    if (!list) {
-        return states;
+    if (!list || !list->isArray()) {
+        return std::nullopt;
     }
+    std::vector<InterfaceState> states;
     for (const auto& [name, entry] : list->children()) {
         InterfaceState state;
         state.network = stringOf(entry, "interface");
+        const auto up = entry.find("up");
+        const auto flag = up ? up->asBool() : std::nullopt;
+        if (state.network.empty() || !flag) {
+            return std::nullopt;
+        }
+        state.up = *flag;
         state.device = stringOf(entry, "l3_device");
         if (state.device.empty()) {
             state.device = stringOf(entry, "device");
         }
-        if (state.network.empty() || state.device.empty()) {
-            continue;
-        }
-        const auto up = entry.find("up");
-        state.up = up && up->asBool().value_or(false);
         addPrefixes(entry, "ipv4-address", state.prefixes);
         addPrefixes(entry, "ipv6-address", state.prefixes);
         addPrefixes(entry, "ipv6-prefix-assignment", state.prefixes);
@@ -310,7 +311,14 @@ void LinksSource::onReply(UbusStatus status, const BlobView& reply) {
                               : "network.interface dump failed";
         return;
     }
-    interfaces_ = parseInterfaceDump(reply);
+    auto parsed = parseInterfaceDump(reply);
+    if (!parsed) {
+        ++status_.counters["failures"];
+        netifd_message_ = "network.interface dump is malformed";
+        return;
+    }
+    const std::vector<InterfaceState> previous = std::move(interfaces_);
+    interfaces_ = std::move(*parsed);
     std::string refused;
     size_t rejected = 0;
     for (InterfaceState& state : interfaces_) {
@@ -318,6 +326,15 @@ void LinksSource::onReply(UbusStatus status, const BlobView& reply) {
         if (!context_->core.inventory.interfaceState(state)) {
             ++rejected;
             refused = state.network;
+        }
+    }
+    // A network that left the dump is down and has nothing, so that it stops matching.
+    for (const InterfaceState& old : previous) {
+        const bool listed = std::ranges::any_of(
+            interfaces_, [&](const InterfaceState& state) { return state.network == old.network; });
+        if (!listed) {
+            context_->core.inventory.interfaceState(InterfaceState{
+                .network = old.network, .device = "", .up = false, .prefixes = {}, .members = {}});
         }
     }
     status_.counters["interfaces"] = interfaces_.size();

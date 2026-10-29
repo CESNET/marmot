@@ -83,6 +83,10 @@ void Inventory::setMonitoredNetworks(std::vector<NetworkName> networks) {
 }
 
 bool Inventory::monitoredNetdev(std::string_view netdev) const {
+    // An interface without a device has an empty one, which is no netdev.
+    if (netdev.empty()) {
+        return false;
+    }
     return std::ranges::any_of(monitored_, [&](const NetworkName& network) {
         const Interface* interface = interfaces_.find(network.name);
         return interface != nullptr &&

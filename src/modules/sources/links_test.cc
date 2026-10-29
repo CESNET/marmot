@@ -76,17 +76,22 @@ constexpr const char* kDump = R"({"interface":[
    "ipv6-address":[{"address":"fd10:100:78::71b","mask":128,"preferred":0,"valid":0}]}
 ]})";
 
-/// Parses @p json, which the test knows to be valid, and reads the interfaces from it.
-std::vector<InterfaceState> parse(const std::string& json) {
+/// Parses @p json, which the test knows to be valid JSON, and reads the interfaces from it.
+std::optional<std::vector<InterfaceState>> parse(const std::string& json) {
     const auto built = BlobBuilder::fromJson(json);
     REQUIRE(built.has_value());
     return parseInterfaceDump(built->view());
 }
 
+/// Like parse(), and empty for a dump that is malformed.
+std::vector<InterfaceState> statesOf(const std::string& json) {
+    return parse(json).value_or(std::vector<InterfaceState>{});
+}
+
 IpPrefix prefix(const char* text) { return IpPrefix::parse(text).value_or(IpPrefix{}); }
 
 TEST_CASE("the interfaces of a real dump are read", "[links]") {
-    const std::vector<InterfaceState> states = parse(kDump);
+    const std::vector<InterfaceState> states = statesOf(kDump);
     REQUIRE(states.size() == 2);
     CHECK(states[0].network == "lan");
     CHECK(states[0].device == "br-lan");
@@ -102,14 +107,22 @@ TEST_CASE("the interfaces of a real dump are read", "[links]") {
     CHECK(states[1].prefixes.size() == 2);
 }
 
-TEST_CASE("odd members of a dump are skipped", "[links]") {
-    CHECK(parse("{}").empty());
-    CHECK(parse(R"({"interface":5})").empty());
-    // No name, no device, a prefix without a mask or with a bad address.
-    const std::vector<InterfaceState> states = parse(R"({"interface":[
-        {"up":true,"device":"x"},
-        {"interface":"a","up":true},
-        {"interface":"b","device":"eth9","up":"yes",
+TEST_CASE("a malformed dump is refused and an empty one is valid", "[links]") {
+    CHECK_FALSE(parse("{}").has_value());
+    CHECK_FALSE(parse(R"({"interface":5})").has_value());
+    CHECK_FALSE(parse(R"({"interface":[42]})").has_value());
+    CHECK_FALSE(parse(R"({"interface":[{"up":true,"device":"x"}]})").has_value());
+    CHECK_FALSE(parse(R"({"interface":[{"interface":"","up":true}]})").has_value());
+    CHECK_FALSE(parse(R"({"interface":[{"interface":"b"}]})").has_value());
+    CHECK_FALSE(parse(R"({"interface":[{"interface":"b","up":"yes"}]})").has_value());
+    CHECK(parse(R"({"interface":[]})").has_value());
+    CHECK(statesOf(R"({"interface":[]})").empty());
+}
+
+TEST_CASE("a prefix that is not valid is skipped", "[links]") {
+    // No mask, a bad address, a bad mask and an item that is no table.
+    const std::vector<InterfaceState> states = statesOf(R"({"interface":[
+        {"interface":"b","device":"eth9","up":false,
          "ipv4-address":[{"address":"10.0.0.1"},{"address":"nonsense","mask":8},
                          {"address":"10.0.0.2","mask":99},5,{"address":"10.0.0.3","mask":8}]}]})");
     REQUIRE(states.size() == 1);
@@ -390,21 +403,23 @@ struct Env {
     }
 
     /// Serves `network.interface dump` with @p json, and counts the calls.
+    ///
+    /// The reply can be changed later through dump_json.
     void serve(const std::string& json) {
-        object =
-            UbusObject::add(
-                *server, "network.interface",
-                [&] {
-                    std::vector<UbusObject::Method> methods;
-                    methods.push_back({"dump", [this, json](const BlobView&, BlobBuilder& reply) {
-                                           ++calls;
-                                           auto built = BlobBuilder::fromJson(json);
-                                           reply = std::move(built).value_or(BlobBuilder());
-                                           return UbusStatus::kOk;
-                                       }});
-                    return methods;
-                }())
-                .value_or(nullptr);
+        dump_json = json;
+        object = UbusObject::add(
+                     *server, "network.interface",
+                     [&] {
+                         std::vector<UbusObject::Method> methods;
+                         methods.push_back({"dump", [this](const BlobView&, BlobBuilder& reply) {
+                                                ++calls;
+                                                auto built = BlobBuilder::fromJson(dump_json);
+                                                reply = std::move(built).value_or(BlobBuilder());
+                                                return UbusStatus::kOk;
+                                            }});
+                         return methods;
+                     }())
+                     .value_or(nullptr);
         REQUIRE(object != nullptr);
     }
 
@@ -420,8 +435,15 @@ struct Env {
     LinksSource source;                                ///< Under test.
     std::unique_ptr<UbusObject> object;                ///< The fake netifd.
     std::unique_ptr<test::DeferredUbusObject> silent;  ///< A fake netifd that never answers.
+    std::string dump_json;                             ///< The reply of the fake netifd.
     int calls = 0;                                     ///< How often the dump was asked for.
 };
+
+/// Makes the source poll netifd and waits for the reply.
+void pollNetifd(Env& env) {
+    env.timers.advance(LinksSource::kPollInterval);
+    test::runFor(milliseconds{200});
+}
 
 TEST_CASE("the source reports the interfaces at the start and every minute", "[links]") {
     Env env;
@@ -449,6 +471,148 @@ TEST_CASE("the source reports the interfaces at the start and every minute", "[l
     env.timers.advance(LinksSource::kPollInterval);
     test::runFor(milliseconds{100});
     CHECK(env.calls == 2);
+}
+
+TEST_CASE("an interface without a device is kept with an empty device", "[links]") {
+    const std::vector<InterfaceState> states =
+        statesOf(R"({"interface":[{"interface":"wan","up":false,"proto":"pppoe"}]})");
+    REQUIRE(states.size() == 1);
+    CHECK(states[0].network == "wan");
+    CHECK(states[0].device.empty());
+    CHECK_FALSE(states[0].up);
+}
+
+TEST_CASE("an interface that goes down without a device is reported down", "[links]") {
+    Env env;
+    env.core.inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
+    env.serve(kDump);
+    REQUIRE(env.source.start(env.context).has_value());
+    test::runFor(milliseconds{200});
+    const Interface* lan = env.core.inventory.interfaces().find("lan");
+    REQUIRE(lan != nullptr);
+    CHECK(lan->up.current() == true);
+
+    env.dump_json = R"({"interface":[{"interface":"lan","up":false}]})";
+    pollNetifd(env);
+    CHECK(lan->up.current() == false);
+    CHECK(lan->device.empty());
+    env.source.stop();
+}
+
+TEST_CASE("an interface that left the dump is down and matches nothing", "[links]") {
+    Env env;
+    env.core.inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
+    env.serve(kDump);
+    REQUIRE(env.source.start(env.context).has_value());
+    test::runFor(milliseconds{200});
+    const Interface* lan = env.core.inventory.interfaces().find("lan");
+    REQUIRE(lan != nullptr);
+    const IpAddr ip = IpAddr::parse("192.168.1.7").value_or(IpAddr{});
+    const MacAddr mac = MacAddr::parse("02:5a:11:22:33:44").value_or(MacAddr{});
+
+    env.dump_json = R"({"interface":[{"interface":"wan","up":true,"l3_device":"eth1"}]})";
+    pollNetifd(env);
+    CHECK(env.source.status().counters["interfaces"] == 1);
+    CHECK(lan->up.current() == false);
+    CHECK(lan->device.empty());
+    CHECK(lan->prefixes.empty());
+    CHECK(lan->members.empty());
+    env.core.inventory.neighborSeen(mac, ip, "br-lan");
+    CHECK(env.core.inventory.device(mac) == nullptr);
+
+    // It is not reported again, and it is up again when it returns.
+    pollNetifd(env);
+    CHECK(lan->up.current() == false);
+    env.dump_json = kDump;
+    pollNetifd(env);
+    CHECK(lan->up.current() == true);
+    CHECK(lan->device == "br-lan");
+    env.core.inventory.neighborSeen(mac, ip, "br-lan");
+    CHECK(env.core.inventory.device(mac) != nullptr);
+    env.source.stop();
+}
+
+TEST_CASE("a reply without the list of interfaces changes nothing", "[links]") {
+    Env env;
+    env.core.inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
+    env.serve(kDump);
+    REQUIRE(env.source.start(env.context).has_value());
+    test::runFor(milliseconds{200});
+
+    env.dump_json = "{}";
+    pollNetifd(env);
+    const Interface* lan = env.core.inventory.interfaces().find("lan");
+    REQUIRE(lan != nullptr);
+    CHECK(lan->up.current() == true);
+    CHECK(lan->device == "br-lan");
+    CHECK(env.source.status().counters["failures"] == 1);
+    CHECK(env.source.status().counters["interfaces"] == 2);
+    CHECK_FALSE(env.source.status().message.empty());
+
+    env.dump_json = R"({"interface":5})";
+    pollNetifd(env);
+    CHECK(lan->up.current() == true);
+    CHECK(env.source.status().counters["failures"] == 2);
+
+    // The next valid dump is compared with the last valid one.
+    env.dump_json = kDump;
+    pollNetifd(env);
+    CHECK(lan->up.current() == true);
+    CHECK(env.source.status().message.empty());
+    env.source.stop();
+}
+
+/// Makes netifd reply @p json and checks that the network `lan` stays as it is.
+void checkRefused(Env& env, const char* json) {
+    const Interface* lan = env.core.inventory.interfaces().find("lan");
+    REQUIRE(lan != nullptr);
+    env.dump_json = json;
+    pollNetifd(env);
+    CHECK(lan->up.current() == true);
+    CHECK(lan->device == "br-lan");
+    CHECK(env.source.status().message == "network.interface dump is malformed");
+}
+
+TEST_CASE("a dump with an invalid entry changes nothing", "[links]") {
+    Env env;
+    env.core.inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
+    env.serve(kDump);
+    REQUIRE(env.source.start(env.context).has_value());
+    test::runFor(milliseconds{200});
+
+    // An entry that is not valid refuses the whole dump, so no network goes down.
+    checkRefused(env, R"({"interface":[42]})");
+    checkRefused(env, R"({"interface":[{"up":true}]})");
+    checkRefused(env, R"({"interface":[{"interface":"lan","up":"yes"}]})");
+    CHECK(env.source.status().counters["failures"] == 3);
+    CHECK(env.source.status().counters["interfaces"] == 2);
+
+    env.dump_json = kDump;
+    pollNetifd(env);
+    CHECK(env.source.status().message.empty());
+    env.source.stop();
+}
+
+TEST_CASE("an empty snapshot marks the networks down and a later one recovers", "[links]") {
+    Env env;
+    env.core.inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
+    env.serve(kDump);
+    REQUIRE(env.source.start(env.context).has_value());
+    test::runFor(milliseconds{200});
+    const Interface* lan = env.core.inventory.interfaces().find("lan");
+    REQUIRE(lan != nullptr);
+
+    env.dump_json = R"({"interface":[]})";
+    pollNetifd(env);
+    CHECK(lan->up.current() == false);
+    CHECK(env.source.status().counters["interfaces"] == 0);
+    CHECK(env.source.status().counters["failures"] == 0);
+
+    env.dump_json = kDump;
+    pollNetifd(env);
+    CHECK(lan->up.current() == true);
+    CHECK(env.source.status().counters["interfaces"] == 2);
+    env.source.stop();
 }
 
 TEST_CASE("an interface with a name that is too long is refused and reported", "[links]") {

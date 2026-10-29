@@ -49,7 +49,7 @@ struct LeaseObservation {
 /// What a source reports about a logical interface.
 struct InterfaceState {
     std::string network;               ///< Network name, such as `lan`.
-    std::string device;                ///< Layer 3 netdev.
+    std::string device;                ///< Layer 3 netdev, empty if the network has none.
     bool up = false;                   ///< Current state.
     std::vector<IpPrefix> prefixes;    ///< Current prefixes.
     std::vector<std::string> members;  ///< Bridge member netdevs.

@@ -29,9 +29,11 @@ namespace marmot {
 
 /// Reads the logical networks from the reply of `network.interface dump`.
 ///
-/// An interface without a name or without a device is skipped, so is any member of another type
-/// than expected. The prefixes are the IPv4 and IPv6 addresses and the assigned IPv6 prefixes.
-std::vector<InterfaceState> parseInterfaceDump(const BlobView& reply);
+/// Returns nullopt if the dump is malformed: `interface` is not a list, or an entry is not a table,
+/// has no name or has no boolean `up`. An empty list is a valid, empty snapshot. An interface
+/// without a device, such as a protocol that is down, has an empty device. The prefixes are the
+/// IPv4 and IPv6 addresses and the assigned IPv6 prefixes, one that is not valid is skipped.
+std::optional<std::vector<InterfaceState>> parseInterfaceDump(const BlobView& reply);
 
 /// What an RTM_NEWLINK message says about a network device.
 struct LinkObservation {

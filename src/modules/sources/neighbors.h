@@ -16,6 +16,7 @@
 #include "core/address.h"
 #include "core/alert_type.h"
 #include "core/event_bus.h"
+#include "core/inventory.h"
 #include "core/module.h"
 #include "core/timer.h"
 #include "openwrt/netlink.h"
@@ -58,6 +59,33 @@ struct FdbObservation {
 /// is ignored. The link-layer address must be a unicast, non-zero MAC.
 std::expected<FdbObservation, NeighborReject> parseFdb(std::span<const std::byte> payload);
 
+/// How long an important device may stay unseen before it is probed.
+inline constexpr Duration kProbeAfter = std::chrono::minutes{5};
+
+/// The most devices that are probed at once, far above what a user marks as important.
+inline constexpr size_t kMaxProbes = 32;
+
+/// An address to probe, and the network device that it is reached through.
+struct ProbeTarget {
+    IpAddr ip;           ///< The address of the device.
+    std::string netdev;  ///< The layer 3 device of its interface, such as `br-lan`.
+};
+
+/// Returns what to probe at @p now, at most kMaxProbes targets.
+///
+/// A device is probed if it exists, the user marked it as important and it was last seen more
+/// than kProbeAfter ago, counted from the later of the last observation and the process start.
+/// Its address is the newest one that it owns and that is in a prefix of a monitored interface,
+/// so a link-local IPv6 address is not probed. A device without such an address is not probed.
+std::vector<ProbeTarget> probeTargets(const Inventory& inventory, TimePoint now);
+
+/// Returns the body of the RTM_NEWNEIGH request that probes @p ip on the interface @p ifindex.
+///
+/// It is meant for NLM_F_REQUEST | NLM_F_CREATE. The flag NTF_USE makes the kernel resolve the
+/// address again: a stale entry is probed after a short delay, a missing or failed one at once.
+/// A device that is alive answers and the entry becomes reachable, which the kernel announces.
+std::vector<std::byte> probeRequest(const IpAddr& ip, uint32_t ifindex);
+
 /// The source `neighbors`: the neighbour table of the kernel, as presence of devices.
 ///
 /// Reads the IPv4 and IPv6 neighbour tables and the forwarding database of the bridges. The first
@@ -72,6 +100,10 @@ std::expected<FdbObservation, NeighborReject> parseFdb(std::span<const std::byte
 /// A learned FDB entry stays reachable until the ageing time of the bridge (300 s by default), and
 /// keeps the device present that long, so that the device is gone up to about 5 minutes later
 /// than the offline time. That is accepted, the FDB is a source of presence by design.
+///
+/// A device that the user marked as important and that was not seen for a while is also asked
+/// to answer, with every dump of the timer: the kernel then looks for its address in the network,
+/// so a device that is there but silent becomes reachable and shows in the table.
 class NeighborsSource final : public Module {
   public:
     /// How often the table is dumped again, for the entries that no event reported.

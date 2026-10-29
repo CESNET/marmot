@@ -14,15 +14,19 @@
 #include <expected>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "core/address.h"
 #include "core/clock.h"
 #include "core/core.h"
 #include "core/event_bus.h"
 #include "core/events.h"
+#include "core/inventory.h"
+#include "core/inventory_types.h"
 #include "core/module.h"
 #include "core/subject.h"
 #include "openwrt/netlink.h"
@@ -47,6 +51,19 @@ std::optional<MacAddr> unicastMac(std::span<const std::byte> bytes) {
         return std::nullopt;
     }
     return mac;
+}
+
+/// Returns the layer 3 device of the monitored interface that has @p ip in a prefix, or nullptr.
+const std::string* monitoredDevice(const Inventory& inventory, const IpAddr& ip) {
+    for (const NetworkName& network : inventory.monitoredNetworks()) {
+        const Interface* interface = inventory.interfaces().find(network.name);
+        if (interface != nullptr && !interface->device.empty() &&
+            std::ranges::any_of(interface->prefixes,
+                                [&](const IpPrefix& prefix) { return prefix.contains(ip); })) {
+            return &interface->device;
+        }
+    }
+    return nullptr;
 }
 
 }  // namespace
@@ -91,6 +108,48 @@ std::expected<NeighborObservation, NeighborReject> parseNeighbor(
     std::memcpy(observation.ip.bytes.data(), dst->data(), dst->size());
     observation.ip.v6 = header.ndm_family == AF_INET6;
     return observation;
+}
+
+std::vector<ProbeTarget> probeTargets(const Inventory& inventory, TimePoint now) {
+    std::vector<ProbeTarget> targets;
+    for (const auto& [mac, annotation] : inventory.annotations()) {
+        if (targets.size() >= kMaxProbes) {
+            break;
+        }
+        const Device* dev = inventory.device(mac);
+        if (!annotation.important || dev == nullptr ||
+            now - std::max(dev->last_seen, inventory.started()) <= kProbeAfter) {
+            continue;
+        }
+        for (const auto& entry : dev->addrs | std::views::reverse) {
+            const std::string* netdev = inventory.owner(entry.value) == mac
+                                            ? monitoredDevice(inventory, entry.value)
+                                            : nullptr;
+            if (netdev != nullptr) {
+                targets.push_back(ProbeTarget{.ip = entry.value, .netdev = *netdev});
+                break;
+            }
+        }
+    }
+    return targets;
+}
+
+std::vector<std::byte> probeRequest(const IpAddr& ip, uint32_t ifindex) {
+    ndmsg header{};
+    header.ndm_family = ip.v6 ? AF_INET6 : AF_INET;
+    header.ndm_ifindex = static_cast<int32_t>(ifindex);
+    header.ndm_state = NUD_NONE;
+    header.ndm_flags = NTF_USE;
+    const size_t size = ip.v6 ? 16 : 4;
+    // The attribute is the header, then the address, which needs no padding.
+    nlattr attr_header{};
+    attr_header.nla_len = static_cast<uint16_t>(sizeof(attr_header) + size);
+    attr_header.nla_type = NDA_DST;
+    std::vector<std::byte> body(sizeof(header) + sizeof(attr_header) + size);
+    std::memcpy(body.data(), &header, sizeof(header));
+    std::memcpy(body.data() + sizeof(header), &attr_header, sizeof(attr_header));
+    std::memcpy(body.data() + sizeof(header) + sizeof(attr_header), ip.bytes.data(), size);
+    return body;
 }
 
 std::expected<FdbObservation, NeighborReject> parseFdb(std::span<const std::byte> payload) {

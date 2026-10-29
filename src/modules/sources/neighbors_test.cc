@@ -13,6 +13,10 @@
 #include <cstring>
 #include <memory>
 #include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -20,6 +24,7 @@
 #include "core/address.h"
 #include "core/alert_manager.h"
 #include "core/core.h"
+#include "core/event_bus.h"
 #include "core/inventory.h"
 #include "core/inventory_types.h"
 #include "core/module.h"
@@ -265,6 +270,186 @@ TEST_CASE("odd sizes and truncation of the bridge are malformed", "[neighbors]")
     const auto result = parseFdb(bytes);
     REQUIRE_FALSE(result.has_value());
     CHECK(result.error() == NeighborReject::kMalformed);
+}
+
+/// An Inventory on manual time with the monitored network `lan` (br-lan, 192.168.1.1/24 and
+/// fd00::1/64).
+struct ProbeFixture {
+    /// Creates the Inventory.
+    ProbeFixture() : inventory(clock, bus, Limits{.max_devices = 100}) {
+        inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
+        inventory.interfaceState(
+            InterfaceState{.network = "lan",
+                           .device = "br-lan",
+                           .up = true,
+                           .prefixes = {prefix("192.168.1.1/24"), prefix("fd00::1/64")},
+                           .members = {}});
+    }
+
+    /// Parses @p text, which is a valid prefix.
+    static IpPrefix prefix(std::string_view text) {
+        return IpPrefix::parse(text).value_or(IpPrefix{});
+    }
+
+    /// Parses @p text, which is a valid address.
+    static IpAddr ip(std::string_view text) { return IpAddr::parse(text).value_or(IpAddr{}); }
+
+    /// Returns the MAC address number @p last.
+    static MacAddr mac(uint8_t last) { return MacAddr{.bytes = {0x02, 0, 0, 0, 0, last}}; }
+
+    /// Sees device @p last with the address @p address and annotates it.
+    void see(uint8_t last, std::string_view address, bool important = true) {
+        seen(last, address);
+        inventory.annotate(mac(last),
+                           UserAnnotation{.name = "", .important = important, .description = ""});
+    }
+
+    /// Sees device @p last with the address @p address on the bridge.
+    void seen(uint8_t last, std::string_view address) {
+        inventory.neighborSeen(mac(last), ip(address), "br-lan");
+    }
+
+    /// Returns what is probed now.
+    std::vector<ProbeTarget> targets() const {
+        return probeTargets(inventory, clock.monotonicNow());
+    }
+
+    test::ManualClock clock;  ///< Time of the Inventory.
+    EventBus bus;             ///< Receives the events of the Inventory.
+    Inventory inventory;      ///< What is probed.
+};
+
+TEST_CASE("an important device that was not seen for a while is probed", "[neighbors]") {
+    ProbeFixture f;
+    f.see(1, "192.168.1.20");
+    CHECK(f.targets().empty());
+    f.clock.advance(kProbeAfter);
+    CHECK(f.targets().empty());
+    f.clock.advance(std::chrono::seconds{1});
+    const auto targets = f.targets();
+    REQUIRE(targets.size() == 1);
+    CHECK(targets[0].ip.toString() == "192.168.1.20");
+    CHECK(targets[0].netdev == "br-lan");
+
+    // A new observation starts the time again.
+    f.seen(1, "192.168.1.20");
+    CHECK(f.targets().empty());
+}
+
+TEST_CASE("only an important device that exists is probed", "[neighbors]") {
+    ProbeFixture f;
+    f.see(1, "192.168.1.20", false);
+    // An annotation without a device.
+    f.inventory.annotate(ProbeFixture::mac(2),
+                         UserAnnotation{.name = "", .important = true, .description = ""});
+    f.clock.advance(std::chrono::hours{1});
+    CHECK(f.targets().empty());
+}
+
+TEST_CASE("the newest address in a monitored prefix that the device owns is probed",
+          "[neighbors]") {
+    ProbeFixture f;
+    f.see(1, "192.168.1.20");
+    // Outside the prefixes of the interface, so it is not probed even though it is the newest.
+    f.seen(1, "fe80::1");
+    f.clock.advance(std::chrono::hours{1});
+    auto targets = f.targets();
+    REQUIRE(targets.size() == 1);
+    CHECK(targets[0].ip.toString() == "192.168.1.20");
+
+    // A newer address that another device has taken is not owned any more.
+    f.seen(1, "192.168.1.21");
+    f.seen(2, "192.168.1.21");
+    f.clock.advance(std::chrono::hours{1});
+    targets = f.targets();
+    REQUIRE(targets.size() == 1);
+    CHECK(targets[0].ip.toString() == "192.168.1.20");
+
+    // IPv6 works the same way, and the newest address wins.
+    f.seen(1, "fd00::20");
+    f.clock.advance(std::chrono::hours{1});
+    targets = f.targets();
+    REQUIRE(targets.size() == 1);
+    CHECK(targets[0].ip.toString() == "fd00::20");
+}
+
+TEST_CASE("a device with no usable address is not probed", "[neighbors]") {
+    ProbeFixture f;
+    f.see(1, "192.168.1.20");
+    // The address leaves the prefixes, for example when the network gets another one.
+    f.inventory.interfaceState(InterfaceState{.network = "lan",
+                                              .device = "br-lan",
+                                              .up = true,
+                                              .prefixes = {ProbeFixture::prefix("10.0.0.1/24")},
+                                              .members = {}});
+    f.clock.advance(std::chrono::hours{1});
+    CHECK(f.targets().empty());
+}
+
+TEST_CASE("the time of a loaded device counts from the process start", "[neighbors]") {
+    test::ManualClock clock;
+    clock.advance(std::chrono::hours{10});
+    EventBus bus;
+    Inventory inventory(clock, bus, Limits{.max_devices = 100});
+    inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
+    inventory.interfaceState(InterfaceState{.network = "lan",
+                                            .device = "br-lan",
+                                            .up = true,
+                                            .prefixes = {ProbeFixture::prefix("192.168.1.1/24")},
+                                            .members = {}});
+    // The device was last seen long before this process started.
+    Device loaded(ProbeFixture::mac(1));
+    loaded.last_seen = clock.monotonicNow() - std::chrono::hours{5};
+    loaded.addrs.restore(ProbeFixture::ip("192.168.1.20"), loaded.last_seen, loaded.last_seen);
+    loaded.owned = {ProbeFixture::ip("192.168.1.20")};
+    const bool restored = inventory.restoreDevice(std::move(loaded));
+    REQUIRE(restored);
+    inventory.annotate(ProbeFixture::mac(1),
+                       UserAnnotation{.name = "", .important = true, .description = ""});
+    CHECK(probeTargets(inventory, clock.monotonicNow()).empty());
+    clock.advance(kProbeAfter + std::chrono::seconds{1});
+    CHECK(probeTargets(inventory, clock.monotonicNow()).size() == 1);
+}
+
+TEST_CASE("at most kMaxProbes devices are probed at once", "[neighbors]") {
+    ProbeFixture f;
+    for (uint8_t i = 1; i <= kMaxProbes + 8; ++i) {
+        f.see(i, "192.168.1." + std::to_string(i));
+    }
+    f.clock.advance(std::chrono::hours{1});
+    CHECK(f.targets().size() == kMaxProbes);
+}
+
+/// Returns the attributes in the body @p body of a probe, which follow the header.
+std::vector<NetlinkAttr> probeAttrs(const std::vector<std::byte>& body) {
+    return parseNetlinkAttrs(std::span(body).subspan(sizeof(ndmsg)))
+        .value_or(std::vector<NetlinkAttr>{});
+}
+
+TEST_CASE("the probe asks the kernel to resolve the address on the interface", "[neighbors]") {
+    const auto v4 = probeRequest(ProbeFixture::ip("192.168.1.20"), 7);
+    REQUIRE(v4.size() == sizeof(ndmsg) + 8);
+    ndmsg header{};
+    std::memcpy(&header, v4.data(), sizeof(header));
+    CHECK(header.ndm_family == AF_INET);
+    CHECK(header.ndm_ifindex == 7);
+    CHECK(header.ndm_state == NUD_NONE);
+    CHECK(header.ndm_flags == NTF_USE);
+    const auto attrs = probeAttrs(v4);
+    REQUIRE(attrs.size() == 1);
+    CHECK(attrs[0].type == NDA_DST);
+    REQUIRE(attrs[0].data.size() == 4);
+    CHECK(static_cast<uint8_t>(attrs[0].data[3]) == 20);
+
+    const auto v6 = probeRequest(ProbeFixture::ip("fd00::20"), 9);
+    REQUIRE(v6.size() == sizeof(ndmsg) + 20);
+    std::memcpy(&header, v6.data(), sizeof(header));
+    CHECK(header.ndm_family == AF_INET6);
+    CHECK(header.ndm_ifindex == 9);
+    const auto attrs6 = probeAttrs(v6);
+    REQUIRE(attrs6.size() == 1);
+    REQUIRE(attrs6[0].data.size() == 16);
+    CHECK(static_cast<uint8_t>(attrs6[0].data[15]) == 0x20);
 }
 
 /// A Core on manual time, for a source to run in.

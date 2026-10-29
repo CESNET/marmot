@@ -55,12 +55,13 @@ struct DeviceBytes {
 /// The counters of the connections as last seen, and the bytes of the devices that follow.
 ///
 /// A connection counts for the device that owns its original source address, which sends what
-/// the original direction carries and receives what the replies carry. If no device owns that
-/// address, it counts for the one that owns the source of the replies (a connection from outside:
-/// the internal host of a forwarded port, or the original destination without NAT), which
-/// receives what the original direction carries and sends what the replies carry. Anything else
-/// is not counted. Conntrack sees what passes the IP stack of the router (routed, translated, and
-/// to or from the router itself), not what is bridged inside one LAN.
+/// the original direction carries and receives what the replies carry. It also counts for the
+/// device that owns the source of the replies (the internal host of a forwarded port, or the
+/// original destination without NAT), which receives what the original direction carries and
+/// sends what the replies carry. A device that owns both addresses is counted once, as the
+/// sender. An address that no device owns counts for nobody. Conntrack sees what passes the IP
+/// stack of the router (routed, translated, and to or from the router itself), not what is bridged
+/// inside one LAN.
 ///
 /// A dump gives the counters of every connection, which minus those of the last time is what the
 /// connection carried in between. A destroyed connection gives its final counters the same way

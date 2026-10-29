@@ -180,10 +180,14 @@ void ConnectionTable::attribute(const ConntrackEntry& entry, const Counters& see
     if (orig == 0 && reply == 0) {
         return;
     }
-    if (const auto sender = owners.owner(entry.orig_src)) {
+    const auto sender = owners.owner(entry.orig_src);
+    const auto receiver = owners.owner(entry.reply_src);
+    if (sender) {
         bytes_[*sender].tx += orig;
         bytes_[*sender].rx += reply;
-    } else if (const auto receiver = owners.owner(entry.reply_src)) {
+    }
+    // A device that owns both ends is counted once, as the sender.
+    if (receiver && receiver != sender) {
         bytes_[*receiver].rx += orig;
         bytes_[*receiver].tx += reply;
     }

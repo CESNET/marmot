@@ -335,11 +335,26 @@ TEST_CASE("the host that a forwarded port leads to receives the original bytes",
     CHECK(of(bytes, 2).tx == 700);
 }
 
-TEST_CASE("a connection of two devices counts for the source only", "[traffic]") {
+TEST_CASE("a connection of two devices counts for both", "[traffic]") {
     TableFixture f;
     ConnectionTable table;
     table.beginDump();
     table.dumped(TableFixture::entry(1, "192.168.1.10", "192.168.1.20", 10, 20), f.inventory);
+    table.endDump();
+    const auto bytes = table.take();
+    REQUIRE(bytes.size() == 2);
+    CHECK(of(bytes, 1).tx == 10);
+    CHECK(of(bytes, 1).rx == 20);
+    CHECK(of(bytes, 2).rx == 10);
+    CHECK(of(bytes, 2).tx == 20);
+}
+
+TEST_CASE("a connection between two addresses of one device counts once", "[traffic]") {
+    TableFixture f;
+    f.inventory.neighborSeen(TableFixture::mac(1), TableFixture::ip("192.168.1.11"), "br-lan");
+    ConnectionTable table;
+    table.beginDump();
+    table.dumped(TableFixture::entry(1, "192.168.1.10", "192.168.1.11", 10, 20), f.inventory);
     table.endDump();
     const auto bytes = table.take();
     REQUIRE(bytes.size() == 1);

@@ -110,9 +110,9 @@ class Inventory {
     ///
     /// Only the IPv4 lease becomes the device's current lease. A lease that is not observed is not
     /// presence: it only updates an existing device (unknown devices are ignored) with the lease,
-    /// the DHCP name and the client ID. The lease and the name are added to their histories if
-    /// they are missing there, the times of the known ones stay, so that the last time seen of a
-    /// lease means the last DHCP exchange.
+    /// the DHCP name and the client ID, a lease without a client ID keeps the known one. The lease
+    /// and the name are added to their histories if they are missing there, the times of the known
+    /// ones stay, so that the last time seen of a lease means the last DHCP exchange.
     void leaseSeen(const MacAddr& mac, const LeaseObservation& lease);
 
     /// A bridge FDB entry or a switch port report: a presence observation.

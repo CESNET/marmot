@@ -251,7 +251,9 @@ void Inventory::leaseSeen(const MacAddr& mac, const LeaseObservation& lease) {
     if (!lease.ip.v6) {
         dev->lease = Lease{.ip = lease.ip, .expires = lease.expires};
     }
-    dev->client_id = cutUtf8(lease.client_id, kMaxTextBytes);
+    if (!lease.client_id.empty()) {
+        dev->client_id = cutUtf8(lease.client_id, kMaxTextBytes);
+    }
     addName(*dev, Name{.source = NameSource::kDhcp, .text = std::string(lease.hostname)},
             lease.observed);
     publishAdded(mac, created);

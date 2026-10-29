@@ -353,6 +353,16 @@ TEST_CASE("a lease that is not observed leaves the times of the known leases and
     CHECK(f.inventory.displayName(mac(1)) == "tablet");
 }
 
+TEST_CASE("a lease without a client ID keeps the known one", "[inventory]") {
+    Fixture f;
+    LeaseObservation observation = lease(f, "192.168.1.10", "laptop");
+    observation.client_id = "client-1";
+    f.inventory.leaseSeen(mac(1), observation);
+    observation.client_id = "";
+    f.inventory.leaseSeen(mac(1), observation);
+    CHECK(f.inventory.device(mac(1))->client_id == "client-1");
+}
+
 TEST_CASE("an IPv6 lease does not become the current lease", "[inventory]") {
     Fixture f;
     f.inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");

@@ -203,18 +203,14 @@ void Inventory::notifyRemoved(const Subject& subject) {
     }
 }
 
-void Inventory::addName(Device& dev, const Name& name, bool observed) {
+void Inventory::addName(Device& dev, const Name& name) {
     std::string text = cutUtf8(name.text, kMaxTextBytes);
     if (text.empty()) {
         return;
     }
     Name cut{.source = name.source, .text = std::move(text)};
     const TimePoint now = clock_.monotonicNow();
-    if (observed) {
-        static_cast<void>(dev.names.observe(cut, now));
-    } else {
-        dev.names.restore(cut, now, now);
-    }
+    static_cast<void>(dev.names.observe(cut, now));
 }
 
 void Inventory::neighborSeen(const MacAddr& mac, const IpAddr& ip, std::string_view netdev) {
@@ -254,8 +250,7 @@ void Inventory::leaseSeen(const MacAddr& mac, const LeaseObservation& lease) {
     if (!lease.client_id.empty()) {
         dev->client_id = cutUtf8(lease.client_id, kMaxTextBytes);
     }
-    addName(*dev, Name{.source = NameSource::kDhcp, .text = std::string(lease.hostname)},
-            lease.observed);
+    addName(*dev, Name{.source = NameSource::kDhcp, .text = std::string(lease.hostname)});
     publishAdded(mac, created);
 }
 

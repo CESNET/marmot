@@ -327,9 +327,8 @@ void DhcpSource::readLeases() {
         const auto known = expiries_.find(key);
         const bool changed = known == expiries_.end() || known->second != line->expiry_epoch;
         read.insert_or_assign(key, line->expiry_epoch);
-        if (!first_read_ && !changed) {
-            continue;
-        }
+        // A lease that did not change only completes a device that is known, it is no presence.
+        const bool observed = !first_read_ && changed;
         const int64_t expiry =
             line->expiry_epoch == 0 ? horizon : std::min(line->expiry_epoch, horizon);
         const TimePoint expires =
@@ -338,8 +337,8 @@ void DhcpSource::readLeases() {
                                                                        .hostname = line->hostname,
                                                                        .client_id = line->client_id,
                                                                        .expires = expires,
-                                                                       .observed = !first_read_});
-        if (!first_read_) {
+                                                                       .observed = observed});
+        if (observed) {
             ++status_.counters["observed"];
         }
     }

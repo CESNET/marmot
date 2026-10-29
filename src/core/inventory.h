@@ -111,8 +111,9 @@ class Inventory {
     /// Only the IPv4 lease becomes the device's current lease. A lease that is not observed is not
     /// presence: it only updates an existing device (unknown devices are ignored) with the lease,
     /// the DHCP name and the client ID, a lease without a client ID keeps the known one. The lease
-    /// and the name are added to their histories if they are missing there, the times of the known
-    /// ones stay, so that the last time seen of a lease means the last DHCP exchange.
+    /// is added to its history if it is missing there, the times of a known one stay, so that its
+    /// last time seen means the last DHCP exchange. The name is always observed, so it becomes the
+    /// newest DHCP name.
     void leaseSeen(const MacAddr& mac, const LeaseObservation& lease);
 
     /// A bridge FDB entry or a switch port report: a presence observation.
@@ -265,9 +266,8 @@ class Inventory {
     void observeAttachment(const MacAddr& mac, const PortRef& reported, const WifiStation* station);
     /// Records the already cut @p port as the attachment of @p dev, for observeAttachment().
     void recordAttachment(Device& dev, const PortRef& port, const WifiStation* station);
-    /// Adds a name to @p dev. A name that is not @p observed is only added if it is missing, the
-    /// times of a known one stay.
-    void addName(Device& dev, const Name& name, bool observed = true);
+    /// Observes a name of @p dev, which makes it the newest of its source.
+    void addName(Device& dev, const Name& name);
     /// Removes a device and the ownership of its addresses, and tells the removal hook.
     void removeDevice(const MacAddr& mac);
     /// Calls the removal hook, if there is one.

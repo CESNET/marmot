@@ -297,6 +297,58 @@ TEST_CASE("a new lease is presence, an unchanged one is not, a renewed one is", 
     env.finish();
 }
 
+TEST_CASE("a device that another source creates later gets its lease from the unchanged file",
+          "[dhcp]") {
+    Env env;
+    env.lease(3600);
+    env.start();
+    CHECK(env.core.inventory.device(kClient) == nullptr);
+
+    env.knowClient();
+    env.timers.advance(DhcpSource::kPollInterval);
+    const Device* device = env.core.inventory.device(kClient);
+    REQUIRE(device != nullptr);
+    REQUIRE(device->lease.has_value());
+    CHECK(device->lease.value_or(Lease{}).ip == kClientIp);
+    CHECK(env.core.inventory.displayName(kClient) == "laptop");
+    CHECK(env.counter("observed") == 0);
+    env.finish();
+}
+
+TEST_CASE("a new hostname with the same expiry is applied", "[dhcp]") {
+    Env env;
+    env.lease(3600, "laptop");
+    env.knowClient();
+    env.start();
+    CHECK(env.core.inventory.displayName(kClient) == "laptop");
+    const TimePoint seen = env.core.inventory.device(kClient)->last_seen;
+
+    env.lease(3600, "desktop");
+    env.timers.advance(DhcpSource::kPollInterval);
+    CHECK(env.core.inventory.displayName(kClient) == "desktop");
+    CHECK(env.counter("observed") == 0);
+
+    // A name that comes back is the newest again.
+    env.lease(3600, "laptop");
+    env.timers.advance(DhcpSource::kPollInterval);
+    CHECK(env.core.inventory.displayName(kClient) == "laptop");
+    CHECK(env.core.inventory.device(kClient)->last_seen == seen);
+    env.finish();
+}
+
+TEST_CASE("a lease line that did not change does not refresh last_seen", "[dhcp]") {
+    Env env;
+    env.lease(3600);
+    env.knowClient();
+    env.start();
+    const TimePoint seen = env.core.inventory.device(kClient)->last_seen;
+
+    env.clock.advance(seconds{30});
+    env.timers.advance(DhcpSource::kPollInterval);
+    CHECK(env.core.inventory.device(kClient)->last_seen == seen);
+    env.finish();
+}
+
 TEST_CASE("an empty read between two reads does not make the leases observed", "[dhcp]") {
     Env env;
     env.knowClient();

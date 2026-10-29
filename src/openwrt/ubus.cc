@@ -8,6 +8,7 @@ extern "C" {
 #include <ubusmsg.h>
 }
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -266,6 +267,140 @@ std::expected<std::unique_ptr<UbusObject>, std::string> UbusObject::add(
                                ubus_strerror(status));
     }
     return std::unique_ptr<UbusObject>(new UbusObject(std::move(impl)));
+}
+
+namespace {
+
+/// The most objects that one UbusSubscriber follows.
+constexpr size_t kMaxTargets = 64;
+
+}  // namespace
+
+/// The C event handler and the subscribers, one for every followed object.
+///
+/// It derives from ubus_event_handler, so that the C callback can get back to this struct.
+struct UbusSubscriber::Impl : ubus_event_handler {
+    /// One followed object. libubus delivers a notification without saying which object sent it,
+    /// so every object gets a subscriber of its own and the name is known from the subscriber.
+    struct Target : ubus_subscriber {
+        /// Starts with an empty subscriber that is not registered yet.
+        Target() : ubus_subscriber{} {}
+
+        Impl* owner = nullptr;  ///< The subscriber that follows this object.
+        uint32_t id = 0;        ///< Id of the followed object on the bus.
+        std::string name;       ///< Name of the followed object.
+    };
+
+    /// Starts with an event handler that is not registered yet.
+    Impl() : ubus_event_handler{} {}
+
+    /// Follows the object that is called @p object_name if it matches and is not followed yet.
+    void consider(uint32_t object_id, std::string_view object_name) {
+        const bool matches =
+            match.ends_with('.') ? object_name.starts_with(match) : object_name == match;
+        if (!matches || targets.size() >= kMaxTargets) {
+            return;
+        }
+        if (std::ranges::any_of(targets,
+                                [&](const auto& known) { return known->id == object_id; })) {
+            return;
+        }
+        auto target = std::make_unique<Target>();
+        target->owner = this;
+        target->id = object_id;
+        target->name = std::string(object_name);
+        target->cb = &Impl::onNotify;
+        target->remove_cb = &Impl::onRemove;
+        if (ubus_register_subscriber(context, target.get()) != 0) {
+            return;
+        }
+        if (ubus_subscribe(context, target.get(), object_id) != 0) {
+            ubus_unregister_subscriber(context, target.get());
+            return;
+        }
+        targets.push_back(std::move(target));
+    }
+
+    /// Follows a matching object that appears on the bus.
+    static void onAdded(ubus_context* /*context*/, ubus_event_handler* handler,
+                        const char* /*type*/, blob_attr* message) {
+        const std::optional<BlobView> view = BlobView::parse(message);
+        if (!view) {
+            return;
+        }
+        const auto id = view->find("id");
+        const auto path = view->find("path");
+        if (!id || !path) {
+            return;
+        }
+        const std::optional<int64_t> object_id = id->asInt64();
+        const std::optional<std::string_view> object_name = path->asString();
+        if (object_id && object_name) {
+            static_cast<Impl*>(handler)->consider(static_cast<uint32_t>(*object_id), *object_name);
+        }
+    }
+
+    /// Hands a notification to the callback.
+    static int onNotify(ubus_context* /*context*/, ubus_object* object,
+                        ubus_request_data* /*request*/, const char* method, blob_attr* message) {
+        // The object is the member of the subscriber, which is the base of the target.
+        void* base = reinterpret_cast<char*>(object) - offsetof(ubus_subscriber, obj);
+        const Target& target = *static_cast<Target*>(static_cast<ubus_subscriber*>(base));
+        const std::optional<BlobView> view = BlobView::parse(message);
+        if (view) {
+            target.owner->on_notify(target.name, method, *view);
+        }
+        return 0;
+    }
+
+    /// Drops an object that left the bus. ubusd already ended the subscription.
+    static void onRemove(ubus_context* context, ubus_subscriber* subscriber, uint32_t id) {
+        Impl& self = *static_cast<Target*>(subscriber)->owner;
+        const auto it =
+            std::ranges::find_if(self.targets, [&](const auto& known) { return known->id == id; });
+        if (it != self.targets.end()) {
+            ubus_unregister_subscriber(context, it->get());
+            self.targets.erase(it);
+        }
+    }
+
+    /// Follows an object that is already on the bus.
+    static void onListed(ubus_context* /*context*/, ubus_object_data* object, void* priv) {
+        static_cast<Impl*>(priv)->consider(object->id, object->path);
+    }
+
+    ubus_context* context = nullptr;               ///< Connection that everything is on.
+    std::string match;                             ///< Exact name, or prefix ending with a dot.
+    UbusSubscriber::NotifyCallback on_notify;      ///< Receives the notifications.
+    std::vector<std::unique_ptr<Target>> targets;  ///< The followed objects.
+};
+
+UbusSubscriber::UbusSubscriber(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
+
+UbusSubscriber::~UbusSubscriber() {
+    ubus_unregister_event_handler(impl_->context, impl_.get());
+    for (auto& target : impl_->targets) {
+        ubus_unregister_subscriber(impl_->context, target.get());
+    }
+}
+
+std::expected<std::unique_ptr<UbusSubscriber>, std::string> UbusSubscriber::create(
+    UbusConnection& connection, std::string match, NotifyCallback on_notify) {
+    auto impl = std::make_unique<Impl>();
+    impl->context = connection.context();
+    impl->match = std::move(match);
+    impl->on_notify = std::move(on_notify);
+    impl->cb = &Impl::onAdded;
+    // Registered before the lookup, so that an object cannot slip in between.
+    const int status = ubus_register_event_handler(impl->context, impl.get(), "ubus.object.add");
+    if (status != 0) {
+        return std::unexpected("cannot watch ubus objects: " + std::string(ubus_strerror(status)));
+    }
+    auto subscriber = std::unique_ptr<UbusSubscriber>(new UbusSubscriber(std::move(impl)));
+    // A lookup that fails only means that the objects are followed from the next
+    // ubus.object.add on.
+    ubus_lookup(connection.context(), nullptr, &Impl::onListed, subscriber->impl_.get());
+    return subscriber;
 }
 
 }  // namespace marmot

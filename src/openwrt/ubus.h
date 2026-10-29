@@ -135,4 +135,38 @@ class UbusObject {
     std::unique_ptr<Impl> impl_;  ///< The registered C object and the handlers behind it.
 };
 
+/// Receives the notifications of the ubus objects whose name matches, now and later.
+///
+/// The match is an exact object name, or a prefix when it ends with a dot (`hostapd.`). The
+/// subscriber subscribes to every matching object that is on the bus when it is created and to
+/// every one that appears afterwards (a daemon that restarts registers its objects again). An
+/// object that goes away is dropped. Notifications are only read, they are never answered. At most
+/// 64 objects are followed, the others are ignored.
+///
+/// The connection must outlive the subscriber, which must not be destroyed from its callback.
+/// Destroying it unsubscribes from everything.
+class UbusSubscriber {
+  public:
+    /// Receives a notification: the name of the object that sent it, the type of the notification
+    /// and its data, which is valid only during the callback.
+    using NotifyCallback = std::move_only_function<void(
+        const std::string& object, std::string_view type, const BlobView& data)>;
+
+    /// Starts following the objects that match @p match, or returns why it failed.
+    static std::expected<std::unique_ptr<UbusSubscriber>, std::string> create(
+        UbusConnection& connection, std::string match, NotifyCallback on_notify);
+
+    UbusSubscriber(const UbusSubscriber&) = delete;
+    UbusSubscriber& operator=(const UbusSubscriber&) = delete;
+    ~UbusSubscriber();
+
+  private:
+    struct Impl;
+
+    /// Takes over @p impl, which is already listening.
+    explicit UbusSubscriber(std::unique_ptr<Impl> impl);
+
+    std::unique_ptr<Impl> impl_;  ///< The C subscribers and the event handler behind it.
+};
+
 }  // namespace marmot

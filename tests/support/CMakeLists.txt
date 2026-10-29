@@ -3,6 +3,7 @@ add_library(marmot_test_support STATIC
     manual_clock.cc
     http_test_server.cc
     manual_timer.cc
+    notifying_ubus_object.cc
     deferred_ubus_object.cc
     private_ubusd.cc
     run_loop.cc

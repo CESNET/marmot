@@ -22,6 +22,8 @@ void runFor(Duration duration) {
     }
 }
 
+void settleUbus() { runFor(std::chrono::milliseconds{50}); }
+
 bool runUntil(const std::function<bool()>& done, Duration timeout) {
     const auto end = std::chrono::steady_clock::now() + timeout;
     while (!done()) {

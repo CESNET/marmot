@@ -15,6 +15,7 @@ extern "C" {
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -23,6 +24,7 @@ extern "C" {
 #include "openwrt/blob.h"
 #include "openwrt/uloop.h"
 #include "tests/support/deferred_ubus_object.h"
+#include "tests/support/notifying_ubus_object.h"
 #include "tests/support/private_ubusd.h"
 #include "tests/support/run_loop.h"
 
@@ -411,6 +413,153 @@ TEST_CASE("a reply before the deadline cancels it", "[ubus]") {
     test::runFor(milliseconds{700});
     CHECK(status == UbusStatus::kOk);
     CHECK(calls == 1);
+}
+
+/// A notification as the test records it.
+struct Notification {
+    std::string object;  ///< Object that sent it.
+    std::string type;    ///< Type of the notification.
+    std::string json;    ///< Data of the notification.
+};
+
+/// Removes @p object and lets the loop deliver what that queued.
+void removeAndSettle(std::unique_ptr<test::NotifyingUbusObject>& object) {
+    object.reset();
+    test::settleUbus();
+}
+
+/// Sends a notification with the number @p n from @p object.
+void sendNumber(test::NotifyingUbusObject& object, const char* type, int64_t n) {
+    BlobBuilder data;
+    data.addInt64("n", n);
+    object.notify(type, data);
+}
+
+TEST_CASE("UbusSubscriber receives the notifications of an object that exists", "[ubus]") {
+    const auto env = startEnv();
+    auto object = test::NotifyingUbusObject::add(*env->server, "marmot.sender");
+    REQUIRE(object.has_value());
+    std::vector<Notification> received;
+    auto subscriber = UbusSubscriber::create(
+        *env->client, "marmot.sender",
+        [&](const std::string& name, std::string_view type, const BlobView& data) {
+            received.push_back(
+                {name, std::string(type), std::to_string(*data.find("n")->asInt64())});
+        });
+    REQUIRE(subscriber.has_value());
+
+    sendNumber(**object, "first", 1);
+    sendNumber(**object, "second", 2);
+    REQUIRE(test::runUntil([&] { return received.size() == 2; }));
+    CHECK(received[0].object == "marmot.sender");
+    CHECK(received[0].type == "first");
+    CHECK(received[0].json == "1");
+    CHECK(received[1].type == "second");
+    removeAndSettle(*object);
+}
+
+TEST_CASE("UbusSubscriber follows an object that appears later and comes back", "[ubus]") {
+    const auto env = startEnv();
+    std::vector<Notification> received;
+    auto subscriber = UbusSubscriber::create(
+        *env->client, "marmot.sender",
+        [&](const std::string& name, std::string_view type, const BlobView& data) {
+            received.push_back(
+                {name, std::string(type), std::to_string(*data.find("n")->asInt64())});
+        });
+    REQUIRE(subscriber.has_value());
+
+    auto object = test::NotifyingUbusObject::add(*env->server, "marmot.sender");
+    REQUIRE(object.has_value());
+    test::runFor(milliseconds{100});
+    sendNumber(**object, "late", 1);
+    REQUIRE(test::runUntil([&] { return received.size() == 1; }));
+
+    object->reset();
+    test::runFor(milliseconds{100});
+    object = test::NotifyingUbusObject::add(*env->server, "marmot.sender");
+    REQUIRE(object.has_value());
+    test::runFor(milliseconds{100});
+    sendNumber(**object, "again", 2);
+    REQUIRE(test::runUntil([&] { return received.size() == 2; }));
+    CHECK(received[1].type == "again");
+    removeAndSettle(*object);
+}
+
+TEST_CASE("UbusSubscriber drops the objects that left, so they do not use up its places",
+          "[ubus]") {
+    const auto env = startEnv();
+    std::vector<Notification> received;
+    auto subscriber = UbusSubscriber::create(
+        *env->client, "marmot.sender",
+        [&](const std::string& name, std::string_view type, const BlobView& data) {
+            received.push_back(
+                {name, std::string(type), std::to_string(*data.find("n")->asInt64())});
+        });
+    REQUIRE(subscriber.has_value());
+    // More arrivals than the 64 objects that are followed at most, one after the other.
+    for (size_t i = 0; i < 70; ++i) {
+        auto object = test::NotifyingUbusObject::add(*env->server, "marmot.sender");
+        REQUIRE(object.has_value());
+        // The notification is repeated until the subscriber follows the new object.
+        REQUIRE(test::runUntil([&] {
+            sendNumber(**object, "again", 1);
+            test::runFor(milliseconds{5});
+            return received.size() > i;
+        }));
+        removeAndSettle(*object);
+    }
+}
+
+TEST_CASE("UbusSubscriber tells the objects of a prefix apart", "[ubus]") {
+    const auto env = startEnv();
+    auto first = test::NotifyingUbusObject::add(*env->server, "marmot.ap.one");
+    auto other = test::NotifyingUbusObject::add(*env->server, "marmot.other");
+    REQUIRE(first.has_value());
+    REQUIRE(other.has_value());
+    std::vector<Notification> received;
+    auto subscriber = UbusSubscriber::create(
+        *env->client, "marmot.ap.",
+        [&](const std::string& name, std::string_view type, const BlobView& data) {
+            received.push_back(
+                {name, std::string(type), std::to_string(*data.find("n")->asInt64())});
+        });
+    REQUIRE(subscriber.has_value());
+    auto second = test::NotifyingUbusObject::add(*env->server, "marmot.ap.two");
+    REQUIRE(second.has_value());
+    test::runFor(milliseconds{100});
+
+    sendNumber(**first, "a", 1);
+    sendNumber(**other, "ignored", 2);
+    sendNumber(**second, "b", 3);
+    REQUIRE(test::runUntil([&] { return received.size() == 2; }));
+    test::runFor(milliseconds{100});
+    REQUIRE(received.size() == 2);
+    CHECK(received[0].object == "marmot.ap.one");
+    CHECK(received[1].object == "marmot.ap.two");
+    removeAndSettle(*first);
+    removeAndSettle(*other);
+    removeAndSettle(*second);
+}
+
+TEST_CASE("UbusSubscriber stops when it is destroyed", "[ubus]") {
+    const auto env = startEnv();
+    auto object = test::NotifyingUbusObject::add(*env->server, "marmot.sender");
+    REQUIRE(object.has_value());
+    int count = 0;
+    auto subscriber =
+        UbusSubscriber::create(*env->client, "marmot.sender",
+                               [&](const std::string& /*name*/, std::string_view /*type*/,
+                                   const BlobView& /*data*/) { ++count; });
+    REQUIRE(subscriber.has_value());
+    sendNumber(**object, "one", 1);
+    REQUIRE(test::runUntil([&] { return count == 1; }));
+
+    subscriber->reset();
+    sendNumber(**object, "two", 2);
+    test::runFor(milliseconds{100});
+    CHECK(count == 1);
+    removeAndSettle(*object);
 }
 
 TEST_CASE("UbusConnection reports a socket that nobody listens on", "[ubus]") {

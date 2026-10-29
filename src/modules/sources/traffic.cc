@@ -9,11 +9,14 @@
 #include <cstdint>
 #include <cstring>
 #include <expected>
+#include <map>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "core/address.h"
+#include "core/inventory.h"
 #include "openwrt/netlink.h"
 
 namespace marmot {
@@ -107,5 +110,54 @@ std::expected<ConntrackEntry, ConntrackReject> parseConntrack(std::span<const st
                           .orig_bytes = *orig_bytes,
                           .reply_bytes = *reply_bytes};
 }
+
+void ConnectionTable::dumped(const ConntrackEntry& entry, const Inventory& owners) {
+    auto found = connections_.find(entry.id);
+    if (found == connections_.end()) {
+        if (connections_.size() >= capacity_) {
+            ++dropped_;
+            return;
+        }
+        found = connections_.emplace(entry.id, Counters{}).first;
+    }
+    attribute(entry, found->second, owners);
+    found->second =
+        Counters{.orig_bytes = entry.orig_bytes, .reply_bytes = entry.reply_bytes, .dump = dump_};
+}
+
+void ConnectionTable::destroyed(const ConntrackEntry& entry, const Inventory& owners) {
+    const auto found = connections_.find(entry.id);
+    attribute(entry, found == connections_.end() ? Counters{} : found->second, owners);
+    if (found != connections_.end()) {
+        connections_.erase(found);
+    }
+}
+
+void ConnectionTable::attribute(const ConntrackEntry& entry, const Counters& seen,
+                                const Inventory& owners) {
+    // Counters that went back belong to a new connection that got the id of a gone one.
+    const bool reused = entry.orig_bytes < seen.orig_bytes || entry.reply_bytes < seen.reply_bytes;
+    resets_ += reused ? 1 : 0;
+    const uint64_t orig = reused ? entry.orig_bytes : entry.orig_bytes - seen.orig_bytes;
+    const uint64_t reply = reused ? entry.reply_bytes : entry.reply_bytes - seen.reply_bytes;
+    if (orig == 0 && reply == 0) {
+        return;
+    }
+    if (const auto sender = owners.owner(entry.orig_src)) {
+        bytes_[*sender].tx += orig;
+        bytes_[*sender].rx += reply;
+    } else if (const auto receiver = owners.owner(entry.reply_src)) {
+        bytes_[*receiver].rx += orig;
+        bytes_[*receiver].tx += reply;
+    }
+}
+
+void ConnectionTable::endDump() {
+    // An entry that this dump or the one before listed stays.
+    std::erase_if(connections_,
+                  [this](const auto& entry) { return entry.second.dump + 1 < dump_; });
+}
+
+std::map<MacAddr, DeviceBytes> ConnectionTable::take() { return std::exchange(bytes_, {}); }
 
 }  // namespace marmot

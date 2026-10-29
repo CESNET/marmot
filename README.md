@@ -52,6 +52,11 @@ apk add --allow-untrusted ./marmotd-*.apk ./luci-app-marmot-*.apk
 `marmotd` alone (with `luci-app-marmot`) fits devices with 16 MB of flash. A plugin is enabled just
 by installing its package, for example `marmot-mod-snmp` for managed switches.
 
+`marmotd` cannot be installed together with `nlbwmon` (or `luci-app-nlbwmon`, which pulls it in):
+nlbwmon resets the conntrack byte counters that Marmot's per-device traffic is computed from. Remove
+it with `apk del luci-app-nlbwmon nlbwmon` first. Marmot shows the traffic of each device in its
+Devices view and the top talkers on its Overview.
+
 Nothing has to be set up: every alert is written to the system log (`logread`) from the start. To
 get the alerts to a Discord channel as well, add a channel in LuCI under Services → Marmot →
 Configuration: paste the webhook URL, save and apply, then press "Send test". HTTPS needs a

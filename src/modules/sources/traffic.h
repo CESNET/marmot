@@ -70,8 +70,9 @@ struct DeviceBytes {
 /// contributes its bytes only when it is destroyed.
 ///
 /// Counters that went back are taken for a new connection that got the id of a gone one, and
-/// count in full. That is also what a reader that zeroes the counters causes (nlbwmon does every
-/// 30 s, as does `conntrack -z`), so Marmot undercounts while such a reader runs.
+/// count in full. That is also what a reader that zeroes the counters causes (`conntrack -z`), so
+/// Marmot undercounts while such a reader runs. nlbwmon zeroes them every 30 s, so the package
+/// marmotd conflicts with it.
 class ConnectionTable {
   public:
     /// The most connections that are remembered.
@@ -131,7 +132,7 @@ class ConnectionTable {
 /// Every minute it dumps the connections of the kernel over the netlink of the netfilter, which
 /// needs the module kmod-nf-conntrack-netlink, and it listens for the connections that end, whose
 /// final counters would be lost otherwise. The counters are read, never reset, because other
-/// programs such as nlbwmon read them too. The kernel counts bytes only with the setting
+/// programs may read them too. The kernel counts bytes only with the setting
 /// `net.netfilter.nf_conntrack_acct`, which OpenWrt turns on, and the status says so if it is off.
 /// See ConnectionTable for what is counted.
 ///

@@ -181,6 +181,24 @@ TEST_CASE("a neighbour dump ends with a message that says so", "[netlink]") {
     CHECK((*socket)->kernelErrors() == 0);
 }
 
+TEST_CASE("a request with its own flags and body is sent as it is", "[netlink]") {
+    auto loop = Uloop::create();
+    REQUIRE(loop.has_value());
+    bool done = false;
+    const std::array<unsigned, 1> groups = {kGroupNeigh};
+    auto socket = NetlinkSocket::create(
+        groups, [&](const NetlinkMessage& received) { done = done || received.type == NLMSG_DONE; },
+        [] {});
+    REQUIRE(socket.has_value());
+    // A dump of the bridge entries, written out: the family is the first byte of the body.
+    std::vector<std::byte> body(sizeof(ndmsg));
+    body[0] = static_cast<std::byte>(AF_BRIDGE);
+    REQUIRE((*socket)->send(kGetNeigh, NLM_F_REQUEST | NLM_F_DUMP, body).has_value());
+    CHECK(test::runUntil([&] { return done; }));
+    CHECK((*socket)->damaged() == 0);
+    CHECK((*socket)->kernelErrors() == 0);
+}
+
 TEST_CASE("a link dump returns the links, loopback among them", "[netlink]") {
     auto loop = Uloop::create();
     REQUIRE(loop.has_value());

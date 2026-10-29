@@ -74,6 +74,16 @@ class NetlinkSocket {
     /// zero but for the family, so it is at least one byte.
     std::expected<void, std::string> requestDump(uint16_t type, uint8_t family, size_t body_bytes);
 
+    /// Sends a request of the type @p type with the flags @p flags and the bytes @p body after the
+    /// netlink header, which hold the fixed header of the type and its attributes. The kernel
+    /// answers with an error message, counted by kernelErrors(), or with an acknowledgement
+    /// only when @p flags has NLM_F_ACK.
+    /// @param type The request type, such as RTM_NEWNEIGH.
+    /// @param flags The netlink flags, such as NLM_F_REQUEST | NLM_F_CREATE.
+    /// @param body The bytes after the netlink header, padded to the netlink alignment.
+    std::expected<void, std::string> send(uint16_t type, uint16_t flags,
+                                          std::span<const std::byte> body);
+
     /// Returns how many datagrams were damaged: too long, truncated or with a bad length.
     uint64_t damaged() const { return damaged_; }
 

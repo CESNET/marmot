@@ -135,14 +135,24 @@ NetlinkSocket::~NetlinkSocket() {
 std::expected<void, std::string> NetlinkSocket::requestDump(uint16_t type, uint8_t family,
                                                             size_t body_bytes) {
     // The body is zeros but for the family, which is its first byte in every rtnetlink header.
-    std::vector<std::byte> request(sizeof(nlmsghdr) + body_bytes);
+    std::vector<std::byte> body(body_bytes);
+    body[0] = static_cast<std::byte>(family);
+    return send(type, NLM_F_REQUEST | NLM_F_DUMP, body);
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+std::expected<void, std::string> NetlinkSocket::send(uint16_t type, uint16_t flags,
+                                                     std::span<const std::byte> body) {
+    std::vector<std::byte> request(sizeof(nlmsghdr) + body.size());
     nlmsghdr header{};
     header.nlmsg_len = static_cast<uint32_t>(request.size());
     header.nlmsg_type = type;
-    header.nlmsg_flags = NLM_F_REQUEST | NLM_F_DUMP;
+    header.nlmsg_flags = flags;
     header.nlmsg_seq = ++sequence_;
     std::memcpy(request.data(), &header, sizeof(header));
-    request[sizeof(header)] = static_cast<std::byte>(family);
+    if (!body.empty()) {
+        std::memcpy(request.data() + sizeof(header), body.data(), body.size());
+    }
     sockaddr_nl kernel{};
     kernel.nl_family = AF_NETLINK;
     const ssize_t sent = sendto(fd_, request.data(), request.size(), 0,

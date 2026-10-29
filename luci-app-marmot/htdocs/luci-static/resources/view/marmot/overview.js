@@ -4,12 +4,6 @@
 'require poll';
 'require marmot.common as common';
 
-const callStatus = rpc.declare({
-    object: 'marmot',
-    method: 'status',
-    expect: { '': {} }
-});
-
 const callAlerts = rpc.declare({
     object: 'marmot',
     method: 'alerts',
@@ -37,16 +31,78 @@ function alertCells(alert, withState) {
     return cells;
 }
 
+/* Tells whether the module @p name is running. */
+function moduleRunning(status, name) {
+    return (status.modules || []).some(module =>
+        module.name === name && module.enabled && module.state === 'running');
+}
+
 return view.extend({
+    /* Reads what the running modules measure, for the tiles. A tile is null when its module does
+     * not answer. */
+    loadTiles(status) {
+        const tiles = { system: null, talkers: null, wifi: null };
+        const jobs = [];
+
+        if (moduleRunning(status, 'system'))
+            jobs.push(common.listSeries('system').then(list => {
+                if (list === null)
+                    return;
+                tiles.system = {};
+                return Promise.all([ 'cpu', 'mem', 'temp' ].filter(id =>
+                    list.some(series => series.id === id)).map(id =>
+                        common.getSeries('system', id, 3600, 60).then(series => {
+                            tiles.system[id] = series ? series.points : [];
+                        })));
+            }));
+
+        if (moduleRunning(status, 'traffic'))
+            jobs.push(common.listSeries('traffic').then(list => {
+                if (list === null)
+                    return;
+                const sums = {};
+
+                for (const series of list) {
+                    const mac = series.id.split('/')[0];
+
+                    if (series.last)
+                        sums[mac] = (sums[mac] || 0) + series.last;
+                }
+
+                const top = Object.keys(sums).sort((a, b) => sums[b] - sums[a]).slice(0, 5);
+
+                return Promise.all(top.map(mac => common.callDevice(mac))).then(devices => {
+                    tiles.talkers = top.map((mac, i) => ({
+                        name: devices[i].name || mac,
+                        rate: sums[mac]
+                    }));
+                });
+            }));
+
+        if (moduleRunning(status, 'wifi'))
+            jobs.push(common.listSeries('wifi').then(list => {
+                tiles.wifi = list === null ? null : list.filter(series =>
+                    series.id.endsWith('/busy') && series.last !== undefined);
+            }));
+
+        return Promise.all(jobs).then(() => tiles);
+    },
+
     /* Reads what the daemon reports. Without the daemon the lists are empty. */
-    load() {
-        return callStatus().then(status => status.version
+    loadLists() {
+        return common.callStatus().then(status => status.version
             ? Promise.all([ status, callAlerts('open', 50), callAlerts('all', 10) ])
             : [ status, [], [] ]);
     },
 
-    render([ status, open, recent ]) {
+    load() {
+        return this.loadLists().then(([ status, open, recent ]) =>
+            this.loadTiles(status).then(tiles => [ status, open, recent, tiles ]));
+    },
+
+    render([ status, open, recent, tiles ]) {
         this.notices = E('div');
+        this.tiles = E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:1em' });
         this.summary = E('table', { 'class': 'table' });
         this.open_table = common.makeTable([ _('Severity'), _('Type'), _('Summary'), _('Since') ]);
         this.recent_table = common.makeTable([ _('Severity'), _('Type'), _('Summary'), _('Since'),
@@ -56,6 +112,7 @@ return view.extend({
         const root = E('div', {}, [
             E('h2', {}, [ _('Marmot') ]),
             this.notices,
+            this.tiles,
             E('div', { 'class': 'cbi-section' }, [ E('h3', {}, [ _('Network') ]), this.summary ]),
             E('div', { 'class': 'cbi-section' }, [ E('h3', {}, [ _('Open alerts') ]),
                 this.open_table ]),
@@ -66,14 +123,18 @@ return view.extend({
         ]);
 
         this.update(status, open, recent);
+        this.updateTiles(tiles);
 
-        poll.add(() => this.load().then(([ s, o, r ]) => this.update(s, o, r)), 10);
+        poll.add(() => this.loadLists().then(([ s, o, r ]) => this.update(s, o, r)), 10);
+        // The series change once a minute.
+        poll.add(() => this.loadTiles(this.status).then(t => this.updateTiles(t)), 60);
 
         return root;
     },
 
     /* Shows what the daemon reports, in the parts that change. */
     update(status, open, recent) {
+        this.status = status;
         this.updateNotices(status);
 
         const counters = status.counters || {};
@@ -102,6 +163,62 @@ return view.extend({
         ]), _('No modules'));
     },
 
+    /* Returns a tile with the title @p title and the nodes @p content. */
+    tile(title, content) {
+        return E('div', { 'class': 'cbi-section', 'style': 'flex:1 1 14em;margin:0' }, [
+            E('h3', {}, [ title ]),
+            E('div', {}, content)
+        ]);
+    },
+
+    /* Returns a tile with the last value of a system series and its sparkline of an hour. */
+    seriesTile(title, points, format) {
+        const last = points.length ? points[points.length - 1][1] : null;
+
+        return this.tile(title, [
+            E('strong', { 'style': 'font-size:150%' }, [ last === null ? '-' : format(last) ]),
+            ' ',
+            common.sparkline(points)
+        ]);
+    },
+
+    /* Shows the tiles of the modules that answer. */
+    updateTiles(tiles) {
+        const shown = [];
+
+        if (tiles.system) {
+            const system = tiles.system;
+
+            if (system.cpu)
+                shown.push(this.seriesTile(_('CPU'), system.cpu, common.formatPercent));
+            if (system.mem)
+                shown.push(this.seriesTile(_('Memory'), system.mem, common.formatPercent));
+            if (system.temp)
+                shown.push(this.seriesTile(_('Temperature'), system.temp,
+                    v => '%.1f °C'.format(v)));
+        }
+
+        if (tiles.talkers)
+            shown.push(this.tile(_('Top talkers'), [ tiles.talkers.length
+                ? E('table', { 'class': 'table' }, tiles.talkers.map(talker =>
+                    E('tr', { 'class': 'tr' }, [
+                        E('td', { 'class': 'td' }, [ talker.name ]),
+                        E('td', { 'class': 'td right' }, [ common.formatRate(talker.rate) ])
+                    ])))
+                : E('em', {}, [ _('No traffic yet') ]) ]));
+
+        if (tiles.wifi && tiles.wifi.length)
+            shown.push(this.tile(_('Wi-Fi channel load'), [
+                E('table', { 'class': 'table' }, tiles.wifi.map(radio =>
+                    E('tr', { 'class': 'tr' }, [
+                        E('td', { 'class': 'td' }, [ radio.id.split('/')[0] ]),
+                        E('td', { 'class': 'td right' }, [ common.formatPercent(radio.last) ])
+                    ])))
+            ]));
+
+        this.tiles.replaceChildren(...shown);
+    },
+
     /* Shows the warnings of the daemon. */
     updateNotices(status) {
         const notices = [];
@@ -109,6 +226,14 @@ return view.extend({
         if (!status.version)
             notices.push(E('div', { 'class': 'alert-message warning' }, [
                 _('marmotd is not running.')
+            ]));
+
+        // Time that is not synchronized and storage that is unavailable are in the warnings.
+        const system = (status.modules || []).find(module => module.name === 'system');
+
+        if (system && system.state === 'running' && system.message === 'flash almost full')
+            notices.push(E('div', { 'class': 'alert-message warning' }, [
+                _('The flash storage is almost full.')
             ]));
 
         for (const warning of status.warnings || [])

@@ -26,6 +26,8 @@ repos:
         exclude: *patches
       - id: pretty-format-json
         args: [--autofix, --no-sort-keys]
+        # Generated compact by scripts/gen-oui.py.
+        exclude: ^luci-app-marmot/.*/oui\.json$
       - id: requirements-txt-fixer
       - id: trailing-whitespace
         exclude: *patches

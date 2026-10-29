@@ -189,6 +189,8 @@ class TrafficSource final : public Module {
     std::map<MacAddr, DeviceSeries> devices_;  ///< The series by device.
     std::optional<TimePoint> last_end_;        ///< When the last dump ended, none before the first.
     bool dumping_ = false;                     ///< A dump was asked for and has not ended.
+    uint32_t dump_seq_ = 0;                    ///< The sequence number of the running request.
+    bool generation_open_ = false;   ///< The table began a dump that endDump() has not ended.
     uint64_t no_counters_seen_ = 0;  ///< The counter no_counters when the last dump ended.
     std::string message_;            ///< What status() says, see dump() and endDump().
     ModuleStatus status_;  ///< What status() returns, with the counters dumps, dumps_done,

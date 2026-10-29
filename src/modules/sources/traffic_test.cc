@@ -4,7 +4,9 @@
 #include <linux/netfilter/nfnetlink_conntrack.h>
 #include <linux/netlink.h>  // NOLINT(misc-include-cleaner)
 
+#include <algorithm>
 #include <array>
+#include <cerrno>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -32,6 +34,7 @@
 #include "tests/support/counting_ids.h"
 #include "tests/support/manual_clock.h"
 #include "tests/support/manual_timer.h"
+#include "tests/support/netlink_socket_test.h"
 #include "tests/support/run_loop.h"
 
 namespace marmot {
@@ -44,9 +47,25 @@ struct TrafficSourceTest {
         return source.startWith(context, {});
     }
 
-    /// Hands the source a message as if the kernel had sent it.
-    static void feed(TrafficSource& source, uint16_t type, const std::vector<std::byte>& bytes) {
-        source.onMessage(NetlinkMessage{.type = type, .payload = bytes});
+    /// Hands the source a message as if the kernel had sent it, as a reply to the running request
+    /// unless @p seq says otherwise.
+    static void feed(TrafficSource& source, uint16_t type, const std::vector<std::byte>& bytes,
+                     std::optional<uint32_t> seq = std::nullopt) {
+        source.onMessage(
+            NetlinkMessage{.type = type, .payload = bytes, .seq = seq.value_or(source.dump_seq_)});
+    }
+
+    /// Returns the sequence number of the running request.
+    static uint32_t dumpSeq(const TrafficSource& source) { return source.dump_seq_; }
+
+    /// Makes the requests of the source fail.
+    static void breakSending(TrafficSource& source) {
+        NetlinkSocketTest::breakSending(*source.socket_);
+    }
+
+    /// Hands the socket of the source a datagram as if the kernel had sent it.
+    static void receive(TrafficSource& source, const std::vector<std::byte>& bytes) {
+        NetlinkSocketTest::receive(*source.socket_, bytes);
     }
 };
 
@@ -500,12 +519,38 @@ struct Env {
     /// Ends the dump of @p source.
     static void done(TrafficSource& source) { TrafficSourceTest::feed(source, NLMSG_DONE, {}); }
 
+    /// Ends the dump of @p source as the request with the sequence number @p seq.
+    static void done(TrafficSource& source, uint32_t seq) {
+        TrafficSourceTest::feed(source, NLMSG_DONE, {}, seq);
+    }
+
+    /// Ends the dump of @p source with an error of the kernel.
+    static void failed(TrafficSource& source) {
+        std::vector<std::byte> error;
+        put<int32_t>(error, -ENOMEM);
+        TrafficSourceTest::feed(source, NLMSG_DONE, error);
+    }
+
     std::unique_ptr<Uloop> loop;             ///< Global in libubox.
     test::ManualClock clock;                 ///< Time of the Core and the source.
     test::ManualTimerFactory timers{clock};  ///< Timers of the Core and the source.
     Core core;                               ///< Receives the observations.
     Context context;                         ///< What the source runs with.
 };
+
+/// Returns a datagram of the kernel with one message of the type @p type, the sequence number
+/// @p seq and the payload @p body.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+std::vector<std::byte> datagram(uint16_t type, uint32_t seq, const std::vector<std::byte>& body) {
+    nlmsghdr header{};
+    header.nlmsg_len = NLMSG_LENGTH(static_cast<uint32_t>(body.size()));
+    header.nlmsg_type = type;
+    header.nlmsg_seq = seq;
+    std::vector<std::byte> out(NLMSG_ALIGN(header.nlmsg_len));
+    std::memcpy(out.data(), &header, sizeof(header));
+    std::ranges::copy(body, out.begin() + NLMSG_HDRLEN);
+    return out;
+}
 
 /// Returns the last value of the series @p id of @p source, or -1 if there is none.
 double lastOf(const TrafficSource& source, std::string_view id) {
@@ -720,6 +765,56 @@ TEST_CASE("a tick before the end of a dump asks again and forgets nothing", "[tr
     CHECK(lastOf(source, TableFixture::mac(1).toString() + "/tx") == 1000.0 / 60);
 }
 
+TEST_CASE("a failed dump takes no rate and the next one covers the whole time", "[traffic]") {
+    Env env;
+    TrafficSource source;
+    REQUIRE(TrafficSourceTest::start(source, env.context).has_value());
+    Env::dumped(source, 1, 1000, 5000);
+    Env::done(source);
+
+    env.timers.advance(TrafficSource::kDumpInterval);
+    Env::dumped(source, 1, 1600, 5000);
+    Env::failed(source);
+    CHECK(source.status().message == "the conntrack dump failed");
+    CHECK(source.status().counters["dumps_done"] == 1);
+    CHECK(source.seriesIds().empty());
+
+    // The 2000 bytes since the first dump are counted once, over its 120 seconds.
+    env.timers.advance(TrafficSource::kDumpInterval);
+    Env::dumped(source, 1, 3000, 5000);
+    CHECK(source.status().message == "the conntrack dump failed");
+    Env::done(source);
+    CHECK(source.status().message.empty());
+    CHECK(source.status().counters["dumps_done"] == 2);
+    CHECK(lastOf(source, TableFixture::mac(1).toString() + "/tx") == 2000.0 / 120);
+}
+
+TEST_CASE("repeated failures forget no connection and a good dump recovers", "[traffic]") {
+    Env env;
+    TrafficSource source;
+    REQUIRE(TrafficSourceTest::start(source, env.context).has_value());
+    Env::dumped(source, 1, 1000, 5000);
+    Env::dumped(source, 2, 10, 10);
+    Env::done(source);
+
+    // The dumps do not list the connection 2, which a complete dump drops after the second miss.
+    for (int i = 0; i < 3; ++i) {
+        env.timers.advance(TrafficSource::kDumpInterval);
+        Env::dumped(source, 1, 1000, 5000);
+        Env::failed(source);
+        CHECK(source.status().message == "the conntrack dump failed");
+    }
+    CHECK(source.status().counters["connections"] == 2);
+
+    env.timers.advance(TrafficSource::kDumpInterval);
+    Env::dumped(source, 1, 1000, 5000);
+    Env::done(source);
+    CHECK(source.status().message.empty());
+    // That was the first miss of the generation that the failures kept open.
+    CHECK(source.status().counters["connections"] == 2);
+    CHECK(source.status().counters["resets"] == 0);
+}
+
 TEST_CASE("the rate is over the time that really passed", "[traffic]") {
     Env env;
     TrafficSource source;
@@ -746,6 +841,102 @@ TEST_CASE("a connection that ends during a dump is counted once", "[traffic]") {
     Env::done(source);
     CHECK(source.status().counters["connections"] == 0);
     CHECK(lastOf(source, TableFixture::mac(1).toString() + "/tx") == 50);
+}
+
+TEST_CASE("the replies of a request that was asked for again are stale", "[traffic]") {
+    Env env;
+    TrafficSource source;
+    REQUIRE(TrafficSourceTest::start(source, env.context).has_value());
+    Env::dumped(source, 1, 1000, 5000);
+    Env::done(source);
+    const std::string tx = TableFixture::mac(1).toString() + "/tx";
+
+    // The next request is not answered in time and is made again.
+    env.timers.advance(TrafficSource::kDumpInterval);
+    const uint32_t old_seq = TrafficSourceTest::dumpSeq(source);
+    env.clock.advance(std::chrono::seconds{20});
+    env.timers.advance(TrafficSource::kDumpInterval);
+    const uint32_t seq = TrafficSourceTest::dumpSeq(source);
+    REQUIRE(seq != old_seq);
+
+    // A late entry of the old request and its end change nothing.
+    TrafficSourceTest::feed(
+        source, kNew, payload(Message{.id = 1, .orig_bytes = 90000, .reply_bytes = 5000}), old_seq);
+    Env::done(source, old_seq);
+    CHECK(source.status().counters["dumps_done"] == 1);
+    CHECK(source.seriesIds().empty());
+
+    Env::dumped(source, 1, 2000, 5000);
+    Env::done(source);
+    CHECK(source.status().counters["dumps_done"] == 2);
+    // The 1000 bytes since the first dump over its 140 seconds.
+    CHECK(lastOf(source, tx) == 1000.0 / 140);
+
+    // A second end of either request is ignored, though the time went on.
+    env.clock.advance(std::chrono::seconds{5});
+    Env::done(source, seq);
+    Env::done(source, old_seq);
+    CHECK(source.status().counters["dumps_done"] == 2);
+    CHECK(lastOf(source, tx) == 1000.0 / 140);
+}
+
+TEST_CASE("a connection that ended is counted whatever request is running", "[traffic]") {
+    Env env;
+    TrafficSource source;
+    REQUIRE(TrafficSourceTest::start(source, env.context).has_value());
+    Env::dumped(source, 1, 1000, 5000);
+    Env::done(source);
+    // No request runs, and the event of an ended connection still counts.
+    TrafficSourceTest::feed(source, kDelete,
+                            payload(Message{.id = 1, .orig_bytes = 4000, .reply_bytes = 5000}), 0);
+    CHECK(source.status().counters["destroy_events"] == 1);
+    CHECK(source.status().counters["connections"] == 0);
+}
+
+TEST_CASE("a request that cannot be sent keeps the one that is pending", "[traffic]") {
+    Env env;
+    TrafficSource source;
+    REQUIRE(TrafficSourceTest::start(source, env.context).has_value());
+    Env::dumped(source, 1, 1000, 5000);
+    Env::done(source);
+
+    env.timers.advance(TrafficSource::kDumpInterval);
+    const uint32_t seq = TrafficSourceTest::dumpSeq(source);
+    Env::dumped(source, 1, 2000, 5000);
+    TrafficSourceTest::breakSending(source);
+    env.timers.advance(TrafficSource::kDumpInterval);
+    CHECK(source.status().message.contains("cannot send"));
+    CHECK(TrafficSourceTest::dumpSeq(source) == seq);
+
+    // The end of the pending request is still handled.
+    Env::done(source, seq);
+    CHECK(source.status().counters["dumps_done"] == 2);
+    CHECK(source.status().message.empty());
+}
+
+TEST_CASE("an error reply to a request does not end its dump", "[traffic]") {
+    Env env;
+    TrafficSource source;
+    REQUIRE(TrafficSourceTest::start(source, env.context).has_value());
+    const uint32_t seq = TrafficSourceTest::dumpSeq(source);
+
+    // The kernel answers with ENOBUFS when the first fill hits a full buffer, and the dump
+    // stays pending. The socket counts the error and does not pass it on.
+    std::vector<std::byte> error;
+    put<int32_t>(error, -ENOBUFS);
+    nlmsghdr request{};
+    request.nlmsg_seq = seq;
+    put<nlmsghdr>(error, request);
+    TrafficSourceTest::receive(source, datagram(NLMSG_ERROR, seq, error));
+    const uint64_t errors = source.status().counters["kernel_errors"];
+    CHECK(errors >= 1);
+    CHECK(source.status().counters["dumps_done"] == 0);
+
+    TrafficSourceTest::receive(source, datagram(kNew, seq, payload(Message{})));
+    TrafficSourceTest::receive(source, datagram(NLMSG_DONE, seq, {}));
+    CHECK(source.status().counters["dumps_done"] == 1);
+    CHECK(source.status().counters["connections"] == 1);
+    CHECK(source.status().counters["kernel_errors"] == errors);
 }
 
 TEST_CASE("a stopped source is empty and has no timer", "[traffic]") {

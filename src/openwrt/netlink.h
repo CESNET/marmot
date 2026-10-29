@@ -18,6 +18,8 @@ namespace marmot {
 struct NetlinkMessage {
     uint16_t type = 0;                   ///< The message type, such as RTM_NEWNEIGH.
     std::span<const std::byte> payload;  ///< What follows the netlink header.
+    uint16_t flags = 0;                  ///< The nlmsg_flags, such as NLM_F_DUMP_INTR.
+    uint32_t seq = 0;                    ///< The nlmsg_seq, that of the request it answers.
 };
 
 /// The messages of one datagram.
@@ -28,6 +30,10 @@ struct NetlinkDatagram {
 
 /// Splits @p bytes into messages, without trusting any length. The payloads point into @p bytes.
 NetlinkDatagram parseNetlinkDatagram(std::span<const std::byte> bytes);
+
+/// Returns the error that ends a dump, which is the negative errno in the payload of the
+/// NLMSG_DONE message @p done, or 0 if the dump succeeded.
+int dumpError(const NetlinkMessage& done);
 
 /// One attribute (rtattr) of a message.
 struct NetlinkAttr {
@@ -73,7 +79,9 @@ class NetlinkSocket {
     /// @param body_bytes The size of the fixed header after the netlink header, which is that of
     /// the struct of the type (ndmsg for the neighbours, ifinfomsg for the links). It is
     /// zero but for the family, so it is at least one byte.
-    std::expected<void, std::string> requestDump(uint16_t type, uint8_t family, size_t body_bytes);
+    /// @return The sequence number of the request, which its replies carry.
+    std::expected<uint32_t, std::string> requestDump(uint16_t type, uint8_t family,
+                                                     size_t body_bytes);
 
     /// Sends a request of the type @p type with the flags @p flags and the bytes @p body after the
     /// netlink header, which hold the fixed header of the type and its attributes. The kernel
@@ -92,6 +100,8 @@ class NetlinkSocket {
     uint64_t kernelErrors() const { return kernel_errors_; }
 
   private:
+    friend struct NetlinkSocketTest;  ///< Breaks the sending and injects datagrams.
+
     /// Takes over @p fd, which is not on the loop yet.
     NetlinkSocket(int fd, MessageHandler on_message, std::move_only_function<void()> on_overrun);
 

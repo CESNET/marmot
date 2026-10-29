@@ -154,6 +154,8 @@ class LinksSource final : public Module {
     /// Reads the router ports again and starts the dump of the links. A dump that is running
     /// is not disturbed, another one follows it.
     void dump();
+    /// Handles the loss of events by the kernel.
+    void onOverrun();
     /// Handles one message of the socket.
     void onMessage(const NetlinkMessage& message);
     /// Handles an RTM_NEWLINK message.
@@ -179,8 +181,11 @@ class LinksSource final : public Module {
     std::unique_ptr<NetlinkSocket> socket_;  ///< Dumps and events of the kernel.
     bool dumping_ = false;                   ///< A dump is running, from the request to the end.
     TimePoint dump_started_;                 ///< When the running dump started.
-    bool dump_again_ = false;  ///< A dump was requested while one ran, it starts at its end.
-    uint64_t generation_ = 0;  ///< Counts the dumps.
+    bool dump_again_ = false;       ///< A dump was requested while one ran, it starts at its end.
+    bool dump_incomplete_ = false;  ///< The running dump lost or may have lost entries.
+    uint32_t dump_seq_ = 0;         ///< Sequence number of the request of the running dump.
+    uint64_t dump_damaged_ = 0;     ///< The damaged datagrams of the socket when the dump started.
+    uint64_t generation_ = 0;       ///< Counts the dumps.
     std::map<uint32_t, Netdev> netdevs_;         ///< The netdevs by index, at most kMaxNetdevs.
     std::vector<std::string> ports_;             ///< The router ports of the last board.json.
     std::map<std::string, PortSeries> traffic_;  ///< The series of the router ports, by netdev.
@@ -190,8 +195,8 @@ class LinksSource final : public Module {
     std::string board_message_;    ///< What is wrong with board.json, empty if nothing.
     ModuleStatus status_;          ///< What status() returns, with the counters polls,
                            ///< failures, interfaces and rejected (the last two of the last dump),
-                           ///< ports, dumps, dumps_done, events (which counts the replies of a
-                           ///< dump too), malformed and kernel_errors.
+                           ///< ports, dumps, dumps_done, dumps_incomplete, events (which counts the
+                           ///< replies of a dump too), malformed and kernel_errors.
 };
 
 }  // namespace marmot

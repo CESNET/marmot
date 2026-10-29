@@ -45,6 +45,9 @@ namespace {
 /// The multicast group of the link events.
 constexpr std::array<unsigned, 1> kGroups = {RTNLGRP_LINK};
 
+/// How long to wait before a dump that was incomplete is repeated.
+constexpr Duration kDumpRetry = std::chrono::seconds{1};
+
 /// How much of a refused network name the message shows.
 constexpr size_t kMessageNameBytes = 24;
 
@@ -231,10 +234,7 @@ std::optional<std::vector<InterfaceState>> parseInterfaceDump(const BlobView& re
 std::expected<void, std::string> LinksSource::start(Context& context) {
     auto socket = NetlinkSocket::create(
         NETLINK_ROUTE, kGroups, [this](const NetlinkMessage& message) { onMessage(message); },
-        [this] {
-            // The kernel dropped events, so the links are read again.
-            dump();
-        });
+        [this] { onOverrun(); });
     if (!socket) {
         return std::unexpected(socket.error());
     }
@@ -363,17 +363,27 @@ void LinksSource::dump() {
         dump_again_ = true;
         return;
     }
+    // A request that cannot be sent changes nothing but the message, a dump that runs goes on.
+    const auto sent = socket_->requestDump(RTM_GETLINK, AF_UNSPEC, sizeof(ifinfomsg));
+    if (!sent) {
+        netlink_message_ = sent.error();
+        return;
+    }
+    netlink_message_.clear();
     dump_again_ = false;
+    dump_incomplete_ = false;
+    dump_damaged_ = socket_->damaged();
     ++status_.counters["dumps"];
     dump_started_ = now;
     ++generation_;
     dumping_ = true;
-    if (const auto sent = socket_->requestDump(RTM_GETLINK, AF_UNSPEC, sizeof(ifinfomsg)); !sent) {
-        netlink_message_ = sent.error();
-        dumping_ = false;
-    } else {
-        netlink_message_.clear();
-    }
+    dump_seq_ = *sent;
+}
+
+void LinksSource::onOverrun() {
+    // The kernel dropped events, so the links are read again. A dump that runs lost some too.
+    dump_incomplete_ = true;
+    dump();
 }
 
 void LinksSource::readBoard() {
@@ -393,12 +403,27 @@ void LinksSource::readBoard() {
 }
 
 void LinksSource::onMessage(const NetlinkMessage& message) {
+    // The replies of a dump that was given up on are not those of the running one. Events of the
+    // kernel have no sequence number and always count.
+    const bool reply =
+        message.type == NLMSG_DONE || (message.type == RTM_NEWLINK && message.seq != 0);
+    if (reply && (!dumping_ || message.seq != dump_seq_)) {
+        return;
+    }
+    dump_incomplete_ = dump_incomplete_ || (message.flags & NLM_F_DUMP_INTR) != 0;
     if (message.type == NLMSG_DONE) {
         dumping_ = false;
         ++status_.counters["dumps_done"];
-        // What the dump did not report is gone.
-        std::erase_if(netdevs_,
-                      [this](const auto& entry) { return entry.second.generation < generation_; });
+        if (dump_incomplete_ || dumpError(message) < 0 || socket_->damaged() != dump_damaged_) {
+            // The dump is not the whole list, so nothing is gone yet. Another one follows soon.
+            ++status_.counters["dumps_incomplete"];
+            dump_timer_->start(kDumpRetry);
+        } else {
+            // What the dump did not report is gone.
+            std::erase_if(netdevs_, [this](const auto& entry) {
+                return entry.second.generation < generation_;
+            });
+        }
         refreshMembers();
         if (dump_again_) {
             dump();
@@ -415,6 +440,7 @@ void LinksSource::onLink(const NetlinkMessage& message) {
         // The messages of the bridge itself are no error.
         if (link.error() == LinkError::kMalformed) {
             ++status_.counters["malformed"];
+            dump_incomplete_ = true;
         }
         return;
     }

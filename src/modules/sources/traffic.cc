@@ -50,6 +50,9 @@ constexpr uint16_t kDeleteType = (NFNL_SUBSYS_CTNETLINK << 8) | IPCTNL_MSG_CT_DE
 constexpr const char* kNoAnswer =
     "conntrack did not answer the dump, is kmod-nf-conntrack-netlink installed?";
 
+/// What the status says when the kernel ended the last dump with an error.
+constexpr const char* kDumpFailed = "the conntrack dump failed";
+
 /// What the status says when the connections have no counters.
 constexpr const char* kAccountingOff =
     "conntrack counts no bytes, net.netfilter.nf_conntrack_acct is off";
@@ -228,6 +231,7 @@ void TrafficSource::stop() {
     devices_.clear();
     last_end_.reset();
     dumping_ = false;
+    generation_open_ = false;
     message_.clear();
     context_ = nullptr;
     status_.state = ModuleState::kStopped;
@@ -273,25 +277,45 @@ const Series* TrafficSource::series(std::string_view id) const {
 
 void TrafficSource::dump() {
     timer_->start(kDumpInterval);
-    ++status_.counters["dumps"];
-    // The kernel runs one dump at a time. If the last one has not ended, the request is made
-    // again for the same dump, which the kernel may have lost or refused.
+    // The kernel runs one dump at a time. A dump that has not ended is given up and requested
+    // again, and its late replies are ignored. While it still runs, the kernel refuses the new
+    // request (EBUSY, counted as a kernel error), so nothing ends until the next tick.
+    // The generation of a dump that failed stays open and the next dump continues it, so that
+    // nothing is forgotten or counted twice.
+    if (!generation_open_) {
+        table_.beginDump();
+        generation_open_ = true;
+    }
     if (dumping_) {
         message_ = kNoAnswer;
-    } else {
-        table_.beginDump();
     }
     // The request is all zeros: every family, the first version of the protocol.
     const auto sent = socket_->requestDump(kGetType, AF_UNSPEC, sizeof(nfgenmsg));
-    dumping_ = sent.has_value();
-    if (!sent) {
+    // A request that cannot be sent changes nothing but the message, a dump that runs goes on.
+    if (sent) {
+        ++status_.counters["dumps"];
+        dumping_ = true;
+        dump_seq_ = *sent;
+    } else {
         message_ = sent.error();
     }
 }
 
 void TrafficSource::onMessage(const NetlinkMessage& message) {
+    // The events of the connections that end do not depend on the requests. Anything else that
+    // is not a reply to the running request is stale, such as the end of one given up on.
+    if (message.type != kDeleteType && (!dumping_ || message.seq != dump_seq_)) {
+        return;
+    }
     if (message.type == NLMSG_DONE) {
-        endDump();
+        if (dumpError(message) < 0) {
+            // A part of the connections is not the whole table, so nothing ends and no rate is
+            // taken. The next dump goes on from here.
+            dumping_ = false;
+            message_ = kDumpFailed;
+        } else {
+            endDump();
+        }
     } else if (message.type == kNewType) {
         if (const auto entry = read(message.payload)) {
             table_.dumped(*entry, context_->core.inventory);
@@ -316,6 +340,7 @@ std::optional<ConntrackEntry> TrafficSource::read(std::span<const std::byte> pay
 
 void TrafficSource::endDump() {
     dumping_ = false;
+    generation_open_ = false;
     ++status_.counters["dumps_done"];
     const uint64_t no_counters = status_.counters["no_counters"];
     message_ = no_counters != no_counters_seen_ ? kAccountingOff : "";

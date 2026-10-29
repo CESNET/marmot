@@ -60,10 +60,20 @@ NetlinkDatagram parseNetlinkDatagram(std::span<const std::byte> bytes) {
         }
         result.messages.push_back(NetlinkMessage{
             .type = header.nlmsg_type,
-            .payload = bytes.subspan(sizeof(header), header.nlmsg_len - sizeof(header))});
+            .payload = bytes.subspan(sizeof(header), header.nlmsg_len - sizeof(header)),
+            .flags = header.nlmsg_flags,
+            .seq = header.nlmsg_seq});
         bytes = bytes.subspan(std::min(align(header.nlmsg_len), bytes.size()));
     }
     return result;
+}
+
+int dumpError(const NetlinkMessage& done) {
+    int error = 0;
+    if (done.payload.size() >= sizeof(error)) {
+        std::memcpy(&error, done.payload.data(), sizeof(error));
+    }
+    return error;
 }
 
 std::optional<std::vector<NetlinkAttr>> parseNetlinkAttrs(std::span<const std::byte> bytes) {
@@ -132,12 +142,16 @@ NetlinkSocket::~NetlinkSocket() {
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-std::expected<void, std::string> NetlinkSocket::requestDump(uint16_t type, uint8_t family,
-                                                            size_t body_bytes) {
+std::expected<uint32_t, std::string> NetlinkSocket::requestDump(uint16_t type, uint8_t family,
+                                                                size_t body_bytes) {
     // The body is zeros but for the family, which is its first byte in every rtnetlink header.
     std::vector<std::byte> body(body_bytes);
     body[0] = static_cast<std::byte>(family);
-    return send(type, NLM_F_REQUEST | NLM_F_DUMP, body);
+    const auto sent = send(type, NLM_F_REQUEST | NLM_F_DUMP, body);
+    if (!sent) {
+        return std::unexpected(sent.error());
+    }
+    return sequence_;
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)

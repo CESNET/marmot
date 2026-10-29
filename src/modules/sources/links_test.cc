@@ -42,6 +42,7 @@
 #include "tests/support/event_recorder.h"
 #include "tests/support/manual_clock.h"
 #include "tests/support/manual_timer.h"
+#include "tests/support/netlink_socket_test.h"
 #include "tests/support/private_ubusd.h"
 #include "tests/support/run_loop.h"
 #include "tests/support/temp_dir.h"
@@ -50,10 +51,31 @@ namespace marmot {
 
 /// Gives the tests the message handler of the source.
 struct LinksSourceTest {
-    /// Hands the source a message as if the kernel had sent it.
-    static void feed(LinksSource& source, uint16_t type, const std::vector<std::byte>& payload) {
-        source.onMessage(NetlinkMessage{.type = type, .payload = payload});
+    /// Hands the source a message as if the kernel had sent it, as a reply to the running dump
+    /// (or an event without a sequence number if none runs) unless @p seq says otherwise.
+    static void feed(LinksSource& source, uint16_t type, const std::vector<std::byte>& payload,
+                     uint16_t flags = 0, std::optional<uint32_t> seq = std::nullopt) {
+        source.onMessage(
+            NetlinkMessage{.type = type,
+                           .payload = payload,
+                           .flags = flags,
+                           .seq = seq.value_or(source.dumping_ ? source.dump_seq_ : 0)});
     }
+
+    /// Makes the requests of the source fail.
+    static void breakSending(LinksSource& source) {
+        NetlinkSocketTest::breakSending(*source.socket_);
+    }
+
+    /// Returns the sequence number of the request of the running dump.
+    static uint32_t dumpSeq(const LinksSource& source) { return source.dump_seq_; }
+
+    /// Tells the source that the kernel dropped events.
+    static void overrun(LinksSource& source) { source.onOverrun(); }
+
+    /// Makes the source see a damaged datagram since its dump started, which the real socket
+    /// counts when one is too long or truncated.
+    static void damage(LinksSource& source) { --source.dump_damaged_; }
 
     /// Asks the source for a dump, as the loss of events does.
     static void dump(LinksSource& source) { source.dump(); }
@@ -702,6 +724,16 @@ void runUntilStarted(Env& env) {
     }));
 }
 
+/// Starts the source and feeds the netdevs br-lan, lan1 and lan2, the last two in the bridge.
+void startWithLan(Env& env) {
+    env.serve(kDump);
+    REQUIRE(env.source.start(env.context).has_value());
+    runUntilStarted(env);
+    feedLink(env, Link{.ifindex = 1001, .name = "br-lan"});
+    feedLink(env, Link{.ifindex = 1002, .name = "lan1", .master = 1001});
+    feedLink(env, Link{.ifindex = 1003, .name = "lan2", .master = 1001});
+}
+
 TEST_CASE("the members of a network are the netdevs of its bridge", "[links]") {
     Env env;
     env.core.inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
@@ -730,12 +762,7 @@ TEST_CASE("the members of a network are the netdevs of its bridge", "[links]") {
 
 TEST_CASE("the members change at the end of a dump, not during it", "[links]") {
     Env env;
-    env.serve(kDump);
-    REQUIRE(env.source.start(env.context).has_value());
-    runUntilStarted(env);
-    feedLink(env, Link{.ifindex = 1001, .name = "br-lan"});
-    feedLink(env, Link{.ifindex = 1002, .name = "lan1", .master = 1001});
-    feedLink(env, Link{.ifindex = 1003, .name = "lan2", .master = 1001});
+    startWithLan(env);
     CHECK(lanMembers(env) == std::vector<std::string>{"lan1", "lan2"});
 
     // The next dump reports lan1 only, and lan2 is gone at its end.
@@ -745,6 +772,180 @@ TEST_CASE("the members change at the end of a dump, not during it", "[links]") {
     CHECK(lanMembers(env) == std::vector<std::string>{"lan1", "lan2"});
     LinksSourceTest::feed(env.source, NLMSG_DONE, {});
     CHECK(lanMembers(env) == std::vector<std::string>{"lan1"});
+}
+
+/// Starts a dump the way the timer does and feeds the netdevs br-lan and lan1 as its replies.
+void startDumpWith(Env& env, uint16_t flags) {
+    env.timers.advance(LinksSource::kDumpInterval);
+    LinksSourceTest::feed(env.source, RTM_NEWLINK,
+                          linkPayload(Link{.ifindex = 1001, .name = "br-lan"}), flags);
+    LinksSourceTest::feed(env.source, RTM_NEWLINK,
+                          linkPayload(Link{.ifindex = 1002, .name = "lan1", .master = 1001}));
+}
+
+TEST_CASE("a dump that ended complete drops the netdevs it did not report", "[links]") {
+    Env env;
+    startWithLan(env);
+
+    startDumpWith(env, 0);
+    LinksSourceTest::feed(env.source, NLMSG_DONE, std::vector<std::byte>(sizeof(int)));
+    CHECK(lanMembers(env) == std::vector<std::string>{"lan1"});
+    CHECK(env.source.status().counters["dumps_incomplete"] == 0);
+}
+
+TEST_CASE("an interrupted dump keeps the netdevs it did not report and is repeated", "[links]") {
+    Env env;
+    startWithLan(env);
+    const uint64_t dumps = env.source.status().counters["dumps"];
+
+    startDumpWith(env, NLM_F_DUMP_INTR);
+    LinksSourceTest::feed(env.source, NLMSG_DONE, {});
+    CHECK(lanMembers(env) == std::vector<std::string>{"lan1", "lan2"});
+    CHECK(env.source.status().counters["dumps_incomplete"] == 1);
+    // The retry delay of an incomplete dump.
+    env.timers.advance(seconds{1});
+    CHECK(env.source.status().counters["dumps"] == dumps + 2);
+
+    // The repeated dump is complete.
+    startDumpWith(env, 0);
+    LinksSourceTest::feed(env.source, NLMSG_DONE, {});
+    CHECK(lanMembers(env) == std::vector<std::string>{"lan1"});
+    CHECK(env.source.status().counters["dumps_incomplete"] == 1);
+}
+
+TEST_CASE("a dump that ends with an error keeps the netdevs and is repeated", "[links]") {
+    Env env;
+    startWithLan(env);
+    const uint64_t dumps = env.source.status().counters["dumps"];
+
+    startDumpWith(env, 0);
+    std::vector<std::byte> error;
+    put<int32_t>(error, -ENOMEM);
+    LinksSourceTest::feed(env.source, NLMSG_DONE, error);
+    CHECK(lanMembers(env) == std::vector<std::string>{"lan1", "lan2"});
+    CHECK(env.source.status().counters["dumps_incomplete"] == 1);
+    // The retry delay of an incomplete dump.
+    env.timers.advance(seconds{1});
+    CHECK(env.source.status().counters["dumps"] == dumps + 2);
+}
+
+TEST_CASE("a dump that lost events to an overrun keeps the netdevs and is repeated", "[links]") {
+    Env env;
+    startWithLan(env);
+    const uint64_t dumps = env.source.status().counters["dumps"];
+
+    startDumpWith(env, 0);
+    LinksSourceTest::overrun(env.source);
+    LinksSourceTest::feed(env.source, NLMSG_DONE, {});
+    CHECK(lanMembers(env) == std::vector<std::string>{"lan1", "lan2"});
+    CHECK(env.source.status().counters["dumps_incomplete"] == 1);
+    // The overrun asked for a dump, which starts at the end of this one.
+    CHECK(env.source.status().counters["dumps"] == dumps + 2);
+
+    // The next dump is complete.
+    startDumpWith(env, 0);
+    LinksSourceTest::feed(env.source, NLMSG_DONE, {});
+    CHECK(lanMembers(env) == std::vector<std::string>{"lan1"});
+    CHECK(env.source.status().counters["dumps_incomplete"] == 1);
+}
+
+TEST_CASE("a dump with a damaged datagram keeps the netdevs and is repeated", "[links]") {
+    Env env;
+    startWithLan(env);
+    const uint64_t dumps = env.source.status().counters["dumps"];
+
+    startDumpWith(env, 0);
+    LinksSourceTest::damage(env.source);
+    LinksSourceTest::feed(env.source, NLMSG_DONE, {});
+    CHECK(lanMembers(env) == std::vector<std::string>{"lan1", "lan2"});
+    CHECK(env.source.status().counters["dumps_incomplete"] == 1);
+    env.timers.advance(seconds{1});
+    CHECK(env.source.status().counters["dumps"] == dumps + 2);
+
+    startDumpWith(env, 0);
+    LinksSourceTest::feed(env.source, NLMSG_DONE, {});
+    CHECK(lanMembers(env) == std::vector<std::string>{"lan1"});
+    CHECK(env.source.status().counters["dumps_incomplete"] == 1);
+}
+
+TEST_CASE("a dump with a damaged link message keeps the netdevs", "[links]") {
+    Env env;
+    startWithLan(env);
+
+    startDumpWith(env, 0);
+    LinksSourceTest::feed(env.source, RTM_NEWLINK, std::vector<std::byte>(5));
+    LinksSourceTest::feed(env.source, NLMSG_DONE, {});
+    CHECK(lanMembers(env) == std::vector<std::string>{"lan1", "lan2"});
+    CHECK(env.source.status().counters["dumps_incomplete"] == 1);
+}
+
+TEST_CASE("the end of a dump that was given up on does not prune the netdevs", "[links]") {
+    Env env;
+    startWithLan(env);
+
+    // The dump does not end in time, and the next interval asks again.
+    env.timers.advance(LinksSource::kDumpInterval);
+    const uint32_t old_seq = LinksSourceTest::dumpSeq(env.source);
+    env.timers.advance(LinksSource::kDumpInterval);
+    const uint32_t seq = LinksSourceTest::dumpSeq(env.source);
+    REQUIRE(seq != old_seq);
+    // The new dump reports lan1 only, and the old one ends before it has more.
+    feedLink(env, Link{.ifindex = 1001, .name = "br-lan"});
+    feedLink(env, Link{.ifindex = 1002, .name = "lan1", .master = 1001});
+    LinksSourceTest::feed(env.source, NLMSG_DONE, {}, NLM_F_MULTI, old_seq);
+    CHECK(lanMembers(env) == std::vector<std::string>{"lan1", "lan2"});
+    CHECK(env.source.status().counters["dumps_done"] == 1);
+
+    LinksSourceTest::feed(env.source, NLMSG_DONE, {}, NLM_F_MULTI, seq);
+    CHECK(lanMembers(env) == std::vector<std::string>{"lan1"});
+    CHECK(env.source.status().counters["dumps_done"] == 2);
+    CHECK(env.source.status().counters["dumps_incomplete"] == 0);
+}
+
+TEST_CASE("a link of a dump that was given up on is ignored, an event is not", "[links]") {
+    Env env;
+    startWithLan(env);
+
+    env.timers.advance(LinksSource::kDumpInterval);
+    const uint32_t old_seq = LinksSourceTest::dumpSeq(env.source);
+    env.timers.advance(LinksSource::kDumpInterval);
+    REQUIRE(LinksSourceTest::dumpSeq(env.source) != old_seq);
+    // The old dump still delivers lan2, which the new one does not report.
+    LinksSourceTest::feed(env.source, RTM_NEWLINK,
+                          linkPayload(Link{.ifindex = 1003, .name = "lan2", .master = 1001}), 0,
+                          old_seq);
+    feedLink(env, Link{.ifindex = 1001, .name = "br-lan"});
+    feedLink(env, Link{.ifindex = 1002, .name = "lan1", .master = 1001});
+    LinksSourceTest::feed(env.source, NLMSG_DONE, {});
+    CHECK(lanMembers(env) == std::vector<std::string>{"lan1"});
+
+    // An event of the kernel has no sequence number and is applied during a dump.
+    env.timers.advance(LinksSource::kDumpInterval);
+    LinksSourceTest::feed(env.source, RTM_NEWLINK,
+                          linkPayload(Link{.ifindex = 1004, .name = "lan3", .master = 1001}), 0, 0);
+    feedLink(env, Link{.ifindex = 1001, .name = "br-lan"});
+    feedLink(env, Link{.ifindex = 1002, .name = "lan1", .master = 1001});
+    LinksSourceTest::feed(env.source, NLMSG_DONE, {});
+    CHECK(lanMembers(env) == std::vector<std::string>{"lan1", "lan3"});
+}
+
+TEST_CASE("a dump that cannot be requested keeps the one that is pending", "[links]") {
+    Env env;
+    startWithLan(env);
+
+    startDumpWith(env, 0);
+    const uint32_t seq = LinksSourceTest::dumpSeq(env.source);
+    const uint64_t dumps = env.source.status().counters["dumps"];
+    LinksSourceTest::breakSending(env.source);
+    env.timers.advance(LinksSource::kDumpInterval);
+    CHECK(env.source.status().counters["dumps"] == dumps);
+    CHECK(env.source.status().message.contains("cannot send"));
+    CHECK(LinksSourceTest::dumpSeq(env.source) == seq);
+
+    // The pending dump ends as it would have, with the generation it began with.
+    LinksSourceTest::feed(env.source, NLMSG_DONE, {}, 0, seq);
+    CHECK(lanMembers(env) == std::vector<std::string>{"lan1"});
+    CHECK(env.source.status().counters["dumps_incomplete"] == 0);
 }
 
 TEST_CASE("a dump requested while one runs follows it once", "[links]") {

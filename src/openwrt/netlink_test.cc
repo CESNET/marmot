@@ -6,6 +6,7 @@
 #include <sys/socket.h>
 
 #include <array>
+#include <cerrno>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -39,13 +40,14 @@ void put(std::vector<std::byte>& out, T value) {
 }
 
 /// Appends a message of type @p type with @p payload bytes, padded, with the length @p length
-/// in the header (the real one if zero).
+/// in the header (the real one if zero), the flags @p flags and the sequence number @p seq.
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-void message(std::vector<std::byte>& out, uint16_t type, size_t payload, uint32_t length = 0) {
+void message(std::vector<std::byte>& out, uint16_t type, size_t payload, uint32_t length = 0,
+             uint16_t flags = 0, uint32_t seq = 0) {
     put<uint32_t>(out, length != 0 ? length : static_cast<uint32_t>(16 + payload));
     put<uint16_t>(out, type);
-    put<uint16_t>(out, 0);
-    put<uint32_t>(out, 0);
+    put<uint16_t>(out, flags);
+    put<uint32_t>(out, seq);
     put<uint32_t>(out, 0);
     out.insert(out.end(), payload, std::byte{7});
     while (out.size() % 4 != 0) {
@@ -76,6 +78,35 @@ TEST_CASE("a datagram is split into its messages", "[netlink]") {
     CHECK(datagram.messages[0].payload.size() == 5);
     CHECK(datagram.messages[1].type == NLMSG_DONE);
     CHECK(datagram.messages[1].payload.empty());
+}
+
+TEST_CASE("the flags of a message are kept", "[netlink]") {
+    std::vector<std::byte> bytes;
+    message(bytes, kNewNeigh, 5);
+    message(bytes, kNewNeigh, 5, 0, NLM_F_DUMP_INTR | NLM_F_MULTI);
+    const NetlinkDatagram datagram = parseNetlinkDatagram(bytes);
+    REQUIRE(datagram.messages.size() == 2);
+    CHECK(datagram.messages[0].flags == 0);
+    CHECK(datagram.messages[1].flags == (NLM_F_DUMP_INTR | NLM_F_MULTI));
+}
+
+TEST_CASE("the sequence number of a message is kept", "[netlink]") {
+    std::vector<std::byte> bytes;
+    message(bytes, kNewNeigh, 5, 0, 0, 7);
+    message(bytes, NLMSG_DONE, 4, 0, NLM_F_MULTI, 9);
+    const NetlinkDatagram datagram = parseNetlinkDatagram(bytes);
+    REQUIRE(datagram.messages.size() == 2);
+    CHECK(datagram.messages[0].seq == 7);
+    CHECK(datagram.messages[1].seq == 9);
+}
+
+TEST_CASE("the error that ends a dump is the errno in its payload", "[netlink]") {
+    std::vector<std::byte> bytes;
+    put<int32_t>(bytes, -ENOMEM);
+    CHECK(dumpError(NetlinkMessage{.type = NLMSG_DONE, .payload = bytes}) == -ENOMEM);
+    bytes.assign(sizeof(int32_t), std::byte{0});
+    CHECK(dumpError(NetlinkMessage{.type = NLMSG_DONE, .payload = bytes}) == 0);
+    CHECK(dumpError(NetlinkMessage{.type = NLMSG_DONE, .payload = {}}) == 0);
 }
 
 TEST_CASE("a damaged datagram keeps the messages before the damage", "[netlink]") {
@@ -179,6 +210,28 @@ TEST_CASE("a neighbour dump ends with a message that says so", "[netlink]") {
     CHECK(overruns == 0);
     CHECK((*socket)->damaged() == 0);
     CHECK((*socket)->kernelErrors() == 0);
+}
+
+TEST_CASE("the end of a dump carries the sequence number of its request", "[netlink]") {
+    auto loop = Uloop::create();
+    REQUIRE(loop.has_value());
+    std::vector<uint32_t> ended;
+    const std::array<unsigned, 1> groups = {kGroupNeigh};
+    auto socket = NetlinkSocket::create(
+        NETLINK_ROUTE, groups,
+        [&](const NetlinkMessage& received) {
+            if (received.type == NLMSG_DONE) {
+                ended.push_back(received.seq);
+            }
+        },
+        [] {});
+    REQUIRE(socket.has_value());
+    const auto first = (*socket)->requestDump(kGetNeigh, AF_INET, sizeof(ndmsg));
+    REQUIRE(first.has_value());
+    REQUIRE(test::runUntil([&] { return !ended.empty(); }));
+    CHECK(ended == std::vector<uint32_t>{*first});
+    const auto second = (*socket)->requestDump(kGetNeigh, AF_INET, sizeof(ndmsg));
+    CHECK(second.value_or(*first) != *first);
 }
 
 TEST_CASE("a request with its own flags and body is sent as it is", "[netlink]") {

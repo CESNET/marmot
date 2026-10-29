@@ -41,6 +41,9 @@ struct LeaseObservation {
     std::string_view hostname;   ///< Name the client sent (may be empty).
     std::string_view client_id;  ///< DHCP client ID (may be empty).
     TimePoint expires;           ///< When the lease runs out.
+    /// Whether a DHCP exchange just happened. A lease that only sits in a lease file is not
+    /// presence, because the file keeps the leases of devices that left long ago.
+    bool observed = true;
 };
 
 /// What a source reports about a logical interface.
@@ -105,7 +108,11 @@ class Inventory {
 
     /// A DHCP lease: a presence observation, and the hostname is a DHCP name.
     ///
-    /// Only the IPv4 lease becomes the device's current lease.
+    /// Only the IPv4 lease becomes the device's current lease. A lease that is not observed is not
+    /// presence: it only updates an existing device (unknown devices are ignored) with the lease,
+    /// the DHCP name and the client ID. The lease and the name are added to their histories if
+    /// they are missing there, the times of the known ones stay, so that the last time seen of a
+    /// lease means the last DHCP exchange.
     void leaseSeen(const MacAddr& mac, const LeaseObservation& lease);
 
     /// A bridge FDB entry or a switch port report: a presence observation.
@@ -257,8 +264,9 @@ class Inventory {
     void observeAttachment(const MacAddr& mac, const PortRef& reported, const WifiStation* station);
     /// Records the already cut @p port as the attachment of @p dev, for observeAttachment().
     void recordAttachment(Device& dev, const PortRef& port, const WifiStation* station);
-    /// Adds a name to @p dev.
-    void addName(Device& dev, const Name& name);
+    /// Adds a name to @p dev. A name that is not @p observed is only added if it is missing, the
+    /// times of a known one stay.
+    void addName(Device& dev, const Name& name, bool observed = true);
     /// Removes a device and the ownership of its addresses, and tells the removal hook.
     void removeDevice(const MacAddr& mac);
     /// Calls the removal hook, if there is one.

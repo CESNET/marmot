@@ -302,6 +302,57 @@ TEST_CASE("a lease sets the current IPv4 lease, the history, the client ID and t
     CHECK(f.events.presence.size() == 1);
 }
 
+TEST_CASE("a lease that is not observed does not create a device or mark presence", "[inventory]") {
+    Fixture f;
+    LeaseObservation observation = lease(f, "192.168.1.10", "laptop");
+    observation.observed = false;
+    f.inventory.leaseSeen(mac(1), observation);
+    CHECK(f.inventory.devices().size() == 0);
+    CHECK(f.events.added.empty());
+
+    f.inventory.fdbEntry(mac(1), routerPort("lan1"));
+    f.clock.advance(std::chrono::hours{2});
+    const std::optional<bool> before = f.inventory.device(mac(1))->online.current();
+    const TimePoint seen = f.inventory.device(mac(1))->last_seen;
+    observation.client_id = "client-1";
+    f.inventory.leaseSeen(mac(1), observation);
+
+    const Device* device = f.inventory.device(mac(1));
+    CHECK(device->last_seen == seen);
+    CHECK(device->online.current() == before);
+    CHECK(device->lease.has_value());
+    CHECK(device->leases.find(ip("192.168.1.10")) != nullptr);
+    CHECK(device->client_id == "client-1");
+    CHECK(f.inventory.displayName(mac(1)) == "laptop");
+    CHECK_FALSE(f.inventory.owner(ip("192.168.1.10")).has_value());
+}
+
+TEST_CASE("a lease that is not observed leaves the times of the known leases and names",
+          "[inventory]") {
+    Fixture f;
+    f.inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");
+    f.inventory.leaseSeen(mac(1), lease(f, "192.168.1.10", "laptop"));
+    const TimePoint exchange = f.clock.monotonicNow();
+    f.clock.advance(std::chrono::hours{1});
+
+    LeaseObservation read = lease(f, "192.168.1.10", "laptop");
+    read.observed = false;
+    f.inventory.leaseSeen(mac(1), read);
+    const Device* device = f.inventory.device(mac(1));
+    const auto* known = device->leases.find(ip("192.168.1.10"));
+    REQUIRE(known != nullptr);
+    CHECK(known->last_seen == exchange);
+
+    // A lease and a name that are missing are added, with the time of the read.
+    LeaseObservation other = lease(f, "192.168.1.11", "tablet");
+    other.observed = false;
+    f.inventory.leaseSeen(mac(1), other);
+    const auto* added = device->leases.find(ip("192.168.1.11"));
+    REQUIRE(added != nullptr);
+    CHECK(added->last_seen == f.clock.monotonicNow());
+    CHECK(f.inventory.displayName(mac(1)) == "tablet");
+}
+
 TEST_CASE("an IPv6 lease does not become the current lease", "[inventory]") {
     Fixture f;
     f.inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");

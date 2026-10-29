@@ -203,11 +203,17 @@ void Inventory::notifyRemoved(const Subject& subject) {
     }
 }
 
-void Inventory::addName(Device& dev, const Name& name) {
+void Inventory::addName(Device& dev, const Name& name, bool observed) {
     std::string text = cutUtf8(name.text, kMaxTextBytes);
-    if (!text.empty()) {
-        static_cast<void>(dev.names.observe(Name{.source = name.source, .text = std::move(text)},
-                                            clock_.monotonicNow()));
+    if (text.empty()) {
+        return;
+    }
+    Name cut{.source = name.source, .text = std::move(text)};
+    const TimePoint now = clock_.monotonicNow();
+    if (observed) {
+        static_cast<void>(dev.names.observe(cut, now));
+    } else {
+        dev.names.restore(cut, now, now);
     }
 }
 
@@ -228,18 +234,26 @@ void Inventory::leaseSeen(const MacAddr& mac, const LeaseObservation& lease) {
         return;
     }
     bool created = false;
-    Device* dev = findOrCreate(mac, created);
+    Device* dev = lease.observed ? findOrCreate(mac, created) : devices_.find(mac);
     if (dev == nullptr) {
         return;
     }
-    markSeen(*dev);
-    observeAddress(*dev, lease.ip);
-    static_cast<void>(dev->leases.observe(lease.ip, clock_.monotonicNow()));
+    if (lease.observed) {
+        markSeen(*dev);
+        observeAddress(*dev, lease.ip);
+    }
+    const TimePoint now = clock_.monotonicNow();
+    if (lease.observed) {
+        static_cast<void>(dev->leases.observe(lease.ip, now));
+    } else {
+        dev->leases.restore(lease.ip, now, now);
+    }
     if (!lease.ip.v6) {
         dev->lease = Lease{.ip = lease.ip, .expires = lease.expires};
     }
     dev->client_id = cutUtf8(lease.client_id, kMaxTextBytes);
-    addName(*dev, Name{.source = NameSource::kDhcp, .text = std::string(lease.hostname)});
+    addName(*dev, Name{.source = NameSource::kDhcp, .text = std::string(lease.hostname)},
+            lease.observed);
     publishAdded(mac, created);
 }
 

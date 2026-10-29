@@ -1,5 +1,6 @@
 # Sources: netlink, ubus services and /proc.
 add_library(marmot_sources STATIC
+    dhcp.cc
     links.cc
     neighbors.cc
     system.cc
@@ -10,6 +11,7 @@ target_link_libraries(marmot_sources
 
 marmot_add_unit_tests(marmot_sources_test
     SOURCES
+        dhcp_test.cc
         links_test.cc
         neighbors_test.cc
         system_test.cc

@@ -156,6 +156,103 @@ TEST_CASE("odd sizes and truncation are malformed", "[neighbors]") {
     CHECK(result.error() == NeighborReject::kMalformed);
 }
 
+/// What a test varies in an FDB entry.
+struct Fdb {
+    uint16_t state = NUD_REACHABLE;  ///< The state of the entry.
+    int32_t ifindex = 3;             ///< The port.
+    size_t mac_size = 6;             ///< Size of the link-layer address, 0 for none.
+    uint8_t mac_first = 0x02;        ///< First byte of the MAC, the others are 0x11.
+    size_t master_size = 4;          ///< Size of the master, 0 for none.
+    uint8_t master = 9;              ///< Every byte of the index of the master, 0x09090909.
+    uint8_t family = kAfBridge;      ///< The address family of the entry.
+    uint8_t flags = 0;               ///< The flags, none for an entry learned by the bridge.
+};
+
+/// Returns the payload of an RTM_NEWNEIGH message of the bridge for @p fdb.
+std::vector<std::byte> fdbPayload(const Fdb& fdb) {
+    std::vector<std::byte> bytes;
+    put<uint8_t>(bytes, fdb.family);
+    put<uint8_t>(bytes, 0);
+    put<uint16_t>(bytes, 0);
+    put<int32_t>(bytes, fdb.ifindex);
+    put<uint16_t>(bytes, fdb.state);
+    put<uint8_t>(bytes, fdb.flags);
+    put<uint8_t>(bytes, 0);
+    if (fdb.mac_size != 0) {
+        const size_t start = bytes.size() + 4;
+        attr(bytes, NDA_LLADDR, fdb.mac_size, 0x11);
+        bytes[start] = static_cast<std::byte>(fdb.mac_first);
+    }
+    if (fdb.master_size != 0) {
+        attr(bytes, NDA_MASTER, fdb.master_size, fdb.master);
+    }
+    return bytes;
+}
+
+TEST_CASE("a reachable entry of the bridge gives the MAC and the port", "[neighbors]") {
+    const auto result = parseFdb(fdbPayload(Fdb{}));
+    REQUIRE(result.has_value());
+    const FdbObservation observation = result.value_or(FdbObservation{});
+    CHECK(observation.mac.bytes == std::array<uint8_t, 6>{0x02, 0x11, 0x11, 0x11, 0x11, 0x11});
+    CHECK(observation.ifindex == 3);
+    // The master is optional.
+    CHECK(parseFdb(fdbPayload(Fdb{.master_size = 0})).has_value());
+    // An entry that the hardware learned and the bridge took over.
+    CHECK(parseFdb(fdbPayload(Fdb{.flags = NTF_EXT_LEARNED | NTF_OFFLOADED})).has_value());
+}
+
+TEST_CASE("only a reachable entry of the bridge counts", "[neighbors]") {
+    const std::array<uint16_t, 5> others = {NUD_PERMANENT, NUD_NOARP, NUD_STALE, NUD_NONE,
+                                            NUD_DELAY};
+    for (const uint16_t state : others) {
+        const auto result = parseFdb(fdbPayload(Fdb{.state = state}));
+        REQUIRE_FALSE(result.has_value());
+        CHECK(result.error() == NeighborReject::kIgnored);
+    }
+    // An entry of the hardware table of a port is not the one of the bridge.
+    const auto hardware = parseFdb(fdbPayload(Fdb{.flags = NTF_SELF}));
+    REQUIRE_FALSE(hardware.has_value());
+    CHECK(hardware.error() == NeighborReject::kIgnored);
+    // An entry of the family of IP is not for this parser.
+    const auto ip = parseFdb(payload(Entry{}));
+    REQUIRE_FALSE(ip.has_value());
+    CHECK(ip.error() == NeighborReject::kIgnored);
+}
+
+TEST_CASE("an entry on the bridge device itself is ignored", "[neighbors]") {
+    const auto own = parseFdb(fdbPayload(Fdb{.ifindex = 0x09090909}));
+    REQUIRE_FALSE(own.has_value());
+    CHECK(own.error() == NeighborReject::kIgnored);
+    // A master of an odd size says nothing.
+    CHECK(parseFdb(fdbPayload(Fdb{.ifindex = 3, .master_size = 2})).has_value());
+}
+
+TEST_CASE("a multicast or zero MAC address of the bridge is ignored", "[neighbors]") {
+    const auto multicast = parseFdb(fdbPayload(Fdb{.mac_first = 0x01}));
+    REQUIRE_FALSE(multicast.has_value());
+    CHECK(multicast.error() == NeighborReject::kIgnored);
+    std::vector<std::byte> zero = fdbPayload(Fdb{.master_size = 0});
+    std::fill(zero.end() - 8, zero.end(), std::byte{0});
+    const auto result = parseFdb(zero);
+    REQUIRE_FALSE(result.has_value());
+    CHECK(result.error() == NeighborReject::kIgnored);
+}
+
+TEST_CASE("odd sizes and truncation of the bridge are malformed", "[neighbors]") {
+    for (const Fdb& fdb : {Fdb{.mac_size = 8}, Fdb{.mac_size = 5}, Fdb{.mac_size = 0},
+                           Fdb{.ifindex = 0}, Fdb{.ifindex = -3}}) {
+        const auto result = parseFdb(fdbPayload(fdb));
+        REQUIRE_FALSE(result.has_value());
+        CHECK(result.error() == NeighborReject::kMalformed);
+    }
+    std::vector<std::byte> bytes = fdbPayload(Fdb{});
+    SECTION("a payload shorter than the header") { bytes.resize(7); }
+    SECTION("an attribute cut in the middle") { bytes.resize(bytes.size() - 3); }
+    const auto result = parseFdb(bytes);
+    REQUIRE_FALSE(result.has_value());
+    CHECK(result.error() == NeighborReject::kMalformed);
+}
+
 /// A Core on manual time, for a source to run in.
 struct Env {
     /// Creates the loop and the Core.

@@ -40,6 +40,21 @@ enum class NeighborReject : uint8_t {
 std::expected<NeighborObservation, NeighborReject> parseNeighbor(
     std::span<const std::byte> payload);
 
+/// What a bridge FDB entry says about a device that is alive.
+struct FdbObservation {
+    MacAddr mac;           ///< Link-layer address of the device.
+    uint32_t ifindex = 0;  ///< The port that the address was learned on.
+};
+
+/// Reads the payload of an RTM_NEWNEIGH message of the bridge (the family AF_BRIDGE).
+///
+/// Only the state reachable counts. The router's own addresses are permanent, the configured
+/// ones are static and an expired one is stale. An entry of the hardware table of a port (the flag
+/// NTF_SELF), which the switch drivers add to the dump, is ignored. An entry on the bridge device
+/// itself, which is the master that it names, is no port and ignored. A message of another family
+/// is ignored. The link-layer address must be a unicast, non-zero MAC.
+std::expected<FdbObservation, NeighborReject> parseFdb(std::span<const std::byte> payload);
+
 /// The source `neighbors`: the neighbour table of the kernel, as presence of devices.
 ///
 /// Dumps the table at the start, every minute, when an interface comes up and after the kernel

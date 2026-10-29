@@ -92,6 +92,41 @@ std::expected<NeighborObservation, NeighborReject> parseNeighbor(
     return observation;
 }
 
+std::expected<FdbObservation, NeighborReject> parseFdb(std::span<const std::byte> payload) {
+    ndmsg header{};
+    if (payload.size() < sizeof(header)) {
+        return std::unexpected(NeighborReject::kMalformed);
+    }
+    std::memcpy(&header, payload.data(), sizeof(header));
+    if (header.ndm_family != AF_BRIDGE || header.ndm_state != NUD_REACHABLE ||
+        (header.ndm_flags & NTF_SELF) != 0) {
+        return std::unexpected(NeighborReject::kIgnored);
+    }
+    const auto attrs = parseNetlinkAttrs(payload.subspan(sizeof(header)));
+    if (!attrs || header.ndm_ifindex <= 0) {
+        return std::unexpected(NeighborReject::kMalformed);
+    }
+    std::optional<std::span<const std::byte>> lladdr;
+    std::optional<int32_t> master;
+    for (const NetlinkAttr& attr : *attrs) {
+        if (attr.type == NDA_LLADDR) {
+            lladdr = attr.data;
+        } else if (attr.type == NDA_MASTER && attr.data.size() == sizeof(uint32_t)) {
+            uint32_t index = 0;
+            std::memcpy(&index, attr.data.data(), sizeof(index));
+            master = static_cast<int32_t>(index);
+        }
+    }
+    if (!lladdr || lladdr->size() != 6) {
+        return std::unexpected(NeighborReject::kMalformed);
+    }
+    const std::optional<MacAddr> mac = unicastMac(*lladdr);
+    if (!mac || master == header.ndm_ifindex) {
+        return std::unexpected(NeighborReject::kIgnored);
+    }
+    return FdbObservation{.mac = *mac, .ifindex = static_cast<uint32_t>(header.ndm_ifindex)};
+}
+
 std::expected<void, std::string> NeighborsSource::start(Context& context) {
     auto socket = NetlinkSocket::create(
         kGroups, [this](const NetlinkMessage& message) { onMessage(message); },

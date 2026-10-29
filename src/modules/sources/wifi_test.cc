@@ -1,14 +1,43 @@
 #include "modules/sources/wifi.h"
 
+#include <chrono>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
 #include <vector>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include "core/address.h"
+#include "core/alert_manager.h"
+#include "core/clock.h"
+#include "core/core.h"
+#include "core/inventory.h"
+#include "core/inventory_types.h"
+#include "core/module.h"
+#include "core/subject.h"
 #include "openwrt/blob.h"
+#include "openwrt/ubus.h"
+#include "openwrt/uloop.h"
+#include "tests/support/counting_ids.h"
+#include "tests/support/deferred_ubus_object.h"
+#include "tests/support/manual_clock.h"
+#include "tests/support/manual_timer.h"
+#include "tests/support/notifying_ubus_object.h"
+#include "tests/support/private_ubusd.h"
+#include "tests/support/run_loop.h"
 
 namespace marmot {
 namespace {
+
+using std::chrono::hours;
+using std::chrono::milliseconds;
+using std::chrono::seconds;
 
 TEST_CASE("only the authorized stations of get_clients are read", "[wifi]") {
     // Rates are kbit/s times 100, as hostapd reports them.
@@ -62,6 +91,407 @@ TEST_CASE("get_status with missing or wrong members stays empty", "[wifi]") {
     CHECK(status.ssid.empty());
     CHECK(status.phy.empty());
     CHECK(status.freq_mhz == 0);
+}
+
+/// The station of the tests.
+const MacAddr kStation = MacAddr::parse("02:5a:11:22:33:44").value_or(MacAddr{});
+
+/// The reply of get_clients with the station of the tests, authorized, at -55 dBm and 300 Mbit/s.
+constexpr const char* kStationJson = R"({"freq":2412,"clients":{"02:5a:11:22:33:44":{
+    "authorized":true,"rate":{"rx":1,"tx":30000000},"signal":-55}}})";
+
+/// The reply of get_clients without stations.
+constexpr const char* kNoClients = R"({"freq":2412,"clients":{}})";
+
+/// How long hostapd has to answer in the tests.
+constexpr milliseconds kTestTimeout{200};
+
+/// Lets the loop run a little, for what does not happen or has no sign to wait for, such as an
+/// object that the subscriber has not heard of yet.
+void settle() { test::runFor(milliseconds{100}); }
+
+/// A hostapd object of the bus: it answers get_status and get_clients with what the test sets, and
+/// sends notifications.
+struct FakeAp {
+    /// Registers the object @p object on @p connection.
+    FakeAp(UbusConnection& connection, const std::string& object) {
+        std::vector<UbusObject::Method> methods;
+        methods.push_back({"get_status", [this](const BlobView&, BlobBuilder& reply) {
+                               ++status_calls;
+                               if (fail_status) {
+                                   return UbusStatus::kUnknownError;
+                               }
+                               reply = BlobBuilder::fromJson(status_json).value_or(BlobBuilder());
+                               return UbusStatus::kOk;
+                           }});
+        methods.push_back({"get_clients", [this](const BlobView&, BlobBuilder& reply) {
+                               ++clients_calls;
+                               if (fail_clients) {
+                                   return UbusStatus::kUnknownError;
+                               }
+                               reply = BlobBuilder::fromJson(clients_json).value_or(BlobBuilder());
+                               return UbusStatus::kOk;
+                           }});
+        object_ = test::NotifyingUbusObject::add(connection, object, std::move(methods))
+                      .value_or(nullptr);
+        REQUIRE(object_ != nullptr);
+    }
+
+    /// Sends the notification @p type about the station @p mac.
+    void notify(const char* type, const std::string& mac = "02:5a:11:22:33:44") const {
+        BlobBuilder data;
+        data.addString("address", mac);
+        data.addString("ifname", "phy0-ap0");
+        object_->notify(type, data);
+    }
+
+    std::string status_json = R"({"ssid":"marmot","phy":"phy0","freq":2412})";  ///< get_status.
+    std::string clients_json = kNoClients;                                      ///< get_clients.
+    bool fail_status = false;   ///< get_status fails.
+    bool fail_clients = false;  ///< get_clients fails.
+    int status_calls = 0;       ///< How often get_status was called.
+    int clients_calls = 0;      ///< How often get_clients was called.
+
+  private:
+    std::unique_ptr<test::NotifyingUbusObject> object_;  ///< The object on the bus.
+};
+
+/// A private ubusd with fake hostapd objects and a running source on manual time.
+struct Env {
+    /// Starts everything, or fails the test.
+    explicit Env(Duration call_timeout = WifiSource::kCallTimeout)
+        : loop(Uloop::create().value()),
+          ubusd(test::PrivateUbusd::start().value()),
+          server(UbusConnection::connect(ubusd->socketPath()).value()),
+          client(UbusConnection::connect(ubusd->socketPath()).value()),
+          clock(test::ManualClock::MonotonicTime{hours{1}},
+                test::ManualClock::WallTime{seconds{1'000'000}}),
+          core(
+              clock, timers, Limits{.max_devices = 10}, [](const Alert&) {}, test::countingIds()),
+          context{.core = core, .timers = timers, .clock = clock, .config = ModuleConfig{}},
+          source(*client, call_timeout) {
+        core.inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
+        core.inventory.interfaceState(
+            InterfaceState{.network = "lan",
+                           .device = "br-lan",
+                           .up = true,
+                           .prefixes = {IpPrefix::parse("192.168.1.1/24").value_or(IpPrefix{})},
+                           .members = {"phy0-ap0", "phy1-ap0"}});
+    }
+
+    /// Adds the object `hostapd.<netdev>` on the radio @p phy.
+    FakeAp& addAp(const std::string& netdev, const std::string& phy = "phy0") {
+        auto& ap = aps[netdev];
+        ap = std::make_unique<FakeAp>(*server, "hostapd." + netdev);
+        ap->status_json = R"({"ssid":"marmot","phy":")" + phy + R"(","freq":2412})";
+        return *ap;
+    }
+
+    /// Starts the source, which polls at once.
+    void start() { REQUIRE(source.start(context).has_value()); }
+
+    /// Starts the source and waits until it has the replies of the first poll.
+    void startAndWait() {
+        const std::optional<TimePoint> before = source.status().last_data;
+        start();
+        awaitData(before);
+    }
+
+    /// Waits until a reply of get_clients was handled after the time @p before.
+    void awaitData(std::optional<TimePoint> before) const {
+        REQUIRE(test::runUntil([&] { return source.status().last_data != before; }));
+    }
+
+    /// Runs one poll interval on the manual clock and waits for the replies.
+    void poll() {
+        const std::optional<TimePoint> before = source.status().last_data;
+        timers.advance(WifiSource::kPollInterval);
+        awaitData(before);
+    }
+
+    /// Waits until @p condition holds.
+    static void await(const std::function<bool()>& condition) {
+        REQUIRE(test::runUntil(condition));
+    }
+
+    /// Returns the Wi-Fi association of the station, if it has one.
+    std::optional<WifiStation> wifi() const {
+        const Device* device = core.inventory.device(kStation);
+        return device == nullptr ? std::nullopt : device->wifi;
+    }
+
+    /// Stops the source and removes the objects, then lets the loop deliver what that queued.
+    void finish() {
+        source.stop();
+        aps.clear();
+        test::settleUbus();
+    }
+
+    /// Returns a counter of the source.
+    uint64_t counter(const std::string& name) const {
+        const auto counters = source.status().counters;
+        const auto found = counters.find(name);
+        return found == counters.end() ? 0 : found->second;
+    }
+
+    std::unique_ptr<Uloop> loop;                         ///< Lives longest.
+    std::unique_ptr<test::PrivateUbusd> ubusd;           ///< The bus.
+    std::unique_ptr<UbusConnection> server;              ///< Serves the fake objects.
+    std::unique_ptr<UbusConnection> client;              ///< Listens and asks.
+    test::ManualClock clock;                             ///< Time of the Core and the source.
+    test::ManualTimerFactory timers{clock};              ///< Timers of the Core and the source.
+    Core core;                                           ///< Receives the observations.
+    Context context;                                     ///< What the source runs with.
+    WifiSource source;                                   ///< Under test.
+    std::map<std::string, std::unique_ptr<FakeAp>> aps;  ///< The fake objects, by netdev.
+};
+
+TEST_CASE("an authorized station is reported with the name, signal and rate", "[wifi]") {
+    Env env;
+    FakeAp& ap = env.addAp("phy0-ap0");
+    ap.clients_json = kStationJson;
+    env.startAndWait();
+
+    REQUIRE(env.wifi().has_value());
+    const WifiStation station = env.wifi().value_or(WifiStation{});
+    CHECK(station.ap_iface == "phy0-ap0");
+    CHECK(station.ssid == "marmot");
+    CHECK(station.signal_dbm == -55);
+    CHECK(station.rate_kbps == 300000);
+    CHECK(env.counter("objects") == 1);
+    CHECK(env.counter("stations") == 1);
+    env.finish();
+}
+
+TEST_CASE("a station that is not in the next poll is gone", "[wifi]") {
+    Env env;
+    FakeAp& ap = env.addAp("phy0-ap0");
+    ap.clients_json = kStationJson;
+    env.startAndWait();
+    REQUIRE(env.wifi().has_value());
+
+    ap.clients_json = kNoClients;
+    env.poll();
+    CHECK_FALSE(env.wifi().has_value());
+    CHECK(env.counter("stations") == 0);
+    CHECK(env.core.inventory.device(kStation) != nullptr);
+    env.finish();
+}
+
+TEST_CASE("an access point appears late and goes away with its stations", "[wifi]") {
+    Env env;
+    env.start();
+    CHECK(env.counter("objects") == 0);
+
+    FakeAp& ap = env.addAp("phy0-ap0");
+    ap.clients_json = kStationJson;
+    settle();
+    env.poll();
+    CHECK(env.counter("objects") == 1);
+    REQUIRE(env.wifi().has_value());
+
+    env.aps.clear();
+    settle();
+    env.timers.advance(WifiSource::kPollInterval);
+    CHECK(env.counter("objects") == 0);
+    CHECK_FALSE(env.wifi().has_value());
+
+    // hostapd restarts and the station comes back.
+    FakeAp& again = env.addAp("phy0-ap0");
+    again.clients_json = kStationJson;
+    settle();
+    env.timers.advance(WifiSource::kPollInterval);
+    Env::await([&] { return env.wifi().has_value(); });
+    env.finish();
+}
+
+TEST_CASE("a station that roamed is not touched by the access point it left", "[wifi]") {
+    Env env;
+    FakeAp& first = env.addAp("phy0-ap0");
+    FakeAp& second = env.addAp("phy1-ap0", "phy1");
+    second.clients_json = kStationJson;
+    env.start();
+    Env::await([&] { return env.wifi().has_value(); });
+    Env::await([&] { return first.clients_calls == 1; });
+    settle();
+    CHECK(env.wifi().value_or(WifiStation{}).ap_iface == "phy1-ap0");
+
+    // The objects are asked in order, so the new access point reports before the old one.
+    first.clients_json = kStationJson;
+    second.clients_json = kNoClients;
+    env.timers.advance(WifiSource::kPollInterval);
+    Env::await([&] { return first.clients_calls == 2 && second.clients_calls == 2; });
+    settle();
+    REQUIRE(env.wifi().has_value());
+    CHECK(env.wifi().value_or(WifiStation{}).ap_iface == "phy0-ap0");
+    CHECK(env.counter("stations") == 1);
+
+    // A late disassoc of the old access point changes nothing either.
+    second.notify("disassoc");
+    Env::await([&] { return env.counter("notifications") == 1; });
+    CHECK(env.wifi().has_value());
+    env.finish();
+}
+
+TEST_CASE("a disassoc or a deauth makes the station gone at once", "[wifi]") {
+    Env env;
+    FakeAp& ap = env.addAp("phy0-ap0");
+    ap.clients_json = kStationJson;
+    env.startAndWait();
+
+    uint64_t sent = 0;
+    for (const char* type : {"disassoc", "deauth", "local-deauth", "inactive-deauth"}) {
+        INFO(type);
+        // The next poll reports the station again.
+        env.poll();
+        REQUIRE(env.wifi().has_value());
+        ap.notify(type);
+        ++sent;
+        Env::await([&] { return !env.wifi().has_value(); });
+        CHECK(env.counter("stations") == 0);
+        CHECK(env.counter("notifications") == sent);
+    }
+    env.finish();
+}
+
+TEST_CASE("a notification without an address or of another kind changes nothing", "[wifi]") {
+    Env env;
+    FakeAp& ap = env.addAp("phy0-ap0");
+    ap.clients_json = kStationJson;
+    env.startAndWait();
+
+    ap.notify("probe");
+    ap.notify("assoc");
+    ap.notify("disassoc", "nonsense");
+    Env::await([&] { return env.counter("notifications") == 1; });
+    settle();
+    CHECK(env.wifi().has_value());
+    CHECK(env.counter("notifications") == 1);
+    env.finish();
+}
+
+TEST_CASE("a sta-authorized makes a poll follow a second later, once", "[wifi]") {
+    Env env;
+    FakeAp& ap = env.addAp("phy0-ap0");
+    env.startAndWait();
+    CHECK(ap.clients_calls == 1);
+
+    ap.clients_json = kStationJson;
+    ap.notify("sta-authorized");
+    ap.notify("sta-authorized");
+    Env::await([&] { return env.counter("notifications") == 2; });
+    CHECK(ap.clients_calls == 1);
+    env.timers.advance(WifiSource::kAuthorizedDelay);
+    Env::await([&] { return env.wifi().has_value(); });
+    CHECK(ap.clients_calls == 2);
+
+    env.timers.advance(WifiSource::kAuthorizedDelay);
+    settle();
+    CHECK(ap.clients_calls == 2);
+    env.finish();
+}
+
+TEST_CASE("a sta-authorized does not move the regular poll", "[wifi]") {
+    Env env;
+    FakeAp& ap = env.addAp("phy0-ap0");
+    env.startAndWait();
+
+    env.timers.advance(seconds{5});
+    ap.notify("sta-authorized");
+    Env::await([&] { return env.counter("notifications") == 1; });
+    const std::optional<TimePoint> before = env.source.status().last_data;
+    env.timers.advance(WifiSource::kAuthorizedDelay);
+    env.awaitData(before);
+    CHECK(ap.clients_calls == 2);
+
+    // The regular poll comes 10 seconds after the start, not after the notification.
+    env.timers.advance(seconds{4});
+    Env::await([&] { return ap.clients_calls == 3; });
+    env.finish();
+}
+
+TEST_CASE("a failing call is counted and the stations stay", "[wifi]") {
+    Env env;
+    FakeAp& ap = env.addAp("phy0-ap0");
+    ap.clients_json = kStationJson;
+    env.startAndWait();
+
+    ap.fail_clients = true;
+    env.timers.advance(WifiSource::kPollInterval);
+    Env::await([&] { return env.counter("call_failures") == 1; });
+    CHECK(env.wifi().has_value());
+    CHECK(env.counter("stations") == 1);
+
+    // A failing get_status stops the poll of the object there.
+    ap.fail_status = true;
+    const int clients_before = ap.clients_calls;
+    env.timers.advance(WifiSource::kPollInterval);
+    Env::await([&] { return env.counter("call_failures") == 2; });
+    CHECK(ap.clients_calls == clients_before);
+    CHECK(env.wifi().has_value());
+
+    // The next poll asks again.
+    ap.fail_clients = false;
+    ap.fail_status = false;
+    env.poll();
+    CHECK(env.counter("call_failures") == 2);
+    env.finish();
+}
+
+TEST_CASE("an unanswered call is a failure after the timeout and is asked again", "[wifi]") {
+    Env env(kTestTimeout);
+    auto silent = test::DeferredUbusObject::add(
+        *env.server, "hostapd.phy0-ap0", std::vector<std::string>{"get_status", "get_clients"});
+    REQUIRE(silent.has_value());
+    env.start();
+    // The status is answered, the clients are not.
+    Env::await([&] { return (*silent)->pending() == 1; });
+    (*silent)->complete(BlobBuilder::fromJson(R"({"ssid":"marmot","phy":"phy0"})").value());
+    Env::await([&] { return (*silent)->pending() == 1; });
+    CHECK(env.counter("call_failures") == 0);
+    Env::await([&] { return env.counter("call_failures") == 1; });
+
+    // The call of the next poll is not blocked by the one that timed out.
+    env.timers.advance(WifiSource::kPollInterval);
+    Env::await([&] { return (*silent)->pending() == 2; });
+    env.source.stop();
+    silent->reset();
+    test::settleUbus();
+}
+
+TEST_CASE("stopping the source cancels the calls in flight", "[wifi]") {
+    Env env;
+    FakeAp& ap = env.addAp("phy0-ap0");
+    ap.clients_json = kStationJson;
+    env.startAndWait();
+    REQUIRE(env.wifi().has_value());
+
+    // The calls of the second poll are on their way when the source stops.
+    env.timers.advance(WifiSource::kPollInterval);
+    env.source.stop();
+    settle();
+    CHECK(env.source.status().state == ModuleState::kStopped);
+    CHECK(env.counter("call_failures") == 0);
+    CHECK(env.counter("objects") == 0);
+    CHECK_FALSE(env.wifi().has_value());
+    CHECK(ap.clients_calls == 1);
+
+    // The clock moves on, so that a new reply is told from the old one.
+    env.timers.advance(seconds{1});
+    env.startAndWait();
+    CHECK(env.wifi().has_value());
+    env.finish();
+}
+
+TEST_CASE("stopping the source forgets the associations", "[wifi]") {
+    Env env;
+    FakeAp& ap = env.addAp("phy0-ap0");
+    ap.clients_json = kStationJson;
+    env.startAndWait();
+    REQUIRE(env.wifi().has_value());
+    env.finish();
+    CHECK_FALSE(env.wifi().has_value());
+    CHECK(env.source.status().state == ModuleState::kStopped);
 }
 
 }  // namespace

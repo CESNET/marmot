@@ -63,6 +63,19 @@ TEST_CASE("an active condition opens an alert and notifies", "[alerts]") {
     CHECK(isOpen(alert));
 }
 
+TEST_CASE("an opening condition keeps its summary and details through folds", "[alerts]") {
+    Fixture f;
+    f.manager.set(AlertType::kDeviceGone, device(1), "", true, "first", {{"a", "1"}});
+    f.manager.set(AlertType::kDeviceGone, device(1), "", true, "second", {{"b", "2"}});
+
+    REQUIRE(f.notified.size() == 1);
+    const Alert alert = f.only();
+    CHECK(alert.summary == "first");
+    REQUIRE(alert.details.size() == 1);
+    CHECK(alert.details[0].key == "a");
+    CHECK(alert.count == 2);
+}
+
 TEST_CASE("a repeated active condition folds into the open alert without a message", "[alerts]") {
     Fixture f;
     f.manager.set(AlertType::kDeviceGone, device(1), "", true);

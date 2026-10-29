@@ -122,7 +122,12 @@ class AlertManager {
     /// resolution silently, or else opens an alert unless an ignore rule matches. Inactive:
     /// puts the open alert's resolution on hold, and expire() resolves it after the flap window
     /// (at once if that is zero).
-    void set(AlertType type, const Subject& subject, std::string_view key, bool active);
+    ///
+    /// The @p summary and @p details are used only when a new alert opens, a fold keeps the
+    /// content of the open alert, and they are ignored when inactive. Like for fire(), they may
+    /// include text from the network and are cut to the limits above.
+    void set(AlertType type, const Subject& subject, std::string_view key, bool active,
+             std::string summary = {}, Details details = {});
 
     /// Sets the flap window of Tuning, for a reload of the configuration. expire() reads it, so
     /// it applies to the holds that are already running.

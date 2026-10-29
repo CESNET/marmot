@@ -138,7 +138,8 @@ void AlertManager::openAlert(AlertType type, const Subject& subject, std::string
     notify_(*alert);
 }
 
-void AlertManager::set(AlertType type, const Subject& subject, std::string_view key, bool active) {
+void AlertManager::set(AlertType type, const Subject& subject, std::string_view key, bool active,
+                       std::string summary, Details details) {
     if (alertTypeInfo(type).kind != AlertKind::kCondition) {
         contractViolation("AlertManager::set: not a condition type");
     }
@@ -155,7 +156,7 @@ void AlertManager::set(AlertType type, const Subject& subject, std::string_view 
             ++open->count;
             open->last = now;
         } else if (!ignored(type, subject)) {
-            openAlert(type, subject, key, "", {});
+            openAlert(type, subject, key, std::move(summary), std::move(details));
         }
     } else if (open != nullptr && !open->resolving_since) {
         if (flap_window_ <= Duration::zero()) {

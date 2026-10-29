@@ -99,6 +99,33 @@ after an hour (see `files/etc/hotplug.d/ntp/25-marmot`). `kill -TERM` stops `mar
 state. `ubus -s "$W/ubus.sock" -v list marmot` lists the methods, such as `devices`, `alerts`,
 `device_set` and `reload`.
 
+### Mocked DHCP and Wi-Fi services
+
+A host has no netifd, dnsmasq or hostapd, so `tests/mock/marmot-mock-ubus` (built with the `dev`
+preset) registers the ubus objects of a JSON scenario instead, with a fixed reply per method (see
+`tests/mock/marmot_mock_ubus.cc`). With `tests/mock/scenarios/home.json` pointed at the real LAN
+interface, `ubus call marmot devices` shows the neighbours of the host next to a mocked lease and
+two mocked Wi-Fi stations. Start the mock before `marmotd` and write the lease after it started
+(wifi polls every 10 s and follows objects that appear later, the lease shows at the next read, at
+most a minute later):
+
+```sh
+cmake --preset dev && cmake --build --preset dev --target marmot-mock-ubus
+LAN=eth0; NET=192.168.1   # the LAN interface and the first three bytes of its /24 (see `ip route`)
+sed "s/br-lan/$LAN/g; s/phy0-ap0/$LAN/g; s/192\.168\.1\./$NET./g" \
+    tests/mock/scenarios/home.json > "$W/home.json"
+printf "config main 'main'\n\tlist network 'lan'\nconfig module 'dhcp'\n\toption lease_file '%s'\n" \
+    "$W/dhcp.leases" > "$W/conf/marmot"
+: > "$W/dhcp.leases"
+build/tests/mock/marmot-mock-ubus --ubus-socket "$W/ubus.sock" "$W/home.json" &
+$P/bin/ubus -s "$W/ubus.sock" wait_for network.interface dnsmasq hostapd.$LAN
+# Start marmotd as above, then write the lease that the acknowledgement names:
+echo "4102444800 02:5a:11:22:33:44 $NET.200 marmot-test-client1 *" >> "$W/dhcp.leases"
+```
+
+`traffic` needs privileges (conntrack) and shows the state `error` in `status` as a normal user,
+the other modules run.
+
 ## Code style
 
 [Google C++ Style](https://google.github.io/styleguide/cppguide.html), with these changes:

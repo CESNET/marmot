@@ -16,6 +16,7 @@
 #include <ios>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <utility>
@@ -122,7 +123,10 @@ class Marmotd {
 
     /// Writes the file @p name below the work directory, making its directory.
     void write(const std::string& name, const std::string& content) {
-        mkdir(dir_.file(name.substr(0, name.rfind('/'))).c_str(), 0755);
+        const size_t slash = name.rfind('/');
+        if (slash != std::string::npos) {
+            mkdir(dir_.file(name.substr(0, slash)).c_str(), 0755);
+        }
         dir_.write(name, content);
     }
 
@@ -162,6 +166,9 @@ class Marmotd {
 
     /// Returns the path of the file @p name in the state directory.
     std::string state(const std::string& name) const { return dir_.file("state/" + name); }
+
+    /// Returns the path of the file @p name below the work directory.
+    std::string file(const std::string& name) const { return dir_.file(name); }
 
     /// Returns the path of the state directory.
     std::string stateDir() const { return dir_.file("state"); }
@@ -407,6 +414,123 @@ TEST_CASE("the mock registers an object when its after_ms has passed", "[marmotd
     REQUIRE(mock.waitFor("late"));
     // Not before its time, whatever the load.
     CHECK(std::chrono::steady_clock::now() - start >= milliseconds{900});
+}
+
+/// Returns @p text with every @p from replaced by @p to.
+std::string replaceAll(std::string text, const std::string& from, const std::string& to) {
+    for (size_t at = text.find(from); at != std::string::npos;
+         at = text.find(from, at + to.size())) {
+        text.replace(at, from.size(), to);
+    }
+    return text;
+}
+
+/// Returns the item of the array @p array of @p reply whose member "name" is @p name.
+std::optional<BlobView> itemNamed(const BlobView& reply, const char* array,
+                                  const std::string& name) {
+    for (const BlobView& item : test::itemsAt(reply, {array})) {
+        if (stringAt(item, {"name"}) == name) {
+            return item;
+        }
+    }
+    return std::nullopt;
+}
+
+constexpr const char* kLeased = "02:5a:11:22:33:44";
+constexpr const char* kStation = "02:5a:11:22:33:55";
+
+/// marmotd with the lease file in its work directory, listening to the mocked services of the
+/// scenario home.json, whose network and access point are the loopback device (no root needed).
+class Home {
+  public:
+    /// Starts the mock and marmotd on the private ubusd @p bus, then writes the lease.
+    explicit Home(const test::PrivateUbusd& bus) : daemon_(bus, kConfig) {
+        daemon_.write("conf/marmot", std::string(kConfig) +
+                                         "config module 'dhcp'\n\toption lease_file '" +
+                                         daemon_.file("dhcp.leases") + "'\n");
+        daemon_.write("dhcp.leases", "");
+        // The ack comes 2 s after marmotd subscribed to dnsmasq, when the lease is written long
+        // before.
+        std::string scenario = slurp(std::string(kScenarioDir) + "/home.json");
+        scenario = replaceAll(replaceAll(scenario, "br-lan", "lo"), "phy0-ap0", "lo");
+        daemon_.write("scenario.json", scenario);
+        mock_ = std::make_unique<MockServices>(bus, daemon_.file("scenario.json"));
+        up_ = mock_->started() &&
+              mock_->waitFor("network.interface dhcp dnsmasq hostapd.lo iwinfo") &&
+              daemon_.start() && pollUntil([&] { return dhcpRead(); });
+        // The lease file was read once, so that the lease written now is a new one.
+        daemon_.write("dhcp.leases", "4102444800 02:5a:11:22:33:44 192.168.1.200 " +
+                                         std::string("marmot-test-client1 *\n"));
+    }
+
+    /// Tells whether the mock and marmotd run, and the dhcp module has read the lease file.
+    bool up() const { return up_; }
+
+    /// Returns the reply of `device` for @p mac.
+    BlobBuilder device(const char* mac) const {
+        return daemon_.call("device", std::string(R"({"mac":")") + mac + "\"}");
+    }
+
+    /// Calls `metrics` for the module @p module.
+    BlobBuilder metrics(const char* module) const {
+        return daemon_.call("metrics", std::string(R"({"module":")") + module + "\"}");
+    }
+
+    /// Returns the reply of `devices`.
+    BlobBuilder devices() const { return daemon_.call("devices"); }
+
+  private:
+    /// Tells whether the module dhcp reported that it has data.
+    bool dhcpRead() const {
+        const BlobBuilder status = daemon_.call("status");
+        const auto dhcp = itemNamed(status.view(), "modules", "dhcp");
+        return dhcp && hasAt(*dhcp, {"last_data"});
+    }
+
+    Marmotd daemon_;                      ///< Works on the bus.
+    std::unique_ptr<MockServices> mock_;  ///< The services, stopped before marmotd.
+    bool up_ = false;                     ///< Everything started.
+};
+
+/// Checks that the device of the lease that dnsmasq acknowledged is listed.
+void checkLease(const Home& home) {
+    REQUIRE(pollUntil([&] {
+        return itemNamed(home.devices().view(), "devices", "marmot-test-client1").has_value();
+    }));
+    CHECK(stringAt(home.device(kLeased).view(), {"lease", "ip"}) == "192.168.1.200");
+}
+
+/// Checks that the station of the access point is attached to it.
+void checkStation(const Home& home) {
+    REQUIRE(pollUntil([&] { return hasAt(home.device(kStation).view(), {"wifi"}); }));
+    const BlobBuilder station = home.device(kStation);
+    CHECK(stringAt(station.view(), {"wifi", "ssid"}) == "marmot-home");
+    CHECK(stringAt(station.view(), {"wifi", "ap_iface"}) == "lo");
+    CHECK(numberAt(station.view(), {"wifi", "signal_dbm"}) == -52);
+    CHECK(stringAt(station.view(), {"attached_now", "port"}) == "lo");
+}
+
+/// Checks the series of the modules system and wifi.
+void checkMetrics(const Home& home) {
+    REQUIRE(pollUntil(
+        [&] { return test::itemsAt(home.metrics("system").view(), {"series"}).size() >= 3; }));
+    // The radio has its series from the second poll of the access points on, about 10 s.
+    const auto radio = [&] {
+        const BlobBuilder reply = home.metrics("wifi");
+        const auto series = test::itemsAt(reply.view(), {"series"});
+        return series.size() == 1 && stringAt(series[0], {"id"}) == "phy0/busy";
+    };
+    CHECK(pollUntil(radio));
+}
+
+TEST_CASE("marmotd lists the lease, the stations and the series of mocked services",
+          "[marmotd][mock]") {
+    const auto bus = startBus();
+    const Home home(*bus);
+    REQUIRE(home.up());
+    checkLease(home);
+    checkStation(home);
+    checkMetrics(home);
 }
 
 TEST_CASE("marmotd exits with an error when there is no ubusd", "[marmotd]") {

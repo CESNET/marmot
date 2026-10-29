@@ -145,8 +145,11 @@ struct Env {
                 test::ManualClock::WallTime{seconds{kWallStart}}),
           core(
               clock, timers, Limits{.max_devices = 10}, [](const Alert&) {}, test::countingIds()),
-          context{.core = core, .timers = timers, .clock = clock, .config = ModuleConfig{}},
-          source(*client, DhcpPaths{.leases = dir.file("dhcp.leases")}) {
+          context{.core = core,
+                  .timers = timers,
+                  .clock = clock,
+                  .config = ModuleConfig{{{"lease_file", {dir.file("dhcp.leases")}}}}},
+          source(*client) {
         core.inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
         core.inventory.interfaceState(
             InterfaceState{.network = "lan",
@@ -444,6 +447,41 @@ TEST_CASE("a DHCPv6 lease of an unknown device is skipped", "[dhcp]") {
     test::runFor(milliseconds{200});
     CHECK(env.counter("v6_leases") == 1);
     CHECK(env.core.inventory.devices().size() == 0);
+    env.finish();
+}
+
+TEST_CASE("a reload moves the source to another lease file", "[dhcp]") {
+    Env env;
+    env.lease(3600);
+    env.start();
+    CHECK(env.counter("leases") == 1);
+
+    env.dir.write("other.leases", "");
+    env.source.reload(ModuleConfig{{{"lease_file", {env.dir.file("other.leases")}}}});
+    env.timers.advance(DhcpSource::kPollInterval);
+    CHECK(env.source.status().message.empty());
+    CHECK(env.counter("read_failures") == 0);
+
+    env.source.reload(ModuleConfig{{{"lease_file", {env.dir.file("missing.leases")}}}});
+    env.timers.advance(DhcpSource::kPollInterval);
+    CHECK(env.source.status().message == "cannot read " + env.dir.file("missing.leases"));
+    env.finish();
+}
+
+TEST_CASE("a lease in the file of a reload is not presence", "[dhcp]") {
+    Env env;
+    env.knowClient();
+    env.lease(3600);
+    env.start();
+    const TimePoint seen = env.core.inventory.device(kClient)->last_seen;
+
+    env.dir.write("other.leases",
+                  std::to_string(kWallStart + 7200) + " 02:5a:11:22:33:44 192.168.1.200 other *\n");
+    env.source.reload(ModuleConfig{{{"lease_file", {env.dir.file("other.leases")}}}});
+    env.timers.advance(DhcpSource::kPollInterval);
+    CHECK(env.counter("leases") == 1);
+    CHECK(env.counter("observed") == 0);
+    CHECK(env.core.inventory.device(kClient)->last_seen == seen);
     env.finish();
 }
 

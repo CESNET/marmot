@@ -95,3 +95,8 @@
 	# 0 stops the module, 1 (the default) runs it.
 	#option enabled '1'
 	# Any other option or list is handed to the module itself.
+
+#config module 'dhcp'
+	# The lease file of dnsmasq (`leasefile` of its section in /etc/config/dhcp), an absolute path.
+	# The default is /tmp/dhcp.leases.
+	#option lease_file '/tmp/dhcp.leases'

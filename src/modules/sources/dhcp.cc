@@ -176,6 +176,19 @@ std::vector<Dhcpv6Lease> parseIpv6Leases(const BlobView& reply, size_t max_lease
     return leases;
 }
 
+void DhcpSource::applyConfig(const ModuleConfig& config) {
+    const auto found = config.options.find("lease_file");
+    const std::string path = found != config.options.end() && !found->second.empty()
+                                 ? found->second.front()
+                                 : std::string(kDefaultLeaseFile);
+    // Another file is read like the first one after the start.
+    if (path != lease_file_) {
+        lease_file_ = path;
+        first_read_ = true;
+        expiries_.clear();
+    }
+}
+
 std::expected<void, std::string> DhcpSource::start(Context& context) {
     auto subscriber =
         UbusSubscriber::create(connection_, "dnsmasq",
@@ -186,6 +199,7 @@ std::expected<void, std::string> DhcpSource::start(Context& context) {
     }
     subscriber_ = std::move(*subscriber);
     context_ = &context;
+    applyConfig(context.config);
     status_.state = ModuleState::kRunning;
     timer_ = context.timers.create([this] { poll(); });
     ack_timer_ = context.timers.create([this] {
@@ -196,7 +210,7 @@ std::expected<void, std::string> DhcpSource::start(Context& context) {
     return {};
 }
 
-void DhcpSource::reload(const ModuleConfig& /*config*/) {}
+void DhcpSource::reload(const ModuleConfig& config) { applyConfig(config); }
 
 void DhcpSource::stop() {
     ack_timer_.reset();
@@ -288,10 +302,10 @@ void DhcpSource::onNotify(std::string_view type) {
 }
 
 void DhcpSource::readLeases() {
-    const auto text = readFile(paths_.leases, kMaxSmallFileBytes);
+    const auto text = readFile(lease_file_, kMaxSmallFileBytes);
     if (!text) {
         ++status_.counters["read_failures"];
-        file_message_ = "cannot read " + paths_.leases;
+        file_message_ = "cannot read " + lease_file_;
         return;
     }
     file_message_.clear();

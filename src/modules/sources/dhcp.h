@@ -57,12 +57,6 @@ std::optional<MacAddr> macFromDuid(std::string_view duid);
 /// address that does not parse. The list stops at @p max_leases entries.
 std::vector<Dhcpv6Lease> parseIpv6Leases(const BlobView& reply, size_t max_leases);
 
-/// Where the source `dhcp` reads from. The default is the real system, tests point it at a file
-/// of their own.
-struct DhcpPaths {
-    std::string leases = "/tmp/dhcp.leases";  ///< The lease file of dnsmasq.
-};
-
 /// The source `dhcp`: the leases of the DHCP servers.
 ///
 /// A lease is not a presence observation by itself, because the lease file keeps the leases of
@@ -79,6 +73,10 @@ struct DhcpPaths {
 /// lease of its device runs out by its expiry. A lease without an end (expiry 0) is reported as
 /// one that ends in 10 years, so is one that ends later than that. A file that cannot be read is
 /// counted as `read_failures` and shown as the message until it can be read again.
+///
+/// The module option `lease_file` is the path of the lease file (`leasefile` of dnsmasq in UCI),
+/// /tmp/dhcp.leases by default, used as given. A reload with another path starts reading again as
+/// after the start, so the leases of the new file are not presence.
 ///
 /// Every minute it also asks odhcpd (`dhcp ipv6leases`) for the DHCPv6 leases. They are never
 /// presence, because the neighbour table gives that, they only add the lease history and the name
@@ -99,11 +97,12 @@ class DhcpSource final : public Module {
     /// How far ahead a lease without an end is taken to end.
     static constexpr Duration kInfiniteLease = std::chrono::hours{24 * 365 * 10};
 
-    /// Creates the source, which listens on @p connection and reads from @p paths.
+    /// The lease file when the option `lease_file` does not say otherwise.
+    static constexpr std::string_view kDefaultLeaseFile = "/tmp/dhcp.leases";
+
+    /// Creates the source, which listens on @p connection.
     /// @param connection Where dnsmasq notifies, it must outlive the source.
-    /// @param paths Where the lease file is.
-    explicit DhcpSource(UbusConnection& connection, DhcpPaths paths = DhcpPaths{})
-        : connection_(connection), paths_(std::move(paths)) {}
+    explicit DhcpSource(UbusConnection& connection) : connection_(connection) {}
 
     std::string_view name() const override { return "dhcp"; }
     std::expected<void, std::string> start(Context& context) override;
@@ -113,6 +112,9 @@ class DhcpSource final : public Module {
     std::vector<AlertType> alertTypes() const override { return {}; }
 
   private:
+    /// Takes the lease file from the option `lease_file` of @p config.
+    void applyConfig(const ModuleConfig& config);
+
     /// A lease by client and address.
     using LeaseKey = std::pair<MacAddr, IpAddr>;
 
@@ -128,7 +130,7 @@ class DhcpSource final : public Module {
     void onNotify(std::string_view type);
 
     UbusConnection& connection_;                  ///< Where dnsmasq notifies.
-    DhcpPaths paths_;                             ///< Where the lease file is.
+    std::string lease_file_{kDefaultLeaseFile};   ///< Where the lease file is.
     Context* context_ = nullptr;                  ///< Set while running.
     std::unique_ptr<Timer> timer_;                ///< Runs poll() every kPollInterval.
     std::unique_ptr<Timer> ack_timer_;            ///< Reads the file after a dhcp.ack.
@@ -136,9 +138,9 @@ class DhcpSource final : public Module {
     std::unique_ptr<UbusSubscriber> subscriber_;  ///< Receives the notifications of dnsmasq.
     std::unique_ptr<UbusCall> call_;              ///< The open question to odhcpd, if any.
     std::string odhcpd_message_;                  ///< What is wrong with odhcpd, if anything.
-    bool first_read_ = true;                      ///< No read succeeded since the start.
-    std::map<LeaseKey, int64_t> expiries_;        ///< The expiry of each lease, as in the file.
-    std::string file_message_;                    ///< What is wrong with the file, if anything.
+    bool first_read_ = true;  ///< No read succeeded since the start or the file changed.
+    std::map<LeaseKey, int64_t> expiries_;  ///< The expiry of each lease, as in the file.
+    std::string file_message_;              ///< What is wrong with the file, if anything.
     ModuleStatus status_;  ///< What status() returns, with the counters leases (the ones that are
                            ///< remembered), observed, notifications, read_failures, v6_leases (of
                            ///< the last reply) and call_failures.

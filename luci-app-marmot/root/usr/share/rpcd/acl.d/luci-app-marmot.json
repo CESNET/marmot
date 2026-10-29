@@ -31,10 +31,24 @@
       "ubus": {
         "marmot": [
           "status"
+        ],
+        "luci-rpc": [
+          "getBoardJSON",
+          "getHostHints",
+          "getNetworkDevices",
+          "getWirelessDevices"
+        ],
+        "network": [
+          "get_proto_handlers"
+        ],
+        "network.interface": [
+          "dump"
         ]
       },
       "uci": [
-        "marmot"
+        "marmot",
+        "network",
+        "wireless"
       ]
     },
     "write": {

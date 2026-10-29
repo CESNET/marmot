@@ -44,5 +44,18 @@
         "luci-app-marmot"
       ]
     }
+  },
+  "admin/services/marmot/ports": {
+    "title": "Ports",
+    "order": 3,
+    "action": {
+      "type": "view",
+      "path": "marmot/ports"
+    },
+    "depends": {
+      "acl": [
+        "luci-app-marmot"
+      ]
+    }
   }
 }

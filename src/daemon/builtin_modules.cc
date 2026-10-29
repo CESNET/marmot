@@ -17,6 +17,9 @@ namespace marmot {
 
 std::vector<std::unique_ptr<Module>> builtInModules(UbusConnection& connection) {
     std::vector<std::unique_ptr<Module>> modules;
+    // The analyzers subscribe before any source can report, because a lookup on ubus handles the
+    // replies of the sources that started earlier.
+    modules.push_back(std::make_unique<InventoryRules>());
     // The sources that report the interfaces come before the ones that need them.
     modules.push_back(std::make_unique<LinksSource>(connection));
     modules.push_back(std::make_unique<NeighborsSource>());
@@ -24,7 +27,6 @@ std::vector<std::unique_ptr<Module>> builtInModules(UbusConnection& connection) 
     modules.push_back(std::make_unique<WifiSource>(connection));
     modules.push_back(std::make_unique<TrafficSource>());
     modules.push_back(std::make_unique<SystemSource>());
-    modules.push_back(std::make_unique<InventoryRules>());
     return modules;
 }
 

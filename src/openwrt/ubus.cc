@@ -384,6 +384,14 @@ UbusSubscriber::~UbusSubscriber() {
     }
 }
 
+std::vector<std::string> UbusSubscriber::objects() const {
+    std::vector<std::string> names(impl_->targets.size());
+    std::ranges::transform(impl_->targets, names.begin(),
+                           [](const auto& target) { return target->name; });
+    std::ranges::sort(names);
+    return names;
+}
+
 std::expected<std::unique_ptr<UbusSubscriber>, std::string> UbusSubscriber::create(
     UbusConnection& connection, std::string match, NotifyCallback on_notify) {
     auto impl = std::make_unique<Impl>();

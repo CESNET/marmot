@@ -160,6 +160,9 @@ class UbusSubscriber {
     UbusSubscriber& operator=(const UbusSubscriber&) = delete;
     ~UbusSubscriber();
 
+    /// Returns the names of the objects that are followed now, sorted.
+    std::vector<std::string> objects() const;
+
   private:
     struct Impl;
 

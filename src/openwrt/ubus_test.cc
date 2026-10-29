@@ -542,6 +542,28 @@ TEST_CASE("UbusSubscriber tells the objects of a prefix apart", "[ubus]") {
     removeAndSettle(*second);
 }
 
+TEST_CASE("UbusSubscriber lists the objects that it follows", "[ubus]") {
+    const auto env = startEnv();
+    auto first = test::NotifyingUbusObject::add(*env->server, "marmot.ap.two");
+    auto other = test::NotifyingUbusObject::add(*env->server, "marmot.other");
+    REQUIRE(first.has_value());
+    REQUIRE(other.has_value());
+    auto subscriber = UbusSubscriber::create(
+        *env->client, "marmot.ap.",
+        [](const std::string& /*name*/, std::string_view /*type*/, const BlobView& /*data*/) {});
+    REQUIRE(subscriber.has_value());
+    auto second = test::NotifyingUbusObject::add(*env->server, "marmot.ap.one");
+    REQUIRE(second.has_value());
+    REQUIRE(test::runUntil([&] { return (*subscriber)->objects().size() == 2; }));
+    CHECK((*subscriber)->objects() == std::vector<std::string>{"marmot.ap.one", "marmot.ap.two"});
+
+    first->reset();
+    REQUIRE(test::runUntil([&] { return (*subscriber)->objects().size() == 1; }));
+    CHECK((*subscriber)->objects() == std::vector<std::string>{"marmot.ap.one"});
+    removeAndSettle(*other);
+    removeAndSettle(*second);
+}
+
 TEST_CASE("UbusSubscriber stops when it is destroyed", "[ubus]") {
     const auto env = startEnv();
     auto object = test::NotifyingUbusObject::add(*env->server, "marmot.sender");

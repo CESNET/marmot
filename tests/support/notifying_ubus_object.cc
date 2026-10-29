@@ -84,6 +84,8 @@ std::expected<std::unique_ptr<NotifyingUbusObject>, std::string> NotifyingUbusOb
     return std::unique_ptr<NotifyingUbusObject>(new NotifyingUbusObject(std::move(impl)));
 }
 
+bool NotifyingUbusObject::hasSubscribers() const { return impl_->has_subscribers; }
+
 void NotifyingUbusObject::notify(std::string_view type, const BlobBuilder& data) {
     ubus_notify(impl_->owner, impl_.get(), std::string(type).c_str(),
                 const_cast<blob_attr*>(data.head()), -1);

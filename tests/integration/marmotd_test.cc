@@ -12,6 +12,7 @@
 #include <chrono>
 #include <cstddef>
 #include <fstream>
+#include <functional>
 #include <ios>
 #include <iterator>
 #include <memory>
@@ -41,6 +42,9 @@ using test::stringAt;
 /// Where CMake built marmotd and found the ubus tool (empty if it did not).
 constexpr const char* kMarmotd = MARMOTD_PATH;
 constexpr const char* kUbusTool = UBUS_TOOL_PATH;
+/// The mock of the ubus services and the directory of its example scenarios.
+constexpr const char* kMock = MOCK_UBUS_PATH;
+constexpr const char* kScenarioDir = MOCK_SCENARIO_DIR;
 
 constexpr const char* kMac = R"({"mac":"02:00:00:00:00:01"})";
 constexpr const char* kConfig = "config main 'main'\n\tlist network 'lan'\n";
@@ -73,6 +77,35 @@ Output run(const std::string& command) {
     return output;
 }
 
+/// Starts the program @p args[0] with the arguments @p args[1..] and returns its process, -1 if it
+/// did not start.
+pid_t spawn(std::vector<std::string> args) {
+    std::vector<char*> argv;
+    argv.reserve(args.size() + 1);
+    for (std::string& arg : args) {
+        argv.push_back(arg.data());
+    }
+    argv.push_back(nullptr);
+    pid_t pid = -1;
+    return posix_spawn(&pid, args[0].c_str(), nullptr, nullptr, argv.data(), environ) == 0 ? pid
+                                                                                           : -1;
+}
+
+/// Calls @p done every 50 ms until it returns true or @p timeout has passed.
+///
+/// It is not test::runUntil, because these tests have no uloop: the programs run in other
+/// processes.
+bool pollUntil(const std::function<bool()>& done, seconds timeout = seconds{20}) {
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (!done()) {
+        if (std::chrono::steady_clock::now() >= deadline) {
+            return false;
+        }
+        std::this_thread::sleep_for(milliseconds{50});
+    }
+    return true;
+}
+
 /// One marmotd process with the directories it works in, which outlive a restart.
 class Marmotd {
   public:
@@ -95,28 +128,17 @@ class Marmotd {
 
     /// Starts marmotd and waits until it serves the object.
     bool start() {
-        std::vector<std::string> args = {kMarmotd,           "--ubus-socket",     socket_,
-                                         "--uci-confdir",    dir_.file("conf"),   "--state-dir",
-                                         dir_.file("state"), "--run-dir",         dir_.file("run"),
-                                         "--plugin-dir",     dir_.file("plugins")};
-        std::vector<char*> argv;
-        argv.reserve(args.size() + 1);
-        for (std::string& arg : args) {
-            argv.push_back(arg.data());
-        }
-        argv.push_back(nullptr);
-        if (posix_spawn(&pid_, kMarmotd, nullptr, nullptr, argv.data(), environ) != 0) {
-            pid_ = -1;
+        pid_ = spawn({kMarmotd, "--ubus-socket", socket_, "--uci-confdir", dir_.file("conf"),
+                      "--state-dir", dir_.file("state"), "--run-dir", dir_.file("run"),
+                      "--plugin-dir", dir_.file("plugins")});
+        if (pid_ < 0) {
             return false;
         }
-        const auto deadline = std::chrono::steady_clock::now() + seconds{10};
-        while (std::chrono::steady_clock::now() < deadline) {
-            if (run(std::string(kUbusTool) + " -s " + socket_ + " list marmot").status == 0) {
-                return true;
-            }
-            std::this_thread::sleep_for(milliseconds{50});
-        }
-        return false;
+        return pollUntil(
+            [&] {
+                return run(std::string(kUbusTool) + " -s " + socket_ + " list marmot").status == 0;
+            },
+            seconds{10});
     }
 
     /// Calls @p method with the JSON @p arguments and returns the reply.
@@ -320,6 +342,71 @@ TEST_CASE("the status lists the channels and never their URL", "[marmotd]") {
     CHECK_FALSE(stringAt(channels[0], {"test_error"}).empty());
     CHECK(stringAt(channels[0], {"last_error"}).empty());
     CHECK(status.toJson().find("secret-token") == std::string::npos);
+}
+
+/// The mock of the ubus services, started with a scenario. It is killed with the object.
+class MockServices {
+  public:
+    /// Starts the mock on the private ubusd @p ubusd with the scenario file @p scenario.
+    MockServices(const test::PrivateUbusd& ubusd, const std::string& scenario)
+        : socket_(ubusd.socketPath()), pid_(spawn({kMock, "--ubus-socket", socket_, scenario})) {}
+
+    MockServices(const MockServices&) = delete;
+    MockServices& operator=(const MockServices&) = delete;
+
+    ~MockServices() {
+        if (pid_ > 0) {
+            kill(pid_, SIGKILL);
+            waitpid(pid_, nullptr, 0);
+        }
+    }
+
+    /// Tells whether the process started.
+    bool started() const { return pid_ > 0; }
+
+    /// Waits until the objects @p objects (names separated by spaces) are on the bus.
+    bool waitFor(const std::string& objects) const {
+        return run(std::string(kUbusTool) + " -s " + socket_ + " -t 10 wait_for " + objects)
+                   .status == 0;
+    }
+
+  private:
+    std::string socket_;  ///< The private ubusd.
+    pid_t pid_;           ///< The process, -1 when it did not start.
+};
+
+TEST_CASE("the mock serves the example scenario and refuses a bad one", "[marmotd][mock]") {
+    const auto bus = startBus();
+    const MockServices mock(*bus, std::string(kScenarioDir) + "/home.json");
+    REQUIRE(mock.started());
+    REQUIRE(mock.waitFor("network.interface dhcp dnsmasq hostapd.phy0-ap0 iwinfo"));
+    const std::string ubus = std::string(kUbusTool) + " -s " + bus->socketPath();
+    const BlobBuilder status =
+        BlobBuilder::fromJson(run(ubus + " call hostapd.phy0-ap0 get_status '{}'").text)
+            .value_or(BlobBuilder());
+    CHECK(stringAt(status.view(), {"ssid"}) == "marmot-home");
+
+    const test::TempDir dir;
+    dir.write("bad.json", R"({"objects":{"x":{"m":5}}})");
+    const Output bad = run(std::string(kMock) + " --ubus-socket " + bus->socketPath() + " " +
+                           dir.file("bad.json"));
+    CHECK(bad.status == 1);
+    CHECK(bad.text.find("is not a table") != std::string::npos);
+    CHECK(run(std::string(kMock)).status == 2);
+}
+
+TEST_CASE("the mock registers an object when its after_ms has passed", "[marmotd][mock]") {
+    const auto bus = startBus();
+    const test::TempDir dir;
+    dir.write("late.json",
+              R"({"objects":{"early":{"m":{}},"late":{"after_ms":1000,"m":{"v":1}}}})");
+    const auto start = std::chrono::steady_clock::now();
+    const MockServices mock(*bus, dir.file("late.json"));
+    REQUIRE(mock.started());
+    REQUIRE(mock.waitFor("early"));
+    REQUIRE(mock.waitFor("late"));
+    // Not before its time, whatever the load.
+    CHECK(std::chrono::steady_clock::now() - start >= milliseconds{900});
 }
 
 TEST_CASE("marmotd exits with an error when there is no ubusd", "[marmotd]") {

@@ -31,6 +31,9 @@ class NotifyingUbusObject {
     /// Sends the notification @p type with @p data to the subscribers, without waiting for them.
     void notify(std::string_view type, const BlobBuilder& data);
 
+    /// Tells whether anybody is subscribed to the object, so that a notification reaches someone.
+    bool hasSubscribers() const;
+
   private:
     struct Impl;
 

@@ -1,4 +1,5 @@
 add_subdirectory(support)
+add_subdirectory(mock)
 add_subdirectory(scenarios)
 add_subdirectory(plugins)
 add_subdirectory(integration)

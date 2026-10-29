@@ -1,0 +1,238 @@
+{
+  "objects": {
+    "network.interface": {
+      "dump": {
+        "interface": [
+          {
+            "interface": "lan",
+            "up": true,
+            "pending": false,
+            "available": true,
+            "uptime": 5120,
+            "proto": "static",
+            "device": "br-lan",
+            "l3_device": "br-lan",
+            "ipv4-address": [
+              {
+                "address": "192.168.1.1",
+                "mask": 24
+              }
+            ],
+            "ipv6-address": [],
+            "ipv6-prefix-assignment": [
+              {
+                "address": "fdb9:6ea:f38d::",
+                "mask": 60,
+                "local-address": {
+                  "address": "fdb9:6ea:f38d::1",
+                  "mask": 60
+                }
+              }
+            ],
+            "route": [],
+            "dns-server": [],
+            "dns-search": [],
+            "neighbors": [],
+            "inactive": {},
+            "data": {}
+          },
+          {
+            "interface": "wan",
+            "up": true,
+            "pending": false,
+            "available": true,
+            "uptime": 5100,
+            "proto": "dhcp",
+            "device": "eth1",
+            "l3_device": "eth1",
+            "ipv4-address": [
+              {
+                "address": "10.78.0.73",
+                "mask": 24
+              }
+            ],
+            "ipv6-address": [],
+            "route": [],
+            "dns-server": [
+              "10.78.0.1"
+            ],
+            "dns-search": [],
+            "neighbors": [],
+            "inactive": {},
+            "data": {}
+          }
+        ]
+      }
+    },
+    "dhcp": {
+      "ipv6leases": {
+        "device": {
+          "br-lan": {
+            "leases": [
+              {
+                "duid": "00030001025a11223344",
+                "iaid": 1,
+                "hostname": "marmot-test-client1",
+                "accept-reconf": false,
+                "assigned": 0,
+                "flags": [],
+                "ipv6-addr": [
+                  {
+                    "address": "fdb9:6ea:f38d::a1f",
+                    "preferred-lifetime": 3300,
+                    "valid-lifetime": 3600
+                  }
+                ],
+                "valid": 3600
+              }
+            ]
+          }
+        }
+      }
+    },
+    "dnsmasq": {},
+    "hostapd.phy0-ap0": {
+      "get_status": {
+        "status": "ENABLED",
+        "bssid": "02:00:00:00:00:10",
+        "ssid": "marmot-home",
+        "freq": 2437,
+        "channel": 6,
+        "op_class": 81,
+        "beacon_interval": 100,
+        "bss_color": -1,
+        "phy": "phy0"
+      },
+      "get_clients": {
+        "freq": 2437,
+        "clients": {
+          "02:5a:11:22:33:55": {
+            "auth": true,
+            "assoc": true,
+            "authorized": true,
+            "preauth": false,
+            "wds": false,
+            "wmm": true,
+            "ht": true,
+            "vht": false,
+            "he": false,
+            "wps": false,
+            "mfp": false,
+            "rrm": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "extended_capabilities": [
+              0,
+              0,
+              8
+            ],
+            "aid": 1,
+            "bytes": {
+              "rx": 1048576,
+              "tx": 4194304
+            },
+            "airtime": {
+              "rx": 120,
+              "tx": 480
+            },
+            "packets": {
+              "rx": 900,
+              "tx": 3100
+            },
+            "rate": {
+              "rx": 5200000,
+              "tx": 7200000
+            },
+            "signal": -52,
+            "capabilities": {}
+          },
+          "02:5a:11:22:33:66": {
+            "auth": true,
+            "assoc": true,
+            "authorized": true,
+            "preauth": false,
+            "wds": false,
+            "wmm": true,
+            "ht": true,
+            "vht": false,
+            "he": false,
+            "wps": false,
+            "mfp": false,
+            "rrm": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "extended_capabilities": [
+              0,
+              0,
+              8
+            ],
+            "aid": 2,
+            "bytes": {
+              "rx": 2048,
+              "tx": 8192
+            },
+            "airtime": {
+              "rx": 3,
+              "tx": 9
+            },
+            "packets": {
+              "rx": 20,
+              "tx": 41
+            },
+            "rate": {
+              "rx": 650000,
+              "tx": 1300000
+            },
+            "signal": -71,
+            "capabilities": {}
+          }
+        }
+      }
+    },
+    "iwinfo": {
+      "survey": {
+        "results": [
+          {
+            "mhz": 2412,
+            "noise": -95,
+            "active_time": 91000,
+            "busy_time": 30000,
+            "busy_time_ext": 0,
+            "rx_time": 2000,
+            "tx_time": 500
+          },
+          {
+            "mhz": 2437,
+            "noise": -95,
+            "active_time": 480000,
+            "busy_time": 120000,
+            "busy_time_ext": 0,
+            "rx_time": 40000,
+            "tx_time": 9000
+          }
+        ]
+      }
+    }
+  },
+  "notify": [
+    {
+      "after_ms": 2000,
+      "object": "dnsmasq",
+      "type": "dhcp.ack",
+      "data": {
+        "mac": "02:5a:11:22:33:44",
+        "ip": "192.168.1.200",
+        "name": "marmot-test-client1",
+        "interface": "br-lan"
+      }
+    }
+  ]
+}

@@ -132,8 +132,8 @@ TEST_CASE("a helper that does not answer in time is killed", "[helper]") {
     const HttpResult result = Env::post(client, env.server->url());
     REQUIRE_FALSE(result.has_value());
     CHECK(result.error() == "the HTTP helper did not answer in time");
-    Uloop::runOnce(milliseconds{50});
-    CHECK(noChildren());
+    // The kill and the reaping take as long as the machine needs.
+    CHECK(test::runUntil(noChildren));
 }
 
 TEST_CASE("a helper that fails gives an error", "[helper]") {

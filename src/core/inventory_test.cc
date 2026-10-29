@@ -488,9 +488,35 @@ TEST_CASE("a Wi-Fi station attaches to its AP interface and can be dropped", "[i
     REQUIRE(f.events.attachment.size() == 1);
     CHECK(f.events.attachment[0].after == routerPort("lan2"));
 
-    f.inventory.wifiGone(mac(1));
+    f.inventory.wifiGone(mac(1), "lan2");
     CHECK_FALSE(device->wifi.has_value());
-    f.inventory.wifiGone(mac(9));
+    f.inventory.wifiGone(mac(9), "lan2");
+}
+
+TEST_CASE("a Wi-Fi association is dropped only by the AP interface it is on", "[inventory]") {
+    Fixture f;
+    f.inventory.wifiStation(mac(1), station("lan2"));
+    f.inventory.wifiStation(mac(1), station("lan3"));
+    f.inventory.wifiGone(mac(1), "lan2");
+    CHECK(f.inventory.device(mac(1))->wifi.has_value());
+    f.inventory.wifiGone(mac(1), "lan3");
+    CHECK_FALSE(f.inventory.device(mac(1))->wifi.has_value());
+}
+
+TEST_CASE("the AP interface of an association is cut like the port", "[inventory]") {
+    Fixture f;
+    const std::string name(kMaxTextBytes + 10, 'a');
+    InterfaceState lan = interfaceState("lan", true, "192.168.1.1/24");
+    lan.device = "br-lan";
+    lan.members = {name.substr(0, kMaxTextBytes)};
+    f.inventory.interfaceState(lan);
+    f.inventory.wifiStation(mac(1), station(name));
+    const Device* device = f.inventory.device(mac(1));
+    REQUIRE(device != nullptr);
+    REQUIRE(device->wifi.has_value());
+    CHECK(device->wifi.value_or(WifiStation{}).ap_iface == name.substr(0, kMaxTextBytes));
+    f.inventory.wifiGone(mac(1), name);
+    CHECK_FALSE(device->wifi.has_value());
 }
 
 TEST_CASE("a Wi-Fi association wins over a switch port report", "[inventory]") {
@@ -524,7 +550,7 @@ TEST_CASE("a Wi-Fi association wins over a switch port report", "[inventory]") {
     }
     SECTION("the report applies again after the association is gone") {
         f.inventory.wifiStation(mac(1), station("lan2"));
-        f.inventory.wifiGone(mac(1));
+        f.inventory.wifiGone(mac(1), "lan2");
         f.inventory.fdbEntry(mac(1), switchPort("Gi1/0/3"));
         REQUIRE_FALSE(f.events.attachment.empty());
         CHECK(f.events.attachment.back().after == switchPort("Gi1/0/3"));

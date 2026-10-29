@@ -284,6 +284,7 @@ void Inventory::recordAttachment(Device& dev, const PortRef& port, const WifiSta
     // Stored before the report, so that a subscriber sees the association.
     if (station != nullptr) {
         dev.wifi = *station;
+        dev.wifi->ap_iface = port.name;
         dev.wifi->ssid = cutUtf8(station->ssid, kMaxTextBytes);
     }
 
@@ -312,8 +313,9 @@ void Inventory::wifiStation(const MacAddr& mac, const WifiStation& station) {
     observeAttachment(mac, PortRef{.switch_id = "", .name = station.ap_iface}, &station);
 }
 
-void Inventory::wifiGone(const MacAddr& mac) {
-    if (Device* dev = devices_.find(mac)) {
+void Inventory::wifiGone(const MacAddr& mac, std::string_view ap_iface) {
+    Device* dev = devices_.find(mac);
+    if (dev != nullptr && dev->wifi && dev->wifi->ap_iface == cutUtf8(ap_iface, kMaxTextBytes)) {
         dev->wifi.reset();
     }
 }

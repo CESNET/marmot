@@ -126,8 +126,9 @@ class Inventory {
     /// reported, and stores the station data.
     void wifiStation(const MacAddr& mac, const WifiStation& station);
 
-    /// Forgets the Wi-Fi association of an existing device.
-    void wifiGone(const MacAddr& mac);
+    /// Forgets the Wi-Fi association of an existing device, but only while it is on the AP
+    /// interface @p ap_iface. A device that roamed to another one keeps its association.
+    void wifiGone(const MacAddr& mac, std::string_view ap_iface);
 
     /// Adds a name to an existing device (unknown devices are ignored).
     void nameSeen(const MacAddr& mac, const Name& name);

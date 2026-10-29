@@ -139,10 +139,11 @@ class HelperRequest final : public HttpRequest {
         input_.fd = parent;
         uloop_fd_add(&input_, ULOOP_READ);
         uloop_timeout_set(&deadline_, uloopMilliseconds(deadline, 1));
-        // The helper reads until the end of its input, which is the shutdown of this side.
-        if (!writeAll(parent, request, true) || shutdown(parent, SHUT_WR) != 0) {
-            kill();
-            fail("cannot send the request to the HTTP helper");
+        // The helper reads until the end of its input, which is the shutdown of this side. A helper
+        // that is gone or stuck does not take the request. Its exit or the deadline fails the
+        // request, with the same message whether this side saw it first or not.
+        if (writeAll(parent, request, true)) {
+            shutdown(parent, SHUT_WR);
         }
     }
 

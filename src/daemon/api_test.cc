@@ -356,6 +356,20 @@ TEST_CASE("a device in a list is a summary", "[api]") {
     CHECK_FALSE(hasAt(items[0], {"names"}));
 }
 
+TEST_CASE("a device in a list has the network name of its Wi-Fi association", "[api]") {
+    const auto env = startEnv();
+    Inventory& inventory = env->core.inventory;
+    inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
+    inventory.interfaceState(InterfaceState{
+        .network = "lan", .device = "br-lan", .up = true, .prefixes = {}, .members = {"phy0-ap0"}});
+    inventory.wifiStation(mac(1),
+                          WifiStation{.ap_iface = "phy0-ap0", .ssid = "home", .signal_dbm = -55});
+    const Reply reply = env->call("devices");
+    const auto items = itemsAt(reply.view(), {"devices"});
+    REQUIRE(items.size() == 1);
+    CHECK(stringAt(items[0], {"ssid"}) == "home");
+}
+
 TEST_CASE("device returns the lease and the Wi-Fi association", "[api]") {
     const auto env = startEnv();
     Inventory& inventory = env->core.inventory;

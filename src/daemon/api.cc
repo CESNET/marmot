@@ -163,6 +163,9 @@ void addDeviceSummary(BlobBuilder& out, const Inventory& inventory, const Device
             out.addString("", entry.value.toString());
         }
     }
+    if (device.wifi) {
+        out.addString("ssid", device.wifi->ssid);
+    }
     if (const auto* port = device.attached.newest()) {
         const auto table = out.openTable("attached");
         out.addString("switch", port->value.switch_id);

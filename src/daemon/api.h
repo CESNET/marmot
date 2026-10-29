@@ -55,10 +55,10 @@ struct ApiServices {
 /// `user.jsonl` is kept because user data could not be completely restored, `device_set`,
 /// `ignore_add`, `ignore_del` and `forget_device` fail up front and change nothing. List calls take
 /// `offset` and `limit` (at most kMaxListLimit) and answer with the `total`. `devices` lists a
-/// summary of each device (at most about 0.5 KB, so a page stays far below 1 MiB) and `device` has
-/// the whole record, where an entry of `addrs` has `"owner": true` if the device owns the address.
-/// Filtering and sorting of the lists are not implemented yet. Every credential stays out of the
-/// replies, nothing here reads one.
+/// summary of each device (at most about 0.5 KB, so a page stays far below 1 MiB), with the `ssid`
+/// while it is associated, and `device` has the whole record, where an entry of `addrs` has
+/// `"owner": true` if the device owns the address. Filtering and sorting of the lists are not
+/// implemented yet. Every credential stays out of the replies, nothing here reads one.
 ///
 /// `alerts` lists the newest alerts first, by when they opened.
 ///

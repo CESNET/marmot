@@ -5,6 +5,7 @@
 
 #include "core/module.h"
 #include "modules/analyzers/inventory_rules.h"
+#include "modules/sources/dhcp.h"
 #include "modules/sources/links.h"
 #include "modules/sources/neighbors.h"
 #include "modules/sources/system.h"
@@ -17,6 +18,7 @@ std::vector<std::unique_ptr<Module>> builtInModules(UbusConnection& connection) 
     // The sources that report the interfaces come before the ones that need them.
     modules.push_back(std::make_unique<LinksSource>(connection));
     modules.push_back(std::make_unique<NeighborsSource>());
+    modules.push_back(std::make_unique<DhcpSource>(connection));
     modules.push_back(std::make_unique<SystemSource>());
     modules.push_back(std::make_unique<InventoryRules>());
     return modules;

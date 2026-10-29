@@ -1,14 +1,38 @@
 #include "modules/sources/dhcp.h"
 
+#include <chrono>
+#include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include "core/address.h"
+#include "core/alert_manager.h"
+#include "core/clock.h"
+#include "core/core.h"
+#include "core/inventory.h"
+#include "core/inventory_types.h"
+#include "core/module.h"
+#include "core/subject.h"
+#include "openwrt/blob.h"
+#include "openwrt/ubus.h"
+#include "openwrt/uloop.h"
+#include "tests/support/counting_ids.h"
+#include "tests/support/manual_clock.h"
+#include "tests/support/manual_timer.h"
+#include "tests/support/notifying_ubus_object.h"
+#include "tests/support/private_ubusd.h"
+#include "tests/support/run_loop.h"
+#include "tests/support/temp_dir.h"
 
 namespace marmot {
 namespace {
+
+using std::chrono::hours;
+using std::chrono::milliseconds;
+using std::chrono::seconds;
 
 TEST_CASE("a lease line gives the lease", "[dhcp]") {
     const auto parsed =
@@ -42,6 +66,267 @@ TEST_CASE("a line that is not an IPv4 lease gives nothing", "[dhcp]") {
     CHECK_FALSE(parseLeaseLine("12x 02:5a:11:22:33:44 192.168.1.5 host *").has_value());
     CHECK_FALSE(parseLeaseLine("1793000000 not-a-mac 192.168.1.5 host *").has_value());
     CHECK_FALSE(parseLeaseLine("1793000000 02:5a:11:22:33:44 300.1.1.1 host *").has_value());
+}
+
+/// The wall time at which the tests start, in seconds since the epoch.
+constexpr int64_t kWallStart = 1'000'000;
+
+/// The MAC address of the client of the tests.
+const MacAddr kClient = MacAddr::parse("02:5a:11:22:33:44").value_or(MacAddr{});
+
+/// The address of the client of the tests.
+const IpAddr kClientIp = IpAddr::parse("192.168.1.200").value_or(IpAddr{});
+
+/// A private ubusd with a fake dnsmasq, a lease file and a running source on manual time.
+struct Env {
+    /// Starts everything, or fails the test.
+    Env()
+        : loop(Uloop::create().value()),
+          ubusd(test::PrivateUbusd::start().value()),
+          server(UbusConnection::connect(ubusd->socketPath()).value()),
+          client(UbusConnection::connect(ubusd->socketPath()).value()),
+          clock(test::ManualClock::MonotonicTime{hours{1}},
+                test::ManualClock::WallTime{seconds{kWallStart}}),
+          core(
+              clock, timers, Limits{.max_devices = 10}, [](const Alert&) {}, test::countingIds()),
+          context{.core = core, .timers = timers, .clock = clock, .config = ModuleConfig{}},
+          source(*client, DhcpPaths{.leases = dir.file("dhcp.leases")}) {
+        core.inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
+        core.inventory.interfaceState(
+            InterfaceState{.network = "lan",
+                           .device = "br-lan",
+                           .up = true,
+                           .prefixes = {IpPrefix::parse("192.168.1.1/24").value_or(IpPrefix{})},
+                           .members = {}});
+    }
+
+    /// Writes the lease file with the line of the client that ends @p expiry seconds after the
+    /// start, and the name @p hostname.
+    void lease(int64_t expiry, const std::string& hostname = "laptop") const {
+        dir.write("dhcp.leases", std::to_string(kWallStart + expiry) +
+                                     " 02:5a:11:22:33:44 192.168.1.200 " + hostname + " *\n");
+    }
+
+    /// Makes the device of the client known, as the neighbour table would.
+    void knowClient() {
+        core.inventory.neighborSeen(kClient, IpAddr::parse("192.168.1.7").value_or(IpAddr{}),
+                                    "br-lan");
+    }
+
+    /// Starts the source, whose first read is done at once.
+    void start() { REQUIRE(source.start(context).has_value()); }
+
+    /// Makes the fake dnsmasq tell about an acknowledged lease.
+    void ack() {
+        if (!dnsmasq) {
+            dnsmasq = test::NotifyingUbusObject::add(*server, "dnsmasq").value_or(nullptr);
+            REQUIRE(dnsmasq != nullptr);
+            test::runFor(milliseconds{100});
+        }
+        dnsmasq->notify("dhcp.ack", BlobBuilder());
+        test::runFor(milliseconds{100});
+    }
+
+    /// Stops the source and removes the fake dnsmasq, then lets the loop deliver what that queued.
+    void finish() {
+        source.stop();
+        dnsmasq.reset();
+        test::settleUbus();
+    }
+
+    /// Returns a counter of the source.
+    uint64_t counter(const std::string& name) const {
+        const auto counters = source.status().counters;
+        const auto found = counters.find(name);
+        return found == counters.end() ? 0 : found->second;
+    }
+
+    std::unique_ptr<Uloop> loop;                         ///< Lives longest.
+    std::unique_ptr<test::PrivateUbusd> ubusd;           ///< The bus.
+    std::unique_ptr<UbusConnection> server;              ///< Serves the fake dnsmasq.
+    std::unique_ptr<UbusConnection> client;              ///< Listens.
+    test::TempDir dir;                                   ///< Holds the lease file.
+    test::ManualClock clock;                             ///< Time of the Core and the source.
+    test::ManualTimerFactory timers{clock};              ///< Timers of the Core and the source.
+    Core core;                                           ///< Receives the observations.
+    Context context;                                     ///< What the source runs with.
+    DhcpSource source;                                   ///< Under test.
+    std::unique_ptr<test::NotifyingUbusObject> dnsmasq;  ///< The fake dnsmasq.
+};
+
+TEST_CASE("the first read does not mark presence", "[dhcp]") {
+    Env env;
+    env.lease(3600);
+    env.knowClient();
+    const TimePoint seen = env.core.inventory.device(kClient)->last_seen;
+    env.clock.advance(seconds{30});
+    env.start();
+
+    CHECK(env.counter("leases") == 1);
+    CHECK(env.counter("observed") == 0);
+    const Device* device = env.core.inventory.device(kClient);
+    REQUIRE(device != nullptr);
+    CHECK(device->last_seen == seen);
+    REQUIRE(device->lease.has_value());
+    const Lease current = device->lease.value_or(Lease{});
+    CHECK(current.ip == kClientIp);
+    CHECK(current.expires ==
+          env.clock.fromWall(test::ManualClock::WallTime{seconds{kWallStart + 3600}}));
+    CHECK(env.core.inventory.displayName(kClient) == "laptop");
+    CHECK(env.source.status().last_data.has_value());
+    env.finish();
+}
+
+TEST_CASE("the first read ignores a device that is not known", "[dhcp]") {
+    Env env;
+    env.lease(3600);
+    env.start();
+    CHECK(env.core.inventory.devices().size() == 0);
+    CHECK(env.counter("leases") == 1);
+    env.finish();
+}
+
+TEST_CASE("a new lease is presence, an unchanged one is not, a renewed one is", "[dhcp]") {
+    Env env;
+    env.dir.write("dhcp.leases", "");
+    env.start();
+    CHECK(env.counter("leases") == 0);
+
+    env.lease(3600);
+    env.timers.advance(DhcpSource::kPollInterval);
+    const Device* device = env.core.inventory.device(kClient);
+    REQUIRE(device != nullptr);
+    CHECK(env.counter("observed") == 1);
+    const TimePoint first = device->last_seen;
+
+    // Nothing changed, so the device is not seen again.
+    env.timers.advance(DhcpSource::kPollInterval);
+    CHECK(env.counter("observed") == 1);
+    CHECK(env.core.inventory.device(kClient)->last_seen == first);
+
+    // The client renewed.
+    env.lease(7200);
+    env.timers.advance(DhcpSource::kPollInterval);
+    CHECK(env.counter("observed") == 2);
+    CHECK(env.core.inventory.device(kClient)->last_seen > first);
+
+    // The lease is gone from the file, and the device stays as it is. The lease is remembered
+    // until it runs out.
+    env.dir.write("dhcp.leases", "");
+    env.timers.advance(DhcpSource::kPollInterval);
+    CHECK(env.counter("leases") == 1);
+    CHECK(env.core.inventory.device(kClient) != nullptr);
+    env.timers.advance(std::chrono::hours{2});
+    CHECK(env.counter("leases") == 0);
+    env.finish();
+}
+
+TEST_CASE("an empty read between two reads does not make the leases observed", "[dhcp]") {
+    Env env;
+    env.knowClient();
+    env.lease(3600);
+    env.start();
+    // dnsmasq rewrites the file in place, so a read can see it empty.
+    env.dir.write("dhcp.leases", "");
+    env.timers.advance(DhcpSource::kPollInterval);
+    env.lease(3600);
+    env.timers.advance(DhcpSource::kPollInterval);
+    CHECK(env.counter("observed") == 0);
+    CHECK(env.counter("leases") == 1);
+    env.finish();
+}
+
+TEST_CASE("a lease without an end is not renewed by every read", "[dhcp]") {
+    Env env;
+    env.knowClient();
+    env.lease(-kWallStart);
+    env.start();
+    env.timers.advance(DhcpSource::kPollInterval);
+    env.timers.advance(DhcpSource::kPollInterval);
+    CHECK(env.counter("observed") == 0);
+    env.finish();
+}
+
+TEST_CASE("a dhcp.ack makes the source read the file a second later, once", "[dhcp]") {
+    Env env;
+    env.dir.write("dhcp.leases", "");
+    env.start();
+    env.lease(3600);
+
+    env.ack();
+    env.ack();
+    env.ack();
+    CHECK(env.counter("notifications") == 3);
+    CHECK(env.core.inventory.device(kClient) == nullptr);
+    env.timers.advance(DhcpSource::kAckDelay);
+    CHECK(env.core.inventory.device(kClient) != nullptr);
+    CHECK(env.counter("observed") == 1);
+    env.finish();
+}
+
+TEST_CASE("another notification of dnsmasq is ignored", "[dhcp]") {
+    Env env;
+    env.dir.write("dhcp.leases", "");
+    env.start();
+    env.lease(3600);
+    env.ack();
+    env.dnsmasq->notify("dhcp.release", BlobBuilder());
+    test::runFor(milliseconds{100});
+    CHECK(env.counter("notifications") == 1);
+    env.finish();
+}
+
+TEST_CASE("a lease without an end ends in ten years", "[dhcp]") {
+    Env env;
+    env.knowClient();
+    env.lease(-kWallStart);
+    env.start();
+    const Device* device = env.core.inventory.device(kClient);
+    REQUIRE(device->lease.has_value());
+    const Lease current = device->lease.value_or(Lease{});
+    CHECK(current.expires == env.clock.monotonicNow() + DhcpSource::kInfiniteLease);
+    env.finish();
+}
+
+TEST_CASE("a lease that ends beyond ten years is cut to ten years", "[dhcp]") {
+    Env env;
+    env.knowClient();
+    env.lease(int64_t{4'000'000'000});
+    env.start();
+    const Device* device = env.core.inventory.device(kClient);
+    REQUIRE(device->lease.has_value());
+    const Lease current = device->lease.value_or(Lease{});
+    CHECK(current.expires == env.clock.monotonicNow() + DhcpSource::kInfiniteLease);
+    env.finish();
+}
+
+TEST_CASE("a lease file that cannot be read is counted and the source recovers", "[dhcp]") {
+    Env env;
+    env.start();
+    CHECK(env.counter("read_failures") == 1);
+    CHECK(env.source.status().message == "cannot read " + env.dir.file("dhcp.leases"));
+    CHECK_FALSE(env.source.status().last_data.has_value());
+
+    env.lease(3600);
+    env.timers.advance(DhcpSource::kPollInterval);
+    CHECK(env.source.status().message.empty());
+    CHECK(env.counter("leases") == 1);
+    CHECK(env.counter("read_failures") == 1);
+    env.finish();
+}
+
+TEST_CASE("the first read after a restart is not presence", "[dhcp]") {
+    Env env;
+    env.dir.write("dhcp.leases", "");
+    env.start();
+    env.source.stop();
+    CHECK(env.source.status().state == ModuleState::kStopped);
+
+    env.lease(3600);
+    env.start();
+    CHECK(env.core.inventory.devices().size() == 0);
+    CHECK(env.counter("observed") == 0);
+    env.finish();
 }
 
 }  // namespace

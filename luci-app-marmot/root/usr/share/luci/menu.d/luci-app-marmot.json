@@ -21,7 +21,7 @@
   },
   "admin/services/marmot/configuration": {
     "title": "Configuration",
-    "order": 2,
+    "order": 4,
     "action": {
       "type": "view",
       "path": "marmot/configuration"
@@ -29,6 +29,19 @@
     "depends": {
       "acl": [
         "luci-app-marmot-config"
+      ]
+    }
+  },
+  "admin/services/marmot/devices": {
+    "title": "Devices",
+    "order": 2,
+    "action": {
+      "type": "view",
+      "path": "marmot/devices"
+    },
+    "depends": {
+      "acl": [
+        "luci-app-marmot"
       ]
     }
   }

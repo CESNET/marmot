@@ -1,0 +1,297 @@
+'use strict';
+'require view';
+'require rpc';
+'require poll';
+'require ui';
+'require marmot.common as common';
+
+const PAGE_SIZE = 100;
+
+const callDeviceSet = rpc.declare({
+    object: 'marmot',
+    method: 'device_set',
+    params: [ 'mac', 'name', 'important', 'description' ],
+    reject: true
+});
+
+const callForgetDevice = rpc.declare({
+    object: 'marmot',
+    method: 'forget_device',
+    params: [ 'mac' ],
+    reject: true
+});
+
+/* Reads the table of vendors, which is null if it cannot be read. */
+function loadVendors() {
+    return fetch(L.resource('marmot/oui.json')).then(reply => reply.json()).catch(() => null);
+}
+
+/* Returns the name of the vendor of @p mac, or '' if it is not known. A randomized (locally
+ * administered) address has none. */
+function vendorOf(vendors, mac, randomized) {
+    if (!vendors || randomized)
+        return '';
+
+    const index = vendors.p[mac.substring(0, 8).replace(/:/g, '').toLowerCase()];
+
+    return index === undefined ? '' : vendors.v[index];
+}
+
+/* Returns the presence @p online (true, false or undefined) as text. */
+function onlineText(online) {
+    return online === undefined ? '-' : (online ? _('online') : _('offline'));
+}
+
+/* Returns the text of the port or Wi-Fi network of a device in the list. */
+function portText(device) {
+    const port = device.attached ? device.attached.port : '';
+
+    if (device.ssid)
+        return port ? '%s (%s)'.format(device.ssid, port) : device.ssid;
+
+    return common.orDash(port);
+}
+
+/* Returns the cells of a device of the list. */
+function deviceCells(device, vendors) {
+    const vendor = vendorOf(vendors, device.mac, device.randomized);
+    const tags = [];
+
+    if (device.important)
+        tags.push(E('span', { 'class': 'label' }, [ _('important') ]), ' ');
+    if (device.randomized)
+        tags.push(E('span', { 'class': 'label' }, [ _('randomized') ]));
+
+    return [
+        common.orDash(device.name),
+        (device.addresses || []).join(', ') || '-',
+        vendor ? '%s (%s)'.format(device.mac, vendor) : device.mac,
+        portText(device),
+        onlineText(device.now_online),
+        E('span', {}, tags)
+    ];
+}
+
+/* Returns a table of @p titles with a row for every item of @p items, made by @p toCells. */
+function listTable(titles, items, toCells) {
+    const table = common.makeTable(titles);
+
+    common.fillTable(table, items.map(toCells), _('None'));
+
+    return table;
+}
+
+/* Returns the rows of the history of a value as "value, first seen, last seen". */
+function historyTable(items, valueOf) {
+    return listTable([ _('Value'), _('First seen'), _('Last seen') ], items, item => [
+        valueOf(item), common.formatTime(item.first), common.formatTime(item.last)
+    ]);
+}
+
+/* Returns the change log @p log, which the daemon lists oldest first, newest first. */
+function newestFirst(log) {
+    return (log || []).slice().reverse();
+}
+
+/* Returns a section of the detail with the title @p title. */
+function section(title, content) {
+    return E('div', { 'class': 'cbi-section' }, [ E('h4', {}, [ title ]), content ]);
+}
+
+return view.extend({
+    offset: 0,
+
+    load() {
+        return Promise.all([ common.callDevices(0, PAGE_SIZE), loadVendors() ]);
+    },
+
+    render([ list, vendors ]) {
+        this.vendors = vendors;
+        this.readonly = !L.hasViewPermission();
+        this.table = common.makeTable([ _('Name'), _('IP address'), _('MAC address'),
+            _('Port or Wi-Fi'), _('State'), _('Tags') ]);
+        this.pager = E('div', { 'class': 'cbi-page-actions' });
+
+        this.update(list);
+
+        poll.add(() => this.goTo(this.offset), 10);
+
+        return E('div', {}, [
+            E('h2', {}, [ _('Devices') ]),
+            E('div', { 'class': 'cbi-section' }, [ this.table, this.pager ])
+        ]);
+    },
+
+    /* Shows the page @p list of devices and the buttons to move between the pages. */
+    update(list) {
+        this.total = list.total || 0;
+        this.offset = list.offset || 0;
+
+        common.fillTable(this.table, (list.devices || []).map(device => ({
+            cells: deviceCells(device, this.vendors),
+            onclick: () => this.showDevice(device)
+        })), _('No devices yet'));
+
+        const last = Math.min(this.offset + PAGE_SIZE, this.total);
+
+        this.pager.replaceChildren(
+            E('button', {
+                'class': 'cbi-button',
+                'disabled': this.offset > 0 ? null : true,
+                'click': () => this.goTo(Math.max(0, this.offset - PAGE_SIZE))
+            }, [ _('Previous') ]),
+            ' ',
+            this.total ? _('%d to %d of %d').format(this.offset + 1, last, this.total) : '',
+            ' ',
+            E('button', {
+                'class': 'cbi-button',
+                'disabled': last < this.total ? null : true,
+                'click': () => this.goTo(this.offset + PAGE_SIZE)
+            }, [ _('Next') ]));
+    },
+
+    /* Shows the page that starts at @p offset. */
+    goTo(offset) {
+        return common.callDevices(offset, PAGE_SIZE).then(list => this.update(list));
+    },
+
+    /* Shows the details of the device of the list row @p row in a dialog. */
+    async showDevice(row) {
+        const mac = row.mac;
+        const device = await common.callDevice(mac);
+        const annotation = device.annotation || {};
+        const vendor = vendorOf(this.vendors, mac, row.randomized);
+        const [ rx, tx ] = await Promise.all([
+            common.getSeries('traffic', mac + '/rx', 86400, 360),
+            common.getSeries('traffic', mac + '/tx', 86400, 360)
+        ]);
+
+        const name = E('input', {
+            'class': 'cbi-input-text',
+            'type': 'text',
+            'maxlength': '64',
+            'value': annotation.name || '',
+            'disabled': this.readonly ? true : null
+        });
+        const description = E('input', {
+            'class': 'cbi-input-text',
+            'type': 'text',
+            'maxlength': '128',
+            'value': annotation.description || '',
+            'disabled': this.readonly ? true : null
+        });
+        const important = E('input', {
+            'type': 'checkbox',
+            'checked': annotation.important ? true : null,
+            'disabled': this.readonly ? true : null
+        });
+
+        const rows = [
+            [ _('Name'), common.orDash(device.name) ],
+            [ _('MAC address'), vendor ? '%s (%s)'.format(mac, vendor) : mac ],
+            [ _('State'), onlineText(device.now_online) ],
+            [ _('First seen'), common.formatTime(device.first_seen) ],
+            [ _('Last seen'), common.formatTime(device.last_seen) ],
+            [ _('Client ID'), common.orDash(device.client_id) ]
+        ];
+
+        if (device.lease)
+            rows.push([ _('Lease'), _('%s until %s').format(device.lease.ip,
+                common.formatTime(device.lease.expires)) ]);
+        if (device.wifi)
+            rows.push([ _('Wi-Fi'), _('%s, %d dBm, %d Mbit/s').format(
+                common.orDash(device.wifi.ssid), device.wifi.signal_dbm,
+                Math.round(device.wifi.rate_kbps / 1000)) ]);
+
+        const identity = E('table', { 'class': 'table' }, rows.map(([ title, value ]) =>
+            E('tr', { 'class': 'tr' }, [
+                E('td', { 'class': 'td left', 'width': '33%' }, [ title ]),
+                E('td', { 'class': 'td left' }, [ value ])
+            ])));
+
+        const content = [
+            identity,
+            section(_('Names'), listTable([ _('Name'), _('Source') ], device.names || [],
+                item => [ item.text, item.source ])),
+            section(_('Addresses'), historyTable(device.addrs || [],
+                item => item.owner ? _('%s (owner)').format(item.ip) : item.ip)),
+            section(_('Leases'), historyTable(device.leases || [], item => item.ip)),
+            section(_('Presence'), listTable([ _('State'), _('Since') ], newestFirst(device.online),
+                item => [ onlineText(item.online), common.formatTime(item.since) ])),
+            section(_('Ports'), listTable([ _('Port'), _('Since') ], newestFirst(device.attached),
+                item => [ item.switch ? '%s / %s'.format(item.switch, item.port) : item.port,
+                    common.formatTime(item.since) ]))
+        ];
+
+        if (rx || tx)
+            content.push(section(_('Traffic of the last 24 hours'), common.trafficChart(rx, tx)));
+
+        content.push(section(_('Notes'), E('div', {}, [
+            E('div', {}, [ E('label', {}, [ _('Name') ]), ' ', name ]),
+            E('div', {}, [ E('label', {}, [ _('Description') ]), ' ', description ]),
+            E('div', {}, [ important, ' ', E('label', {}, [ _('Important') ]) ])
+        ])));
+
+        content.push(E('div', { 'class': 'right' }, [
+            E('button', {
+                'class': 'cbi-button cbi-button-negative',
+                'disabled': this.readonly ? true : null,
+                'click': () => this.confirmForget(mac)
+            }, [ _('Forget') ]),
+            ' ',
+            E('button', {
+                'class': 'cbi-button cbi-button-positive',
+                'disabled': this.readonly ? true : null,
+                'click': ui.createHandlerFn(this, 'saveDevice', mac, name, important,
+                    description)
+            }, [ _('Save') ]),
+            ' ',
+            E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, [ _('Close') ])
+        ]));
+
+        ui.showModal([ device.name || mac ], content);
+    },
+
+    /* Saves the name, the important flag and the description of the device @p mac. */
+    saveDevice(mac, name, important, description) {
+        return callDeviceSet(mac, name.value, important.checked, description.value).then(() => {
+            ui.hideModal();
+            return this.goTo(this.offset);
+        }).catch(e => ui.addNotification(null, E('p', {}, [
+            _('The device could not be changed: %s').format(e.message || e)
+        ]), 'danger'));
+    },
+
+    /* Asks before the device @p mac is forgotten. */
+    confirmForget(mac) {
+        ui.showModal([ _('Forget device') ], [
+            E('p', {}, [ _('Remove %s with its name and notes? It is added again when it is seen.')
+                .format(mac) ]),
+            E('div', { 'class': 'right' }, [
+                E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, [ _('Cancel') ]),
+                ' ',
+                E('button', {
+                    'class': 'cbi-button cbi-button-negative',
+                    'click': ui.createHandlerFn(this, 'handleForget', mac)
+                }, [ _('Forget') ])
+            ])
+        ]);
+    },
+
+    /* Forgets the device @p mac. */
+    handleForget(mac) {
+        return callForgetDevice(mac).then(() => {
+            ui.hideModal();
+            return this.goTo(this.offset);
+        }).catch(e => {
+            ui.hideModal();
+            ui.addNotification(null, E('p', {}, [
+                _('The device could not be forgotten: %s').format(e.message || e)
+            ]), 'danger');
+        });
+    },
+
+    handleSaveApply: null,
+    handleSave: null,
+    handleReset: null
+});

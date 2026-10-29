@@ -212,6 +212,8 @@ class Inventory {
     const std::map<std::string, Switch>& switches() const { return switches_; }
     /// Returns the process start, the limit that correctTimes() corrects times before.
     TimePoint started() const { return start_; }
+    /// Returns the networks whose devices are tracked, as set by setMonitoredNetworks().
+    const std::vector<NetworkName>& monitoredNetworks() const { return monitored_; }
     /// Returns the user's annotations by MAC address (a device need not exist).
     const std::map<MacAddr, UserAnnotation>& annotations() const { return annotations_; }
 

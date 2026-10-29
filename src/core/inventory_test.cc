@@ -179,6 +179,13 @@ TEST_CASE("a neighbour entry creates an online device and publishes its events",
     CHECK(f.inventory.device(mac(1))->last_seen == f.clock.monotonicNow());
 }
 
+TEST_CASE("the monitored networks are the ones that were set", "[inventory]") {
+    Fixture f;
+    CHECK(f.inventory.monitoredNetworks() == std::vector<NetworkName>{NetworkName{.name = "lan"}});
+    f.inventory.setMonitoredNetworks({});
+    CHECK(f.inventory.monitoredNetworks().empty());
+}
+
 TEST_CASE("observations outside the monitored networks are dropped", "[inventory]") {
     Fixture f;
     SECTION("neighbour on an unknown netdev") {

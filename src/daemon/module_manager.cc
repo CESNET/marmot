@@ -41,11 +41,14 @@ bool enabledBy(const std::vector<ModuleSetting>& settings, std::string_view name
     return setting == nullptr || setting->enabled;
 }
 
-/// Returns the options of the module in the settings, none without a section.
-ModuleConfig configOf(const std::vector<ModuleSetting>& settings, std::string_view name) {
+/// Returns the options of the module in the settings, none without a section, with the default
+/// hold @p hold.
+ModuleConfig configOf(const std::vector<ModuleSetting>& settings, std::string_view name,
+                      Duration hold) {
     const ModuleSetting* setting = settingOf(settings, name);
-    return ModuleConfig{.options = setting == nullptr ? decltype(ModuleConfig::options){}
-                                                      : setting->options};
+    return ModuleConfig{
+        .options = setting == nullptr ? decltype(ModuleConfig::options){} : setting->options,
+        .default_hold = hold};
 }
 
 /// Returns the message about the plugin @p file, with the reason @p why.
@@ -154,11 +157,11 @@ std::set<AlertType> ModuleManager::alertTypes(const std::vector<ModuleSetting>& 
     return types;
 }
 
-void ModuleManager::apply(const std::vector<ModuleSetting>& settings) {
+void ModuleManager::apply(const std::vector<ModuleSetting>& settings, Duration hold) {
     for (const auto& entry : entries_) {
         const std::string name(entry->module->name());
         entry->enabled = enabledBy(settings, name);
-        entry->context.config = configOf(settings, name);
+        entry->context.config = configOf(settings, name, hold);
         if (!entry->enabled) {
             if (entry->running) {
                 entry->module->stop();

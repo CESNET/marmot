@@ -176,17 +176,7 @@ void readMain(const UciSection& section, Config& config) {
             }
         }
     }
-    if (const auto sensitivity = section.option("sensitivity")) {
-        if (*sensitivity == "low") {
-            config.sensitivity = Sensitivity::kLow;
-        } else if (*sensitivity == "medium") {
-            config.sensitivity = Sensitivity::kMedium;
-        } else if (*sensitivity == "high") {
-            config.sensitivity = Sensitivity::kHigh;
-        } else {
-            config.warnings.emplace_back("option sensitivity must be low, medium or high, ignored");
-        }
-    }
+    readDuration(section, "hold_min", 1, 1440, std::chrono::minutes{1}, config.hold, config);
     readNumber(section, "max_devices", 2, kNoMaximum, config.max_devices, config);
     readNumber(section, "inventory_max_kib", 64, kMaxKib, config.inventory_max_kib, config);
     readNumber(section, "alerts_max_kib", 64, kMaxKib, config.alerts_max_kib, config);

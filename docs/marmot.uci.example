@@ -17,8 +17,10 @@
 	#list network 'lan'
 	#list network 'guest'
 
-	# low, medium or high. Read and validated, not used by any detector yet.
-	#option sensitivity 'medium'
+	# Minutes that a condition must hold before the analyzers alert, and must clear before
+	# they resolve it. Default: 15, from 1 to 1440. Rules may override it in their module
+	# section. Applies on reload.
+	#option hold_min '15'
 
 	# Device limit of the inventory. Default: 500 on routers with 128 MB of memory, 1000 from
 	# 256 MB, at least 2. A larger value is clamped to the memory size / 32 KiB, with a warning.

@@ -15,7 +15,7 @@ namespace {
 constexpr const char* kConfig = R"(
 config marmot 'main'
 	option storage '/mnt/data/marmot'
-	option sensitivity 'high'
+	option hold_min '15'
 	option greeting 'two words'
 	list network 'lan'
 	list network 'guest'

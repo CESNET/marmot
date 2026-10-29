@@ -171,7 +171,7 @@ void Daemon::onStorageReady() {
     }
     modules_.loadPlugins(options_.plugin_dir);
     persistence_.resolveOrphans(modules_.alertTypes(config_.modules));
-    modules_.apply(config_.modules);
+    modules_.apply(config_.modules, config_.hold);
 
     logInfo("started");
 }
@@ -206,7 +206,7 @@ void Daemon::applyConfig(Config& next) {
     persistence_.setBudgets(next.inventory_max_kib, next.alerts_max_kib);
     const PersistenceConfig settings = persistenceConfig(options_, next);
     persistence_.setIntervals(settings.snapshot_interval, settings.important_interval);
-    modules_.apply(next.modules);
+    modules_.apply(next.modules, next.hold);
     notifier_.configure(next.notifiers);
     // Nothing can close the alerts of a module that is no longer enabled.
     const auto types = modules_.alertTypes(next.modules);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <expected>
 #include <map>
@@ -20,6 +21,8 @@ namespace marmot {
 struct ModuleConfig {
     /// The options by name. A plain option has one value, a list has several.
     std::map<std::string, std::vector<std::string>> options;
+    /// How long an analyzer lets a condition hold or clear unless an option says otherwise.
+    Duration default_hold = std::chrono::minutes{15};
 };
 
 /// What a module may use while it runs. It outlives the module's running time.

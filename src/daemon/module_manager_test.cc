@@ -109,6 +109,15 @@ TEST_CASE("modules without a section start with their defaults", "[modules]") {
     CHECK(f.alpha->config.options.empty());
 }
 
+TEST_CASE("the default hold reaches the modules at the start and at a reload", "[modules]") {
+    Fixture f;
+    f.manager.apply({});
+    CHECK(f.alpha->config.default_hold == std::chrono::minutes{15});
+    f.manager.apply({}, std::chrono::minutes{40});
+    CHECK(f.alpha->reloads == 1);
+    CHECK(f.alpha->config.default_hold == std::chrono::minutes{40});
+}
+
 TEST_CASE("a section disables a module and hands its options to the others", "[modules]") {
     Fixture f;
     ModuleSetting alpha = setting("alpha", true);

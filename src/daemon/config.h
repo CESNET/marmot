@@ -10,18 +10,12 @@
 #include "core/alert_manager.h"
 #include "core/clock.h"
 #include "core/core.h"
+#include "core/module.h"
 #include "core/tuning.h"
 #include "daemon/persistence.h"
 #include "modules/sinks/notifier.h"
 
 namespace marmot {
-
-/// How readily the analyzers raise alerts.
-enum class Sensitivity : uint8_t {
-    kLow,     ///< Only clear problems.
-    kMedium,  ///< The default.
-    kHigh,    ///< Also marginal ones.
-};
 
 /// The settings of one module from a `module` section.
 struct ModuleSetting {
@@ -40,12 +34,13 @@ struct Config {
     /// Default directory of the state files.
     static constexpr const char* kDefaultStorage = "/etc/marmot";
 
-    std::string storage = kDefaultStorage;           ///< Directory of the state files.
-    std::vector<std::string> networks = {"lan"};     ///< Monitored networks.
-    Sensitivity sensitivity = Sensitivity::kMedium;  ///< Alert sensitivity.
-    std::optional<uint64_t> max_devices;             ///< Override of the device limit.
-    std::optional<uint64_t> inventory_max_kib;       ///< Override of the inventory file budget.
-    std::optional<uint64_t> alerts_max_kib;          ///< Override of the alerts file budget.
+    std::string storage = kDefaultStorage;        ///< Directory of the state files.
+    std::vector<std::string> networks = {"lan"};  ///< Monitored networks.
+    /// Default time that a condition must hold or clear in the analyzers.
+    Duration hold = ModuleConfig{}.default_hold;
+    std::optional<uint64_t> max_devices;        ///< Override of the device limit.
+    std::optional<uint64_t> inventory_max_kib;  ///< Override of the inventory file budget.
+    std::optional<uint64_t> alerts_max_kib;     ///< Override of the alerts file budget.
     /// Advanced: time unseen until a device is offline.
     Duration offline_after = Tuning{}.offline_after;
     /// Advanced: time unseen until it is forgotten.

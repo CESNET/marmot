@@ -284,10 +284,10 @@ TEST_CASE("a reload reports what it ignored", "[marmotd]") {
     const auto bus = startBus();
     Marmotd daemon(*bus, kConfig);
     REQUIRE(daemon.start());
-    daemon.write("conf/marmot", std::string(kConfig) + "\toption sensitivity 'extreme'\n");
+    daemon.write("conf/marmot", std::string(kConfig) + "\toption hold_min '0'\n");
     const BlobBuilder reloaded = daemon.call("reload");
-    CHECK(reloaded.toJson().find("sensitivity") != std::string::npos);
-    CHECK(daemon.call("status").toJson().find("sensitivity") != std::string::npos);
+    CHECK(reloaded.toJson().find("hold_min") != std::string::npos);
+    CHECK(daemon.call("status").toJson().find("hold_min") != std::string::npos);
 }
 
 TEST_CASE("a reload warns about an option that needs a restart and rejects a bad one",

@@ -66,8 +66,10 @@ class ModuleManager {
     /// Starts the modules that @p settings enable, hands the settings to the running ones and
     /// stops the ones that it disables.
     ///
-    /// The first call starts, later calls are the reload.
-    void apply(const std::vector<ModuleSetting>& settings);
+    /// The first call starts, later calls are the reload. Every module gets the default hold
+    /// @p hold in its ModuleConfig.
+    void apply(const std::vector<ModuleSetting>& settings,
+               Duration hold = ModuleConfig{}.default_hold);
 
     /// Stops all running modules.
     void stop();

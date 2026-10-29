@@ -49,7 +49,7 @@ TEST_CASE("a missing configuration gives the defaults without a warning", "[conf
     const Config config = loadConfig(dir.path());
     CHECK(config.storage == Config::kDefaultStorage);
     CHECK(config.networks == std::vector<std::string>{"lan"});
-    CHECK(config.sensitivity == Sensitivity::kMedium);
+    CHECK(config.hold == minutes{15});
     CHECK_FALSE(config.max_devices.has_value());
     CHECK(config.modules.empty());
     CHECK(config.warnings.empty());
@@ -61,14 +61,14 @@ TEST_CASE("the main section is read", "[config]") {
               "config main 'main'\n"
               "\toption storage '/mnt/usb/marmot'\n"
               "\tlist network 'lan'\n\tlist network 'guest'\n"
-              "\toption sensitivity 'high'\n"
+              "\toption hold_min '20'\n"
               "\toption max_devices '300'\n"
               "\toption inventory_max_kib '512'\n"
               "\toption alerts_max_kib '128'\n");
     const Config config = loadConfig(dir.path());
     CHECK(config.storage == "/mnt/usb/marmot");
     CHECK(config.networks == std::vector<std::string>{"lan", "guest"});
-    CHECK(config.sensitivity == Sensitivity::kHigh);
+    CHECK(config.hold == minutes{20});
     CHECK(config.max_devices == 300);
     CHECK(config.inventory_max_kib == 512);
     CHECK(config.alerts_max_kib == 128);
@@ -80,13 +80,13 @@ TEST_CASE("bad options are skipped and reported", "[config]") {
     dir.write("marmot",
               "config main\n"
               "\toption storage 'relative/path'\n"
-              "\toption sensitivity 'extreme'\n"
+              "\toption hold_min '0'\n"
               "\toption max_devices 'many'\n"
               "\toption inventory_max_kib '10'\n"
               "\toption alerts_max_kib '-5'\n");
     const Config config = loadConfig(dir.path());
     CHECK(config.storage == Config::kDefaultStorage);
-    CHECK(config.sensitivity == Sensitivity::kMedium);
+    CHECK(config.hold == minutes{15});
     CHECK_FALSE(config.max_devices.has_value());
     CHECK_FALSE(config.inventory_max_kib.has_value());
     CHECK_FALSE(config.alerts_max_kib.has_value());
@@ -267,10 +267,10 @@ TEST_CASE("an anonymous module section and a bad flag are reported", "[config]")
 TEST_CASE("a second main section is ignored", "[config]") {
     const test::TempDir dir;
     dir.write("marmot",
-              "config main 'one'\n\toption sensitivity 'low'\n"
-              "config main 'two'\n\toption sensitivity 'high'\n");
+              "config main 'one'\n\toption hold_min '5'\n"
+              "config main 'two'\n\toption hold_min '30'\n");
     const Config config = loadConfig(dir.path());
-    CHECK(config.sensitivity == Sensitivity::kLow);
+    CHECK(config.hold == minutes{5});
     CHECK(warned(config, "second main section"));
 }
 

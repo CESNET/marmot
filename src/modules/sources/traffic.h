@@ -1,13 +1,25 @@
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <map>
+#include <memory>
+#include <optional>
 #include <span>
+#include <string>
+#include <string_view>
+#include <vector>
 
 #include "core/address.h"
+#include "core/alert_type.h"
+#include "core/clock.h"
 #include "core/inventory.h"
+#include "core/module.h"
+#include "core/series.h"
+#include "core/timer.h"
+#include "openwrt/netlink.h"
 
 namespace marmot {
 
@@ -111,6 +123,75 @@ class ConnectionTable {
     uint64_t dump_ = 0;                         ///< The number of the running or last dump.
     uint64_t dropped_ = 0;                      ///< See dropped().
     uint64_t resets_ = 0;                       ///< See resets().
+};
+
+/// The source `traffic`: the bytes that each device received and sent, from the accounting of
+/// conntrack.
+///
+/// Every minute it dumps the connections of the kernel over the netlink of the netfilter, which
+/// needs the module kmod-nf-conntrack-netlink, and it listens for the connections that end, whose
+/// final counters would be lost otherwise. The counters are read, never reset, because other
+/// programs such as nlbwmon read them too. The kernel counts bytes only with the setting
+/// `net.netfilter.nf_conntrack_acct`, which OpenWrt turns on, and the status says so if it is off.
+/// See ConnectionTable for what is counted.
+///
+/// At the end of each dump the bytes since the last one become a rate in bytes per second, the
+/// series `<mac>/rx` and `<mac>/tx` of the devices, for a day at 5 min. A device has its series
+/// from the first dump in which it had traffic, then gets 0 when it has none so that it shows as
+/// quiet and not as a gap. It loses them when it leaves the Inventory. The first dump only reads
+/// the counters that the connections have by then, so it gives no rates.
+///
+/// There is one dump at a time. A tick that finds the last one unanswered says so in the status
+/// and asks again, for the same dump. The start cannot tell that the kernel refuses a dump (for
+/// want of kmod-nf-conntrack-netlink), so that shows in the status later.
+class TrafficSource final : public Module {
+  public:
+    /// How often the connections are dumped.
+    static constexpr Duration kDumpInterval = std::chrono::seconds{60};
+
+    std::string_view name() const override { return "traffic"; }
+    std::expected<void, std::string> start(Context& context) override;
+    void reload(const ModuleConfig& config) override;
+    void stop() override;
+    ModuleStatus status() const override;
+    std::vector<AlertType> alertTypes() const override { return {}; }
+    std::vector<std::string> seriesIds() const override;
+    const Series* series(std::string_view id) const override;
+
+  private:
+    friend struct TrafficSourceTest;  ///< Feeds crafted netlink messages.
+
+    /// The rates of one device.
+    struct DeviceSeries {
+        /// Creates the empty series.
+        DeviceSeries();
+
+        Series rx;  ///< Bytes per second that the device received.
+        Series tx;  ///< Bytes per second that the device sent.
+    };
+
+    /// Starts as start() does, with the socket joined to the multicast @p groups.
+    std::expected<void, std::string> startWith(Context& context, std::span<const unsigned> groups);
+    /// Arms the timer for the next dump and asks for it.
+    void dump();
+    /// Handles one message of the socket.
+    void onMessage(const NetlinkMessage& message);
+    /// Reads a conntrack message and counts what is wrong with it.
+    std::optional<ConntrackEntry> read(std::span<const std::byte> payload);
+    /// Ends a dump and adds the rates of the time since the last one to the series.
+    void endDump();
+
+    Context* context_ = nullptr;               ///< Set while running.
+    std::unique_ptr<Timer> timer_;             ///< Runs dump() every kDumpInterval.
+    std::unique_ptr<NetlinkSocket> socket_;    ///< Dumps and events of the kernel.
+    ConnectionTable table_;                    ///< The connections and the bytes they carried.
+    std::map<MacAddr, DeviceSeries> devices_;  ///< The series by device.
+    std::optional<TimePoint> last_end_;        ///< When the last dump ended, none before the first.
+    bool dumping_ = false;                     ///< A dump was asked for and has not ended.
+    uint64_t no_counters_seen_ = 0;  ///< The counter no_counters when the last dump ended.
+    std::string message_;            ///< What status() says, see dump() and endDump().
+    ModuleStatus status_;  ///< What status() returns, with the counters dumps, dumps_done,
+                           ///< destroy_events, no_counters, malformed and overruns.
 };
 
 }  // namespace marmot

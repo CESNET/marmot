@@ -3,25 +3,59 @@
 #include <endian.h>
 #include <linux/netfilter/nfnetlink.h>
 #include <linux/netfilter/nfnetlink_conntrack.h>
+#include <linux/netlink.h>  // NOLINT(misc-include-cleaner)
+#include <sys/socket.h>
 
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <expected>
 #include <map>
+#include <memory>
 #include <optional>
 #include <span>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "core/address.h"
+#include "core/clock.h"
+#include "core/core.h"
 #include "core/inventory.h"
+#include "core/module.h"
+#include "core/series.h"
 #include "openwrt/netlink.h"
 
 namespace marmot {
 
 namespace {
+
+/// The multicast group of the connections that end.
+constexpr std::array<unsigned, 1> kGroups = {NFNLGRP_CONNTRACK_DESTROY};
+
+/// The type of the request for a dump of the connections.
+constexpr uint16_t kGetType = (NFNL_SUBSYS_CTNETLINK << 8) | IPCTNL_MSG_CT_GET;
+
+/// The type of the entries of a dump.
+constexpr uint16_t kNewType = (NFNL_SUBSYS_CTNETLINK << 8) | IPCTNL_MSG_CT_NEW;
+
+/// The type of the event of a connection that ended.
+constexpr uint16_t kDeleteType = (NFNL_SUBSYS_CTNETLINK << 8) | IPCTNL_MSG_CT_DELETE;
+
+/// What the status says when the last dump is not answered.
+constexpr const char* kNoAnswer =
+    "conntrack did not answer the dump, is kmod-nf-conntrack-netlink installed?";
+
+/// What the status says when the connections have no counters.
+constexpr const char* kAccountingOff =
+    "conntrack counts no bytes, net.netfilter.nf_conntrack_acct is off";
+
+/// The resolution of the rates: a day at 5 min.
+std::vector<SeriesTier> rateTiers() { return {{.step = std::chrono::minutes{5}, .capacity = 288}}; }
 
 /// Returns the attribute of type @p type in @p attrs, or nullptr.
 const NetlinkAttr* find(const std::vector<NetlinkAttr>& attrs, uint16_t type) {
@@ -159,5 +193,156 @@ void ConnectionTable::endDump() {
 }
 
 std::map<MacAddr, DeviceBytes> ConnectionTable::take() { return std::exchange(bytes_, {}); }
+
+TrafficSource::DeviceSeries::DeviceSeries() : rx(rateTiers()), tx(rateTiers()) {}
+
+std::expected<void, std::string> TrafficSource::start(Context& context) {
+    return startWith(context, kGroups);
+}
+
+std::expected<void, std::string> TrafficSource::startWith(Context& context,
+                                                          std::span<const unsigned> groups) {
+    auto socket = NetlinkSocket::create(
+        NETLINK_NETFILTER, groups, [this](const NetlinkMessage& message) { onMessage(message); },
+        // Lost events are connections that ended unseen, their last bytes are not recoverable.
+        [this] { ++status_.counters["overruns"]; });
+    if (!socket) {
+        return std::unexpected(
+            "cannot use the conntrack netlink, is kmod-nf-conntrack-netlink installed? (" +
+            socket.error() + ")");
+    }
+    context_ = &context;
+    socket_ = std::move(*socket);
+    status_.state = ModuleState::kRunning;
+    timer_ = context.timers.create([this] { dump(); });
+    dump();
+    return {};
+}
+
+void TrafficSource::reload(const ModuleConfig& /*config*/) {}
+
+void TrafficSource::stop() {
+    timer_.reset();
+    socket_.reset();
+    table_ = ConnectionTable{};
+    devices_.clear();
+    last_end_.reset();
+    dumping_ = false;
+    message_.clear();
+    context_ = nullptr;
+    status_.state = ModuleState::kStopped;
+}
+
+ModuleStatus TrafficSource::status() const {
+    ModuleStatus status = status_;
+    status.message = message_;
+    status.counters["connections"] = table_.size();
+    status.counters["dropped"] = table_.dropped();
+    status.counters["resets"] = table_.resets();
+    if (socket_) {
+        status.counters["malformed"] += socket_->damaged();
+        status.counters["kernel_errors"] = socket_->kernelErrors();
+    }
+    return status;
+}
+
+std::vector<std::string> TrafficSource::seriesIds() const {
+    std::vector<std::string> ids;
+    ids.reserve(devices_.size() * 2);
+    for (const auto& [mac, device] : devices_) {
+        const std::string text = mac.toString();
+        ids.push_back(text + "/rx");
+        ids.push_back(text + "/tx");
+    }
+    return ids;
+}
+
+const Series* TrafficSource::series(std::string_view id) const {
+    const size_t slash = id.rfind('/');
+    if (slash == std::string_view::npos) {
+        return nullptr;
+    }
+    const std::string_view direction = id.substr(slash + 1);
+    const std::optional<MacAddr> mac = MacAddr::parse(id.substr(0, slash));
+    const auto found = mac ? devices_.find(*mac) : devices_.end();
+    if (found == devices_.end() || (direction != "rx" && direction != "tx")) {
+        return nullptr;
+    }
+    return direction == "rx" ? &found->second.rx : &found->second.tx;
+}
+
+void TrafficSource::dump() {
+    timer_->start(kDumpInterval);
+    ++status_.counters["dumps"];
+    // The kernel runs one dump at a time. If the last one has not ended, the request is made
+    // again for the same dump, which the kernel may have lost or refused.
+    if (dumping_) {
+        message_ = kNoAnswer;
+    } else {
+        table_.beginDump();
+    }
+    // The request is all zeros: every family, the first version of the protocol.
+    const auto sent = socket_->requestDump(kGetType, AF_UNSPEC, sizeof(nfgenmsg));
+    dumping_ = sent.has_value();
+    if (!sent) {
+        message_ = sent.error();
+    }
+}
+
+void TrafficSource::onMessage(const NetlinkMessage& message) {
+    if (message.type == NLMSG_DONE) {
+        endDump();
+    } else if (message.type == kNewType) {
+        if (const auto entry = read(message.payload)) {
+            table_.dumped(*entry, context_->core.inventory);
+        }
+    } else if (message.type == kDeleteType) {
+        ++status_.counters["destroy_events"];
+        if (const auto entry = read(message.payload)) {
+            table_.destroyed(*entry, context_->core.inventory);
+            status_.last_data = context_->clock.monotonicNow();
+        }
+    }
+}
+
+std::optional<ConntrackEntry> TrafficSource::read(std::span<const std::byte> payload) {
+    const auto entry = parseConntrack(payload);
+    if (entry) {
+        return *entry;
+    }
+    ++status_.counters[entry.error() == ConntrackReject::kNoCounters ? "no_counters" : "malformed"];
+    return std::nullopt;
+}
+
+void TrafficSource::endDump() {
+    dumping_ = false;
+    ++status_.counters["dumps_done"];
+    const uint64_t no_counters = status_.counters["no_counters"];
+    message_ = no_counters != no_counters_seen_ ? kAccountingOff : "";
+    no_counters_seen_ = no_counters;
+    table_.endDump();
+    const std::map<MacAddr, DeviceBytes> bytes = table_.take();
+    const TimePoint now = context_->clock.monotonicNow();
+    status_.last_data = now;
+    const std::optional<TimePoint> before = std::exchange(last_end_, now);
+    // The first dump only seeds the table, the counters hold everything since the connections
+    // began.
+    if (!before) {
+        return;
+    }
+    const double seconds = std::chrono::duration<double>(now - *before).count();
+    std::erase_if(devices_, [this](const auto& device) {
+        return context_->core.inventory.device(device.first) == nullptr;
+    });
+    for (const auto& traffic : bytes) {
+        devices_.try_emplace(traffic.first);
+    }
+    for (auto& [mac, device] : devices_) {
+        const auto found = bytes.find(mac);
+        const DeviceBytes traffic = found == bytes.end() ? DeviceBytes{} : found->second;
+        device.rx.add(now, static_cast<double>(traffic.rx) / seconds);
+        device.tx.add(now, static_cast<double>(traffic.tx) / seconds);
+    }
+}
 
 }  // namespace marmot

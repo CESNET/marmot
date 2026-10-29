@@ -1,25 +1,55 @@
 #include "modules/sources/traffic.h"
 
+#include <linux/netfilter/nfnetlink.h>
 #include <linux/netfilter/nfnetlink_conntrack.h>
+#include <linux/netlink.h>  // NOLINT(misc-include-cleaner)
 
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <expected>
 #include <map>
+#include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include "core/address.h"
+#include "core/alert_manager.h"
+#include "core/core.h"
 #include "core/event_bus.h"
 #include "core/inventory.h"
+#include "core/module.h"
+#include "core/series.h"
 #include "core/subject.h"
+#include "openwrt/netlink.h"
+#include "openwrt/uloop.h"
+#include "tests/support/counting_ids.h"
 #include "tests/support/manual_clock.h"
+#include "tests/support/manual_timer.h"
+#include "tests/support/run_loop.h"
 
 namespace marmot {
+
+/// Gives the tests the message handler of the source.
+struct TrafficSourceTest {
+    /// Starts @p source without the multicast groups, which need the right to administer the
+    /// network. A dump request is then refused by the kernel for the same reason.
+    static std::expected<void, std::string> start(TrafficSource& source, Context& context) {
+        return source.startWith(context, {});
+    }
+
+    /// Hands the source a message as if the kernel had sent it.
+    static void feed(TrafficSource& source, uint16_t type, const std::vector<std::byte>& bytes) {
+        source.onMessage(NetlinkMessage{.type = type, .payload = bytes});
+    }
+};
+
 namespace {
 
 /// Appends the bytes of @p value in native order.
@@ -436,6 +466,310 @@ TEST_CASE("a new connection over the capacity is dropped and counted", "[traffic
     table.destroyed(TableFixture::entry(3, "192.168.1.10", "8.8.8.8", 7, 0), f.inventory);
     CHECK(of(table.take(), 1).tx == 3 + 7);
     CHECK(table.dropped() == 1);
+}
+
+/// The types of the messages of conntrack.
+constexpr uint16_t kNew = (NFNL_SUBSYS_CTNETLINK << 8) | IPCTNL_MSG_CT_NEW;
+constexpr uint16_t kDelete = (NFNL_SUBSYS_CTNETLINK << 8) | IPCTNL_MSG_CT_DELETE;
+
+/// A Core on manual time with the device 1 (10.10.10.10) in it, for the source to run in.
+struct Env {
+    /// Creates the loop, the Core and the device.
+    Env()
+        : loop(Uloop::create().value()),
+          core(
+              clock, timers, Limits{.max_devices = 10}, [](const Alert&) {}, test::countingIds()),
+          context{.core = core, .timers = timers, .clock = clock, .config = ModuleConfig{}} {
+        core.inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
+        core.inventory.interfaceState(
+            InterfaceState{.network = "lan",
+                           .device = "br-lan",
+                           .up = true,
+                           .prefixes = {IpPrefix::parse("10.0.0.0/8").value_or(IpPrefix{})},
+                           .members = {}});
+        core.inventory.neighborSeen(TableFixture::mac(1), TableFixture::ip("10.10.10.10"),
+                                    "br-lan");
+    }
+
+    /// Feeds a connection of the device 1 to @p source as part of a dump.
+    static void dumped(TrafficSource& source, uint32_t id, uint64_t orig, uint64_t reply) {
+        TrafficSourceTest::feed(
+            source, kNew, payload(Message{.id = id, .orig_bytes = orig, .reply_bytes = reply}));
+    }
+
+    /// Ends the dump of @p source.
+    static void done(TrafficSource& source) { TrafficSourceTest::feed(source, NLMSG_DONE, {}); }
+
+    std::unique_ptr<Uloop> loop;             ///< Global in libubox.
+    test::ManualClock clock;                 ///< Time of the Core and the source.
+    test::ManualTimerFactory timers{clock};  ///< Timers of the Core and the source.
+    Core core;                               ///< Receives the observations.
+    Context context;                         ///< What the source runs with.
+};
+
+/// Returns the last value of the series @p id of @p source, or -1 if there is none.
+double lastOf(const TrafficSource& source, std::string_view id) {
+    const Series* series = source.series(id);
+    const auto last = series != nullptr ? series->last() : std::nullopt;
+    return last ? last->value : -1;
+}
+
+TEST_CASE("the kernel answers the first dump or refuses it, and a tick says so", "[traffic]") {
+    Env env;
+    TrafficSource source;
+    REQUIRE(TrafficSourceTest::start(source, env.context).has_value());
+    CHECK(source.status().state == ModuleState::kRunning);
+    CHECK(source.status().counters["dumps"] == 1);
+    REQUIRE(test::runUntil([&] {
+        ModuleStatus status = source.status();
+        return status.counters["dumps_done"] == 1 || status.counters["kernel_errors"] >= 1;
+    }));
+    if (source.status().counters["dumps_done"] == 0) {
+        // Without the right to dump, the kernel refuses and the dump never ends.
+        CHECK(source.status().message.empty());
+        env.timers.advance(TrafficSource::kDumpInterval);
+        CHECK(source.status().counters["dumps"] == 2);
+        CHECK(source.status().message.contains("kmod-nf-conntrack-netlink"));
+    }
+    CHECK(source.status().counters["malformed"] == 0);
+}
+
+TEST_CASE("the source starts or says that it needs the netlink of conntrack", "[traffic]") {
+    Env env;
+    TrafficSource source;
+    // Joining the group of the destroyed connections needs the right to administer the network.
+    const auto started = source.start(env.context);
+    if (started) {
+        CHECK(source.status().state == ModuleState::kRunning);
+        source.stop();
+    } else {
+        CHECK(started.error().contains("kmod-nf-conntrack-netlink"));
+        CHECK(source.status().state == ModuleState::kStopped);
+    }
+}
+
+TEST_CASE("the first dump seeds the table and gives no rates", "[traffic]") {
+    Env env;
+    TrafficSource source;
+    REQUIRE(TrafficSourceTest::start(source, env.context).has_value());
+    Env::dumped(source, 1, 1000, 5000);
+    Env::done(source);
+    CHECK(source.status().counters["connections"] == 1);
+    CHECK(source.status().counters["dumps_done"] == 1);
+    CHECK(source.status().last_data.has_value());
+    CHECK(source.seriesIds().empty());
+}
+
+TEST_CASE("the next dump gives the rates of the bytes per second", "[traffic]") {
+    Env env;
+    TrafficSource source;
+    REQUIRE(TrafficSourceTest::start(source, env.context).has_value());
+    Env::dumped(source, 1, 1000, 5000);
+    Env::done(source);
+
+    env.timers.advance(TrafficSource::kDumpInterval);
+    CHECK(source.status().counters["dumps"] == 2);
+    Env::dumped(source, 1, 7000, 11000);
+    Env::done(source);
+    const std::string mac = TableFixture::mac(1).toString();
+    CHECK(source.seriesIds() == std::vector<std::string>{mac + "/rx", mac + "/tx"});
+    CHECK(lastOf(source, mac + "/tx") == 100);
+    CHECK(lastOf(source, mac + "/rx") == 100);
+    const Series* series = source.series(mac + "/rx");
+    REQUIRE(series != nullptr);
+    // One tier of a day at 5 min.
+    const auto day = series->query(env.clock.monotonicNow() - std::chrono::hours{24},
+                                   env.clock.monotonicNow(), 1000);
+    CHECK(day.step == std::chrono::minutes{5});
+}
+
+TEST_CASE("a quiet minute is a 0 and not a gap", "[traffic]") {
+    Env env;
+    TrafficSource source;
+    REQUIRE(TrafficSourceTest::start(source, env.context).has_value());
+    Env::dumped(source, 1, 1000, 5000);
+    Env::done(source);
+    env.timers.advance(TrafficSource::kDumpInterval);
+    Env::dumped(source, 1, 7000, 5000);
+    Env::done(source);
+    const std::string mac = TableFixture::mac(1).toString();
+    CHECK(lastOf(source, mac + "/tx") == 100);
+    CHECK(lastOf(source, mac + "/rx") == 0);
+
+    env.timers.advance(TrafficSource::kDumpInterval);
+    Env::dumped(source, 1, 7000, 5000);
+    Env::done(source);
+    CHECK(lastOf(source, mac + "/tx") == 0);
+
+    // Counters that went back are those of a reused id, and count as a reset.
+    env.timers.advance(TrafficSource::kDumpInterval);
+    Env::dumped(source, 1, 10, 10);
+    Env::done(source);
+    CHECK(source.status().counters["resets"] == 1);
+}
+
+TEST_CASE("a connection that ends adds its last bytes to the minute", "[traffic]") {
+    Env env;
+    TrafficSource source;
+    REQUIRE(TrafficSourceTest::start(source, env.context).has_value());
+    Env::dumped(source, 1, 1000, 5000);
+    Env::dumped(source, 2, 10, 10);
+    Env::done(source);
+    env.timers.advance(TrafficSource::kDumpInterval);
+    TrafficSourceTest::feed(source, kDelete,
+                            payload(Message{.id = 1, .orig_bytes = 4000, .reply_bytes = 5000}));
+    CHECK(source.status().counters["destroy_events"] == 1);
+    Env::dumped(source, 2, 10, 10);
+    Env::done(source);
+    CHECK(source.status().counters["connections"] == 1);
+    CHECK(lastOf(source, TableFixture::mac(1).toString() + "/tx") == 50);
+}
+
+TEST_CASE("a device that left the Inventory loses its series", "[traffic]") {
+    Env env;
+    TrafficSource source;
+    REQUIRE(TrafficSourceTest::start(source, env.context).has_value());
+    Env::dumped(source, 1, 1000, 5000);
+    Env::done(source);
+    env.timers.advance(TrafficSource::kDumpInterval);
+    Env::dumped(source, 1, 2000, 5000);
+    Env::done(source);
+    REQUIRE(source.seriesIds().size() == 2);
+
+    env.core.inventory.forgetDevice(TableFixture::mac(1));
+    env.timers.advance(TrafficSource::kDumpInterval);
+    Env::dumped(source, 1, 3000, 5000);
+    Env::done(source);
+    CHECK(source.seriesIds().empty());
+    CHECK(source.series(TableFixture::mac(1).toString() + "/tx") == nullptr);
+}
+
+TEST_CASE("only the series of the devices are found", "[traffic]") {
+    Env env;
+    TrafficSource source;
+    REQUIRE(TrafficSourceTest::start(source, env.context).has_value());
+    Env::dumped(source, 1, 1000, 5000);
+    Env::done(source);
+    env.timers.advance(TrafficSource::kDumpInterval);
+    Env::dumped(source, 1, 2000, 5000);
+    Env::done(source);
+    const std::string mac = TableFixture::mac(1).toString();
+    CHECK(source.series(mac + "/rx") != nullptr);
+    CHECK(source.series(mac + "/up") == nullptr);
+    CHECK(source.series(mac) == nullptr);
+    CHECK(source.series("02:00:00:00:00:09/rx") == nullptr);
+    CHECK(source.series("nonsense/rx") == nullptr);
+}
+
+TEST_CASE("messages without counters are counted and the status says accounting is off",
+          "[traffic]") {
+    Env env;
+    TrafficSource source;
+    REQUIRE(TrafficSourceTest::start(source, env.context).has_value());
+    TrafficSourceTest::feed(source, kNew, payload(Message{.orig = false, .reply = false}));
+    Env::done(source);
+    CHECK(source.status().counters["no_counters"] == 1);
+    CHECK(source.status().counters["malformed"] == 0);
+    CHECK(source.status().message.contains("nf_conntrack_acct"));
+
+    // The next dump has counters again.
+    env.timers.advance(TrafficSource::kDumpInterval);
+    Env::dumped(source, 1, 1, 1);
+    Env::done(source);
+    CHECK(source.status().message.empty());
+}
+
+TEST_CASE("damaged messages and other types are not counted as connections", "[traffic]") {
+    Env env;
+    TrafficSource source;
+    REQUIRE(TrafficSourceTest::start(source, env.context).has_value());
+    TrafficSourceTest::feed(source, kNew, std::vector<std::byte>(2));
+    TrafficSourceTest::feed(source, kDelete, {});
+    TrafficSourceTest::feed(source, NLMSG_ERROR, std::vector<std::byte>(8));
+    CHECK(source.status().counters["malformed"] == 2);
+    CHECK(source.status().counters["connections"] == 0);
+    CHECK(source.status().counters["destroy_events"] == 1);
+}
+
+TEST_CASE("a tick before the end of a dump asks again and forgets nothing", "[traffic]") {
+    Env env;
+    TrafficSource source;
+    REQUIRE(TrafficSourceTest::start(source, env.context).has_value());
+    Env::dumped(source, 1, 1000, 5000);
+    Env::dumped(source, 2, 10, 10);
+    Env::done(source);
+
+    env.timers.advance(TrafficSource::kDumpInterval);
+    Env::dumped(source, 1, 2000, 5000);
+    // The dump has not ended, so the next tick asks for it again and says so.
+    env.timers.advance(TrafficSource::kDumpInterval);
+    CHECK(source.status().counters["dumps"] == 3);
+    CHECK(source.status().message.contains("did not answer"));
+    Env::dumped(source, 2, 10, 10);
+    Env::done(source);
+    CHECK(source.status().message.empty());
+    CHECK(source.status().counters["connections"] == 2);
+    CHECK(source.status().counters["resets"] == 0);
+    // The 1000 bytes since the first dump over its 120 seconds.
+    CHECK(lastOf(source, TableFixture::mac(1).toString() + "/tx") == 1000.0 / 120);
+
+    // The next dump counts from the last sight, not from zero.
+    env.timers.advance(TrafficSource::kDumpInterval);
+    Env::dumped(source, 1, 3000, 5000);
+    Env::done(source);
+    CHECK(lastOf(source, TableFixture::mac(1).toString() + "/tx") == 1000.0 / 60);
+}
+
+TEST_CASE("the rate is over the time that really passed", "[traffic]") {
+    Env env;
+    TrafficSource source;
+    REQUIRE(TrafficSourceTest::start(source, env.context).has_value());
+    Env::dumped(source, 1, 1000, 5000);
+    Env::done(source);
+    env.timers.advance(TrafficSource::kDumpInterval);
+    env.clock.advance(std::chrono::seconds{30});
+    Env::dumped(source, 1, 10000, 5000);
+    Env::done(source);
+    CHECK(lastOf(source, TableFixture::mac(1).toString() + "/tx") == 100);
+}
+
+TEST_CASE("a connection that ends during a dump is counted once", "[traffic]") {
+    Env env;
+    TrafficSource source;
+    REQUIRE(TrafficSourceTest::start(source, env.context).has_value());
+    Env::dumped(source, 1, 1000, 5000);
+    Env::done(source);
+    env.timers.advance(TrafficSource::kDumpInterval);
+    Env::dumped(source, 1, 2000, 5000);
+    TrafficSourceTest::feed(source, kDelete,
+                            payload(Message{.id = 1, .orig_bytes = 4000, .reply_bytes = 5000}));
+    Env::done(source);
+    CHECK(source.status().counters["connections"] == 0);
+    CHECK(lastOf(source, TableFixture::mac(1).toString() + "/tx") == 50);
+}
+
+TEST_CASE("a stopped source is empty and has no timer", "[traffic]") {
+    Env env;
+    TrafficSource source;
+    REQUIRE(TrafficSourceTest::start(source, env.context).has_value());
+    CHECK(source.alertTypes().empty());
+    source.reload(ModuleConfig{});
+    Env::dumped(source, 1, 1000, 5000);
+    Env::done(source);
+    env.timers.advance(TrafficSource::kDumpInterval);
+    Env::dumped(source, 1, 2000, 5000);
+    Env::done(source);
+    source.stop();
+    CHECK(source.status().state == ModuleState::kStopped);
+    CHECK(source.seriesIds().empty());
+    CHECK(source.status().counters["connections"] == 0);
+    env.timers.advance(TrafficSource::kDumpInterval);
+    CHECK(source.status().counters["dumps"] == 2);
+    // It starts afresh: the first dump seeds again.
+    REQUIRE(TrafficSourceTest::start(source, env.context).has_value());
+    Env::dumped(source, 1, 3000, 5000);
+    Env::done(source);
+    CHECK(source.seriesIds().empty());
 }
 
 }  // namespace

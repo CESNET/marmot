@@ -9,6 +9,7 @@
 #include "modules/sources/links.h"
 #include "modules/sources/neighbors.h"
 #include "modules/sources/system.h"
+#include "modules/sources/traffic.h"
 #include "modules/sources/wifi.h"
 #include "openwrt/ubus.h"
 
@@ -21,6 +22,7 @@ std::vector<std::unique_ptr<Module>> builtInModules(UbusConnection& connection) 
     modules.push_back(std::make_unique<NeighborsSource>());
     modules.push_back(std::make_unique<DhcpSource>(connection));
     modules.push_back(std::make_unique<WifiSource>(connection));
+    modules.push_back(std::make_unique<TrafficSource>());
     modules.push_back(std::make_unique<SystemSource>());
     modules.push_back(std::make_unique<InventoryRules>());
     return modules;

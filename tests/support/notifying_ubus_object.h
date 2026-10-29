@@ -4,21 +4,25 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "openwrt/blob.h"
 #include "openwrt/ubus.h"
 
 namespace marmot::test {
 
-/// An object on the bus without methods that sends notifications to its subscribers, like dnsmasq
-/// or hostapd.
+/// An object on the bus that sends notifications to its subscribers, like dnsmasq or hostapd.
+/// It has methods only if it is given some.
 ///
 /// The connection must outlive the object. Destroying the object removes it from the bus.
 class NotifyingUbusObject {
   public:
-    /// Registers the object @p name, or returns why ubusd refused.
+    /// Registers the object @p name with @p methods (none by default), or returns why ubusd
+    /// refused. A method answers with the reply its handler fills. A status that is not ok fails
+    /// the call, as not found for kNotFound and as an unknown error otherwise.
     static std::expected<std::unique_ptr<NotifyingUbusObject>, std::string> add(
-        UbusConnection& connection, const std::string& name);
+        UbusConnection& connection, const std::string& name,
+        std::vector<UbusObject::Method> methods = {});
 
     NotifyingUbusObject(const NotifyingUbusObject&) = delete;
     NotifyingUbusObject& operator=(const NotifyingUbusObject&) = delete;

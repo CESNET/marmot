@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -26,6 +27,12 @@ struct SeriesQueryResult {
     Duration step{};                  ///< The width of one point, zero for an empty series.
     std::vector<SeriesPoint> points;  ///< The buckets that have data, oldest first.
 };
+
+/// Returns the tiers of the series of the sources: an hour at 10 s and a day at 5 min.
+inline std::vector<SeriesTier> defaultTiers() {
+    return {{.step = std::chrono::seconds{10}, .capacity = 360},
+            {.step = std::chrono::minutes{5}, .capacity = 288}};
+}
 
 /// The history of one measurement in RAM, at one or more resolutions.
 ///

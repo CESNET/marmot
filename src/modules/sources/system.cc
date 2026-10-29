@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <charconv>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -22,17 +21,6 @@
 namespace marmot {
 
 namespace {
-
-using std::chrono::minutes;
-using std::chrono::seconds;
-
-/// The resolutions of every series: an hour at 10 s and a day at 5 min.
-std::vector<SeriesTier> tiers() {
-    std::vector<SeriesTier> result;
-    result.push_back(SeriesTier{.step = seconds{10}, .capacity = 360});
-    result.push_back(SeriesTier{.step = minutes{5}, .capacity = 288});
-    return result;
-}
 
 /// The most entries of the thermal directory that are looked at, far above what a router has.
 constexpr size_t kMaxEntries = 64;
@@ -95,7 +83,11 @@ std::optional<uint64_t> memoryKiB(std::string_view meminfo, std::string_view key
 }  // namespace
 
 SystemSource::SystemSource(SystemPaths paths)
-    : paths_(std::move(paths)), cpu_(tiers()), mem_(tiers()), load_(tiers()), temp_(tiers()) {}
+    : paths_(std::move(paths)),
+      cpu_(defaultTiers()),
+      mem_(defaultTiers()),
+      load_(defaultTiers()),
+      temp_(defaultTiers()) {}
 
 std::expected<void, std::string> SystemSource::start(Context& context) {
     context_ = &context;

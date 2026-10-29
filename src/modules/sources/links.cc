@@ -42,14 +42,6 @@ namespace marmot {
 
 namespace {
 
-/// The resolutions of the series of a port: an hour at 10 s and a day at 5 min.
-std::vector<SeriesTier> tiers() {
-    std::vector<SeriesTier> result;
-    result.push_back(SeriesTier{.step = std::chrono::seconds{10}, .capacity = 360});
-    result.push_back(SeriesTier{.step = std::chrono::minutes{5}, .capacity = 288});
-    return result;
-}
-
 /// The multicast group of the link events.
 constexpr std::array<unsigned, 1> kGroups = {RTNLGRP_LINK};
 
@@ -460,8 +452,8 @@ void LinksSource::addRates(const std::string& netdev, const Counters64& counters
     auto found = traffic_.find(netdev);
     if (found == traffic_.end()) {
         found = traffic_
-                    .emplace(netdev, PortSeries{.rx = Series(tiers()),
-                                                .tx = Series(tiers()),
+                    .emplace(netdev, PortSeries{.rx = Series(defaultTiers()),
+                                                .tx = Series(defaultTiers()),
                                                 .last = std::nullopt})
                     .first;
     }

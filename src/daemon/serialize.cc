@@ -316,6 +316,8 @@ std::optional<Device> deviceFromBlob(const BlobView& in, const LoadTimes& times)
     return device;
 }
 
+std::string_view duplexName(Duplex duplex) { return enumName(kDuplexes, duplex); }
+
 void toBlob(const Port& port, const Clock& clock, BlobBuilder& out) {
     out.addString("switch", port.ref.switch_id);
     out.addString("port", port.ref.name);
@@ -323,7 +325,7 @@ void toBlob(const Port& port, const Clock& clock, BlobBuilder& out) {
     addChangeLog(out, "link", port.link, clock, [&](const LinkState& link) {
         out.addBool("carrier", link.carrier);
         out.addInt64("speed_mbps", link.speed_mbps);
-        out.addString("duplex", enumName(kDuplexes, link.duplex));
+        out.addString("duplex", duplexName(link.duplex));
     });
 }
 

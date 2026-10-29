@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <expected>
 #include <limits>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -206,12 +207,23 @@ void addCurrentState(BlobBuilder& out, const Device& device, const Clock& clock)
     }
 }
 
-/// Adds the current link state and the counters of a port, which are only in RAM.
-void addPortState(BlobBuilder& out, const Port& port) {
+/// Adds the current link state, the counters and the online devices of a port, which are only
+/// in RAM.
+void addPortState(BlobBuilder& out, const Inventory& inventory, const Port& port,
+                  const std::vector<const Device*>& devices) {
     if (const auto link = port.link.current()) {
         const auto table = out.openTable("link_now");
         out.addBool("carrier", link->carrier);
         out.addInt64("speed_mbps", link->speed_mbps);
+        out.addString("duplex", duplexName(link->duplex));
+    }
+    {
+        const auto list = out.openArray("devices");
+        for (const Device* device : devices) {
+            const auto entry = out.openTable("");
+            out.addString("mac", device->mac.toString());
+            out.addString("name", inventory.displayName(device->mac));
+        }
     }
     const auto table = out.openTable("counters");
     out.addInt64("rx_bytes", static_cast<int64_t>(port.counters.rx_bytes));
@@ -364,15 +376,23 @@ UbusStatus MarmotApi::ports(const BlobView& request, BlobBuilder& reply) const {
     if (!page) {
         return fail(reply, UbusStatus::kInvalidArgument, "offset and limit must be counts");
     }
+    const Inventory& inventory = services_.core.inventory;
+    std::map<PortRef, std::vector<const Device*>> attached;
+    inventory.devices().forEach([&](const MacAddr&, const Device& item) {
+        if (const auto port = item.attached.current(); port && item.online.current() == true) {
+            attached[*port].push_back(&item);
+        }
+    });
     std::vector<const Port*> all;
-    services_.core.inventory.ports().forEach(
-        [&](const PortRef&, const Port& item) { all.push_back(&item); });
+    inventory.ports().forEach([&](const PortRef&, const Port& item) { all.push_back(&item); });
     addPage(reply, *page, all.size());
     const auto list = reply.openArray("ports");
     for (const Port* item : slice(all, *page)) {
         const auto entry = reply.openTable("");
         toBlob(*item, services_.clock, reply);
-        addPortState(reply, *item);
+        const auto found = attached.find(item->ref);
+        addPortState(reply, inventory, *item,
+                     found == attached.end() ? std::vector<const Device*>{} : found->second);
     }
     return UbusStatus::kOk;
 }

@@ -441,6 +441,7 @@ TEST_CASE("ports shows the current link and the counters", "[api]") {
     REQUIRE(items.size() == 1);
     CHECK(flagAt(items[0], {"link_now", "carrier"}));
     CHECK(numberAt(items[0], {"link_now", "speed_mbps"}) == 1000);
+    CHECK(stringAt(items[0], {"link_now", "duplex"}) == "full");
     CHECK(numberAt(items[0], {"counters", "rx_bytes"}) == 42);
 }
 
@@ -456,6 +457,36 @@ TEST_CASE("ports lists the ports with their counters", "[api]") {
     REQUIRE(items.size() == 1);
     CHECK(stringAt(items[0], {"port"}) == "p1");
     CHECK(hasAt(items[0], {"counters"}));
+}
+
+TEST_CASE("ports lists the online devices that are attached now", "[api]") {
+    const auto env = startEnv();
+    Inventory& inventory = env->core.inventory;
+    inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
+    inventory.interfaceState(InterfaceState{
+        .network = "lan", .device = "br-lan", .up = true, .prefixes = {}, .members = {"p1", "p2"}});
+    inventory.portState(PortRef{.switch_id = "", .name = "p1"}, LinkState{.carrier = true},
+                        Counters64{});
+    inventory.portState(PortRef{.switch_id = "", .name = "p2"}, LinkState{.carrier = true},
+                        Counters64{});
+    // Attached now, but not seen for so long that it is offline.
+    inventory.wifiStation(mac(4), WifiStation{.ap_iface = "p1", .ssid = "home"});
+    env->clock.advance(std::chrono::minutes{11});
+    inventory.wifiStation(mac(1), WifiStation{.ap_iface = "p1", .ssid = "home"});
+    inventory.wifiStation(mac(3), WifiStation{.ap_iface = "p2", .ssid = "home"});
+    inventory.expire();
+    // Known from the last run only, so it is neither online nor attached now.
+    Device restored(mac(2));
+    restored.attached.restore(PortRef{.switch_id = "", .name = "p1"}, TimePoint{});
+    const bool added = inventory.restoreDevice(restored);
+    REQUIRE(added);
+    const Reply reply = env->call("ports");
+    const auto items = itemsAt(reply.view(), {"ports"});
+    REQUIRE(items.size() == 2);
+    const auto first = itemsAt(items[0], {"devices"});
+    REQUIRE(first.size() == 1);
+    CHECK(stringAt(first[0], {"mac"}) == "02:00:00:00:00:01");
+    CHECK(itemsAt(items[1], {"devices"}).size() == 1);
 }
 
 /// Opens an alert for device 1 (id 1000) and resolves it, opens one for device 2 (id 999) and fires

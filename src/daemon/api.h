@@ -56,9 +56,12 @@ struct ApiServices {
 /// `ignore_add`, `ignore_del` and `forget_device` fail up front and change nothing. List calls take
 /// `offset` and `limit` (at most kMaxListLimit) and answer with the `total`. `devices` lists a
 /// summary of each device (at most about 0.5 KB, so a page stays far below 1 MiB), with the `ssid`
-/// while it is associated, and `device` has the whole record, where an entry of `addrs` has
-/// `"owner": true` if the device owns the address. Filtering and sorting of the lists are not
-/// implemented yet. Every credential stays out of the replies, nothing here reads one.
+/// while it is associated, and its `attached` is the last known port. `device` has the whole
+/// record, where an entry of `addrs` has `"owner": true` if the device owns the address.
+/// `ports` lists the ports with the current link (`link_now`, with `duplex`) and the counters, and
+/// the `devices` (`mac` and `name`) whose current attachment is the port and that are online now.
+/// Filtering and sorting of the lists are not implemented yet. Every credential stays out of the
+/// replies, nothing here reads one.
 ///
 /// `alerts` lists the newest alerts first, by when they opened.
 ///

@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <string_view>
 #include <utility>
 
 #include "core/address.h"
@@ -9,6 +10,7 @@
 #include "core/clock.h"
 #include "core/inventory.h"
 #include "core/inventory_types.h"
+#include "core/link_state.h"
 #include "core/subject.h"
 #include "openwrt/blob.h"
 
@@ -52,6 +54,9 @@ void toBlob(const Device& device, const Inventory& inventory, const Clock& clock
 
 /// Reads a device, or returns std::nullopt without a valid `mac`.
 std::optional<Device> deviceFromBlob(const BlobView& in, const LoadTimes& times);
+
+/// Returns the name of @p duplex as the replies and the files write it.
+std::string_view duplexName(Duplex duplex);
 
 /// Adds the members of @p port with its link timeline.
 void toBlob(const Port& port, const Clock& clock, BlobBuilder& out);

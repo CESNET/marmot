@@ -41,7 +41,7 @@ struct NetlinkAttr {
 /// @return The attributes in order, or nullopt if one is truncated or has a bad length.
 std::optional<std::vector<NetlinkAttr>> parseNetlinkAttrs(std::span<const std::byte> bytes);
 
-/// A NETLINK_ROUTE socket on the uloop that hands out the messages it receives.
+/// A netlink socket of one protocol on the uloop that hands out the messages it receives.
 ///
 /// Without libnl, only what the sources need: multicast groups, dump requests and the received
 /// messages. Datagrams that do not come from the kernel are ignored. The Uloop must exist while
@@ -53,12 +53,13 @@ class NetlinkSocket {
 
     /// Opens the socket, joins the multicast @p groups (numbers like RTNLGRP_NEIGH, not masks)
     /// and registers it on the loop, or returns why that failed.
+    /// @param protocol The netlink protocol, such as NETLINK_ROUTE or NETLINK_NETFILTER.
     /// @param groups The multicast groups to join.
     /// @param on_message Called for each message.
     /// @param on_overrun Called when the kernel dropped events because the socket was too slow,
     /// so the owner dumps again.
     static std::expected<std::unique_ptr<NetlinkSocket>, std::string> create(
-        std::span<const unsigned> groups, MessageHandler on_message,
+        int protocol, std::span<const unsigned> groups, MessageHandler on_message,
         std::move_only_function<void()> on_overrun);
 
     NetlinkSocket(const NetlinkSocket&) = delete;

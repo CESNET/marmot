@@ -166,7 +166,7 @@ TEST_CASE("a neighbour dump ends with a message that says so", "[netlink]") {
     int overruns = 0;
     const std::array<unsigned, 1> groups = {kGroupNeigh};
     auto socket = NetlinkSocket::create(
-        groups,
+        NETLINK_ROUTE, groups,
         [&](const NetlinkMessage& received) {
             if (received.type == NLMSG_DONE) {
                 done = true;
@@ -187,8 +187,8 @@ TEST_CASE("a request with its own flags and body is sent as it is", "[netlink]")
     bool done = false;
     const std::array<unsigned, 1> groups = {kGroupNeigh};
     auto socket = NetlinkSocket::create(
-        groups, [&](const NetlinkMessage& received) { done = done || received.type == NLMSG_DONE; },
-        [] {});
+        NETLINK_ROUTE, groups,
+        [&](const NetlinkMessage& received) { done = done || received.type == NLMSG_DONE; }, [] {});
     REQUIRE(socket.has_value());
     // A dump of the bridge entries, written out: the family is the first byte of the body.
     std::vector<std::byte> body(sizeof(ndmsg));
@@ -206,7 +206,7 @@ TEST_CASE("a link dump returns the links, loopback among them", "[netlink]") {
     int links = 0;
     const std::array<unsigned, 1> groups = {RTNLGRP_LINK};
     auto socket = NetlinkSocket::create(
-        groups,
+        NETLINK_ROUTE, groups,
         [&](const NetlinkMessage& received) {
             if (received.type == RTM_NEWLINK) {
                 ++links;
@@ -221,6 +221,16 @@ TEST_CASE("a link dump returns the links, loopback among them", "[netlink]") {
     CHECK(links >= 1);
     CHECK((*socket)->damaged() == 0);
     CHECK((*socket)->kernelErrors() == 0);
+}
+
+TEST_CASE("a protocol that the kernel does not have is refused with a reason", "[netlink]") {
+    auto loop = Uloop::create();
+    REQUIRE(loop.has_value());
+    // The last protocol number that Linux accepts is not assigned to anything.
+    const auto socket =
+        NetlinkSocket::create(MAX_LINKS - 1, {}, [](const NetlinkMessage&) {}, [] {});
+    REQUIRE_FALSE(socket.has_value());
+    CHECK(socket.error().starts_with("cannot open a netlink socket"));
 }
 
 }  // namespace

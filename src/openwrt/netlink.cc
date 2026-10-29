@@ -88,9 +88,9 @@ std::optional<std::vector<NetlinkAttr>> parseNetlinkAttrs(std::span<const std::b
 }
 
 std::expected<std::unique_ptr<NetlinkSocket>, std::string> NetlinkSocket::create(
-    std::span<const unsigned> groups, MessageHandler on_message,
+    int protocol, std::span<const unsigned> groups, MessageHandler on_message,
     std::move_only_function<void()> on_overrun) {
-    const int fd = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC | SOCK_NONBLOCK, NETLINK_ROUTE);
+    const int fd = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC | SOCK_NONBLOCK, protocol);
     if (fd < 0) {
         return std::unexpected(errnoText("cannot open a netlink socket", errno));
     }

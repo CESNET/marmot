@@ -189,7 +189,7 @@ std::expected<FdbObservation, NeighborReject> parseFdb(std::span<const std::byte
 
 std::expected<void, std::string> NeighborsSource::start(Context& context) {
     auto socket = NetlinkSocket::create(
-        kGroups, [this](const NetlinkMessage& message) { onMessage(message); },
+        NETLINK_ROUTE, kGroups, [this](const NetlinkMessage& message) { onMessage(message); },
         [this] {
             // The kernel dropped events, so the table is read again.
             ++status_.counters["resyncs"];

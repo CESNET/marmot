@@ -229,7 +229,7 @@ std::vector<InterfaceState> parseInterfaceDump(const BlobView& reply) {
 
 std::expected<void, std::string> LinksSource::start(Context& context) {
     auto socket = NetlinkSocket::create(
-        kGroups, [this](const NetlinkMessage& message) { onMessage(message); },
+        NETLINK_ROUTE, kGroups, [this](const NetlinkMessage& message) { onMessage(message); },
         [this] {
             // The kernel dropped events, so the links are read again.
             dump();

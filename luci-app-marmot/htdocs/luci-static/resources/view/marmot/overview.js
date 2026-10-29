@@ -2,6 +2,7 @@
 'require view';
 'require rpc';
 'require poll';
+'require marmot.common as common';
 
 const callStatus = rpc.declare({
     object: 'marmot',
@@ -16,57 +17,18 @@ const callAlerts = rpc.declare({
     expect: { alerts: [] }
 });
 
-/* Returns @p value, or '-' if it is missing. */
-function orDash(value) {
-    return value === undefined || value === null || value === '' ? '-' : value;
-}
-
-/* Formats the epoch seconds @p seconds as a date and time of the browser. */
-function formatTime(seconds) {
-    return seconds ? new Date(seconds * 1000).toLocaleString() : '-';
-}
-
 /* Returns the alert type as words, such as "new device". */
 function typeName(type) {
     return String(type || '').replace(/_/g, ' ');
 }
 
-/* Returns a table with the header cells @p titles, for the rows to be added to. */
-function makeTable(titles) {
-    return E('table', { 'class': 'table' }, [
-        E('tr', { 'class': 'tr table-titles' },
-            titles.map(title => E('th', { 'class': 'th' }, [ title ])))
-    ]);
-}
-
-/* Replaces the rows of @p table with @p rows, which are arrays of cells, or shows @p empty.
- * Every cell is passed to E() inside an array, so a string becomes a text node and network
- * text is never read as markup. */
-function fillTable(table, rows, empty) {
-    while (table.rows.length > 1)
-        table.deleteRow(1);
-
-    if (rows.length === 0) {
-        table.appendChild(E('tr', { 'class': 'tr placeholder' }, [
-            E('td', { 'class': 'td', 'colspan': table.rows[0].cells.length }, [
-                E('em', {}, [ empty ])
-            ])
-        ]));
-        return;
-    }
-
-    for (const cells of rows)
-        table.appendChild(E('tr', { 'class': 'tr' },
-            cells.map(cell => E('td', { 'class': 'td' }, [ cell ]))));
-}
-
 /* Returns the cells of an alert. The text comes from the network, so it is only set as text. */
 function alertCells(alert, withState) {
     const cells = [
-        E('span', { 'class': 'label' }, [ orDash(alert.severity) ]),
+        E('span', { 'class': 'label' }, [ common.orDash(alert.severity) ]),
         typeName(alert.alert_type),
-        orDash(alert.summary),
-        formatTime(alert.first)
+        common.orDash(alert.summary),
+        common.formatTime(alert.first)
     ];
 
     if (withState)
@@ -86,10 +48,10 @@ return view.extend({
     render([ status, open, recent ]) {
         this.notices = E('div');
         this.summary = E('table', { 'class': 'table' });
-        this.open_table = makeTable([ _('Severity'), _('Type'), _('Summary'), _('Since') ]);
-        this.recent_table = makeTable([ _('Severity'), _('Type'), _('Summary'), _('Since'),
+        this.open_table = common.makeTable([ _('Severity'), _('Type'), _('Summary'), _('Since') ]);
+        this.recent_table = common.makeTable([ _('Severity'), _('Type'), _('Summary'), _('Since'),
             _('State') ]);
-        this.module_table = makeTable([ _('Module'), _('State'), _('Message') ]);
+        this.module_table = common.makeTable([ _('Module'), _('State'), _('Message') ]);
 
         const root = E('div', {}, [
             E('h2', {}, [ _('Marmot') ]),
@@ -119,7 +81,7 @@ return view.extend({
         const rows = [
             [ _('Devices'), _('%d of %d').format(counters.devices || 0, counters.device_limit || 0) ],
             [ _('Open alerts'), String(counters.open_alerts || 0) ],
-            [ _('Clock'), time.state === 'synced' ? _('synchronized') : orDash(time.state) ]
+            [ _('Clock'), time.state === 'synced' ? _('synchronized') : common.orDash(time.state) ]
         ];
         while (this.summary.rows.length > 0)
             this.summary.deleteRow(0);
@@ -129,14 +91,14 @@ return view.extend({
                 E('td', { 'class': 'td left' }, [ value ])
             ]));
 
-        fillTable(this.open_table, open.map(alert => alertCells(alert, false)),
+        common.fillTable(this.open_table, open.map(alert => alertCells(alert, false)),
             _('No open alerts'));
-        fillTable(this.recent_table, recent.map(alert => alertCells(alert, true)),
+        common.fillTable(this.recent_table, recent.map(alert => alertCells(alert, true)),
             _('No alerts yet'));
-        fillTable(this.module_table, (status.modules || []).map(module => [
-            orDash(module.name),
-            module.enabled ? orDash(module.state) : _('disabled'),
-            orDash(module.message)
+        common.fillTable(this.module_table, (status.modules || []).map(module => [
+            common.orDash(module.name),
+            module.enabled ? common.orDash(module.state) : _('disabled'),
+            common.orDash(module.message)
         ]), _('No modules'));
     },
 

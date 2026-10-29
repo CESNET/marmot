@@ -1,5 +1,8 @@
 #pragma once
 
+#include <sys/socket.h>
+
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -57,11 +60,18 @@ std::expected<FdbObservation, NeighborReject> parseFdb(std::span<const std::byte
 
 /// The source `neighbors`: the neighbour table of the kernel, as presence of devices.
 ///
-/// Dumps the table at the start, every minute, when an interface comes up and after the kernel
+/// Reads the IPv4 and IPv6 neighbour tables and the forwarding database of the bridges. The first
+/// two tell that a device with an address is alive, the last one on which port of the router a
+/// device is, which also covers a device that has no address in the tables. It dumps them one
+/// after the other at the start, every minute, when an interface comes up and after the kernel
 /// dropped events, and listens for changes in between. The Inventory drops the entries of an
 /// interface that it does not know, so the dump of the start may be lost until the interface
 /// comes up. A request that comes while a dump runs is served by one more dump when it ends. A
 /// removed entry is ignored: the Inventory ends a presence by timeout.
+///
+/// A learned FDB entry stays reachable until the ageing time of the bridge (300 s by default), and
+/// keeps the device present that long, so that the device is gone up to about 5 minutes later
+/// than the offline time. That is accepted, the FDB is a source of presence by design.
 class NeighborsSource final : public Module {
   public:
     /// How often the table is dumped again, for the entries that no event reported.
@@ -75,22 +85,34 @@ class NeighborsSource final : public Module {
     std::vector<AlertType> alertTypes() const override { return {}; }
 
   private:
-    /// Starts the dump of the IPv4 entries, the IPv6 ones follow when it ends. A dump that is
+    friend struct NeighborsSourceTest;  ///< Feeds crafted netlink messages.
+
+    /// The address families of the dumps, in the order that they run.
+    static constexpr std::array<uint8_t, 3> kDumpFamilies = {AF_INET, AF_INET6, AF_BRIDGE};
+
+    /// Starts the dump of the IPv4 entries, the next families follow when it ends. A dump that is
     /// running is not disturbed, another one follows it.
     void dump();
+    /// Asks for the dump of the family kDumpFamilies[next_family_] and moves on to the next one.
+    void requestNext();
     /// Handles one message of the socket.
     void onMessage(const NetlinkMessage& message);
+    /// Reports a neighbour entry of the family IP to the Inventory.
+    void onNeighbor(std::span<const std::byte> payload);
+    /// Reports a bridge entry to the Inventory.
+    void onFdb(std::span<const std::byte> payload);
 
     Context* context_ = nullptr;             ///< Set while running.
     std::unique_ptr<Timer> timer_;           ///< Runs dump() every kDumpInterval.
     std::unique_ptr<NetlinkSocket> socket_;  ///< Dumps and events of the kernel.
     bool dumping_ = false;            ///< A dump is running, from the IPv4 request to the end.
     TimePoint dump_started_;          ///< When the running dump started.
-    bool ipv6_pending_ = false;       ///< The IPv6 dump waits for the end of the IPv4 one.
+    size_t next_family_ = 0;          ///< The index in kDumpFamilies of the dump that waits.
     bool dump_again_ = false;         ///< A dump was requested while one ran, it starts at its end.
     Subscription interface_changed_;  ///< The InterfaceChanged subscription, empty while stopped.
     ModuleStatus status_;             ///< What status() returns, with the counters events,
-                                      ///< dumps, dumps_done, resyncs, malformed and kernel_errors.
+                                      ///< dumps, dumps_done, resyncs, fdb_entries, malformed and
+                                      ///< kernel_errors.
 };
 
 }  // namespace marmot

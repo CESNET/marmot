@@ -1,6 +1,8 @@
 #include "modules/sources/neighbors.h"
 
 #include <linux/neighbour.h>
+#include <linux/rtnetlink.h>  // NOLINT(misc-include-cleaner)
+#include <net/if.h>
 #include <sys/socket.h>
 
 #include <algorithm>
@@ -10,6 +12,7 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -18,8 +21,10 @@
 #include "core/alert_manager.h"
 #include "core/core.h"
 #include "core/inventory.h"
+#include "core/inventory_types.h"
 #include "core/module.h"
 #include "core/subject.h"
+#include "openwrt/netlink.h"
 #include "openwrt/uloop.h"
 #include "tests/support/counting_ids.h"
 #include "tests/support/manual_clock.h"
@@ -27,6 +32,15 @@
 #include "tests/support/run_loop.h"
 
 namespace marmot {
+
+/// Gives the tests the message handler of the source.
+struct NeighborsSourceTest {
+    /// Hands the source a message as if the kernel had sent it.
+    static void feed(NeighborsSource& source, uint16_t type, const std::vector<std::byte>& bytes) {
+        source.onMessage(NetlinkMessage{.type = type, .payload = bytes});
+    }
+};
+
 namespace {
 
 using std::chrono::milliseconds;
@@ -337,6 +351,40 @@ TEST_CASE("a dump requested while one runs follows it once", "[neighbors]") {
     CHECK(source.status().counters["dumps_done"] == 2);
     test::runFor(milliseconds{100});
     CHECK(source.status().counters["dumps"] == 2);
+}
+
+TEST_CASE("a bridge entry on a port attaches the device to it", "[neighbors]") {
+    Env env;
+    env.core.inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
+    setLan(env.core, true);
+    NeighborsSource source;
+    REQUIRE(source.start(env.context).has_value());
+    REQUIRE(runUntilDone(source, 1));
+    const auto lo = static_cast<int32_t>(if_nametoindex("lo"));
+    REQUIRE(lo != 0);
+    const MacAddr mac{.bytes = {0x02, 0x11, 0x11, 0x11, 0x11, 0x11}};
+
+    // The entries that say nothing, and a truncated one.
+    NeighborsSourceTest::feed(source, RTM_NEWNEIGH,
+                              fdbPayload(Fdb{.state = NUD_PERMANENT, .ifindex = lo}));
+    NeighborsSourceTest::feed(source, RTM_NEWNEIGH, std::vector<std::byte>{std::byte{kAfBridge}});
+    NeighborsSourceTest::feed(source, RTM_NEWNEIGH, {});
+    CHECK(env.core.inventory.device(mac) == nullptr);
+    CHECK(source.status().counters["fdb_entries"] == 0);
+    CHECK(source.status().counters["malformed"] == 2);
+
+    NeighborsSourceTest::feed(source, RTM_NEWNEIGH,
+                              fdbPayload(Fdb{.ifindex = lo, .master_size = 0}));
+    const Device* dev = env.core.inventory.device(mac);
+    REQUIRE(dev != nullptr);
+    const std::optional<PortRef> port = dev->attached.current();
+    REQUIRE(port.has_value());
+    CHECK(port.value_or(PortRef{}) == PortRef{.switch_id = "", .name = "lo"});
+    CHECK(source.status().counters["fdb_entries"] == 1);
+
+    // A port that has no name any more is skipped.
+    NeighborsSourceTest::feed(source, RTM_NEWNEIGH, fdbPayload(Fdb{.ifindex = 0x7ffffff0}));
+    CHECK(source.status().counters["fdb_entries"] == 1);
 }
 
 TEST_CASE("a stopped source dumps no more", "[neighbors]") {

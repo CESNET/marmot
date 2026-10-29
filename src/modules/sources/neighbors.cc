@@ -24,6 +24,7 @@
 #include "core/event_bus.h"
 #include "core/events.h"
 #include "core/module.h"
+#include "core/subject.h"
 #include "openwrt/netlink.h"
 
 namespace marmot {
@@ -160,7 +161,7 @@ void NeighborsSource::stop() {
     interface_changed_.reset();
     timer_.reset();
     socket_.reset();
-    ipv6_pending_ = false;
+    next_family_ = 0;
     dump_again_ = false;
     dumping_ = false;
     context_ = nullptr;
@@ -190,24 +191,23 @@ void NeighborsSource::dump() {
     ++status_.counters["dumps"];
     dump_started_ = now;
     dumping_ = true;
-    ipv6_pending_ = true;
-    if (const auto sent = socket_->requestDump(RTM_GETNEIGH, AF_INET, sizeof(ndmsg)); !sent) {
+    next_family_ = 0;
+    status_.message.clear();
+    requestNext();
+}
+
+void NeighborsSource::requestNext() {
+    const uint8_t family = kDumpFamilies[next_family_++];
+    if (const auto sent = socket_->requestDump(RTM_GETNEIGH, family, sizeof(ndmsg)); !sent) {
         status_.message = sent.error();
         dumping_ = false;
-    } else {
-        status_.message.clear();
     }
 }
 
 void NeighborsSource::onMessage(const NetlinkMessage& message) {
     if (message.type == NLMSG_DONE) {
-        if (ipv6_pending_) {
-            ipv6_pending_ = false;
-            if (const auto sent = socket_->requestDump(RTM_GETNEIGH, AF_INET6, sizeof(ndmsg));
-                !sent) {
-                status_.message = sent.error();
-                dumping_ = false;
-            }
+        if (next_family_ < kDumpFamilies.size()) {
+            requestNext();
         } else {
             dumping_ = false;
             ++status_.counters["dumps_done"];
@@ -221,7 +221,16 @@ void NeighborsSource::onMessage(const NetlinkMessage& message) {
         return;
     }
     ++status_.counters["events"];
-    const auto observation = parseNeighbor(message.payload);
+    // The family is the first byte of the entry, a message too short for it is malformed.
+    if (!message.payload.empty() && static_cast<uint8_t>(message.payload[0]) == AF_BRIDGE) {
+        onFdb(message.payload);
+    } else {
+        onNeighbor(message.payload);
+    }
+}
+
+void NeighborsSource::onNeighbor(std::span<const std::byte> payload) {
+    const auto observation = parseNeighbor(payload);
     if (!observation) {
         if (observation.error() == NeighborReject::kMalformed) {
             ++status_.counters["malformed"];
@@ -233,6 +242,24 @@ void NeighborsSource::onMessage(const NetlinkMessage& message) {
         return;
     }
     context_->core.inventory.neighborSeen(observation->mac, observation->ip, netdev.data());
+    status_.last_data = context_->clock.monotonicNow();
+}
+
+void NeighborsSource::onFdb(std::span<const std::byte> payload) {
+    const auto observation = parseFdb(payload);
+    if (!observation) {
+        if (observation.error() == NeighborReject::kMalformed) {
+            ++status_.counters["malformed"];
+        }
+        return;
+    }
+    std::array<char, IF_NAMESIZE> netdev{};
+    if (if_indextoname(observation->ifindex, netdev.data()) == nullptr) {
+        return;
+    }
+    ++status_.counters["fdb_entries"];
+    context_->core.inventory.fdbEntry(observation->mac,
+                                      PortRef{.switch_id = "", .name = netdev.data()});
     status_.last_data = context_->clock.monotonicNow();
 }
 

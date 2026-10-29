@@ -20,6 +20,7 @@
 #include "core/inventory.h"
 #include "core/inventory_types.h"
 #include "core/module.h"
+#include "core/series.h"
 #include "core/subject.h"
 #include "openwrt/blob.h"
 #include "openwrt/ubus.h"
@@ -91,6 +92,41 @@ TEST_CASE("get_status with missing or wrong members stays empty", "[wifi]") {
     CHECK(status.ssid.empty());
     CHECK(status.phy.empty());
     CHECK(status.freq_mhz == 0);
+}
+
+TEST_CASE("the survey gives the counters of the channel in use", "[wifi]") {
+    const auto reply = BlobBuilder::fromJson(R"({"results":[
+        {"mhz":2412,"noise":161,"active_time":1000,"busy_time":300,"busy_time_ext":0,
+         "rx_time":100,"tx_time":50},
+        {"mhz":2437,"active_time":2000,"busy_time":900}]})");
+    REQUIRE(reply.has_value());
+    const auto reading = parseSurvey(reply->view(), 2437);
+    REQUIRE(reading.has_value());
+    const WifiChannelTime channel = reading.value_or(WifiChannelTime{});
+    CHECK(channel.active_ms == 2000);
+    CHECK(channel.busy_ms == 900);
+    CHECK_FALSE(parseSurvey(reply->view(), 5180).has_value());
+}
+
+TEST_CASE("an empty survey has no channel", "[wifi]") {
+    const auto empty = BlobBuilder::fromJson(R"({"results":[]})");
+    const auto none = BlobBuilder::fromJson(R"({})");
+    REQUIRE(empty.has_value());
+    REQUIRE(none.has_value());
+    CHECK_FALSE(parseSurvey(empty->view(), 2412).has_value());
+    CHECK_FALSE(parseSurvey(none->view(), 2412).has_value());
+}
+
+TEST_CASE("the busy share is the busy time of the active time between two readings", "[wifi]") {
+    const WifiChannelTime before{.active_ms = 1000, .busy_ms = 100};
+    CHECK(busyPercent(before, {.active_ms = 3000, .busy_ms = 1100}).value_or(-1) == 50.0);
+    CHECK(busyPercent(before, {.active_ms = 2000, .busy_ms = 100}).value_or(-1) == 0.0);
+    // More busy than active time cannot be, it is cut.
+    CHECK(busyPercent(before, {.active_ms = 1100, .busy_ms = 500}).value_or(-1) == 100.0);
+    // The radio did not listen, or a counter went back.
+    CHECK_FALSE(busyPercent(before, {.active_ms = 1000, .busy_ms = 100}).has_value());
+    CHECK_FALSE(busyPercent(before, {.active_ms = 500, .busy_ms = 100}).has_value());
+    CHECK_FALSE(busyPercent(before, {.active_ms = 2000, .busy_ms = 50}).has_value());
 }
 
 /// The station of the tests.
@@ -187,6 +223,36 @@ struct Env {
         return *ap;
     }
 
+    /// Adds the object `iwinfo` of rpcd, which answers `survey` with survey_json.
+    void addIwinfo() {
+        std::vector<UbusObject::Method> methods;
+        methods.push_back({"survey", [this](const BlobView&, BlobBuilder& reply) {
+                               ++survey_calls;
+                               if (survey_status != UbusStatus::kOk) {
+                                   return survey_status;
+                               }
+                               reply = BlobBuilder::fromJson(survey_json).value_or(BlobBuilder());
+                               return UbusStatus::kOk;
+                           }});
+        iwinfo =
+            test::NotifyingUbusObject::add(*server, "iwinfo", std::move(methods)).value_or(nullptr);
+        REQUIRE(iwinfo != nullptr);
+    }
+
+    /// Makes the survey say that the channel @p freq listened for @p active ms and was busy for
+    /// @p busy ms in all.
+    void survey(uint32_t freq, uint64_t active, uint64_t busy) {
+        survey_json = R"({"results":[{"mhz":)" + std::to_string(freq) + R"(,"active_time":)" +
+                      std::to_string(active) + R"(,"busy_time":)" + std::to_string(busy) + "}]}";
+    }
+
+    /// Polls, and waits until iwinfo was asked @p total times in all and the answer was handled.
+    void pollSurvey(int total) {
+        poll();
+        Env::await([&] { return survey_calls == total; });
+        settle();
+    }
+
     /// Starts the source, which polls at once.
     void start() { REQUIRE(source.start(context).has_value()); }
 
@@ -224,6 +290,7 @@ struct Env {
     void finish() {
         source.stop();
         aps.clear();
+        iwinfo.reset();
         test::settleUbus();
     }
 
@@ -244,6 +311,10 @@ struct Env {
     Context context;                                     ///< What the source runs with.
     WifiSource source;                                   ///< Under test.
     std::map<std::string, std::unique_ptr<FakeAp>> aps;  ///< The fake objects, by netdev.
+    std::unique_ptr<test::NotifyingUbusObject> iwinfo;   ///< The fake rpcd object.
+    std::string survey_json;                             ///< The reply of survey.
+    UbusStatus survey_status = UbusStatus::kOk;          ///< How survey ends.
+    int survey_calls = 0;                                ///< How often survey was called.
 };
 
 TEST_CASE("an authorized station is reported with the name, signal and rate", "[wifi]") {
@@ -463,10 +534,12 @@ TEST_CASE("stopping the source cancels the calls in flight", "[wifi]") {
     Env env;
     FakeAp& ap = env.addAp("phy0-ap0");
     ap.clients_json = kStationJson;
+    env.addIwinfo();
+    env.survey(2412, 1000, 100);
     env.startAndWait();
     REQUIRE(env.wifi().has_value());
 
-    // The calls of the second poll are on their way when the source stops.
+    // The calls of the second poll, with the survey, are on their way when the source stops.
     env.timers.advance(WifiSource::kPollInterval);
     env.source.stop();
     settle();
@@ -475,6 +548,7 @@ TEST_CASE("stopping the source cancels the calls in flight", "[wifi]") {
     CHECK(env.counter("objects") == 0);
     CHECK_FALSE(env.wifi().has_value());
     CHECK(ap.clients_calls == 1);
+    CHECK(env.source.seriesIds().empty());
 
     // The clock moves on, so that a new reply is told from the old one.
     env.timers.advance(seconds{1});
@@ -492,6 +566,163 @@ TEST_CASE("stopping the source forgets the associations", "[wifi]") {
     env.finish();
     CHECK_FALSE(env.wifi().has_value());
     CHECK(env.source.status().state == ModuleState::kStopped);
+}
+
+/// Returns the latest value of the series @p id of the source, or -1 if it has none.
+double latest(const WifiSource& source, const std::string& id) {
+    const Series* series = source.series(id);
+    if (series == nullptr) {
+        return -1;
+    }
+    return series->last().value_or(Series::Sample{.time = {}, .value = -1}).value;
+}
+
+TEST_CASE("the channel load is the busy share between two polls", "[wifi]") {
+    Env env;
+    env.addAp("phy0-ap0");
+    env.addAp("phy0-ap1");
+    env.addIwinfo();
+    env.survey(2412, 1000, 100);
+    env.startAndWait();
+    // The first poll learns the channel, the survey follows with the second.
+    CHECK(env.survey_calls == 0);
+    CHECK(env.source.seriesIds().empty());
+
+    // Two access points are one radio, and the first reading has nothing to compare with.
+    env.pollSurvey(1);
+    CHECK(env.source.seriesIds() == std::vector<std::string>{"phy0/busy"});
+    CHECK(latest(env.source, "phy0/busy") == -1);
+
+    env.survey(2412, 11000, 2600);
+    env.pollSurvey(2);
+    CHECK(latest(env.source, "phy0/busy") == 25.0);
+    CHECK(env.source.status().message.empty());
+    CHECK(env.counter("call_failures") == 0);
+    CHECK(env.source.series("phy0/other") == nullptr);
+    CHECK(env.source.series("phy0") == nullptr);
+    CHECK(env.source.series("phy1/busy") == nullptr);
+    env.finish();
+}
+
+TEST_CASE("a channel change or a counter that went back starts the load again", "[wifi]") {
+    Env env;
+    FakeAp& ap = env.addAp("phy0-ap0");
+    env.addIwinfo();
+    env.survey(2412, 1000, 100);
+    env.startAndWait();
+    env.pollSurvey(1);
+    env.survey(2412, 2000, 600);
+    env.pollSurvey(2);
+    CHECK(latest(env.source, "phy0/busy") == 50.0);
+
+    // The radio moves to another channel. The survey asks for the channel that the status named
+    // before, so it takes two polls to compare the new one, and a reading of another channel is
+    // not compared with.
+    ap.status_json = R"({"ssid":"marmot","phy":"phy0","freq":2437})";
+    env.survey(2437, 5000, 4000);
+    env.pollSurvey(3);
+    env.pollSurvey(4);
+    CHECK(latest(env.source, "phy0/busy") == 50.0);
+    env.survey(2437, 6000, 4100);
+    env.pollSurvey(5);
+    CHECK(latest(env.source, "phy0/busy") == 10.0);
+
+    // The radio was reset, and a later reading is compared with the one after the reset.
+    env.survey(2437, 100, 10);
+    env.pollSurvey(6);
+    CHECK(latest(env.source, "phy0/busy") == 10.0);
+    env.survey(2437, 1100, 310);
+    env.pollSurvey(7);
+    CHECK(latest(env.source, "phy0/busy") == 30.0);
+
+    // A survey without the channel gives no reading, and nothing to compare with next time.
+    env.survey_json = R"({"results":[]})";
+    env.pollSurvey(8);
+    env.survey(2437, 2100, 410);
+    env.pollSurvey(9);
+    CHECK(latest(env.source, "phy0/busy") == 30.0);
+    env.finish();
+}
+
+TEST_CASE("two radios have a series each, and one without an access point loses it", "[wifi]") {
+    Env env;
+    env.addAp("phy0-ap0");
+    env.addAp("phy1-ap0", "phy1");
+    env.addIwinfo();
+    env.survey(2412, 1000, 100);
+    env.startAndWait();
+    Env::await([&] { return env.aps["phy1-ap0"]->clients_calls == 1; });
+    settle();
+    env.pollSurvey(2);
+    CHECK(env.source.seriesIds() == std::vector<std::string>{"phy0/busy", "phy1/busy"});
+
+    env.aps.erase("phy1-ap0");
+    settle();
+    env.timers.advance(WifiSource::kPollInterval);
+    CHECK(env.source.seriesIds() == std::vector<std::string>{"phy0/busy"});
+    CHECK(env.source.series("phy1/busy") == nullptr);
+    env.finish();
+}
+
+TEST_CASE("a router without iwinfo has no channel load and no failure", "[wifi]") {
+    Env env;
+    env.addAp("phy0-ap0");
+    env.startAndWait();
+    env.poll();
+    CHECK(env.source.status().message.find("iwinfo") != std::string::npos);
+    CHECK(env.source.seriesIds().empty());
+    CHECK(env.counter("call_failures") == 0);
+
+    // It shows up later, and the message goes.
+    env.addIwinfo();
+    env.survey(2412, 1000, 100);
+    env.pollSurvey(1);
+    CHECK(env.source.status().message.empty());
+    CHECK(env.source.seriesIds() == std::vector<std::string>{"phy0/busy"});
+    env.finish();
+}
+
+TEST_CASE("a survey that fails is a failure, one that is not found is a message", "[wifi]") {
+    Env env;
+    env.addAp("phy0-ap0");
+    env.addIwinfo();
+    env.survey_status = UbusStatus::kUnknownError;
+    env.startAndWait();
+    env.pollSurvey(1);
+    CHECK(env.counter("call_failures") == 1);
+    CHECK(env.source.status().message.empty());
+    CHECK(env.source.seriesIds().empty());
+
+    // iwinfo does not know the device, which says the same as no iwinfo.
+    env.survey_status = UbusStatus::kNotFound;
+    env.pollSurvey(2);
+    CHECK(env.counter("call_failures") == 1);
+    CHECK(env.source.status().message.find("iwinfo") != std::string::npos);
+
+    // The message goes with the last access point.
+    env.aps.clear();
+    settle();
+    env.timers.advance(WifiSource::kPollInterval);
+    CHECK(env.source.status().message.empty());
+    env.finish();
+}
+
+TEST_CASE("a sta-authorized asks the stations but not the survey", "[wifi]") {
+    Env env;
+    FakeAp& ap = env.addAp("phy0-ap0");
+    env.addIwinfo();
+    env.survey(2412, 1000, 100);
+    env.startAndWait();
+    env.pollSurvey(1);
+
+    const std::optional<TimePoint> before = env.source.status().last_data;
+    ap.notify("sta-authorized");
+    Env::await([&] { return env.counter("notifications") == 1; });
+    env.timers.advance(WifiSource::kAuthorizedDelay);
+    env.awaitData(before);
+    settle();
+    CHECK(env.survey_calls == 1);
+    env.finish();
 }
 
 }  // namespace

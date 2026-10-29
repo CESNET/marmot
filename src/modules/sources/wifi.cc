@@ -16,12 +16,16 @@
 #include "core/inventory.h"
 #include "core/inventory_types.h"
 #include "core/module.h"
+#include "core/series.h"
 #include "openwrt/blob.h"
 #include "openwrt/ubus.h"
 
 namespace marmot {
 
 namespace {
+
+/// What the status says when there is no channel load.
+constexpr const char* kNoChannelLoad = "no channel load from rpcd iwinfo";
 
 /// Returns the integer member @p name of @p table, or 0 if it is missing or not an integer.
 int64_t numberOf(const std::optional<BlobView>& table, std::string_view name) {
@@ -54,6 +58,32 @@ std::vector<WifiClient> parseClients(const BlobView& reply, size_t max_clients) 
         clients.push_back(client);
     }
     return clients;
+}
+
+std::optional<WifiChannelTime> parseSurvey(const BlobView& reply, uint32_t freq_mhz) {
+    const auto results = reply.find("results");
+    if (!results) {
+        return std::nullopt;
+    }
+    for (const auto& [index, entry] : results->children()) {
+        if (numberOf(entry, "mhz") != freq_mhz) {
+            continue;
+        }
+        const int64_t active = numberOf(entry, "active_time");
+        const int64_t busy = numberOf(entry, "busy_time");
+        return WifiChannelTime{.active_ms = static_cast<uint64_t>(std::max<int64_t>(active, 0)),
+                               .busy_ms = static_cast<uint64_t>(std::max<int64_t>(busy, 0))};
+    }
+    return std::nullopt;
+}
+
+std::optional<double> busyPercent(const WifiChannelTime& before, const WifiChannelTime& after) {
+    if (after.active_ms <= before.active_ms || after.busy_ms < before.busy_ms) {
+        return std::nullopt;
+    }
+    const auto busy = static_cast<double>(after.busy_ms - before.busy_ms);
+    const auto active = static_cast<double>(after.active_ms - before.active_ms);
+    return std::clamp(100.0 * busy / active, 0.0, 100.0);
 }
 
 WifiApStatus parseApStatus(const BlobView& reply) {
@@ -105,6 +135,8 @@ void WifiSource::stop() {
         }
     }
     aps_.clear();
+    radios_.clear();
+    iwinfo_message_.clear();
     authorized_pending_ = false;
     context_ = nullptr;
     status_.state = ModuleState::kStopped;
@@ -112,6 +144,7 @@ void WifiSource::stop() {
 
 ModuleStatus WifiSource::status() const {
     ModuleStatus status = status_;
+    status.message = iwinfo_message_;
     uint64_t stations = 0;
     for (const auto& [object, ap] : aps_) {
         stations += ap.stations.size();
@@ -121,6 +154,26 @@ ModuleStatus WifiSource::status() const {
     return status;
 }
 
+std::vector<std::string> WifiSource::seriesIds() const {
+    std::vector<std::string> ids;
+    ids.reserve(radios_.size());
+    for (const auto& [phy, radio] : radios_) {
+        if (radio.busy) {
+            ids.push_back(phy + "/busy");
+        }
+    }
+    return ids;
+}
+
+const Series* WifiSource::series(std::string_view id) const {
+    const size_t slash = id.rfind('/');
+    if (slash == std::string_view::npos || id.substr(slash + 1) != "busy") {
+        return nullptr;
+    }
+    const auto radio = radios_.find(std::string(id.substr(0, slash)));
+    return radio == radios_.end() || !radio->second.busy ? nullptr : &*radio->second.busy;
+}
+
 void WifiSource::forget(const std::string& object, const MacAddr& mac) {
     context_->core.inventory.wifiGone(mac, netdevOf(object));
 }
@@ -128,6 +181,7 @@ void WifiSource::forget(const std::string& object, const MacAddr& mac) {
 void WifiSource::poll() {
     timer_->start(kPollInterval);
     askAll();
+    askSurveys();
 }
 
 void WifiSource::askAll() {
@@ -142,6 +196,15 @@ void WifiSource::askAll() {
             forget(it->first, mac);
         }
         it = aps_.erase(it);
+    }
+    // A radio without an access point loses its series.
+    const auto unused = [this](const auto& radio) {
+        return std::ranges::none_of(
+            aps_, [&](const auto& ap) { return ap.second.status.phy == radio.first; });
+    };
+    std::erase_if(radios_, unused);
+    if (aps_.empty()) {
+        iwinfo_message_.clear();
     }
     for (const std::string& object : objects) {
         if (!aps_.try_emplace(object).first->second.call) {
@@ -213,6 +276,71 @@ void WifiSource::onClients(const std::string& object, UbusStatus status, const B
     }
     ap.stations = std::move(present);
     status_.last_data = context_->clock.monotonicNow();
+}
+
+void WifiSource::askSurveys() {
+    std::set<std::string> asked;
+    for (const auto& [object, ap] : aps_) {
+        const WifiApStatus& ap_status = ap.status;
+        if (ap_status.phy.empty() || ap_status.freq_mhz == 0 ||
+            !asked.insert(ap_status.phy).second) {
+            continue;
+        }
+        // Taken before the call, whose lookup may run a reply that changes the status.
+        Radio& radio = radios_[ap_status.phy];
+        if (radio.call) {
+            continue;
+        }
+        BlobBuilder arguments;
+        arguments.addString("device", netdevOf(object));
+        auto call = connection_.call(
+            "iwinfo", "survey", arguments, call_timeout_,
+            [this, phy = ap_status.phy, freq = ap_status.freq_mhz](
+                UbusStatus result, const BlobView& reply) { onSurvey(phy, freq, result, reply); });
+        if (!call) {
+            // A router without the iwinfo of rpcd has no channel load, which is no failure.
+            if (call.error() == UbusStatus::kNotFound) {
+                iwinfo_message_ = kNoChannelLoad;
+                return;
+            }
+            ++status_.counters["call_failures"];
+            continue;
+        }
+        radio.call = std::move(*call);
+    }
+}
+
+void WifiSource::onSurvey(const std::string& phy, uint32_t freq_mhz, UbusStatus status,
+                          const BlobView& reply) {
+    const auto found = radios_.find(phy);
+    if (found == radios_.end()) {
+        return;
+    }
+    Radio& radio = found->second;
+    radio.call.reset();
+    if (status == UbusStatus::kNotFound) {
+        iwinfo_message_ = kNoChannelLoad;
+        return;
+    }
+    if (status != UbusStatus::kOk) {
+        ++status_.counters["call_failures"];
+        return;
+    }
+    iwinfo_message_.clear();
+    const std::optional<WifiChannelTime> reading = parseSurvey(reply, freq_mhz);
+    // A reading of another channel has nothing to compare with.
+    const std::optional<WifiChannelTime> before =
+        radio.freq_mhz == freq_mhz ? radio.last : std::nullopt;
+    radio.freq_mhz = freq_mhz;
+    radio.last = reading;
+    // The series exists from the first survey on.
+    if (!radio.busy) {
+        radio.busy.emplace(defaultTiers());
+    }
+    const auto percent = reading && before ? busyPercent(*before, *reading) : std::nullopt;
+    if (percent) {
+        radio.busy->add(context_->clock.monotonicNow(), *percent);
+    }
 }
 
 void WifiSource::onNotify(const std::string& object, std::string_view type, const BlobView& data) {

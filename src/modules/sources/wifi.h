@@ -6,6 +6,7 @@
 #include <expected>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -15,6 +16,7 @@
 #include "core/alert_type.h"
 #include "core/clock.h"
 #include "core/module.h"
+#include "core/series.h"
 #include "core/timer.h"
 #include "openwrt/blob.h"
 #include "openwrt/ubus.h"
@@ -47,6 +49,23 @@ struct WifiApStatus {
 /// Reads the reply of `get_status`. A missing member stays empty or 0.
 WifiApStatus parseApStatus(const BlobView& reply);
 
+/// How long a radio listened to a channel and how long it found it busy, both counters in ms.
+struct WifiChannelTime {
+    uint64_t active_ms = 0;  ///< Time the radio spent on the channel.
+    uint64_t busy_ms = 0;    ///< Time the channel was busy, from any transmitter.
+};
+
+/// Reads the counters of the channel @p freq_mhz from the reply of `iwinfo survey`.
+///
+/// Returns nullopt if the reply has no entry for that channel, which is the case for an empty one.
+std::optional<WifiChannelTime> parseSurvey(const BlobView& reply, uint32_t freq_mhz);
+
+/// Returns how busy the channel was between two readings, in percent from 0 to 100.
+///
+/// Returns nullopt if a counter went back (the radio was reset) or the radio did not listen in
+/// between.
+std::optional<double> busyPercent(const WifiChannelTime& before, const WifiChannelTime& after);
+
 /// The source `wifi`: the stations that are associated with the access points of hostapd.
 ///
 /// It follows every ubus object `hostapd.<netdev>`, one for every BSS, and the netdev is the
@@ -60,6 +79,14 @@ WifiApStatus parseApStatus(const BlobView& reply);
 /// The notifications `disassoc`, `deauth`, `local-deauth` and `inactive-deauth` make the station
 /// gone at once, `sta-authorized` makes a poll follow a second later (a burst gives one poll).
 /// Other notifications are ignored, and none is answered.
+///
+/// With every regular poll it also asks `iwinfo survey` of rpcd, once for every radio (several BSS
+/// on one radio are one, found by the `phy` of their status), for how busy the channel is that the
+/// status named. The share of the time that it was busy between two polls is the series
+/// `<phy>/busy` in percent, for an hour at 10 s and for a day at 5 min. A channel change or a
+/// counter that went back starts it again. A radio has its series from its first survey on, and
+/// loses it when its last access point goes. A router without rpcd iwinfo has no such series and
+/// says so in the message.
 class WifiSource final : public Module {
   public:
     /// How often the access points are polled.
@@ -85,6 +112,8 @@ class WifiSource final : public Module {
     void stop() override;
     ModuleStatus status() const override;
     std::vector<AlertType> alertTypes() const override { return {}; }
+    std::vector<std::string> seriesIds() const override;
+    const Series* series(std::string_view id) const override;
 
   private:
     /// What is remembered of one hostapd object.
@@ -94,7 +123,15 @@ class WifiSource final : public Module {
         std::set<MacAddr> stations;      ///< The stations that the last poll reported.
     };
 
-    /// Arms the timer for the next poll and asks the objects.
+    /// What is remembered of a radio.
+    struct Radio {
+        std::unique_ptr<UbusCall> call;       ///< The open survey, if any.
+        uint32_t freq_mhz = 0;                ///< The channel that `last` was read on.
+        std::optional<WifiChannelTime> last;  ///< The last reading, none before the first.
+        std::optional<Series> busy;           ///< The busy share, none before the first survey.
+    };
+
+    /// Arms the timer for the next poll, asks the objects and the radios.
     void poll();
     /// Drops the objects that are gone and asks each one that is not asked already.
     void askAll();
@@ -104,6 +141,11 @@ class WifiSource final : public Module {
     void onStatus(const std::string& object, UbusStatus status, const BlobView& reply);
     /// Handles the reply to get_clients of @p object.
     void onClients(const std::string& object, UbusStatus status, const BlobView& reply);
+    /// Asks `iwinfo survey` for each radio that is not asked already.
+    void askSurveys();
+    /// Handles the reply to the survey of the radio @p phy at the channel @p freq_mhz.
+    void onSurvey(const std::string& phy, uint32_t freq_mhz, UbusStatus status,
+                  const BlobView& reply);
     /// Handles a notification of the object @p object.
     void onNotify(const std::string& object, std::string_view type, const BlobView& data);
     /// Forgets the Wi-Fi association of @p mac on the object @p object, unless it roamed.
@@ -119,6 +161,8 @@ class WifiSource final : public Module {
     bool authorized_pending_ = false;             ///< authorized_timer_ is armed.
     std::unique_ptr<UbusSubscriber> subscriber_;  ///< Receives the notifications of hostapd.
     std::map<std::string, AccessPoint> aps_;      ///< The objects that are followed, by name.
+    std::map<std::string, Radio> radios_;         ///< The radios of the access points, by phy.
+    std::string iwinfo_message_;                  ///< What is wrong with the survey, if anything.
     ModuleStatus status_;  ///< What status() returns, with the counters objects, stations,
                            ///< notifications and call_failures.
 };

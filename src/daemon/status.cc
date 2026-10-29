@@ -102,6 +102,7 @@ void addFileHealth(BlobBuilder& out, std::string_view key, const FileHealth& hea
     out.addString("load", loadStateName(health.load));
     out.addString("detail", health.detail);
     out.addInt64("records_skipped", static_cast<int64_t>(health.records_skipped));
+    out.addString("write_error", health.write_error);
 }
 
 /// Adds an array @p key of strings.
@@ -220,8 +221,18 @@ std::vector<std::string> collectWarnings(const StatusInput& input) {
     }
     warnings.insert(warnings.end(), input.config.warnings.begin(), input.config.warnings.end());
     warnings.insert(warnings.end(), input.modules.errors.begin(), input.modules.errors.end());
-    if (input.persistence.user.load == LoadState::kCorrupt) {
-        warnings.emplace_back("the user file was damaged, see persistence");
+    if (input.persistence.storage == StorageState::kReady) {
+        const auto warn = [&](const std::string& name, const FileHealth& health) {
+            if (health.load == LoadState::kCorrupt) {
+                warnings.push_back("the " + name + " file was damaged, see persistence");
+            }
+            if (!health.write_error.empty()) {
+                warnings.push_back("cannot save " + name + ".jsonl: " + health.write_error);
+            }
+        };
+        warn("user", input.persistence.user);
+        warn("inventory", input.persistence.inventory);
+        warn("alerts", input.persistence.alerts);
     }
     return warnings;
 }

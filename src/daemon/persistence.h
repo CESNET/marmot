@@ -42,6 +42,8 @@ struct FileHealth {
     LoadState load = LoadState::kNotLoaded;  ///< How it was loaded.
     std::string detail;                      ///< Why the file was not used, if it was not.
     uint64_t records_skipped = 0;            ///< Lines and records that were bad or over a limit.
+    /// Why the last write of the file failed or was skipped, empty after a success.
+    std::string write_error;
 };
 
 /// What the persistence reports for the `status` call.
@@ -228,8 +230,9 @@ class Persistence {
     BlobBuilder timedHeader() const;
     /// Tells whether files with times may be written.
     bool canWriteTimed() const { return state_ == StorageState::kReady && core_.wallTimeUsable(); }
-    /// Writes one file through @p fill, with the checks and the bookkeeping.
-    bool writeFile(const std::string& name, const WriteFn& fill);
+    /// Writes the file @p name, whose health is @p health, through @p fill, with the checks and
+    /// the bookkeeping.
+    bool writeFile(const std::string& name, FileHealth& health, const WriteFn& fill);
     /// Writes `user.jsonl`. Returns whether it was written.
     bool saveUser();
     /// Writes `inventory.jsonl`. Returns whether it was written.

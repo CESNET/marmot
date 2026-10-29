@@ -276,6 +276,33 @@ TEST_CASE("the warnings gather time, storage, configuration and plugin problems"
     CHECK(text.find("plugin x.so") != std::string::npos);
 }
 
+TEST_CASE("a file that cannot be written or was damaged is a warning", "[status]") {
+    Fixture f;
+    f.config.warnings.clear();
+    f.health.inventory.write_error = "not enough free space for inventory.jsonl";
+    f.health.alerts.load = LoadState::kCorrupt;
+    f.health.user.load = LoadState::kCorrupt;
+    const BlobBuilder status = f.build();
+    CHECK(stringAt(status.view(), {"persistence", "inventory", "write_error"}) ==
+          "not enough free space for inventory.jsonl");
+    CHECK(stringAt(status.view(), {"persistence", "alerts", "write_error"}).empty());
+    const std::string text = status.toJson();
+    CHECK(itemsAt(status.view(), {"warnings"}).size() == 3);
+    CHECK(text.find("cannot save inventory.jsonl: not enough free space") != std::string::npos);
+    CHECK(text.find("the alerts file was damaged, see persistence") != std::string::npos);
+    CHECK(text.find("the user file was damaged, see persistence") != std::string::npos);
+}
+
+TEST_CASE("a damaged inventory file is a warning", "[status]") {
+    Fixture f;
+    f.config.warnings.clear();
+    f.health.inventory.load = LoadState::kCorrupt;
+    const BlobBuilder status = f.build();
+    CHECK(itemsAt(status.view(), {"warnings"}).size() == 1);
+    CHECK(status.toJson().find("the inventory file was damaged, see persistence") !=
+          std::string::npos);
+}
+
 TEST_CASE("a healthy daemon has no warnings", "[status]") {
     Fixture f;
     f.config.warnings.clear();

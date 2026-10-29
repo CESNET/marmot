@@ -522,7 +522,7 @@ void Persistence::resolveOrphans(const std::set<AlertType>& module_types) {
     });
 }
 
-bool Persistence::writeFile(const std::string& name, const WriteFn& fill) {
+bool Persistence::writeFile(const std::string& name, FileHealth& health, const WriteFn& fill) {
     const std::string path = config_.dir + "/" + name;
     // The new file is assumed to be about as big as the old one. The free space does not count the
     // old one, so what is added is a reserve, because some filesystems (jffs2) report the free
@@ -533,11 +533,13 @@ bool Persistence::writeFile(const std::string& name, const WriteFn& fill) {
     if (!stats) {
         ++health_.write_failures;
         health_.last_error = stats.error();
+        health.write_error = stats.error();
         return false;
     }
     if (stats->free_bytes < required) {
         ++health_.writes_skipped;
         health_.last_error = "not enough free space for " + name;
+        health.write_error = health_.last_error;
         return false;
     }
     auto writer = JsonlWriter::create(path);
@@ -549,9 +551,11 @@ bool Persistence::writeFile(const std::string& name, const WriteFn& fill) {
     if (!result) {
         ++health_.write_failures;
         health_.last_error = result.error();
+        health.write_error = result.error();
         return false;
     }
     ++health_.writes;
+    health.write_error.clear();
     return true;
 }
 
@@ -559,34 +563,37 @@ bool Persistence::saveUser() {
     if (!userWritable()) {
         return false;
     }
-    return writeFile("user.jsonl", [&](JsonlWriter& writer) -> std::expected<void, std::string> {
-        if (auto done = writer.append(newJsonlHeader()); !done) {
-            return done;
-        }
-        // The user's data has no budget. A record over the line limit is left out, because it
-        // could not be read back, but no valid record is that long.
-        const auto add = [&](const BlobBuilder& record) -> std::expected<void, std::string> {
-            const auto written = writer.appendWithin(record, std::numeric_limits<uint64_t>::max());
-            return written ? std::expected<void, std::string>{} : std::unexpected(written.error());
-        };
-        for (const auto& [mac, annotation] : core_.inventory.annotations()) {
-            BlobBuilder record;
-            record.addString("type", "annotation");
-            toBlob(mac, annotation, record);
-            if (auto done = add(record); !done) {
+    return writeFile(
+        "user.jsonl", health_.user, [&](JsonlWriter& writer) -> std::expected<void, std::string> {
+            if (auto done = writer.append(newJsonlHeader()); !done) {
                 return done;
             }
-        }
-        for (const IgnoreRule& rule : core_.alerts.ignoreRules()) {
-            BlobBuilder record;
-            record.addString("type", "ignore");
-            toBlob(rule, record);
-            if (auto done = add(record); !done) {
-                return done;
+            // The user's data has no budget. A record over the line limit is left out, because it
+            // could not be read back, but no valid record is that long.
+            const auto add = [&](const BlobBuilder& record) -> std::expected<void, std::string> {
+                const auto written =
+                    writer.appendWithin(record, std::numeric_limits<uint64_t>::max());
+                return written ? std::expected<void, std::string>{}
+                               : std::unexpected(written.error());
+            };
+            for (const auto& [mac, annotation] : core_.inventory.annotations()) {
+                BlobBuilder record;
+                record.addString("type", "annotation");
+                toBlob(mac, annotation, record);
+                if (auto done = add(record); !done) {
+                    return done;
+                }
             }
-        }
-        return {};
-    });
+            for (const IgnoreRule& rule : core_.alerts.ignoreRules()) {
+                BlobBuilder record;
+                record.addString("type", "ignore");
+                toBlob(rule, record);
+                if (auto done = add(record); !done) {
+                    return done;
+                }
+            }
+            return {};
+        });
 }
 
 bool Persistence::saveInventory() {
@@ -594,7 +601,8 @@ bool Persistence::saveInventory() {
         return false;
     }
     return writeFile(
-        "inventory.jsonl", [&](JsonlWriter& writer) -> std::expected<void, std::string> {
+        "inventory.jsonl", health_.inventory,
+        [&](JsonlWriter& writer) -> std::expected<void, std::string> {
             health_.devices_left_out = 0;
             health_.ports_left_out = 0;
             health_.interfaces_left_out = 0;
@@ -645,24 +653,25 @@ bool Persistence::saveAlerts() {
     if (!canWriteTimed()) {
         return false;
     }
-    return writeFile("alerts.jsonl", [&](JsonlWriter& writer) -> std::expected<void, std::string> {
-        health_.alerts_left_out = 0;
-        if (auto done = writer.append(timedHeader()); !done) {
-            return done;
-        }
-        // Open alerts first, then the others, newest first.
-        std::vector<const Alert*> alerts;
-        core_.alerts.alerts().forEach(
-            [&](uint64_t, const Alert& alert) { alerts.push_back(&alert); });
-        std::ranges::stable_sort(alerts, [](const Alert* a, const Alert* b) {
-            return isOpen(*a) != isOpen(*b) ? isOpen(*a) : openedLater(*a, *b);
-        });
-        BudgetedWriter out(writer, alerts_budget_);
-        const auto fill = [&](const Alert& item, BlobBuilder& record) {
-            toBlob(item, clock_, record);
-        };
-        return addRecords(out, alerts, "alert", fill, health_.alerts_left_out);
-    });
+    return writeFile("alerts.jsonl", health_.alerts,
+                     [&](JsonlWriter& writer) -> std::expected<void, std::string> {
+                         health_.alerts_left_out = 0;
+                         if (auto done = writer.append(timedHeader()); !done) {
+                             return done;
+                         }
+                         // Open alerts first, then the others, newest first.
+                         std::vector<const Alert*> alerts;
+                         core_.alerts.alerts().forEach(
+                             [&](uint64_t, const Alert& alert) { alerts.push_back(&alert); });
+                         std::ranges::stable_sort(alerts, [](const Alert* a, const Alert* b) {
+                             return isOpen(*a) != isOpen(*b) ? isOpen(*a) : openedLater(*a, *b);
+                         });
+                         BudgetedWriter out(writer, alerts_budget_);
+                         const auto fill = [&](const Alert& item, BlobBuilder& record) {
+                             toBlob(item, clock_, record);
+                         };
+                         return addRecords(out, alerts, "alert", fill, health_.alerts_left_out);
+                     });
 }
 
 void Persistence::snapshot() {

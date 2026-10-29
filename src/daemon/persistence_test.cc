@@ -787,6 +787,48 @@ TEST_CASE("a full disk skips the write and keeps the files", "[persistence]") {
     CHECK_FALSE(exists(dir.file("inventory.jsonl.tmp")));
 }
 
+TEST_CASE("the files tell why their last write failed until one succeeds", "[persistence]") {
+    const test::TempDir dir;
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    node.core.onWallTimeUsable();
+    node.persistence.flush();
+    CHECK(node.persistence.health().inventory.write_error.empty());
+    CHECK(node.persistence.health().alerts.write_error.empty());
+
+    node.options.fs.free_bytes = 1000;
+    node.persistence.flush();
+    CHECK(node.persistence.health().inventory.write_error.find("free space") != std::string::npos);
+    CHECK(node.persistence.health().alerts.write_error.find("free space") != std::string::npos);
+
+    node.options.fs.free_bytes = kGiB;
+    node.persistence.flush();
+    CHECK(node.persistence.health().inventory.write_error.empty());
+    CHECK(node.persistence.health().alerts.write_error.empty());
+    // The counters and the last error are cumulative.
+    CHECK(node.persistence.health().writes_skipped == 2);
+    CHECK_FALSE(node.persistence.health().last_error.empty());
+}
+
+TEST_CASE("a write that fails for one file is not hidden by the success of another",
+          "[persistence]") {
+    const test::TempDir dir;
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    node.core.onWallTimeUsable();
+    // The temporary file of the alerts cannot be created.
+    REQUIRE(mkdir(dir.file("alerts.jsonl.tmp").c_str(), 0755) == 0);
+    node.persistence.flush();
+    CHECK(node.persistence.health().inventory.write_error.empty());
+    CHECK_FALSE(node.persistence.health().alerts.write_error.empty());
+    CHECK(node.persistence.health().write_failures == 1);
+    CHECK(node.persistence.health().user.write_error.empty());
+
+    REQUIRE(rmdir(dir.file("alerts.jsonl.tmp").c_str()) == 0);
+    node.persistence.flush();
+    CHECK(node.persistence.health().alerts.write_error.empty());
+}
+
 TEST_CASE("room for the new file and the current one is needed, not for the whole budget",
           "[persistence]") {
     const test::TempDir dir;

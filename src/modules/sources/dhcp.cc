@@ -13,6 +13,7 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 #include "core/address.h"
 #include "core/clock.h"
@@ -34,6 +35,43 @@ constexpr size_t kLeaseFields = 5;
 std::string valueOf(std::string_view field) {
     return field == "*" ? std::string() : std::string(field);
 }
+
+/// Returns the value of the hexadecimal digit @p digit, or nullopt if it is none.
+std::optional<uint8_t> hexValue(char digit) {
+    if (digit >= '0' && digit <= '9') {
+        return static_cast<uint8_t>(digit - '0');
+    }
+    if (digit >= 'a' && digit <= 'f') {
+        return static_cast<uint8_t>(digit - 'a' + 10);
+    }
+    if (digit >= 'A' && digit <= 'F') {
+        return static_cast<uint8_t>(digit - 'A' + 10);
+    }
+    return std::nullopt;
+}
+
+/// Decodes the hexadecimal text @p text, or returns nothing if it is not hexadecimal or odd.
+std::optional<std::vector<uint8_t>> decodeHex(std::string_view text) {
+    if (text.size() % 2 != 0) {
+        return std::nullopt;
+    }
+    std::vector<uint8_t> bytes;
+    bytes.reserve(text.size() / 2);
+    for (size_t i = 0; i < text.size(); i += 2) {
+        const auto high = hexValue(text[i]);
+        const auto low = hexValue(text[i + 1]);
+        if (!high || !low) {
+            return std::nullopt;
+        }
+        bytes.push_back(static_cast<uint8_t>(*high << 4U | *low));
+    }
+    return bytes;
+}
+
+/// The size of a DUID-LLT for Ethernet: type, hardware type, time, address.
+constexpr size_t kDuidLltBytes = 14;
+/// The size of a DUID-LL for Ethernet: type, hardware type, address.
+constexpr size_t kDuidLlBytes = 10;
 
 }  // namespace
 
@@ -68,6 +106,76 @@ std::optional<LeaseLine> parseLeaseLine(std::string_view line) {
     return lease;
 }
 
+std::optional<MacAddr> macFromDuid(std::string_view duid) {
+    const auto bytes = decodeHex(duid);
+    if (!bytes || bytes->size() < kDuidLlBytes) {
+        return std::nullopt;
+    }
+    const std::vector<uint8_t>& raw = *bytes;
+    const unsigned type = (unsigned{raw[0]} << 8U) | raw[1];
+    const unsigned hardware = (unsigned{raw[2]} << 8U) | raw[3];
+    const bool is_llt = type == 1 && raw.size() == kDuidLltBytes;
+    const bool is_ll = type == 3 && raw.size() == kDuidLlBytes;
+    if (hardware != 1 || (!is_llt && !is_ll)) {
+        return std::nullopt;
+    }
+    MacAddr mac;
+    std::copy(raw.end() - static_cast<std::ptrdiff_t>(mac.bytes.size()), raw.end(),
+              mac.bytes.begin());
+    return mac;
+}
+
+namespace {
+
+/// Adds a lease for each address of the lease @p entry to @p leases, which stops at @p max_leases.
+void appendLeases(const BlobView& entry, size_t max_leases, std::vector<Dhcpv6Lease>& leases) {
+    const auto addresses = entry.find("ipv6-addr");
+    if (!addresses) {
+        return;
+    }
+    const auto duid = entry.find("duid");
+    const auto host = entry.find("hostname");
+    const auto valid = entry.find("valid");
+    Dhcpv6Lease lease;
+    lease.mac = macFromDuid(duid ? duid->asString().value_or("") : "");
+    lease.hostname = std::string(host ? host->asString().value_or("") : "");
+    // The lifetime is a 32 bit number in odhcpd, and the largest one means for ever, which comes
+    // here as -1.
+    const int64_t seconds = valid ? valid->asInt64().value_or(0) : 0;
+    lease.valid_seconds =
+        seconds < 0
+            ? std::chrono::duration_cast<std::chrono::seconds>(DhcpSource::kInfiniteLease).count()
+            : seconds;
+    for (const auto& [position, item] : addresses->children()) {
+        const auto address = item.find("address");
+        const auto ip = IpAddr::parse(address ? address->asString().value_or("") : "");
+        if (ip && ip->v6 && leases.size() < max_leases) {
+            lease.ip = *ip;
+            leases.push_back(lease);
+        }
+    }
+}
+
+}  // namespace
+
+std::vector<Dhcpv6Lease> parseIpv6Leases(const BlobView& reply, size_t max_leases) {
+    std::vector<Dhcpv6Lease> leases;
+    const auto devices = reply.find("device");
+    if (!devices) {
+        return leases;
+    }
+    for (const auto& [device_name, device] : devices->children()) {
+        const auto list = device.find("leases");
+        if (!list) {
+            continue;
+        }
+        for (const auto& [index, entry] : list->children()) {
+            appendLeases(entry, max_leases, leases);
+        }
+    }
+    return leases;
+}
+
 std::expected<void, std::string> DhcpSource::start(Context& context) {
     auto subscriber =
         UbusSubscriber::create(connection_, "dnsmasq",
@@ -92,19 +200,21 @@ void DhcpSource::reload(const ModuleConfig& /*config*/) {}
 
 void DhcpSource::stop() {
     ack_timer_.reset();
+    call_.reset();
     timer_.reset();
     subscriber_.reset();
     ack_pending_ = false;
     first_read_ = true;
     expiries_.clear();
     file_message_.clear();
+    odhcpd_message_.clear();
     context_ = nullptr;
     status_.state = ModuleState::kStopped;
 }
 
 ModuleStatus DhcpSource::status() const {
     ModuleStatus status = status_;
-    status.message = file_message_;
+    status.message = file_message_.empty() ? odhcpd_message_ : file_message_;
     status.counters["leases"] = expiries_.size();
     return status;
 }
@@ -112,6 +222,58 @@ ModuleStatus DhcpSource::status() const {
 void DhcpSource::poll() {
     timer_->start(kPollInterval);
     readLeases();
+    askOdhcpd();
+}
+
+void DhcpSource::askOdhcpd() {
+    if (call_) {
+        return;
+    }
+    auto call = connection_.call(
+        "dhcp", "ipv6leases", BlobBuilder(), kCallTimeout,
+        [this](UbusStatus status, const BlobView& reply) { onLeases(status, reply); });
+    if (!call) {
+        // A router without odhcpd has no DHCPv6 leases, which is no failure and no message,
+        // the counter v6_leases says it.
+        if (call.error() != UbusStatus::kNotFound) {
+            ++status_.counters["call_failures"];
+            odhcpd_message_ = "cannot ask odhcpd";
+        }
+        return;
+    }
+    call_ = std::move(*call);
+}
+
+void DhcpSource::onLeases(UbusStatus status, const BlobView& reply) {
+    call_.reset();
+    if (status != UbusStatus::kOk) {
+        ++status_.counters["call_failures"];
+        odhcpd_message_ = status == UbusStatus::kTimeout ? "odhcpd did not answer in time"
+                                                         : "odhcpd refused the question";
+        return;
+    }
+    odhcpd_message_.clear();
+    const TimePoint now = context_->clock.monotonicNow();
+    uint64_t count = 0;
+    for (const Dhcpv6Lease& lease : parseIpv6Leases(reply, kMaxLeases)) {
+        ++count;
+        // The owner of the address is right, the hardware address of a DUID may be stale or cloned.
+        const std::optional<MacAddr> owner = context_->core.inventory.owner(lease.ip);
+        const std::optional<MacAddr> mac = owner ? owner : lease.mac;
+        if (!mac) {
+            continue;
+        }
+        const int64_t longest =
+            std::chrono::duration_cast<std::chrono::seconds>(kInfiniteLease).count();
+        const Duration valid = std::chrono::seconds(std::min(lease.valid_seconds, longest));
+        context_->core.inventory.leaseSeen(*mac, LeaseObservation{.ip = lease.ip,
+                                                                  .hostname = lease.hostname,
+                                                                  .client_id = "",
+                                                                  .expires = now + valid,
+                                                                  .observed = false});
+    }
+    status_.counters["v6_leases"] = count;
+    status_.last_data = now;
 }
 
 void DhcpSource::onNotify(std::string_view type) {

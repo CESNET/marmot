@@ -5,6 +5,8 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -68,6 +70,60 @@ TEST_CASE("a line that is not an IPv4 lease gives nothing", "[dhcp]") {
     CHECK_FALSE(parseLeaseLine("1793000000 02:5a:11:22:33:44 300.1.1.1 host *").has_value());
 }
 
+TEST_CASE("a DUID of type 1 or 3 for Ethernet holds the hardware address", "[dhcp]") {
+    const auto llt = macFromDuid("000100012a3b4c5d025a11223344");
+    REQUIRE(llt.has_value());
+    CHECK(llt.value_or(MacAddr{}).toString() == "02:5a:11:22:33:44");
+    const auto ll = macFromDuid("00030001025A11223344");
+    REQUIRE(ll.has_value());
+    CHECK(ll.value_or(MacAddr{}).toString() == "02:5a:11:22:33:44");
+}
+
+TEST_CASE("any other DUID holds no hardware address", "[dhcp]") {
+    CHECK_FALSE(macFromDuid("").has_value());
+    // Type 2 (enterprise number), hardware type 6, a wrong length, and not hexadecimal.
+    CHECK_FALSE(macFromDuid("00020001025a11223344").has_value());
+    CHECK_FALSE(macFromDuid("00030006025a11223344").has_value());
+    CHECK_FALSE(macFromDuid("00030001025a112233").has_value());
+    CHECK_FALSE(macFromDuid("00030001025a1122334455").has_value());
+    CHECK_FALSE(macFromDuid("000100012a3b4c5d025a1122334").has_value());
+    CHECK_FALSE(macFromDuid("00030001025a1122334g").has_value());
+}
+
+TEST_CASE("the reply of odhcpd gives a lease for each address", "[dhcp]") {
+    const auto reply = BlobBuilder::fromJson(R"({"device":{
+        "br-lan":{"leases":[
+            {"duid":"00030001025a11223344","iaid":1,"hostname":"phone","valid":3000,
+             "ipv6-addr":[{"address":"fd00::5"},{"address":"fd00::6"}]},
+            {"duid":"00030001025a11223355","valid":100,
+             "ipv6-prefix":[{"address":"fd00:1::","prefix-length":60}]},
+            {"duid":"zz","valid":-1,"ipv6-addr":[{"address":"fd00::7"},{"address":"nonsense"},
+                                                   {"address":"192.168.1.5"},{}]}]},
+        "guest":{"leases":[{"ipv6-addr":[{"address":"fd00:2::5"}]}]},
+        "wan":{}}})");
+    REQUIRE(reply.has_value());
+    const std::vector<Dhcpv6Lease> leases = parseIpv6Leases(reply->view(), 100);
+    REQUIRE(leases.size() == 4);
+    CHECK(leases[0].ip.toString() == "fd00::5");
+    CHECK(leases[0].hostname == "phone");
+    CHECK(leases[0].valid_seconds == 3000);
+    CHECK(leases[0].mac.value_or(MacAddr{}).toString() == "02:5a:11:22:33:44");
+    CHECK(leases[1].ip.toString() == "fd00::6");
+    CHECK(leases[2].ip.toString() == "fd00::7");
+    CHECK_FALSE(leases[2].mac.has_value());
+    // The largest lifetime of odhcpd, which comes as -1, is for ever.
+    CHECK(leases[2].valid_seconds ==
+          std::chrono::duration_cast<std::chrono::seconds>(DhcpSource::kInfiniteLease).count());
+    CHECK(leases[3].ip.toString() == "fd00:2::5");
+    CHECK(parseIpv6Leases(reply->view(), 2).size() == 2);
+}
+
+TEST_CASE("a reply without devices gives no leases", "[dhcp]") {
+    const auto reply = BlobBuilder::fromJson(R"({"other":1})");
+    REQUIRE(reply.has_value());
+    CHECK(parseIpv6Leases(reply->view(), 100).empty());
+}
+
 /// The wall time at which the tests start, in seconds since the epoch.
 constexpr int64_t kWallStart = 1'000'000;
 
@@ -96,7 +152,8 @@ struct Env {
             InterfaceState{.network = "lan",
                            .device = "br-lan",
                            .up = true,
-                           .prefixes = {IpPrefix::parse("192.168.1.1/24").value_or(IpPrefix{})},
+                           .prefixes = {IpPrefix::parse("192.168.1.1/24").value_or(IpPrefix{}),
+                                        IpPrefix::parse("fd00::1/64").value_or(IpPrefix{})},
                            .members = {}});
     }
 
@@ -105,6 +162,19 @@ struct Env {
     void lease(int64_t expiry, const std::string& hostname = "laptop") const {
         dir.write("dhcp.leases", std::to_string(kWallStart + expiry) +
                                      " 02:5a:11:22:33:44 192.168.1.200 " + hostname + " *\n");
+    }
+
+    /// Serves `dhcp ipv6leases` with @p json on the server, and counts the calls.
+    void serveLeases(const std::string& json) {
+        std::vector<UbusObject::Method> methods;
+        methods.push_back({"ipv6leases", [this, json](const BlobView&, BlobBuilder& reply) {
+                               ++calls;
+                               auto built = BlobBuilder::fromJson(json);
+                               reply = std::move(built).value_or(BlobBuilder());
+                               return UbusStatus::kOk;
+                           }});
+        odhcpd = UbusObject::add(*server, "dhcp", std::move(methods)).value_or(nullptr);
+        REQUIRE(odhcpd != nullptr);
     }
 
     /// Makes the device of the client known, as the neighbour table would.
@@ -131,6 +201,7 @@ struct Env {
     void finish() {
         source.stop();
         dnsmasq.reset();
+        odhcpd.reset();
         test::settleUbus();
     }
 
@@ -152,6 +223,8 @@ struct Env {
     Context context;                                     ///< What the source runs with.
     DhcpSource source;                                   ///< Under test.
     std::unique_ptr<test::NotifyingUbusObject> dnsmasq;  ///< The fake dnsmasq.
+    std::unique_ptr<UbusObject> odhcpd;                  ///< The fake odhcpd.
+    int calls = 0;                                       ///< How often the leases were asked for.
 };
 
 TEST_CASE("the first read does not mark presence", "[dhcp]") {
@@ -302,6 +375,7 @@ TEST_CASE("a lease that ends beyond ten years is cut to ten years", "[dhcp]") {
 
 TEST_CASE("a lease file that cannot be read is counted and the source recovers", "[dhcp]") {
     Env env;
+    env.serveLeases(R"({"device":{}})");
     env.start();
     CHECK(env.counter("read_failures") == 1);
     CHECK(env.source.status().message == "cannot read " + env.dir.file("dhcp.leases"));
@@ -326,6 +400,105 @@ TEST_CASE("the first read after a restart is not presence", "[dhcp]") {
     env.start();
     CHECK(env.core.inventory.devices().size() == 0);
     CHECK(env.counter("observed") == 0);
+    env.finish();
+}
+
+/// The reply of odhcpd with one lease of the client of the tests, for the DUID @p duid.
+std::string v6Reply(const std::string& duid) {
+    return R"({"device":{"br-lan":{"leases":[{"duid":")" + duid +
+           R"(","hostname":"phone","valid":3000,"ipv6-addr":[{"address":"fd00::5"}]}]}}})";
+}
+
+TEST_CASE("a DHCPv6 lease updates the known device without marking presence", "[dhcp]") {
+    Env env;
+    env.knowClient();
+    env.dir.write("dhcp.leases", "");
+    env.serveLeases(v6Reply("00030001025a11223344"));
+    const TimePoint seen = env.core.inventory.device(kClient)->last_seen;
+    env.clock.advance(seconds{30});
+    env.start();
+    test::runFor(milliseconds{200});
+
+    CHECK(env.calls == 1);
+    CHECK(env.counter("v6_leases") == 1);
+    CHECK(env.source.status().message.empty());
+    const Device* device = env.core.inventory.device(kClient);
+    const IpAddr address = IpAddr::parse("fd00::5").value_or(IpAddr{});
+    CHECK(device->leases.find(address) != nullptr);
+    CHECK(device->last_seen == seen);
+    CHECK_FALSE(device->lease.has_value());
+    CHECK(env.core.inventory.displayName(kClient) == "phone");
+    CHECK_FALSE(env.core.inventory.owner(address).has_value());
+
+    env.timers.advance(DhcpSource::kPollInterval);
+    test::runFor(milliseconds{200});
+    CHECK(env.calls == 2);
+    env.finish();
+}
+
+TEST_CASE("a DHCPv6 lease of an unknown device is skipped", "[dhcp]") {
+    Env env;
+    env.dir.write("dhcp.leases", "");
+    env.serveLeases(v6Reply("00030001025a11223344"));
+    env.start();
+    test::runFor(milliseconds{200});
+    CHECK(env.counter("v6_leases") == 1);
+    CHECK(env.core.inventory.devices().size() == 0);
+    env.finish();
+}
+
+TEST_CASE("a DHCPv6 lease without a hardware address goes to the owner of the address", "[dhcp]") {
+    Env env;
+    env.knowClient();
+    env.core.inventory.neighborSeen(kClient, IpAddr::parse("fd00::5").value_or(IpAddr{}), "br-lan");
+    env.dir.write("dhcp.leases", "");
+    env.serveLeases(v6Reply("0002000000090102"));
+    env.start();
+    test::runFor(milliseconds{200});
+    CHECK(env.core.inventory.displayName(kClient) == "phone");
+    CHECK(env.core.inventory.device(kClient)->leases.find(
+              IpAddr::parse("fd00::5").value_or(IpAddr{})) != nullptr);
+    env.finish();
+}
+
+TEST_CASE("a DHCPv6 lease goes to the owner of the address, not to the DUID", "[dhcp]") {
+    Env env;
+    env.knowClient();
+    const MacAddr other = MacAddr::parse("02:5a:11:22:33:55").value_or(MacAddr{});
+    env.core.inventory.neighborSeen(other, IpAddr::parse("fd00::5").value_or(IpAddr{}), "br-lan");
+    env.dir.write("dhcp.leases", "");
+    env.serveLeases(v6Reply("00030001025a11223344"));
+    env.start();
+    test::runFor(milliseconds{200});
+    const IpAddr address = IpAddr::parse("fd00::5").value_or(IpAddr{});
+    CHECK(env.core.inventory.device(other)->leases.find(address) != nullptr);
+    CHECK(env.core.inventory.device(kClient)->leases.find(address) == nullptr);
+    env.finish();
+}
+
+TEST_CASE("a router without odhcpd gets neither a message nor a failure", "[dhcp]") {
+    Env env;
+    env.dir.write("dhcp.leases", "");
+    env.start();
+    CHECK(env.source.status().message.empty());
+    CHECK(env.counter("v6_leases") == 0);
+    CHECK(env.counter("call_failures") == 0);
+    env.finish();
+}
+
+TEST_CASE("an odhcpd that refuses the question is counted", "[dhcp]") {
+    Env env;
+    env.dir.write("dhcp.leases", "");
+    std::vector<UbusObject::Method> methods;
+    methods.push_back({"ipv6leases", [](const BlobView&, BlobBuilder&) {
+                           return UbusStatus::kPermissionDenied;
+                       }});
+    env.odhcpd = UbusObject::add(*env.server, "dhcp", std::move(methods)).value_or(nullptr);
+    REQUIRE(env.odhcpd != nullptr);
+    env.start();
+    test::runFor(milliseconds{200});
+    CHECK(env.counter("call_failures") == 1);
+    CHECK(env.source.status().message == "odhcpd refused the question");
     env.finish();
 }
 

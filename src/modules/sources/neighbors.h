@@ -125,6 +125,8 @@ class NeighborsSource final : public Module {
     /// Starts the dump of the IPv4 entries, the next families follow when it ends. A dump that is
     /// running is not disturbed, another one follows it.
     void dump();
+    /// Probes the important devices that were not seen for a while, see probeTargets().
+    void probe();
     /// Asks for the dump of the family kDumpFamilies[next_family_] and moves on to the next one.
     void requestNext();
     /// Handles one message of the socket.
@@ -143,8 +145,8 @@ class NeighborsSource final : public Module {
     bool dump_again_ = false;         ///< A dump was requested while one ran, it starts at its end.
     Subscription interface_changed_;  ///< The InterfaceChanged subscription, empty while stopped.
     ModuleStatus status_;             ///< What status() returns, with the counters events,
-                                      ///< dumps, dumps_done, resyncs, fdb_entries, malformed and
-                                      ///< kernel_errors.
+                           ///< dumps, dumps_done, resyncs, fdb_entries, probes, malformed and
+                           ///< kernel_errors.
 };
 
 }  // namespace marmot

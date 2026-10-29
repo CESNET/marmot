@@ -201,7 +201,10 @@ std::expected<void, std::string> NeighborsSource::start(Context& context) {
     context_ = &context;
     socket_ = std::move(*socket);
     status_.state = ModuleState::kRunning;
-    timer_ = context.timers.create([this] { dump(); });
+    timer_ = context.timers.create([this] {
+        probe();
+        dump();
+    });
     // The entries of an interface that is not known yet are dropped, so the table is read again
     // when one comes up.
     interface_changed_ =
@@ -253,6 +256,22 @@ void NeighborsSource::dump() {
     next_family_ = 0;
     status_.message.clear();
     requestNext();
+}
+
+void NeighborsSource::probe() {
+    const TimePoint now = context_->clock.monotonicNow();
+    for (const ProbeTarget& target : probeTargets(context_->core.inventory, now)) {
+        const unsigned ifindex = if_nametoindex(target.netdev.c_str());
+        if (ifindex == 0) {
+            continue;
+        }
+        // A refusal of the kernel comes back as an error message, which is counted.
+        const auto sent = socket_->send(RTM_NEWNEIGH, NLM_F_REQUEST | NLM_F_CREATE,
+                                        probeRequest(target.ip, ifindex));
+        if (sent) {
+            ++status_.counters["probes"];
+        }
+    }
 }
 
 void NeighborsSource::requestNext() {

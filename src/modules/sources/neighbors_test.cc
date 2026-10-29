@@ -572,6 +572,32 @@ TEST_CASE("a bridge entry on a port attaches the device to it", "[neighbors]") {
     CHECK(source.status().counters["fdb_entries"] == 1);
 }
 
+TEST_CASE("the timer probes an important device that was not seen for a while", "[neighbors]") {
+    Env env;
+    env.core.inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
+    env.core.inventory.interfaceState(
+        InterfaceState{.network = "lan",
+                       .device = "lo",
+                       .up = true,
+                       .prefixes = {IpPrefix::parse("127.0.0.0/8").value_or(IpPrefix{})},
+                       .members = {}});
+    const MacAddr mac{.bytes = {0x02, 0x11, 0x11, 0x11, 0x11, 0x11}};
+    env.core.inventory.neighborSeen(mac, IpAddr::parse("127.0.0.2").value_or(IpAddr{}), "lo");
+    NeighborsSource source;
+    REQUIRE(source.start(env.context).has_value());
+
+    // Nobody is important yet, so nothing is probed.
+    env.timers.advance(std::chrono::minutes{7});
+    CHECK(source.status().counters["probes"] == 0);
+
+    env.core.inventory.annotate(mac,
+                                UserAnnotation{.name = "", .important = true, .description = ""});
+    env.timers.advance(NeighborsSource::kDumpInterval);
+    CHECK(source.status().counters["probes"] == 1);
+    env.timers.advance(NeighborsSource::kDumpInterval);
+    CHECK(source.status().counters["probes"] == 2);
+}
+
 TEST_CASE("a stopped source dumps no more", "[neighbors]") {
     Env env;
     NeighborsSource source;

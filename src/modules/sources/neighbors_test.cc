@@ -548,6 +548,9 @@ TEST_CASE("a bridge entry on a port attaches the device to it", "[neighbors]") {
     const auto lo = static_cast<int32_t>(if_nametoindex("lo"));
     REQUIRE(lo != 0);
     const MacAddr mac{.bytes = {0x02, 0x11, 0x11, 0x11, 0x11, 0x11}};
+    // The dump brought the bridge entries of the host, so only the change is checked.
+    const uint64_t fdb = source.status().counters["fdb_entries"];
+    const uint64_t malformed = source.status().counters["malformed"];
 
     // The entries that say nothing, and a truncated one.
     NeighborsSourceTest::feed(source, RTM_NEWNEIGH,
@@ -555,8 +558,8 @@ TEST_CASE("a bridge entry on a port attaches the device to it", "[neighbors]") {
     NeighborsSourceTest::feed(source, RTM_NEWNEIGH, std::vector<std::byte>{std::byte{kAfBridge}});
     NeighborsSourceTest::feed(source, RTM_NEWNEIGH, {});
     CHECK(env.core.inventory.device(mac) == nullptr);
-    CHECK(source.status().counters["fdb_entries"] == 0);
-    CHECK(source.status().counters["malformed"] == 2);
+    CHECK(source.status().counters["fdb_entries"] == fdb);
+    CHECK(source.status().counters["malformed"] == malformed + 2);
 
     NeighborsSourceTest::feed(source, RTM_NEWNEIGH,
                               fdbPayload(Fdb{.ifindex = lo, .master_size = 0}));
@@ -565,11 +568,11 @@ TEST_CASE("a bridge entry on a port attaches the device to it", "[neighbors]") {
     const std::optional<PortRef> port = dev->attached.current();
     REQUIRE(port.has_value());
     CHECK(port.value_or(PortRef{}) == PortRef{.switch_id = "", .name = "lo"});
-    CHECK(source.status().counters["fdb_entries"] == 1);
+    CHECK(source.status().counters["fdb_entries"] == fdb + 1);
 
     // A port that has no name any more is skipped.
     NeighborsSourceTest::feed(source, RTM_NEWNEIGH, fdbPayload(Fdb{.ifindex = 0x7ffffff0}));
-    CHECK(source.status().counters["fdb_entries"] == 1);
+    CHECK(source.status().counters["fdb_entries"] == fdb + 1);
 }
 
 TEST_CASE("the timer probes an important device that was not seen for a while", "[neighbors]") {

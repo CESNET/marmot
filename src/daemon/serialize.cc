@@ -258,7 +258,9 @@ void toBlob(const Device& device, const Inventory& inventory, const Clock& clock
         out.addString("switch", port.switch_id);
         out.addString("port", port.name);
     });
-    addTime(out, "attached_seen", clock, device.attached_seen);
+    if (device.attached_seen != TimePoint{}) {
+        addTime(out, "attached_seen", clock, device.attached_seen);
+    }
     const auto services = out.openArray("services");
     device.services.forEach([&](uint16_t number, const ServiceInfo& service) {
         const auto item = out.openTable("");
@@ -301,7 +303,7 @@ std::optional<Device> deviceFromBlob(const BlobView& in, const LoadTimes& times)
             device.attached.restore(port, getTime(item, "since", times));
         }
     }
-    device.attached_seen = getTime(in, "attached_seen", times);
+    device.attached_seen = getOptionalTime(in, "attached_seen", times).value_or(TimePoint{});
     for (const BlobView& item : getItems(in, "services")) {
         const uint32_t number = getUint(item, "port", std::numeric_limits<uint16_t>::max(), 0);
         if (number != 0 && device.services.find(static_cast<uint16_t>(number)) == nullptr) {

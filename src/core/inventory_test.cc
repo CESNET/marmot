@@ -882,6 +882,17 @@ TEST_CASE("correcting times moves only times before the process start", "[invent
     CHECK(f.inventory.device(mac(2))->last_seen == since_boot);
 }
 
+TEST_CASE("correcting times keeps the unset attachment time of a device", "[inventory]") {
+    Fixture f;
+    Device never_attached(mac(1));
+    never_attached.first_seen = f.clock.monotonicNow() - days(1);
+    REQUIRE(f.inventory.restoreDevice(never_attached));
+
+    f.inventory.correctTimes(seconds{100});
+
+    CHECK(f.inventory.device(mac(1))->attached_seen == TimePoint{});
+}
+
 TEST_CASE("restoring publishes nothing and restores the saved owners", "[inventory]") {
     Fixture f;
     const TimePoint t0 = f.clock.monotonicNow() - days(2);

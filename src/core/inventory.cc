@@ -553,7 +553,9 @@ void Inventory::correctTimes(Duration correction) {
     devices_.forEach([&](const MacAddr&, Device& dev) {
         shift(dev.first_seen, limit, correction);
         shift(dev.last_seen, limit, correction);
-        shift(dev.attached_seen, limit, correction);
+        if (dev.attached_seen != TimePoint{}) {
+            shift(dev.attached_seen, limit, correction);
+        }
         dev.online.shiftBefore(limit, correction);
         dev.names.shiftBefore(limit, correction);
         dev.addrs.shiftBefore(limit, correction);

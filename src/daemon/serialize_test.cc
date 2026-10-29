@@ -135,6 +135,15 @@ TEST_CASE("a restored device has the values and times that were stored", "[seria
     CHECK(restored.services.size() == 2);
 }
 
+TEST_CASE("a device that was never attached has no attachment time", "[serialize]") {
+    const Fixture f;
+    Device device(mac(2));
+    BlobBuilder line;
+    toBlob(device, f.inventory, f.clock, line);
+    CHECK_FALSE(line.view().find("attached_seen").has_value());
+    CHECK(deviceOf(line, f).attached_seen == TimePoint{});
+}
+
 TEST_CASE("the names and addresses of a device keep their times", "[serialize]") {
     const Fixture f;
     const BlobBuilder line =

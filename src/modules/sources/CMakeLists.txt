@@ -4,6 +4,7 @@ add_library(marmot_sources STATIC
     links.cc
     neighbors.cc
     system.cc
+    wifi.cc
 )
 target_link_libraries(marmot_sources
     PUBLIC marmot_openwrt marmot_core
@@ -15,6 +16,7 @@ marmot_add_unit_tests(marmot_sources_test
         links_test.cc
         neighbors_test.cc
         system_test.cc
+        wifi_test.cc
     LIBRARIES
         marmot_sources
         marmot_test_support

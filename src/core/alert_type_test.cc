@@ -45,6 +45,19 @@ TEST_CASE("one-off types have a window and conditions have none", "[alert_type]"
     });
 }
 
+TEST_CASE("the conditions that an analyzer settles with its hold are sustained", "[alert_type]") {
+    const std::set<AlertType> sustained = {AlertType::kCpuHigh,
+                                           AlertType::kRamHigh,
+                                           AlertType::kTemperatureHigh,
+                                           AlertType::kStorageLow,
+                                           AlertType::kWanSaturated,
+                                           AlertType::kDeviceTraffic,
+                                           AlertType::kWifiChannelOverloaded,
+                                           AlertType::kErrorRate};
+    forEachType(
+        [&](AlertType type) { CHECK(alertTypeInfo(type).sustained == sustained.contains(type)); });
+}
+
 TEST_CASE("alert type properties follow the catalogue", "[alert_type]") {
     CHECK(alertTypeInfo(AlertType::kNewDevice).kind == AlertKind::kOneOff);
     CHECK(alertTypeInfo(AlertType::kNewDevice).severity == Severity::kInfo);

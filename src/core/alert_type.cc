@@ -12,16 +12,21 @@ namespace {
 
 constexpr Duration kOneOffWindow = std::chrono::hours{1};
 
-constexpr AlertTypeInfo condition(std::string_view name, Severity severity) {
+constexpr AlertTypeInfo condition(std::string_view name, Severity severity,
+                                  bool sustained = false) {
     return {.name = name,
             .kind = AlertKind::kCondition,
             .severity = severity,
-            .window = Duration::zero()};
+            .window = Duration::zero(),
+            .sustained = sustained};
 }
 
 constexpr AlertTypeInfo oneOff(std::string_view name, Severity severity) {
-    return {
-        .name = name, .kind = AlertKind::kOneOff, .severity = severity, .window = kOneOffWindow};
+    return {.name = name,
+            .kind = AlertKind::kOneOff,
+            .severity = severity,
+            .window = kOneOffWindow,
+            .sustained = false};
 }
 
 constexpr AlertTypeInfo kNewDevice = oneOff("new_device", Severity::kInfo);
@@ -30,17 +35,17 @@ constexpr AlertTypeInfo kIpWithoutLease = condition("ip_without_lease", Severity
 constexpr AlertTypeInfo kNewOpenPort = oneOff("new_open_port", Severity::kWarning);
 constexpr AlertTypeInfo kPortDown = condition("port_down", Severity::kWarning);
 constexpr AlertTypeInfo kSpeedChanged = oneOff("speed_changed", Severity::kWarning);
-constexpr AlertTypeInfo kErrorRate = condition("error_rate", Severity::kWarning);
+constexpr AlertTypeInfo kErrorRate = condition("error_rate", Severity::kWarning, true);
 constexpr AlertTypeInfo kWanDown = condition("wan_down", Severity::kCritical);
 constexpr AlertTypeInfo kDeviceMoved = oneOff("device_moved", Severity::kInfo);
-constexpr AlertTypeInfo kCpuHigh = condition("cpu_high", Severity::kWarning);
-constexpr AlertTypeInfo kRamHigh = condition("ram_high", Severity::kWarning);
-constexpr AlertTypeInfo kTemperatureHigh = condition("temperature_high", Severity::kWarning);
-constexpr AlertTypeInfo kStorageLow = condition("storage_low", Severity::kWarning);
-constexpr AlertTypeInfo kWanSaturated = condition("wan_saturated", Severity::kWarning);
-constexpr AlertTypeInfo kDeviceTraffic = condition("device_traffic", Severity::kWarning);
+constexpr AlertTypeInfo kCpuHigh = condition("cpu_high", Severity::kWarning, true);
+constexpr AlertTypeInfo kRamHigh = condition("ram_high", Severity::kWarning, true);
+constexpr AlertTypeInfo kTemperatureHigh = condition("temperature_high", Severity::kWarning, true);
+constexpr AlertTypeInfo kStorageLow = condition("storage_low", Severity::kWarning, true);
+constexpr AlertTypeInfo kWanSaturated = condition("wan_saturated", Severity::kWarning, true);
+constexpr AlertTypeInfo kDeviceTraffic = condition("device_traffic", Severity::kWarning, true);
 constexpr AlertTypeInfo kWifiChannelOverloaded =
-    condition("wifi_channel_overloaded", Severity::kWarning);
+    condition("wifi_channel_overloaded", Severity::kWarning, true);
 constexpr AlertTypeInfo kScan = oneOff("scan", Severity::kWarning);
 constexpr AlertTypeInfo kIocHit = oneOff("ioc_hit", Severity::kCritical);
 constexpr AlertTypeInfo kSwitchUnreachable = condition("switch_unreachable", Severity::kWarning);

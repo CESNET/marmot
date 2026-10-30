@@ -47,6 +47,9 @@ struct AlertTypeInfo {
     AlertKind kind;         ///< Condition or one-off.
     Severity severity;      ///< Default severity of new alerts of this type.
     Duration window;        ///< De-duplication window of a one-off type, zero for conditions.
+    /// Tells whether the analyzer settles the condition with its hold, so that it resolves
+    /// without the flap window.
+    bool sustained;
 };
 
 /// Returns the name of @p severity: `info`, `warning` or `critical`.

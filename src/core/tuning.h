@@ -15,7 +15,7 @@ struct Tuning {
     /// How long a device, port or interface may stay unseen before it is forgotten.
     Duration forget_after = std::chrono::hours{24 * 30};
     /// How long a resolution is held back, a flap inside it sends no message. Zero resolves at
-    /// once.
+    /// once. Sustained types do not wait (AlertTypeInfo::sustained).
     Duration flap_window = std::chrono::minutes{5};
 };
 

@@ -205,6 +205,26 @@ TEST_CASE("a held resolution is sent after the flap window with the time it was 
     CHECK(f.notified[2].id == 2);
 }
 
+TEST_CASE("a sustained condition resolves at once and an event-driven one waits", "[alerts]") {
+    Fixture f;
+    f.manager.set(AlertType::kCpuHigh, Subject{}, "", true);
+    f.manager.set(AlertType::kDeviceGone, device(1), "", true);
+    f.notified.clear();
+
+    f.manager.set(AlertType::kCpuHigh, Subject{}, "", false);
+    f.manager.set(AlertType::kDeviceGone, device(1), "", false);
+    REQUIRE(f.notified.size() == 1);
+    CHECK(f.notified[0].type == AlertType::kCpuHigh);
+    CHECK(f.notified[0].closure == Closure::kRecovered);
+    CHECK_FALSE(isOpen(test::storedAlert(f.manager, 1)));
+    CHECK(isOpen(test::storedAlert(f.manager, 2)));
+
+    f.clock.advance(minutes{5});
+    f.manager.expire();
+    CHECK(f.notified.size() == 2);
+    CHECK(f.notified[1].type == AlertType::kDeviceGone);
+}
+
 TEST_CASE("a one-off alert is counted, not repeated, inside its window", "[alerts]") {
     Fixture f;
     f.manager.fire(AlertType::kNewDevice, device(1), "", "", {});

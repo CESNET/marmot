@@ -265,11 +265,9 @@ TEST_CASE("an error_rate alert stays open while the counters are not refreshed",
 
     // The first fresh look only sets the baseline, then the full hold must pass.
     steps(s, 16, Tally{.errors = 0, .packets = 1000}, total);
-    REQUIRE(s.core->alerts.find(1) != nullptr);
-    CHECK_FALSE(s.core->alerts.find(1)->resolving_since.has_value());
+    CHECK(openCount(s, AlertType::kErrorRate) == 1);
+    // The hold is the whole delay, the flap window does not add to it.
     steps(s, 1, Tally{.errors = 0, .packets = 1000}, total);
-    CHECK(s.core->alerts.find(1)->resolving_since.has_value());
-    steps(s, 12, Tally{.errors = 0, .packets = 1000}, total);
     CHECK(openCount(s, AlertType::kErrorRate) == 0);
 }
 

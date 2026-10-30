@@ -135,8 +135,9 @@ class AlertManager {
     /// Active: folds into the open alert of the same type, subject and key, or else opens an
     /// alert unless an ignore rule matches. A fold moves `last` and counts only if it cancels a
     /// held resolution, which it does silently, so a condition that is reported on every
-    /// evaluation does not grow its count. Inactive: puts the open alert's resolution on hold, and
-    /// expire() resolves it after the flap window (at once if that is zero).
+    /// evaluation does not grow its count. Inactive: resolves the open alert at once if the flap
+    /// window is zero or the type is sustained (AlertTypeInfo::sustained), else puts its resolution
+    /// on hold, and expire() resolves it after the window.
     ///
     /// The @p summary and @p details are used only when a new alert opens, a fold keeps the
     /// content of the open alert, and they are ignored when inactive. Like for fire(), they may

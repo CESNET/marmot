@@ -215,7 +215,7 @@ return view.extend({
                 _('Expecting: %s').format(_('an absolute path'));
 
         addNumber(s, 'general', 'hold_min', _('Hold time'),
-            _('Minutes a measured problem must last before it is reported, and before its end is.'),
+            _('Measured problems (CPU, memory, temperature, storage, WAN and device traffic, port errors, Wi-Fi channel) must last this long before they alert, and must be gone this long before they clear.'),
             1, 1440, 15);
 
         inModule(addNumber(s, 'general', 'wan_download_mbps', _('WAN download speed'),
@@ -306,8 +306,8 @@ return view.extend({
         addNumber(s, 'advanced', 'important_snapshot_interval_min', _('Save sooner every'),
             _('Minutes between the writes after a new device or an alert, at most the interval above.'),
             1, 1440, 15);
-        addNumber(s, 'advanced', 'flap_window_min', _('Hold back a resolution for'),
-            _('Minutes that the end of a problem waits before it is reported, 0 reports it at once.'),
+        addNumber(s, 'advanced', 'flap_window_min', _('Flap window'),
+            _('WAN, port, offline device, switch and DHCP lease alerts clear only after the problem has been gone this long, so a short flap sends no messages. Measured problems use the hold time instead. 0 clears them at once.'),
             0, 60, 5);
         addNumber(s, 'advanced', 'max_alerts', _('Alerts kept'),
             _('The number of alerts in the history. Marmotd must be restarted to use a new value.'),

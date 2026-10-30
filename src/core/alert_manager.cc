@@ -164,7 +164,7 @@ void AlertManager::set(AlertType type, const Subject& subject, std::string_view 
             openAlert(type, subject, key, std::move(summary), std::move(details), severity);
         }
     } else if (open != nullptr && !open->resolving_since) {
-        if (flap_window_ <= Duration::zero()) {
+        if (flap_window_ <= Duration::zero() || alertTypeInfo(type).sustained) {
             close(*open, now, Closure::kRecovered);
         } else {
             open->resolving_since = now;

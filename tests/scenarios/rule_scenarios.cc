@@ -116,9 +116,9 @@ TEST_CASE("a stopped analyzer raises no alert", "[rules]") {
     s.advance(minutes{2});
     CHECK(s.notified.empty());
     CHECK(rules.analyzer.status().state == ModuleState::kStopped);
-    CHECK(rules.analyzer.alertTypes() == std::vector<AlertType>{AlertType::kNewDevice,
-                                                                AlertType::kDeviceGone,
-                                                                AlertType::kIpWithoutLease});
+    CHECK(rules.analyzer.alertTypes() ==
+          std::vector<AlertType>{AlertType::kNewDevice, AlertType::kDeviceGone,
+                                 AlertType::kIpWithoutLease, AlertType::kNewOpenPort});
     rules.analyzer.reload(ModuleConfig{});
 }
 
@@ -228,6 +228,51 @@ TEST_CASE("devices beyond the waiting limit alert at once", "[rules]") {
     CHECK(s.notified.size() == 4);
     s.advance(minutes{2});
     CHECK(s.notified.size() == 260);
+}
+
+/// Returns the `new_open_port` alerts that were handed to the sinks.
+std::vector<Alert> openPortAlerts(const Scenario& s) {
+    std::vector<Alert> found;
+    for (const Alert& alert : s.notified) {
+        if (alert.type == AlertType::kNewOpenPort) {
+            found.push_back(alert);
+        }
+    }
+    return found;
+}
+
+TEST_CASE("the first services of a device are learned quietly and a later one alerts", "[rules]") {
+    Scenario s;
+    Rules rules(s);
+    s.core->inventory.neighborSeen(mac(2), ip("192.168.1.11"), "br-lan");
+    s.core->inventory.serviceSeen(mac(2), 22, "SSH-2.0");
+    s.advance(hours{3});
+    s.core->inventory.serviceSeen(mac(2), 80, "");
+    CHECK(openPortAlerts(s).empty());
+
+    s.advance(hours{22});
+    s.core->inventory.serviceSeen(mac(2), 8080, "nginx");
+    const std::vector<Alert> alerts = openPortAlerts(s);
+    REQUIRE(alerts.size() == 1);
+    CHECK(alerts[0].subject == Subject{mac(2)});
+    CHECK(alerts[0].key == "8080");
+    CHECK(alerts[0].summary == "00:11:22:33:44:02 opened TCP port 8080");
+    CHECK(detail(alerts[0], "port") == "8080");
+    CHECK(detail(alerts[0], "banner") == "nginx");
+}
+
+TEST_CASE("the learning time and the rule are options", "[rules]") {
+    Scenario s;
+    Rules rules(s, ModuleConfig{.options = {{"service_learning_h", {"1"}}}});
+    s.core->inventory.neighborSeen(mac(2), ip("192.168.1.11"), "br-lan");
+    s.core->inventory.serviceSeen(mac(2), 22, "");
+    s.advance(minutes{90});
+    s.core->inventory.serviceSeen(mac(2), 80, "");
+    CHECK(openPortAlerts(s).size() == 1);
+
+    rules.analyzer.reload(ModuleConfig{.options = {{"new_open_port_enabled", {"0"}}}});
+    s.core->inventory.serviceSeen(mac(2), 81, "");
+    CHECK(openPortAlerts(s).size() == 1);
 }
 
 /// Adds an important device that was just seen online.

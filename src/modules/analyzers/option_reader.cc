@@ -75,6 +75,12 @@ Duration OptionReader::minutes(std::string_view name, uint64_t minimum, uint64_t
     return count ? std::chrono::minutes{static_cast<int64_t>(*count)} : fallback;
 }
 
+Duration OptionReader::hours(std::string_view name, uint64_t minimum, uint64_t maximum,
+                             Duration fallback) {
+    const std::optional<uint64_t> count = parse(name, minimum, maximum);
+    return count ? std::chrono::hours{static_cast<int64_t>(*count)} : fallback;
+}
+
 std::string OptionReader::message() const {
     return ignored_.empty() ? "" : "ignored options: " + ignored_;
 }

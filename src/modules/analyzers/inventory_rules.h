@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstdint>
 #include <deque>
 #include <expected>
 #include <map>
@@ -29,10 +30,13 @@ namespace marmot {
 /// changed its address, so it raises no alert (counted as `suppressed`). A new device that is
 /// first seen in the last minute before a stop or a restart gets no alert. An important device
 /// that is offline keeps a `device_gone` condition, and an address that its device uses without
-/// a DHCP lease keeps an `ip_without_lease` condition. Each rule has an enable flag in the module
-/// options (`new_device_enabled`, `device_gone_enabled`, `ip_without_lease_enabled`, default 1).
-/// A disabled rule resolves what it reported. `lease_grace_min` (default 30, from 1 to 1440) is
-/// how long an address is used without a lease before it alerts.
+/// a DHCP lease keeps an `ip_without_lease` condition, and a TCP port that opens on a device
+/// that is not new raises a `new_open_port` alert. Each rule has an enable flag in the module
+/// options (`new_device_enabled`, `device_gone_enabled`, `ip_without_lease_enabled`,
+/// `new_open_port_enabled`, default 1). A disabled rule resolves what it reported.
+/// `lease_grace_min` (default 30, from 1 to 1440) is how long an address is used without a lease
+/// before it alerts. `service_learning_h` (default 24, from 1 to 720) is how long after the first
+/// service of a device the services that open are learned without an alert.
 ///
 /// On a network without DHCP every device alerts, so the rule is meant to be disabled there.
 class InventoryRules final : public Module {
@@ -43,12 +47,28 @@ class InventoryRules final : public Module {
     void stop() override;
     ModuleStatus status() const override;
     std::vector<AlertType> alertTypes() const override {
-        return {AlertType::kNewDevice, AlertType::kDeviceGone, AlertType::kIpWithoutLease};
+        return {AlertType::kNewDevice, AlertType::kDeviceGone, AlertType::kIpWithoutLease,
+                AlertType::kNewOpenPort};
     }
 
   private:
+    /// A new device that waits for its lease.
+    struct PendingDevice {
+        MacAddr mac;      ///< The device.
+        TimePoint added;  ///< When it appeared.
+    };
+
+    /// An address that is used without a lease.
+    struct Unleased {
+        TimePoint since;  ///< When the tick first found it.
+        bool active;      ///< Whether `ip_without_lease` was reported for it.
+    };
+
     /// Reads the options and resolves what the disabled rules reported.
     void applyConfig(const ModuleConfig& config);
+    /// Raises the alert for the TCP port @p port that opened on the device @p mac, unless the
+    /// device is still learning its services.
+    void onServiceOpened(const MacAddr& mac, uint16_t port);
     /// Queues the new device @p mac, or raises its alert at once if too many wait.
     void onDeviceAdded(const MacAddr& mac);
     /// Raises the alert for the new device @p mac unless it is suppressed or gone.
@@ -71,28 +91,21 @@ class InventoryRules final : public Module {
     /// Resolves the open alerts of @p type.
     void resolveAll(AlertType type);
 
-    Context* context_ = nullptr;       ///< Set while running.
-    Subscription device_added_;        ///< The subscription to DeviceAdded, empty while stopped.
-    std::unique_ptr<Timer> timer_;     ///< The tick, empty while stopped.
-    bool new_device_enabled_ = true;   ///< Option `new_device_enabled`.
-    bool device_gone_enabled_ = true;  ///< Option `device_gone_enabled`.
-    /// A new device that waits for its lease.
-    struct PendingDevice {
-        MacAddr mac;      ///< The device.
-        TimePoint added;  ///< When it appeared.
-    };
-    /// The new devices in order of arrival, at most kMaxPending.
-    std::deque<PendingDevice> pending_;
+    bool new_device_enabled_ = true;                   ///< Option `new_device_enabled`.
+    bool device_gone_enabled_ = true;                  ///< Option `device_gone_enabled`.
     bool lease_enabled_ = true;                        ///< Option `ip_without_lease_enabled`.
     Duration lease_grace_ = std::chrono::minutes{30};  ///< Option `lease_grace_min`.
+    bool open_port_enabled_ = true;                    ///< Option `new_open_port_enabled`.
+    Duration learning_ = std::chrono::hours{24};       ///< Option `service_learning_h`.
+
+    Context* context_ = nullptr;    ///< Set while running.
+    Subscription service_opened_;   ///< The subscription to ServiceOpened, empty while stopped.
+    Subscription device_added_;     ///< The subscription to DeviceAdded, empty while stopped.
+    std::unique_ptr<Timer> timer_;  ///< The tick, empty while stopped.
+    /// The new devices in order of arrival, at most kMaxPending.
+    std::deque<PendingDevice> pending_;
     /// The devices that `device_gone` was reported active for, from the open alerts at the start.
     std::set<MacAddr> gone_;
-
-    /// An address that is used without a lease.
-    struct Unleased {
-        TimePoint since;  ///< When the tick first found it.
-        bool active;      ///< Whether `ip_without_lease` was reported for it.
-    };
     /// The unleased addresses by device and address, from the open alerts at the start. Every tick
     /// drops the ones that no longer hold, so it is bounded by the addresses of the Inventory.
     std::map<std::pair<MacAddr, IpAddr>, Unleased> unleased_;

@@ -1,5 +1,6 @@
 #include "modules/analyzers/inventory_rules.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -71,6 +72,8 @@ std::expected<void, std::string> InventoryRules::start(Context& context) {
     applyConfig(context.config);
     device_added_ = context.core.bus.subscribe<DeviceAdded>(
         [this](const DeviceAdded& added) { onDeviceAdded(added.mac); });
+    service_opened_ = context.core.bus.subscribe<ServiceOpened>(
+        [this](const ServiceOpened& opened) { onServiceOpened(opened.mac, opened.tcp_port); });
     timer_ = context.timers.create([this] { tick(); });
     timer_->start(kTickInterval);
     return {};
@@ -81,6 +84,7 @@ void InventoryRules::reload(const ModuleConfig& config) { applyConfig(config); }
 void InventoryRules::stop() {
     timer_.reset();
     device_added_.reset();
+    service_opened_.reset();
     context_ = nullptr;
     status_.state = ModuleState::kStopped;
 }
@@ -93,6 +97,8 @@ void InventoryRules::applyConfig(const ModuleConfig& config) {
     device_gone_enabled_ = options.flag("device_gone_enabled", true);
     lease_enabled_ = options.flag("ip_without_lease_enabled", true);
     lease_grace_ = options.minutes("lease_grace_min", 1, 1440, std::chrono::minutes{30});
+    open_port_enabled_ = options.flag("new_open_port_enabled", true);
+    learning_ = options.hours("service_learning_h", 1, 720, std::chrono::hours{24});
     status_.message = options.message();
     if (!new_device_enabled_) {
         pending_.clear();
@@ -122,6 +128,34 @@ void InventoryRules::onDeviceAdded(const MacAddr& mac) {
         return;
     }
     pending_.push_back(PendingDevice{.mac = mac, .added = context_->clock.monotonicNow()});
+}
+
+void InventoryRules::onServiceOpened(const MacAddr& mac, uint16_t port) {
+    const Device* device = context_->core.inventory.device(mac);
+    if (!open_port_enabled_ || device == nullptr) {
+        return;
+    }
+    // The services of the first hours are the ones the device runs, a later one is news.
+    const TimePoint now = context_->clock.monotonicNow();
+    TimePoint oldest = now;
+    device->services.forEach([&](uint16_t, const ServiceInfo& service) {
+        oldest = std::min(oldest, service.first_seen);
+    });
+    if (now - oldest < learning_) {
+        return;
+    }
+    const std::string port_text = std::to_string(port);
+    Details details = {{"mac", mac.toString()}, {"port", port_text}};
+    const ServiceInfo* service = device->services.find(port);
+    if (service != nullptr && !service->banner.empty()) {
+        details.push_back({"banner", service->banner});
+    }
+    context_->core.alerts.fire(
+        AlertType::kNewOpenPort, mac, port_text,
+        context_->core.inventory.displayName(mac) + " opened TCP port " + port_text,
+        std::move(details));
+    ++status_.counters["alerts"];
+    status_.last_data = now;
 }
 
 bool InventoryRules::knownByDhcp(const Device& device) const {

@@ -29,6 +29,9 @@ class OptionReader {
     /// Reads the option @p name as minutes from @p minimum to @p maximum.
     Duration minutes(std::string_view name, uint64_t minimum, uint64_t maximum, Duration fallback);
 
+    /// Reads the option @p name as hours from @p minimum to @p maximum.
+    Duration hours(std::string_view name, uint64_t minimum, uint64_t maximum, Duration fallback);
+
     /// Reads the option @p name as a hold time in minutes from 1 to 1440, which defaults to the
     /// hold time of the configuration.
     Duration hold(std::string_view name) { return minutes(name, 1, 1440, config_.default_hold); }

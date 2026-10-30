@@ -33,6 +33,13 @@ const callDevice = rpc.declare({
     expect: { '': {} }
 });
 
+const callPorts = rpc.declare({
+    object: 'marmot',
+    method: 'ports',
+    params: [ 'offset', 'limit' ],
+    expect: { '': {} }
+});
+
 const callIgnoreAdd = rpc.declare({
     object: 'marmot',
     method: 'ignore_add',
@@ -79,6 +86,7 @@ return baseclass.extend({
     callDevices,
     callDevice,
     callAlerts,
+    callPorts,
     callIgnoreAdd,
 
     /* Shows @p text as a notification of the kind @p type, which is info, warning or danger. */

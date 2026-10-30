@@ -181,11 +181,13 @@ return view.extend({
         this.problem_note.replaceChildren(
             _('%d open, %d unacknowledged.').format(open.total || 0,
                 problems.filter(alert => !alert.acked).length), ' ',
-            E('a', { 'href': L.url('admin/services/marmot/alerts') }, [ _('All alerts') ]));
+            E('a', { 'href': L.url('admin/services/marmot/alerts') + '?state=open' },
+                [ _('Alerts') ]));
         common.fillTable(this.problem_table,
             problems.slice(0, PROBLEMS_SHOWN).map(alert => ({
                 cells: alertCells(alert, false),
-                onclick: () => location.assign(L.url('admin/services/marmot/alerts'))
+                onclick: () => location.assign(L.url('admin/services/marmot/alerts') +
+                    '?state=open')
             })), _('No open problems'));
         common.fillTable(this.recent_table, all.slice(0, 10).map(alert => alertCells(alert, true)),
             _('No alerts yet'));

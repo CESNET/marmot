@@ -39,10 +39,16 @@ function detailsOf(alert) {
 }
 
 return view.extend({
-    state: 'open',
+    state: 'unacked',
     offset: 0,
 
     load() {
+        /* A link can ask for a filter, such as ?state=open. */
+        const wanted = new URLSearchParams(location.search).get('state');
+
+        if ([ 'unacked', 'open', 'resolved', 'all' ].includes(wanted))
+            this.state = wanted;
+
         return this.read(this.state, 0);
     },
 
@@ -58,11 +64,13 @@ return view.extend({
             'class': 'cbi-input-select',
             'change': ev => this.goTo(ev.target.value, 0)
         }, [
-            E('option', { 'value': 'open', 'selected': true }, [ _('Open') ]),
+            E('option', { 'value': 'unacked' }, [ _('Needs attention') ]),
+            E('option', { 'value': 'open' }, [ _('Open') ]),
             E('option', { 'value': 'resolved' }, [ _('Past') ]),
             E('option', { 'value': 'all' }, [ _('All') ])
         ]);
 
+        filter.value = this.state;
         this.update(data);
 
         poll.add(() => this.goTo(this.state, this.offset), 10);
@@ -93,12 +101,15 @@ return view.extend({
     /* Shows the page @p list of alerts, the ignore rules @p rules and the buttons to move
      * between the pages. */
     update([ list, rules ]) {
-        const alerts = list.alerts || [];
+        /* The acknowledged alerts come after the others in the page, the order is kept
+         * otherwise. */
+        const alerts = (list.alerts || []).slice().sort((a, b) =>
+            (a.acked ? 1 : 0) - (b.acked ? 1 : 0));
 
         this.total = list.total || 0;
         this.offset = list.offset || 0;
 
-        common.fillTable(this.table, alerts.map(alert => [
+        common.fillTable(this.table, alerts.map(alert => ({ dim: !!alert.acked, cells: [
             E('span', { 'class': 'label' }, [ common.orDash(alert.severity) ]),
             common.typeLabel(alert.alert_type),
             common.subjectText(alert.subject),
@@ -122,7 +133,7 @@ return view.extend({
                     'click': () => this.showIgnore(alert)
                 }, [ _('Ignore') ])
             ])
-        ]), _('No alerts'));
+        ] })), _('No alerts'));
 
         common.fillTable(this.rules_table, rules.map(rule => [
             rule.alert_type ? common.typeLabel(rule.alert_type) : _('any type'),

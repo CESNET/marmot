@@ -96,10 +96,18 @@ return baseclass.extend({
 
     /* Returns the state of @p alert as text. */
     stateText(alert) {
-        if (alert.open)
-            return alert.resolution_pending ? _('open, resolution pending') : _('open');
+        if (alert.open) {
+            if (alert.resolution_pending)
+                return alert.acked ? _('open, resolution pending, acknowledged')
+                    : _('open, resolution pending');
 
-        return alert.resolved ? _('resolved') : _('event');
+            return alert.acked ? _('open, acknowledged') : _('open');
+        }
+
+        if (alert.resolved)
+            return _('resolved');
+
+        return alert.acked ? _('event, acknowledged') : _('event');
     },
 
     /* Fills the element @p el with the buttons to move between the pages of @p size items, for
@@ -222,8 +230,8 @@ return baseclass.extend({
 
     /* Replaces the rows of @p table with @p rows, which are arrays of cells, or shows @p empty.
      * Every cell is passed to E() inside an array, so a string becomes a text node and network
-     * text is never read as markup. A row may be given as { cells, onclick } to make it a
-     * link. */
+     * text is never read as markup. A row may be given as { cells, onclick, dim } to make it a
+     * link, or to dim it. */
     fillTable(table, rows, empty) {
         while (table.rows.length > 1)
             table.deleteRow(1);
@@ -241,6 +249,9 @@ return baseclass.extend({
             const cells = Array.isArray(row) ? row : row.cells;
             const tr = E('tr', { 'class': 'tr' },
                 cells.map(cell => E('td', { 'class': 'td' }, [ cell ])));
+
+            if (!Array.isArray(row) && row.dim)
+                tr.style.opacity = '0.55';
 
             if (!Array.isArray(row) && row.onclick) {
                 tr.style.cursor = 'pointer';

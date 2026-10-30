@@ -144,6 +144,12 @@ struct Notifier::Channel {
         last_error_time = owner.clock_.monotonicNow();
     }
 
+    /// Returns @p notification as the detail level of the channel allows.
+    Notification shown(const Notification& notification) const {
+        return config.detail_level == DetailLevel::kMinimal ? minimalOf(notification)
+                                                            : notification;
+    }
+
     /// Queues @p notification and sends it unless another is on its way.
     void deliver(const Notification& notification) {
         if (queue.size() >= kMaxQueue) {
@@ -152,7 +158,7 @@ struct Notifier::Channel {
             queue.erase(queue.begin() + (request ? 1 : 0));
             ++dropped;
         }
-        queue.push_back(render(config.type, notification));
+        queue.push_back(render(config.type, shown(notification)));
         pump();
     }
 
@@ -206,9 +212,10 @@ struct Notifier::Channel {
     void startTest(const Notification& notification) {
         test_state = TestState::kSending;
         test_error.clear();
-        test_request = owner.http_.post(
-            config.url, {{"Content-Type", "application/json"}}, render(config.type, notification),
-            [this](HttpResult result) { onTestResult(std::move(result)); });
+        test_request =
+            owner.http_.post(config.url, {{"Content-Type", "application/json"}},
+                             render(config.type, shown(notification)),
+                             [this](HttpResult result) { onTestResult(std::move(result)); });
     }
 
     /// Handles the end of the test request.
@@ -278,6 +285,7 @@ void Notifier::configure(std::vector<ChannelConfig> channels) {
         std::unique_ptr<Channel> kept = std::move(*same);
         kept->config.enabled = config.enabled;
         kept->config.min_severity = config.min_severity;
+        kept->config.detail_level = config.detail_level;
         if (!kept->config.enabled) {
             kept->stop();
         }

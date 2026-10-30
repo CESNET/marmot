@@ -224,6 +224,7 @@ TEST_CASE("the status reports the channels and never their URL", "[status]") {
                                         .type = ChannelType::kDiscord,
                                         .enabled = true,
                                         .min_severity = Severity::kWarning,
+                                        .detail_level = DetailLevel::kFull,
                                         .url = "https://hook.example/secret-token"}};
     f.channels = {ChannelStatus{.name = "chat",
                                 .type = ChannelType::kDiscord,

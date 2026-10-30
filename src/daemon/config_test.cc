@@ -312,11 +312,13 @@ TEST_CASE("notifier sections give the channels", "[config]") {
               "config notifier 'team'\n\toption type 'slack'\n"
               "\toption url 'https://hooks.slack.com/services/T/B/x'\n"
               "config notifier 'lan'\n\toption type 'mattermost'\n"
-              "\toption url 'http://chat.lan/hooks/x'\n");
+              "\toption url 'http://chat.lan/hooks/x'\n\toption detail_level 'minimal'\n");
     const Config config = loadConfig(dir.path());
     REQUIRE(config.notifiers.size() == 4);
     CHECK(config.notifiers[2].type == ChannelType::kSlack);
     CHECK(config.notifiers[3].type == ChannelType::kMattermost);
+    CHECK(config.notifiers[3].detail_level == DetailLevel::kMinimal);
+    CHECK(config.notifiers[0].detail_level == DetailLevel::kFull);
     CHECK(config.notifiers[0].name == "alarm");
     CHECK(config.notifiers[0].type == ChannelType::kDiscord);
     CHECK(config.notifiers[0].enabled);
@@ -349,14 +351,15 @@ TEST_CASE("an invalid notifier is skipped with a warning that has no URL", "[con
               "config notifier 'd'\n\toption type 'discord'\n\toption url 'https://'\n"
               "config notifier 'e'\n\toption type 'discord'\n"
               "\toption url 'https://hook.example/token'\n\toption min_severity 'loud'\n"
-              "\toption enabled 'maybe'\n");
+              "\toption enabled 'maybe'\n\toption detail_level 'some'\n");
     const Config config = loadConfig(dir.path());
     // Only the last one is valid, and its bad options are ignored.
     REQUIRE(config.notifiers.size() == 1);
     CHECK(config.notifiers[0].name == "e");
     CHECK(config.notifiers[0].enabled);
     CHECK(config.notifiers[0].min_severity == Severity::kInfo);
-    CHECK(config.warnings.size() == 7);
+    CHECK(config.notifiers[0].detail_level == DetailLevel::kFull);
+    CHECK(config.warnings.size() == 8);
     CHECK(warned(config, "option type must be discord, webhook, slack or mattermost"));
     CHECK_FALSE(warned(config, "secret-token"));
 }

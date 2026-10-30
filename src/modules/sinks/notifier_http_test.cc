@@ -33,6 +33,7 @@ struct Env {
                                           .type = ChannelType::kDiscord,
                                           .enabled = true,
                                           .min_severity = Severity::kInfo,
+                                          .detail_level = DetailLevel::kFull,
                                           .url = server->url("/webhook/secret-token")}});
     }
 
@@ -61,6 +62,7 @@ Notification message() {
                         .peak = Severity::kInfo,
                         .type = "new_device",
                         .subject = "",
+                        .subject_name = "",
                         .details = {{"ip", "192.168.1.23"}},
                         .time = std::nullopt,
                         .router = "router1"};

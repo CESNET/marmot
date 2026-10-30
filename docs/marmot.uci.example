@@ -96,6 +96,10 @@
 	# `warning` or `critical`. Every message about an alert (opening, change of severity,
 	# resolution) is sent when the highest severity the alert reached is at least this.
 	#option min_severity 'info'
+	# How much of an alert is sent: `full` (the default) or `minimal`, which sends only the type,
+	# the severity and the router, and the device only by the name you gave it, with no address or
+	# host name. Meant for third-party chat services, where the data of people must not go.
+	#option detail_level 'full'
 	# The address of the webhook, required, starting with https://, or for `webhook` and
 	# `mattermost` also with http:// (unencrypted, for a receiver in the local network). It usually
 	# contains a token, which is a credential: it stays in this file (mode 0600) and is never

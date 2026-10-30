@@ -39,6 +39,21 @@ struct Describer {
     std::string operator()(const NetworkName& network) const { return network.name; }
 };
 
+/// Tells what a subject is called by the user, or nothing.
+struct Namer {
+    const Inventory& inventory;  ///< Holds the names of devices.
+
+    std::string operator()(const MacAddr& mac) const {
+        const auto annotation = inventory.annotations().find(mac);
+        return annotation == inventory.annotations().end() ? "" : annotation->second.name;
+    }
+    std::string operator()(const IpAddr& /*ip*/) const { return ""; }
+    std::string operator()(const auto& other) const {
+        const Describer describer{.inventory = inventory};
+        return describer(other);
+    }
+};
+
 /// Returns the wall time of @p time, if the wall time is usable.
 std::optional<Clock::WallTime> wallTimeOf(TimePoint time, const Core& core, const Clock& clock) {
     if (!core.wallTimeUsable()) {
@@ -108,6 +123,17 @@ std::string describeSubject(const Subject& subject, const Inventory& inventory) 
     return std::visit(Describer{inventory}, subject);
 }
 
+Notification minimalOf(const Notification& notification) {
+    Notification minimal = notification;
+    minimal.subject = notification.subject_name;
+    minimal.details.clear();
+    if (notification.kind == NotificationKind::kFiring ||
+        notification.kind == NotificationKind::kChanged) {
+        minimal.summary = notification.title;
+    }
+    return minimal;
+}
+
 Notification makeNotification(const Alert& alert, AlertEvent event, const Core& core,
                               const Clock& clock, const std::string& router) {
     Notification notification;
@@ -125,6 +151,7 @@ Notification makeNotification(const Alert& alert, AlertEvent event, const Core& 
     notification.peak = alert.peak;
     notification.type = std::string(alertTypeInfo(alert.type).name);
     notification.subject = describeSubject(alert.subject, core.inventory);
+    notification.subject_name = std::visit(Namer{core.inventory}, alert.subject);
     notification.time = wallTimeOf(eventTime(alert, event), core, clock);
     notification.router = router;
     return notification;

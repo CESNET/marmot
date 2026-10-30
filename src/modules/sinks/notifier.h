@@ -37,13 +37,20 @@ std::optional<ChannelType> channelTypeFromName(std::string_view name);
 /// network.
 bool validChannelUrl(ChannelType type, std::string_view url);
 
+/// How much of an alert a channel sends.
+enum class DetailLevel : uint8_t {
+    kFull,     ///< Everything.
+    kMinimal,  ///< What minimalOf() leaves, nothing that the network told.
+};
+
 /// The settings of one channel.
 struct ChannelConfig {
-    std::string name;                          ///< Identifies the channel.
-    ChannelType type = ChannelType::kDiscord;  ///< Where the messages go.
-    bool enabled = true;                       ///< Whether the channel sends.
-    Severity min_severity = Severity::kInfo;   ///< The least serious alert that is sent.
-    std::string url;                           ///< The webhook, which holds a secret.
+    std::string name;                               ///< Identifies the channel.
+    ChannelType type = ChannelType::kDiscord;       ///< Where the messages go.
+    bool enabled = true;                            ///< Whether the channel sends.
+    Severity min_severity = Severity::kInfo;        ///< The least serious alert that is sent.
+    DetailLevel detail_level = DetailLevel::kFull;  ///< How much of an alert is sent.
+    std::string url;                                ///< The webhook, which holds a secret.
 };
 
 /// Where the test message of a channel stands.
@@ -82,7 +89,8 @@ struct ChannelStatus {
 ///
 /// The log line is written whatever the channels are. A message passes a channel when the highest
 /// severity of its alert reaches the minimum of the channel, and the priority of the log line
-/// follows the current severity. A channel keeps a queue of 100 messages and sends one at
+/// follows the current severity. A channel of the minimal detail level sends what minimalOf()
+/// leaves of the message. A channel keeps a queue of 100 messages and sends one at
 /// a time. A rate limit (429) waits for the time that the server gives, up to an hour, and tries
 /// again, and does not change the backoff of the errors. A server error or a network error is
 /// tried again after 30 seconds, doubled each time up to 15 minutes, with no limit of attempts.
@@ -122,8 +130,8 @@ class Notifier {
     ~Notifier();
 
     /// Sets the channels. A channel with the same name, type and URL as before keeps its queue,
-    /// its health and its test, and takes the new minimum severity and switch. The other channels
-    /// start anew, and the ones that are gone have their request cancelled.
+    /// its health and its test, and takes the new minimum severity, detail level and switch. The
+    /// other channels start anew, and the ones that are gone have their request cancelled.
     void configure(std::vector<ChannelConfig> channels);
 
     /// Writes @p notification to the system log and hands it to the channels that it passes.

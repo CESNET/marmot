@@ -29,7 +29,10 @@ struct Notification {
     Severity peak = Severity::kInfo;  ///< How serious the alert got, what the channels filter by.
     std::string type;                 ///< The name of the alert type.
     std::string subject;              ///< What it is about, for people.
-    Details details;                  ///< More lines for people, in order.
+    /// What it is about as named by the user, or empty: the name that the user gave a device, or
+    /// the name of a port, a switch or a network. An address or a device without a name has none.
+    std::string subject_name;
+    Details details;                      ///< More lines for people, in order.
     std::optional<Clock::WallTime> time;  ///< When, if the wall time is usable.
     std::string router;                   ///< The name of this router.
 };
@@ -40,6 +43,12 @@ std::string titleOf(AlertType type);
 /// Returns the subject for people: a device with its name and MAC address, the address of an
 /// IP, the name of a port, a switch or a network.
 std::string describeSubject(const Subject& subject, const Inventory& inventory);
+
+/// Returns @p notification without what the network told about the subject: the subject only as
+/// subject_name, no details, and the title as the summary of a firing or a change, because that
+/// summary holds addresses and host names. The summary of a resolution only tells how long the
+/// alert lasted and stays.
+Notification minimalOf(const Notification& notification);
 
 /// Builds the notification for @p alert and the @p event that is sent.
 ///

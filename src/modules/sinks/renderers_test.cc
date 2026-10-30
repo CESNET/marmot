@@ -25,6 +25,7 @@ Notification newDevice() {
                         .peak = Severity::kInfo,
                         .type = "new_device",
                         .subject = "android-1234 (00:11:22:33:44:55)",
+                        .subject_name = "",
                         .details = {{"ip", "192.168.1.23"}, {"interface", "br-lan"}},
                         .time = Clock::WallTime{std::chrono::seconds{1'800'000'000}},
                         .router = "router1"};

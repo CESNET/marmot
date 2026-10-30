@@ -236,8 +236,12 @@ void readNotifier(const UciSection& section, Config& config) {
                                   "ignored");
         return;
     }
-    ChannelConfig channel{
-        .name = name, .type = *type, .enabled = true, .min_severity = Severity::kInfo, .url = ""};
+    ChannelConfig channel{.name = name,
+                          .type = *type,
+                          .enabled = true,
+                          .min_severity = Severity::kInfo,
+                          .detail_level = DetailLevel::kFull,
+                          .url = ""};
     if (const auto enabled = section.option("enabled")) {
         if (const auto value = parseBool(*enabled)) {
             channel.enabled = *value;
@@ -252,6 +256,14 @@ void readNotifier(const UciSection& section, Config& config) {
             config.warnings.push_back(prefix +
                                       "option min_severity must be info, warning or critical, "
                                       "ignored");
+        }
+    }
+    if (const auto level = section.option("detail_level")) {
+        if (*level == "full" || *level == "minimal") {
+            channel.detail_level = *level == "full" ? DetailLevel::kFull : DetailLevel::kMinimal;
+        } else {
+            config.warnings.push_back(prefix +
+                                      "option detail_level must be full or minimal, ignored");
         }
     }
     // The warning must not repeat the URL, which holds the token.

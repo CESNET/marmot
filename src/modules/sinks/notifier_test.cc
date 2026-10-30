@@ -92,6 +92,7 @@ struct Fixture {
                                           .type = ChannelType::kDiscord,
                                           .enabled = true,
                                           .min_severity = min,
+                                          .detail_level = DetailLevel::kFull,
                                           .url = url}});
     }
 
@@ -114,6 +115,7 @@ Notification message(Severity severity = Severity::kInfo, const std::string& sum
                         .peak = severity,
                         .type = "new_device",
                         .subject = "",
+                        .subject_name = "",
                         .details = {},
                         .time = std::nullopt,
                         .router = "r"};
@@ -178,6 +180,7 @@ TEST_CASE("a channel sends the payload of its type", "[notifier]") {
                              .type = type,
                              .enabled = true,
                              .min_severity = Severity::kInfo,
+                             .detail_level = DetailLevel::kFull,
                              .url = "https://hook/" + name};
     };
     f.notifier.configure(
@@ -189,6 +192,36 @@ TEST_CASE("a channel sends the payload of its type", "[notifier]") {
     CHECK(f.transport.calls[1].body.find(R"("schema":"marmot-alert/1")") != std::string::npos);
     CHECK(f.transport.calls[2].body.find(R"("text":"x-y")") != std::string::npos);
     CHECK(f.transport.calls[3].body.find(R"("text":"x\\-y")") != std::string::npos);
+}
+
+TEST_CASE("a minimal channel sends no addresses, and the level changes in place", "[notifier]") {
+    Fixture f;
+    ChannelConfig config{.name = "chat",
+                         .type = ChannelType::kWebhook,
+                         .enabled = true,
+                         .min_severity = Severity::kInfo,
+                         .detail_level = DetailLevel::kMinimal,
+                         .url = "https://hook/1"};
+    f.notifier.configure({config});
+    Notification secret = message(Severity::kInfo, "New device 192.168.1.9");
+    secret.details = {{"ip", "192.168.1.9"}};
+    f.notifier.send(secret);
+    REQUIRE(f.transport.calls.size() == 1);
+    CHECK(f.transport.calls[0].body.find("192.168.1.9") == std::string::npos);
+    CHECK(f.transport.calls[0].body.find("New device") == std::string::npos);
+    // The syslog line keeps everything.
+    CHECK(f.lines.back().second.find("192.168.1.9") != std::string::npos);
+    // A test message is reduced as well.
+    REQUIRE(f.notifier.test("chat", secret) == TestStart::kStarted);
+    CHECK(f.transport.calls.back().body.find("192.168.1.9") == std::string::npos);
+
+    config.detail_level = DetailLevel::kFull;
+    f.notifier.configure({config});
+    f.transport.respond(0, 204);
+    f.notifier.send(secret);
+    REQUIRE(f.transport.calls.size() == 3);
+    CHECK(f.transport.calls[2].body.find("192.168.1.9") != std::string::npos);
+    CHECK(f.first().sent == 1);
 }
 
 TEST_CASE("the URL of a channel must be https, or http for a self-hosted type", "[notifier]") {
@@ -406,6 +439,7 @@ TEST_CASE("a test message goes to one channel whatever its minimum", "[notifier]
                                         .type = ChannelType::kDiscord,
                                         .enabled = false,
                                         .min_severity = Severity::kInfo,
+                                        .detail_level = DetailLevel::kFull,
                                         .url = "https://hook/1"}});
     CHECK(f.notifier.test("chat", testMessage()) == TestStart::kNoChannel);
 }
@@ -489,6 +523,7 @@ TEST_CASE("disabling a channel cancels its test, a reconfiguration keeps it", "[
                                         .type = ChannelType::kDiscord,
                                         .enabled = false,
                                         .min_severity = Severity::kInfo,
+                                        .detail_level = DetailLevel::kFull,
                                         .url = "https://hook/1"}});
     CHECK(*f.transport.calls[0].cancelled);
     CHECK(f.first().test_state == TestState::kNone);
@@ -545,6 +580,7 @@ TEST_CASE("a removed or disabled channel cancels its request", "[notifier]") {
                                         .type = ChannelType::kDiscord,
                                         .enabled = false,
                                         .min_severity = Severity::kInfo,
+                                        .detail_level = DetailLevel::kFull,
                                         .url = "https://hook/1"}});
     CHECK(*f.transport.calls[0].cancelled);
     CHECK(f.first().queued == 0);

@@ -1,6 +1,7 @@
 #include "modules/sinks/notification.h"
 
 #include <chrono>
+#include <optional>
 #include <string>
 
 #include <catch2/catch_test_macros.hpp>
@@ -11,6 +12,7 @@
 #include "core/clock.h"
 #include "core/core.h"
 #include "core/inventory.h"
+#include "core/inventory_types.h"
 #include "core/subject.h"
 #include "tests/support/counting_ids.h"
 #include "tests/support/manual_clock.h"
@@ -66,6 +68,54 @@ TEST_CASE("a subject is described for people", "[notification]") {
     CHECK(describeSubject(SwitchId{.id = "sw1"}, f.core.inventory) == "sw1");
     CHECK(describeSubject(NetworkName{.name = "wan"}, f.core.inventory) == "wan");
     CHECK(describeSubject(Subject{}, f.core.inventory).empty());
+}
+
+TEST_CASE("the subject name is only what the user named", "[notification]") {
+    Fixture f;
+    Alert alert;
+    alert.type = AlertType::kNewDevice;
+    alert.subject = f.mac;
+    // The DHCP name came from the network, so it is no name of the user.
+    CHECK(makeNotification(alert, AlertEvent::kOpened, f.core, f.clock, "r").subject_name.empty());
+    UserAnnotation annotation;
+    annotation.name = "Office printer";
+    REQUIRE(f.core.inventory.annotate(f.mac, annotation));
+    CHECK(makeNotification(alert, AlertEvent::kOpened, f.core, f.clock, "r").subject_name ==
+          "Office printer");
+    alert.subject = IpAddr::parse("192.168.1.9").value_or(IpAddr{});
+    CHECK(makeNotification(alert, AlertEvent::kOpened, f.core, f.clock, "r").subject_name.empty());
+    alert.subject = PortRef{.switch_id = "", .name = "lan1"};
+    CHECK(makeNotification(alert, AlertEvent::kOpened, f.core, f.clock, "r").subject_name ==
+          "lan1");
+    alert.subject = Subject{};
+    CHECK(makeNotification(alert, AlertEvent::kOpened, f.core, f.clock, "r").subject_name.empty());
+}
+
+TEST_CASE("a minimal notification keeps nothing that the network told", "[notification]") {
+    Notification full{.kind = NotificationKind::kFiring,
+                      .title = "New device",
+                      .summary = "New device 192.168.1.9 (phone)",
+                      .severity = Severity::kWarning,
+                      .peak = Severity::kCritical,
+                      .type = "new_device",
+                      .subject = "phone (00:11:22:33:44:55)",
+                      .subject_name = "Office printer",
+                      .details = {{"ip", "192.168.1.9"}},
+                      .time = std::nullopt,
+                      .router = "router1"};
+    const Notification minimal = minimalOf(full);
+    CHECK(minimal.summary == "New device");
+    CHECK(minimal.subject == "Office printer");
+    CHECK(minimal.details.empty());
+    CHECK(minimal.severity == Severity::kWarning);
+    CHECK(minimal.peak == Severity::kCritical);
+    CHECK(minimal.router == "router1");
+
+    full.kind = NotificationKind::kChanged;
+    CHECK(minimalOf(full).summary == "New device");
+    full.kind = NotificationKind::kResolved;
+    full.summary = "Resolved after 14 min";
+    CHECK(minimalOf(full).summary == "Resolved after 14 min");
 }
 
 TEST_CASE("an alert becomes a notification", "[notification]") {

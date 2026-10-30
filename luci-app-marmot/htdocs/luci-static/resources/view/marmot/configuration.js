@@ -256,21 +256,49 @@ return view.extend({
 
         o = n.option(form.ListValue, 'type', _('Type'));
         o.value('discord', _('Discord'));
+        o.value('slack', _('Slack'));
+        o.value('mattermost', _('Mattermost'));
+        o.value('webhook', _('Generic webhook'));
         o.default = 'discord';
         o.rmempty = false;
+        // The type decides whether http:// is allowed, so the URL is checked again.
+        o.onchange = function(ev, section_id) {
+            const url = this.section.getUIElement(section_id, 'url');
 
-        o = n.option(form.Value, 'url', _('Webhook URL'), _('The address of the webhook.'));
+            if (url)
+                url.triggerValidation();
+        };
+
+        o = n.option(form.Value, 'url', _('Webhook URL'),
+            _('The address of the webhook. Mattermost and a generic webhook also accept http:// ' +
+                'for a server in the local network, the messages then cross the network ' +
+                'unencrypted.'));
         o.rmempty = false;
         o.modalonly = true;
-        o.validate = (section_id, value) =>
-            /^https:\/\/\S+$/.test(value) ||
+        // A function, so that this is the option of the dialog, whose section holds the type.
+        o.validate = function(section_id, value) {
+            const type = this.section.formvalue(section_id, 'type');
+
+            if ((type === 'mattermost' || type === 'webhook') && /^http:\/\/\S+$/.test(value))
+                return true;
+
+            return /^https:\/\/\S+$/.test(value) ||
                 _('Expecting: %s').format(_('an address starting with https://'));
+        };
 
         o = n.option(form.ListValue, 'min_severity', _('Least serious alert'));
         o.value('info', _('Info'));
         o.value('warning', _('Warning'));
         o.value('critical', _('Critical'));
         o.default = 'info';
+
+        o = n.option(form.ListValue, 'detail_level', _('Details'),
+            _('Minimal sends no addresses, host names or details, only the alert and a device by ' +
+                'the name you gave it, for chat services that must not get the data of people.'));
+        o.value('full', _('Full'));
+        o.value('minimal', _('Minimal'));
+        o.default = 'full';
+        o.modalonly = true;
 
         o = n.option(form.DummyValue, '_delivery', _('Delivery'));
         o.renderWidget = (section_id) => E('span', {

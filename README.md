@@ -158,17 +158,18 @@ it with `apk del luci-app-nlbwmon nlbwmon` first. Marmot shows the traffic of ea
 Devices view and the top talkers on its Overview.
 
 Nothing has to be set up: every alert is written to the system log (`logread`) from the start. To
-get the alerts to a Discord channel as well, add a channel in LuCI under Services → Marmot →
-Configuration: paste the webhook URL, save and apply, then press "Send test". HTTPS needs a
-libustream-ssl variant (the default images have libustream-mbedtls, a missing one is reported in the
-status of the channel) and the CA certificates (`ca-bundle`, a dependency of the package).
+get the alerts to Discord, Slack, Mattermost or another receiver as well, add a channel in LuCI
+under Services → Marmot → Configuration: choose the type, paste the webhook URL, save and apply,
+then press "Send test". HTTPS needs a libustream-ssl variant (the default images have
+libustream-mbedtls, a missing one is reported in the status of the channel) and the CA
+certificates (`ca-bundle`, a dependency of the package).
 
 ### Access for other users
 
 `luci-app-marmot` defines two ACL groups for logins other than root (for example made with
 `luci-app-acl`):
 - `luci-app-marmot`: the Overview tab. Read access shows it, write access also allows actions such
-  as ignoring an alert. It never shows credentials.
+  as ignoring an alert or muting the notifications. It never shows credentials.
 - `luci-app-marmot-config`: the Configuration tab, which reads and writes `/etc/config/marmot`,
   credentials included, and sends the test messages. The login needs `luci-base` as well, as for any
   LuCI page that saves a configuration.

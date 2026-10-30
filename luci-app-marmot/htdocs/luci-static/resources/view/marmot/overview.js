@@ -1,10 +1,29 @@
 'use strict';
 'require view';
 'require poll';
+'require rpc';
+'require ui';
 'require marmot.common as common';
 
 const PROBLEMS_SHOWN = 10;
 const RECENT_SHOWN = 10;
+
+/* The lengths of a mute that can be chosen, in minutes, where null mutes until it is lifted. */
+const MUTE_CHOICES = [
+    [ 15, _('15 minutes') ],
+    [ 60, _('1 hour') ],
+    [ 180, _('3 hours') ],
+    [ 480, _('8 hours') ],
+    [ 1440, _('24 hours') ],
+    [ null, _('Until turned back on') ]
+];
+
+const callNotificationsMute = rpc.declare({
+    object: 'marmot',
+    method: 'notifications_mute',
+    params: [ 'mute', 'minutes' ],
+    reject: true
+});
 
 /* Returns when something last happened to @p alert: it closed, or it opened. */
 function activityOf(alert) {
@@ -116,7 +135,9 @@ return view.extend({
     },
 
     render([ status, open, recent, ports, tiles ]) {
+        this.readonly = !L.hasViewPermission();
         this.notices = E('div');
+        this.mute = E('div');
         this.tiles = E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:1em' });
         this.summary = E('table', { 'class': 'table' });
         this.problem_table = common.makeTable([ _('Severity'), _('Type'), _('Summary'),
@@ -134,6 +155,8 @@ return view.extend({
             this.notices,
             this.tiles,
             E('div', { 'class': 'cbi-section' }, [ E('h3', {}, [ _('Network') ]), this.summary ]),
+            E('div', { 'class': 'cbi-section' }, [ E('h3', {}, [ _('Notifications') ]),
+                this.mute ]),
             E('div', { 'class': 'cbi-section' }, [ E('h3', {}, [ _('Current problems') ]),
                 this.problem_note, this.problem_table ]),
             this.outages,
@@ -159,6 +182,7 @@ return view.extend({
 
         this.status = status;
         this.updateNotices(status);
+        this.updateMute(status);
 
         const counters = status.counters || {};
         const time = status.time || {};
@@ -261,6 +285,60 @@ return view.extend({
             ]));
 
         this.tiles.replaceChildren(...shown);
+    },
+
+    /* Shows whether the notifications are muted, with the control that changes it. The control is
+     * built again only when the mute changes, so that a poll keeps the choice of the user. */
+    updateMute(status) {
+        const key = status.version ? JSON.stringify(status.mute || null) : 'none';
+
+        if (key === this.mute_key)
+            return;
+        this.mute_key = key;
+
+        if (!status.version) {
+            this.mute.replaceChildren('-');
+            return;
+        }
+
+        const mute = status.mute;
+
+        if (mute) {
+            this.mute.replaceChildren(E('p', {}, [
+                mute.until ? _('Muted until %s.').format(common.formatTime(mute.until))
+                    : _('Muted until turned back on.'), ' ',
+                E('button', {
+                    'class': 'cbi-button cbi-button-action',
+                    'disabled': this.readonly ? true : null,
+                    'click': ui.createHandlerFn(this, 'handleMute', false, undefined)
+                }, [ _('Unmute') ])
+            ]));
+            return;
+        }
+
+        const choice = E('select', { 'class': 'cbi-input-select' }, MUTE_CHOICES.map(
+            ([ minutes, label ]) => E('option', { 'value': minutes || '' }, [ label ])));
+
+        this.mute.replaceChildren(E('p', {}, [
+            _('Notifications are sent. The alerts are always recorded and logged.'), ' ',
+            choice, ' ',
+            E('button', {
+                'class': 'cbi-button cbi-button-neutral',
+                'disabled': this.readonly ? true : null,
+                'click': ui.createHandlerFn(this, () =>
+                    this.handleMute(true, choice.value ? +choice.value : undefined))
+            }, [ _('Mute') ])
+        ]));
+    },
+
+    /* Mutes the notifications for @p minutes, or until they are turned back on without, or lifts
+     * the mute if @p mute is false. */
+    handleMute(mute, minutes) {
+        return callNotificationsMute(mute, minutes)
+            .then(() => this.loadLists())
+            .then(([ s, o, r, p ]) => this.update(s, o, r, p))
+            .catch(e => common.notify(_('The mute could not be changed: %s')
+                .format(e.message || e), 'danger'));
     },
 
     /* Shows the warnings of the daemon. */

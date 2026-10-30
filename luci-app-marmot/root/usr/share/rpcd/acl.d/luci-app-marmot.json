@@ -20,7 +20,8 @@
           "device_set",
           "ignore_add",
           "ignore_del",
-          "forget_device"
+          "forget_device",
+          "notifications_mute"
         ]
       }
     }

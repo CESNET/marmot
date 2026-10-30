@@ -83,7 +83,8 @@ Limitations:
 
 Every alert and every resolution is written to the system log. Channels send them to an external
 service as well, each with its least serious alert:
-- `discord`: a Discord webhook.
+- `discord`, `slack`, `mattermost`: a webhook of the chat service, with the same layout (title,
+  text, fields, a colour for the severity). A Mattermost URL may use plain `http://`.
 - `webhook`: the JSON below as a POST to any receiver, such as a Home Assistant webhook trigger,
   Node-RED or n8n. The URL may use plain `http://` for a receiver in the local network, the
   message then crosses the network unencrypted.

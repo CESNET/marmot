@@ -3,6 +3,7 @@
 #include <sys/syslog.h>
 
 #include <chrono>
+#include <cstddef>
 #include <string>
 
 #include <catch2/catch_test_macros.hpp>
@@ -66,6 +67,62 @@ TEST_CASE("the JSON of Marmot carries the state and escapes text from the networ
     CHECK(renderWebhook(test).find(R"("status":"test")") != std::string::npos);
 }
 
+TEST_CASE("a new device renders as a Slack attachment", "[render]") {
+    const std::string expected =
+        R"j({"username":"Marmot","attachments":[{"fallback":"New device","color":"#3498DB",)j"
+        R"j("title":"New device","text":"New device 192.168.1.23 (android-1234)",)j"
+        R"j("fields":[{"title":"Subject","value":"android-1234 (00:11:22:33:44:55)",)j"
+        R"j("short":true},{"title":"ip","value":"192.168.1.23","short":true},)j"
+        R"j({"title":"interface","value":"br-lan","short":true}],"footer":"router1",)j"
+        R"j("ts":1800000000}]})j";
+    CHECK(renderSlack(newDevice()) == expected);
+}
+
+TEST_CASE("a new device renders as a Mattermost attachment", "[render]") {
+    Notification n = newDevice();
+    n.router = "marmot-test-router";
+    const std::string expected =
+        R"j({"username":"Marmot","attachments":[{"fallback":"New device","color":"#3498DB",)j"
+        R"j("title":"New device","text":"New device 192.168.1.23 \\(android\\-1234\\)",)j"
+        R"j("fields":[{"title":"Subject","value":"android\\-1234 \\(00:11:22:33:44:55\\)",)j"
+        R"j("short":true},{"title":"ip","value":"192.168.1.23","short":true},)j"
+        R"j({"title":"interface","value":"br\\-lan","short":true}],)j"
+        R"j("footer":"marmot-test-router","ts":1800000000}]})j";
+    CHECK(renderMattermost(n) == expected);
+}
+
+TEST_CASE("Slack and Mattermost get no mention from a device name", "[render]") {
+    Notification hostile = newDevice();
+    hostile.kind = NotificationKind::kResolved;
+    hostile.subject = "@channel <!here> *x* & <script>";
+    const std::string slack = renderSlack(hostile);
+    CHECK(slack.find(R"("value":"@channel &lt;!here&gt; *x* &amp; &lt;script&gt;")") !=
+          std::string::npos);
+    CHECK(slack.find(R"("title":"Resolved: New device")") != std::string::npos);
+    CHECK(slack.find(R"("color":"#2ECC71")") != std::string::npos);
+
+    const std::string mattermost = renderMattermost(hostile);
+    CHECK(mattermost.find("@\xE2\x80\x8B"
+                          "channel") != std::string::npos);
+    CHECK(mattermost.find(R"(\\*x\\*)") != std::string::npos);
+    CHECK(mattermost.find("@channel") == std::string::npos);
+}
+
+TEST_CASE("Slack text is cut before it is escaped", "[render]") {
+    Notification n = newDevice();
+    n.summary = std::string(kTextMax + 10, '<');
+    n.time.reset();
+    const std::string slack = renderSlack(n);
+    size_t escaped = 0;
+    for (size_t at = slack.find("&lt;"); at != std::string::npos; at = slack.find("&lt;", at + 1)) {
+        ++escaped;
+    }
+    CHECK(escaped == kTextMax);
+    CHECK(slack.find(R"("ts")") == std::string::npos);
+    CHECK(escapeSlack("a&b<c>d") == "a&amp;b&lt;c&gt;d");
+    CHECK(escapeSlack("a\xFF") == "a?");
+}
+
 TEST_CASE("a resolution and a test have their own look", "[render]") {
     Notification resolved = newDevice();
     resolved.kind = NotificationKind::kResolved;
@@ -102,17 +159,17 @@ TEST_CASE("the colour follows the severity", "[render]") {
 }
 
 TEST_CASE("text from the network cannot format the message or mention anyone", "[render]") {
-    CHECK(escapeDiscord("*bold* _it_ ~s~ `c` |h| > # - [l](u)") ==
+    CHECK(escapeMarkdown("*bold* _it_ ~s~ `c` |h| > # - [l](u)") ==
           R"(\*bold\* \_it\_ \~s\~ \`c\` \|h\| \> \# \- \[l\]\(u\))");
-    CHECK(escapeDiscord(R"(a\b)") == R"(a\\b)");
-    CHECK(escapeDiscord("@everyone <@123>") ==
+    CHECK(escapeMarkdown(R"(a\b)") == R"(a\\b)");
+    CHECK(escapeMarkdown("@everyone <@123>") ==
           "@\xE2\x80\x8B"
           "everyone <@\xE2\x80\x8B"
           "123\\>");
-    CHECK(escapeDiscord("caf\xC3\xA9") == "caf\xC3\xA9");
+    CHECK(escapeMarkdown("caf\xC3\xA9") == "caf\xC3\xA9");
     // Bytes that are not UTF-8 would make the whole request invalid.
-    CHECK(escapeDiscord("a\xFF"
-                        "b") == "a?b");
+    CHECK(escapeMarkdown("a\xFF"
+                         "b") == "a?b");
 }
 
 TEST_CASE("every text of the embed is valid UTF-8", "[render]") {

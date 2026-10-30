@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -75,6 +76,84 @@ struct Field {
     std::string value;  ///< Its value, never empty.
 };
 
+/// Returns the title of @p notification with the state of a resolution or a change in front.
+std::string headline(const Notification& notification) {
+    switch (notification.kind) {
+        case NotificationKind::kResolved:
+            return "Resolved: " + notification.title;
+        case NotificationKind::kChanged:
+            return "Changed: " + notification.title;
+        case NotificationKind::kFiring:
+        case NotificationKind::kTest:
+            return notification.title;
+    }
+    std::unreachable();
+}
+
+/// Returns the subject and the details of @p notification as fields, at most kFieldsMax, with
+/// each value made by @p text from the raw one.
+std::vector<Field> fieldsOf(const Notification& notification,
+                            const std::function<std::string(std::string_view)>& text) {
+    std::vector<Field> fields;
+    const auto add = [&](std::string_view name, std::string_view value) {
+        if (fields.size() < kFieldsMax) {
+            std::string shown = text(value);
+            fields.push_back(Field{.name = cutUtf8(validUtf8(name), kFieldNameMax),
+                                   .value = shown.empty() ? "-" : std::move(shown)});
+        }
+    };
+    if (!notification.subject.empty()) {
+        add("Subject", notification.subject);
+    }
+    for (const Detail& detail : notification.details) {
+        add(detail.key, detail.value);
+    }
+    return fields;
+}
+
+/// How the parts of an attachment are made safe.
+struct Escapes {
+    std::string (*text)(std::string_view);   ///< The text and the field values.
+    std::string (*plain)(std::string_view);  ///< The title and the footer, which are plain text.
+};
+
+/// Renders @p notification as a Slack attachment, which Mattermost understands as well, with its
+/// parts made safe by @p escapes.
+std::string renderAttachment(const Notification& notification, Escapes escapes) {
+    const auto escape = escapes.text;
+    const auto plain = escapes.plain;
+    const std::string title = plain(cutUtf8(headline(notification), kTitleMax));
+    const std::vector<Field> fields = fieldsOf(notification, [&](std::string_view value) {
+        return escape(cutUtf8(value, kFieldValueMax));
+    });
+    BlobBuilder out;
+    out.addString("username", "Marmot");
+    {
+        const auto attachments = out.openArray("attachments");
+        const auto attachment = out.openTable("");
+        out.addString("fallback", title);
+        out.addString("color", std::format("#{:06X}", colorOf(notification)));
+        out.addString("title", title);
+        out.addString("text", escape(cutUtf8(notification.summary, kTextMax)));
+        {
+            const auto list = out.openArray("fields");
+            for (const Field& field : fields) {
+                const auto item = out.openTable("");
+                out.addString("title", field.name);
+                out.addString("value", field.value);
+                out.addBool("short", true);
+            }
+        }
+        out.addString("footer", plain(cutUtf8(notification.router, kFooterMax)));
+        if (notification.time) {
+            out.addInt64("ts", std::chrono::floor<std::chrono::seconds>(*notification.time)
+                                   .time_since_epoch()
+                                   .count());
+        }
+    }
+    return out.toJson();
+}
+
 /// Returns @p text without the control characters, for a line of the log.
 std::string oneLine(std::string_view text) {
     std::string line(text);
@@ -114,7 +193,7 @@ std::string validUtf8(std::string_view text) {
     return plain;
 }
 
-std::string escapeDiscord(std::string_view text) {
+std::string escapeMarkdown(std::string_view text) {
     const std::string plain = validUtf8(text);
     std::string escaped;
     escaped.reserve(plain.size());
@@ -133,31 +212,12 @@ std::string escapeDiscord(std::string_view text) {
 }
 
 std::string renderDiscord(const Notification& notification) {
-    std::string title = notification.title;
-    if (notification.kind == NotificationKind::kResolved) {
-        title = "Resolved: " + title;
-    } else if (notification.kind == NotificationKind::kChanged) {
-        title = "Changed: " + title;
-    }
-    title = cutUtf8(validUtf8(title), kDiscordTitleMax);
-    std::string description =
-        cutEscaped(escapeDiscord(notification.summary), kDiscordDescriptionMax);
-    const std::string footer = cutUtf8(validUtf8(notification.router), kDiscordFooterMax);
-
-    std::vector<Field> fields;
-    const auto add = [&](std::string_view name, std::string_view value) {
-        if (fields.size() < kDiscordFieldsMax) {
-            std::string text = cutEscaped(escapeDiscord(value), kDiscordFieldValueMax);
-            fields.push_back(Field{.name = cutUtf8(validUtf8(name), kDiscordFieldNameMax),
-                                   .value = text.empty() ? "-" : std::move(text)});
-        }
-    };
-    if (!notification.subject.empty()) {
-        add("Subject", notification.subject);
-    }
-    for (const Detail& detail : notification.details) {
-        add(detail.key, detail.value);
-    }
+    const std::string title = cutUtf8(validUtf8(headline(notification)), kTitleMax);
+    std::string description = cutEscaped(escapeMarkdown(notification.summary), kTextMax);
+    const std::string footer = cutUtf8(validUtf8(notification.router), kFooterMax);
+    std::vector<Field> fields = fieldsOf(notification, [](std::string_view value) {
+        return cutEscaped(escapeMarkdown(value), kFieldValueMax);
+    });
 
     // The parts together may hold 6000 characters: the fields at the end go first.
     const auto total = [&] {
@@ -203,6 +263,37 @@ std::string renderDiscord(const Notification& notification) {
         const auto parse = out.openArray("parse");
     }
     return out.toJson();
+}
+
+std::string escapeSlack(std::string_view text) {
+    const std::string plain = validUtf8(text);
+    std::string escaped;
+    escaped.reserve(plain.size());
+    for (const char c : plain) {
+        switch (c) {
+            case '&':
+                escaped += "&amp;";
+                break;
+            case '<':
+                escaped += "&lt;";
+                break;
+            case '>':
+                escaped += "&gt;";
+                break;
+            default:
+                escaped += c;
+        }
+    }
+    return escaped;
+}
+
+std::string renderSlack(const Notification& notification) {
+    // Slack reads &, < and > in every part.
+    return renderAttachment(notification, Escapes{.text = escapeSlack, .plain = escapeSlack});
+}
+
+std::string renderMattermost(const Notification& notification) {
+    return renderAttachment(notification, Escapes{.text = escapeMarkdown, .plain = validUtf8});
 }
 
 std::string renderWebhook(const Notification& notification) {

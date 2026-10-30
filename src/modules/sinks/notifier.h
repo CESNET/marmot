@@ -20,8 +20,10 @@ namespace marmot {
 
 /// The kinds of channels.
 enum class ChannelType : uint8_t {
-    kDiscord,  ///< A message through a Discord webhook.
-    kWebhook,  ///< The JSON of Marmot to any HTTP receiver, see renderWebhook().
+    kDiscord,     ///< A message through a Discord webhook.
+    kWebhook,     ///< The JSON of Marmot to any HTTP receiver, see renderWebhook().
+    kSlack,       ///< A message through a Slack webhook.
+    kMattermost,  ///< A message through a Mattermost webhook.
 };
 
 /// Returns the name of @p type as the configuration writes it.
@@ -31,7 +33,8 @@ std::string_view channelTypeName(ChannelType type);
 std::optional<ChannelType> channelTypeFromName(std::string_view name);
 
 /// Returns whether a channel of @p type may send to @p url: an https:// address with a host, or
-/// for a webhook also an http:// one, since such a receiver is often in the local network.
+/// for a webhook or Mattermost also an http:// one, since such a receiver is often in the local
+/// network.
 bool validChannelUrl(ChannelType type, std::string_view url);
 
 /// The settings of one channel.

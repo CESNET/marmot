@@ -231,7 +231,9 @@ void readNotifier(const UciSection& section, Config& config) {
     const std::string prefix = "notifier " + name + ": ";
     const auto type = channelTypeFromName(section.option("type").value_or(""));
     if (!type) {
-        config.warnings.push_back(prefix + "option type must be discord or webhook, ignored");
+        config.warnings.push_back(prefix +
+                                  "option type must be discord, webhook, slack or mattermost, "
+                                  "ignored");
         return;
     }
     ChannelConfig channel{
@@ -257,7 +259,7 @@ void readNotifier(const UciSection& section, Config& config) {
     if (!url || !validChannelUrl(*type, *url)) {
         config.warnings.push_back(prefix +
                                   "option url must be an https:// address (or http:// for "
-                                  "webhook), channel ignored");
+                                  "webhook and mattermost), channel ignored");
         return;
     }
     channel.url = *url;

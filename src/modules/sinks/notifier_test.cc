@@ -173,23 +173,33 @@ TEST_CASE("a Discord channel sends the messages that reach its minimum, one at a
 
 TEST_CASE("a channel sends the payload of its type", "[notifier]") {
     Fixture f;
-    f.notifier.configure({ChannelConfig{.name = "hook",
-                                        .type = ChannelType::kWebhook,
-                                        .enabled = true,
-                                        .min_severity = Severity::kInfo,
-                                        .url = "http://192.168.1.10/hook"}});
-    f.notifier.send(message());
-    REQUIRE(f.transport.calls.size() == 1);
-    CHECK(f.transport.calls[0].body.find(R"("schema":"marmot-alert/1")") != std::string::npos);
+    const auto channel = [](const std::string& name, ChannelType type) {
+        return ChannelConfig{.name = name,
+                             .type = type,
+                             .enabled = true,
+                             .min_severity = Severity::kInfo,
+                             .url = "https://hook/" + name};
+    };
+    f.notifier.configure(
+        {channel("discord", ChannelType::kDiscord), channel("webhook", ChannelType::kWebhook),
+         channel("slack", ChannelType::kSlack), channel("mattermost", ChannelType::kMattermost)});
+    f.notifier.send(message(Severity::kInfo, "x-y"));
+    REQUIRE(f.transport.calls.size() == 4);
+    CHECK(f.transport.calls[0].body.find(R"("embeds")") != std::string::npos);
+    CHECK(f.transport.calls[1].body.find(R"("schema":"marmot-alert/1")") != std::string::npos);
+    CHECK(f.transport.calls[2].body.find(R"("text":"x-y")") != std::string::npos);
+    CHECK(f.transport.calls[3].body.find(R"("text":"x\\-y")") != std::string::npos);
 }
 
-TEST_CASE("the URL of a channel must be https, or http for a webhook", "[notifier]") {
+TEST_CASE("the URL of a channel must be https, or http for a self-hosted type", "[notifier]") {
     CHECK(validChannelUrl(ChannelType::kDiscord, "https://discord.com/api/webhooks/1/x"));
     CHECK_FALSE(validChannelUrl(ChannelType::kDiscord, "http://discord.com/api/webhooks/1/x"));
     CHECK_FALSE(validChannelUrl(ChannelType::kDiscord, "https://"));
     CHECK(validChannelUrl(ChannelType::kWebhook, "http://192.168.1.10:8123/api/webhook/x"));
     CHECK_FALSE(validChannelUrl(ChannelType::kWebhook, "http://"));
     CHECK_FALSE(validChannelUrl(ChannelType::kWebhook, "ftp://host/x"));
+    CHECK(validChannelUrl(ChannelType::kMattermost, "http://chat.lan/hooks/x"));
+    CHECK_FALSE(validChannelUrl(ChannelType::kSlack, "http://hooks.slack.com/services/x"));
 }
 
 TEST_CASE("every message about an incident passes when its peak reaches the minimum",
@@ -553,7 +563,11 @@ TEST_CASE("the channel types have names", "[notifier]") {
     CHECK(channelTypeFromName("discord") == ChannelType::kDiscord);
     CHECK_FALSE(channelTypeFromName("syslog").has_value());
     CHECK_FALSE(channelTypeFromName("mail").has_value());
-    CHECK(channelTypeName(ChannelType::kDiscord) == "discord");
+    for (const ChannelType type : {ChannelType::kDiscord, ChannelType::kWebhook,
+                                   ChannelType::kSlack, ChannelType::kMattermost}) {
+        CHECK(channelTypeFromName(channelTypeName(type)) == type);
+    }
+    CHECK(channelTypeName(ChannelType::kMattermost) == "mattermost");
 }
 
 }  // namespace

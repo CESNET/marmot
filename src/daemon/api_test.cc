@@ -514,30 +514,52 @@ TEST_CASE("ports lists the interfaces with their state and change log", "[api]")
 }
 
 /// Opens an alert for device 1 (id 1000) and resolves it, opens one for device 2 (id 999) and fires
-/// a one-off one (id 998), a second apart. The ids fall, so the order by age is not the id order.
+/// a one-off one (id 998), a second apart, and resolves the first a second later. The ids fall, so
+/// the order by age is not the id order.
 void openAlerts(Env& env) {
     env.core.alerts.set(AlertType::kDeviceGone, mac(1), "", true);
     env.clock.advance(seconds{1});
     env.core.alerts.set(AlertType::kDeviceGone, mac(2), "", true);
     env.clock.advance(seconds{1});
     env.core.alerts.fire(AlertType::kScan, mac(3), "", "", {});
+    env.clock.advance(seconds{1});
     env.core.alerts.set(AlertType::kDeviceGone, mac(1), "", false);
     env.clock.advance(Tuning{}.flap_window + seconds{1});
     env.core.alerts.expire();
 }
 
-TEST_CASE("alerts lists the alert that opened last first", "[api]") {
+TEST_CASE("alerts lists the alert with the latest activity first", "[api]") {
     const auto env = startEnv();
     openAlerts(*env);
     const Reply all = env->call("alerts");
     CHECK(numberAt(all.view(), {"total"}) == 3);
     const auto items = itemsAt(all.view(), {"alerts"});
     REQUIRE(items.size() == 3);
-    CHECK(numberAt(items[0], {"id"}) == 998);
-    CHECK(numberAt(items[1], {"id"}) == 999);
-    CHECK(numberAt(items[2], {"id"}) == 1000);
+    // The first device alert resolved last, the scan opened after the second one.
+    CHECK(numberAt(items[0], {"id"}) == 1000);
+    CHECK(numberAt(items[1], {"id"}) == 998);
+    CHECK(numberAt(items[2], {"id"}) == 999);
     CHECK(std::ranges::count_if(items,
                                 [](const BlobView& item) { return flagAt(item, {"open"}); }) == 1);
+}
+
+TEST_CASE("an old incident that closes after many newer events is first among the resolved",
+          "[api]") {
+    const auto env = startEnv();
+    env->core.alerts.set(AlertType::kDeviceGone, mac(1), "", true);
+    for (int i = 0; i < 60; ++i) {
+        env->clock.advance(seconds{1});
+        env->core.alerts.fire(AlertType::kScan, mac(2), std::to_string(i), "", {});
+    }
+    env->clock.advance(seconds{1});
+    env->core.alerts.set(AlertType::kDeviceGone, mac(1), "", false);
+    env->clock.advance(Tuning{}.flap_window + seconds{1});
+    env->core.alerts.expire();
+    const Reply reply = env->callWith("alerts", R"({"state":"resolved","limit":10})");
+    const auto items = itemsAt(reply.view(), {"alerts"});
+    REQUIRE(items.size() == 10);
+    CHECK(numberAt(items[0], {"id"}) == 1000);
+    CHECK(stringAt(items[0], {"alert_type"}) == "device_gone");
 }
 
 TEST_CASE("test_notification asks the daemon to test a channel", "[api]") {

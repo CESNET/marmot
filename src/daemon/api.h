@@ -72,11 +72,11 @@ struct ApiServices {
 /// the module `load_rules` applies again. What is not given stays as it is, and an annotation with
 /// nothing left in it is removed. The `annotation` of `device` returns the thresholds that are set.
 ///
-/// `alerts` lists the newest alerts first, by when they opened. Its optional `state` is `open`
-/// (unresolved conditions), `resolved` (everything else, also the one-off events) or `all`, the
-/// default. `ignore_list` lists the ignore rules as `{"rules":[{"id","alert_type","subject"}]}`,
-/// where `alert_type` and `subject` are left out when the rule does not match on them. There are
-/// at most 1000 rules, so the list is not paged.
+/// `alerts` lists the alerts with the latest activity first, which is when one resolved or else
+/// when it opened. Its optional `state` is `open` (unresolved conditions), `resolved` (everything
+/// else, also the one-off events) or `all`, the default. `ignore_list` lists the ignore rules as
+/// `{"rules":[{"id","alert_type","subject"}]}`, where `alert_type` and `subject` are left out when
+/// the rule does not match on them. There are at most 1000 rules, so the list is not paged.
 ///
 /// `metrics` reads the measurement series of a running module. `{"module":"system"}` lists them
 /// as `{"series":[{"id","last","time"}]}`, where `time` is when the last value was taken (a

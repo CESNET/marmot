@@ -5,8 +5,6 @@
 
 const PROBLEMS_SHOWN = 10;
 const RECENT_SHOWN = 10;
-/* The API sorts by when an alert opened, so more are read to find the newest activity. */
-const RECENT_READ = 50;
 
 /* Returns when something last happened to @p alert: it closed, or it opened. */
 function activityOf(alert) {
@@ -108,7 +106,7 @@ return view.extend({
     loadLists() {
         return common.callStatus().then(status => status.version
             ? Promise.all([ status, common.callAlerts('open', 0, PROBLEMS_SHOWN),
-                common.callAlerts('resolved', 0, RECENT_READ), common.callPorts(0, 1) ])
+                common.callAlerts('resolved', 0, RECENT_SHOWN), common.callPorts(0, 1) ])
             : [ status, {}, {}, {} ]);
     },
 
@@ -187,10 +185,9 @@ return view.extend({
                 onclick: () => location.assign(L.url('admin/services/marmot/alerts') +
                     '?state=open')
             })), _('No current problems'));
-        const past = (recent.alerts || []).slice().sort((a, b) => activityOf(b) - activityOf(a));
 
         common.fillTable(this.recent_table,
-            past.slice(0, RECENT_SHOWN).map(alert => alertCells(alert, true)),
+            (recent.alerts || []).map(alert => alertCells(alert, true)),
             _('No activity yet'));
 
         const wan_name = ((status.config || {}).wan_interface) || 'wan';

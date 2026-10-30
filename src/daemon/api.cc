@@ -331,6 +331,14 @@ constexpr uint64_t kDefaultMetricsPeriod = 3600;
 constexpr uint64_t kMaxMetricsPoints = 360;
 constexpr uint64_t kDefaultMetricsPoints = 120;
 
+/// Tells whether something happened to @p a later than to @p b, with the higher id deciding a tie.
+/// The activity of an alert is when it resolved, or else when it opened.
+bool happenedLater(const Alert& a, const Alert& b) {
+    const TimePoint at = a.resolved.value_or(a.first);
+    const TimePoint bt = b.resolved.value_or(b.first);
+    return at != bt ? at > bt : a.id > b.id;
+}
+
 }  // namespace
 
 MarmotApi::~MarmotApi() = default;
@@ -472,7 +480,8 @@ UbusStatus MarmotApi::alerts(const BlobView& request, BlobBuilder& reply) const 
             matching.push_back(&alert);
         }
     });
-    std::ranges::sort(matching, [](const Alert* a, const Alert* b) { return openedLater(*a, *b); });
+    std::ranges::sort(matching,
+                      [](const Alert* a, const Alert* b) { return happenedLater(*a, *b); });
     addPage(reply, *page, matching.size());
     const auto list = reply.openArray("alerts");
     for (const Alert* alert : slice(matching, *page)) {

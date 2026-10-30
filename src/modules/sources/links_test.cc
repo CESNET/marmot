@@ -1270,7 +1270,7 @@ TEST_CASE("the WAN rate is the average of a window, not of one dump", "[links]")
     uint64_t bytes = 0;
     for (int i = 0; i < 18; ++i) {
         env.timers.advance(LinksSource::kDumpInterval);
-        bytes += i % 3 == 2 ? 0 : 1000000;
+        bytes += i % 3 == 2 ? uint64_t{0} : uint64_t{1000000};
         feedLink(env, Link{.ifindex = 21, .name = "eth1", .rx_bytes = bytes});
         LinksSourceTest::feed(env.source, NLMSG_DONE, {});
     }

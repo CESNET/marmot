@@ -148,6 +148,20 @@ function addAnalyzers(s, holdMin) {
     addModuleNumber(s, 'load_rules', 'wan_percent', _('WAN use from'),
         _('Percent of the speed of the WAN.'), 1, 100, 95);
     hold('load_rules', 'wan_hold_min', _('WAN hold'));
+    const rates = [
+        [ 'device_download_info_mbps', _('Device download info') ],
+        [ 'device_download_warning_mbps', _('Device download warning') ],
+        [ 'device_download_critical_mbps', _('Device download critical') ],
+        [ 'device_upload_info_mbps', _('Device upload info') ],
+        [ 'device_upload_warning_mbps', _('Device upload warning') ],
+        [ 'device_upload_critical_mbps', _('Device upload critical') ]
+    ];
+
+    for (const [ name, title ] of rates)
+        addModuleNumber(s, 'load_rules', name, title,
+            _('Alert when a device is at this rate in Mbit/s or more. It is all the routed traffic of the device. Off if not set. A device can set its own on the Devices page.'),
+            1, 100000, _('off'));
+    hold('load_rules', 'device_traffic_hold_min', _('Device traffic hold'));
     addModuleFlag(s, 'load_rules', 'wifi_enabled', _('Wi-Fi channel'),
         _('Alert when the channel of a radio is busy most of the time.'));
     addModuleNumber(s, 'load_rules', 'wifi_busy_percent', _('Channel busy from'),

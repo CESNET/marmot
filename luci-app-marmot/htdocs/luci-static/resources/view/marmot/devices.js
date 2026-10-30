@@ -3,14 +3,27 @@
 'require rpc';
 'require poll';
 'require ui';
+'require uci';
 'require marmot.common as common';
 
 const PAGE_SIZE = 100;
 
+/* The thresholds of the alert type device_traffic, which a device can set for itself: the name in
+ * the daemon (the option of the module load_rules is "device_" and the name) and the title. */
+const TRAFFIC_FIELDS = [
+    [ 'download_info_mbps', _('Download info') ],
+    [ 'download_warning_mbps', _('Download warning') ],
+    [ 'download_critical_mbps', _('Download critical') ],
+    [ 'upload_info_mbps', _('Upload info') ],
+    [ 'upload_warning_mbps', _('Upload warning') ],
+    [ 'upload_critical_mbps', _('Upload critical') ]
+];
+
 const callDeviceSet = rpc.declare({
     object: 'marmot',
     method: 'device_set',
-    params: [ 'mac', 'name', 'important', 'description' ],
+    params: [ 'mac', 'name', 'important', 'description' ].concat(
+        TRAFFIC_FIELDS.map(([ field ]) => field)),
     reject: true
 });
 
@@ -109,6 +122,32 @@ function alertTable(open, recent, mac) {
     ]);
 }
 
+/* Returns the global threshold @p field of the module load_rules as text, "off" if it is not set,
+ * and "global" if the configuration cannot be read. */
+function globalThreshold(field) {
+    const value = uci.get('marmot', 'load_rules', 'device_' + field);
+
+    if (uci.sections('marmot').length === 0)
+        return _('global');
+
+    return value || _('off');
+}
+
+/* Returns the inputs of the thresholds of the device with the annotation @p annotation, which
+ * are disabled if @p readonly. */
+function trafficInputs(annotation, readonly) {
+    return TRAFFIC_FIELDS.map(([ field ]) => E('input', {
+        'class': 'cbi-input-text',
+        'type': 'number',
+        'min': '1',
+        'max': '100000',
+        'style': 'width:8em',
+        'value': annotation[field] || '',
+        'placeholder': globalThreshold(field),
+        'disabled': readonly ? true : null
+    }));
+}
+
 /* Returns a section of the detail with the title @p title. */
 function section(title, content) {
     return E('div', { 'class': 'cbi-section' }, [ E('h4', {}, [ title ]), content ]);
@@ -118,7 +157,8 @@ return view.extend({
     offset: 0,
 
     load() {
-        return Promise.all([ common.callDevices(0, PAGE_SIZE), loadVendors() ]);
+        return Promise.all([ common.callDevices(0, PAGE_SIZE), loadVendors(),
+            L.resolveDefault(uci.load('marmot'), null) ]);
     },
 
     render([ list, vendors ]) {
@@ -190,6 +230,8 @@ return view.extend({
             'disabled': this.readonly ? true : null
         });
 
+        const traffic = trafficInputs(annotation, this.readonly);
+
         const rows = [
             [ _('Name'), common.orDash(device.name) ],
             [ _('MAC address'), vendor ? '%s (%s)'.format(mac, vendor) : mac ],
@@ -239,6 +281,15 @@ return view.extend({
             E('div', {}, [ important, ' ', E('label', {}, [ _('Important') ]) ])
         ])));
 
+        content.push(section(_('Traffic alerts'), E('div', {}, [
+            E('p', {}, [ _('Rates in Mbit/s from which this device alerts, instead of the global ones. Leave a field empty to use the global value, shown in it. The rate is all the routed traffic of the device. To silence the device, ignore its alerts.') ]),
+            E('table', { 'class': 'table' }, TRAFFIC_FIELDS.map(([ , title ], index) =>
+                E('tr', { 'class': 'tr' }, [
+                    E('td', { 'class': 'td left', 'width': '33%' }, [ title ]),
+                    E('td', { 'class': 'td left' }, [ traffic[index] ])
+                ])))
+        ])));
+
         content.push(E('div', { 'class': 'right' }, [
             E('button', {
                 'class': 'cbi-button',
@@ -256,7 +307,7 @@ return view.extend({
                 'class': 'cbi-button cbi-button-positive',
                 'disabled': this.readonly ? true : null,
                 'click': ui.createHandlerFn(this, 'saveDevice', mac, name, important,
-                    description)
+                    description, traffic)
             }, [ _('Save') ]),
             ' ',
             E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, [ _('Close') ])
@@ -265,9 +316,19 @@ return view.extend({
         ui.showModal([ device.name || mac ], content);
     },
 
-    /* Saves the name, the important flag and the description of the device @p mac. */
-    saveDevice(mac, name, important, description) {
-        return callDeviceSet(mac, name.value, important.checked, description.value).then(() => {
+    /* Saves the name, the important flag, the description and the traffic thresholds @p traffic
+     * (inputs) of the device @p mac. An empty threshold is sent as 0, which clears it. */
+    saveDevice(mac, name, important, description, traffic) {
+        const limits = traffic.map(input => input.value === '' ? 0 : Number(input.value));
+
+        /* An empty field clears the threshold, a typed one must be from 1 to 100000. */
+        if (traffic.some((input, i) => input.value !== '' &&
+            (!Number.isInteger(limits[i]) || limits[i] < 1 || limits[i] > 100000)))
+            return Promise.resolve(common.notify(
+                _('A traffic threshold must be a whole number from 1 to 100000.'), 'danger'));
+
+        return callDeviceSet(mac, name.value, important.checked, description.value,
+            ...limits).then(() => {
             ui.hideModal();
             return this.goTo(this.offset);
         }).catch(e => common.notify(

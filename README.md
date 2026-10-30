@@ -34,7 +34,7 @@ is still open stays open and is not sent again.
 - `link_rules`: port down, link speed changed, error rate on a port, WAN down, device moved to
   another port.
 - `resource_rules`: high CPU load, high memory use, high temperature, low flash space.
-- `load_rules`: WAN saturated, overloaded Wi-Fi channel.
+- `load_rules`: WAN saturated, a device with a high traffic rate, overloaded Wi-Fi channel.
 
 Limitations:
 - On a network without DHCP every device raises `ip_without_lease`, disable the rule there
@@ -44,6 +44,12 @@ Limitations:
   measured: a second WAN, or a `wan6` on a device of its own, is ignored.
 - `wan_saturated` needs the speed of the WAN in `wan_download_mbps` and `wan_upload_mbps` of the
   section `load_rules`, without them it never alerts.
+- `device_traffic` has three levels (info, warning, critical) with a threshold in Mbit/s for the
+  download and the upload each, set globally in the section `load_rules`, without any it does
+  nothing. A device can have its own thresholds in the LuCI device detail, which replace the global
+  ones one by one. Only the highest level that held is open. The rate of a device is all the
+  traffic that is routed for it (from conntrack), not only the part that goes through the WAN. An
+  ignore rule for the alert type and the device silences it.
 - The load of a Wi-Fi channel needs the survey data of `rpcd-mod-iwinfo`.
 - A new device that is first seen in the last minute before a restart gets no alert.
 

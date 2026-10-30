@@ -51,7 +51,9 @@ Limitations:
   traffic that is routed for it (from conntrack), not only the part that goes through the WAN. An
   ignore rule for the alert type and the device silences it.
 - The load of a Wi-Fi channel needs the survey data of `rpcd-mod-iwinfo`.
-- A new device that is first seen in the last minute before a restart gets no alert.
+- A new device that is first seen in the last minute before a restart still gets its alert when
+  the daemon stops, and it is saved and logged. The external channels may not deliver it, because
+  the process exits.
 
 ## Setup
 

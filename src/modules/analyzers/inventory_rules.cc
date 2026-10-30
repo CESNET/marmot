@@ -72,6 +72,13 @@ std::expected<void, std::string> InventoryRules::start(Context& context) {
 void InventoryRules::reload(const ModuleConfig& config) { applyConfig(config); }
 
 void InventoryRules::stop() {
+    // A device that waits for its lease is decided now, so that a restart does not lose its alert.
+    if (context_ != nullptr) {
+        for (const PendingDevice& device : pending_) {
+            decideNewDevice(device.mac);
+        }
+    }
+    pending_.clear();
     timer_.reset();
     device_added_.reset();
     service_opened_.reset();

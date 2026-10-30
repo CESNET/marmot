@@ -27,12 +27,14 @@ namespace marmot {
 /// A device that is seen for the first time raises a `new_device` alert after about a minute,
 /// when its DHCP lease has brought the name and the client ID. A device with a randomized MAC
 /// address that has the DHCP client ID or hostname of another device is the same device that
-/// changed its address, so it raises no alert (counted as `suppressed`). A new device that is
-/// first seen in the last minute before a stop or a restart gets no alert. An important device
-/// that is offline keeps a `device_gone` condition, and an address that its device uses without
-/// a DHCP lease keeps an `ip_without_lease` condition, and a TCP port that opens on a device
-/// that is not new raises a `new_open_port` alert. Each rule has an enable flag in the module
-/// options (`new_device_enabled`, `device_gone_enabled`, `ip_without_lease_enabled`,
+/// changed its address, so it raises no alert (counted as `suppressed`). A new device that still
+/// waits when the analyzer stops (a restart or a reload that disables it) is decided then, with
+/// the name and address it has by then. Its alert is saved and logged, but the external channels
+/// may not deliver it, because the process exits. An important device that is offline keeps a
+/// `device_gone` condition, and an address that its device uses without a DHCP lease keeps an
+/// `ip_without_lease` condition, and a TCP port that opens on a device that is not new raises a
+/// `new_open_port` alert. Each rule has an enable flag in the module options
+/// (`new_device_enabled`, `device_gone_enabled`, `ip_without_lease_enabled`,
 /// `new_open_port_enabled`, default 1). A disabled rule resolves what it reported.
 /// `lease_grace_min` (default 30, from 1 to 1440) is how long an address is used without a lease
 /// before it alerts. `service_learning_h` (default 24, from 1 to 720) is how long after the first

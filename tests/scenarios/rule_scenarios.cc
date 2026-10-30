@@ -132,6 +132,29 @@ TEST_CASE("a device that was restored by a restart raises no alert", "[rules]") 
     CHECK(s.notified.size() == 1);
 }
 
+TEST_CASE("a device that waits for its lease is alerted when the analyzer stops", "[rules]") {
+    Scenario s;
+    Rules rules(s);
+    s.core->inventory.neighborSeen(mac(2), ip("192.168.1.11"), "br-lan");
+    s.advance(seconds{20});
+    REQUIRE(s.notified.empty());
+    s.core->inventory.leaseSeen(mac(2),
+                                LeaseObservation{.ip = ip("192.168.1.11"),
+                                                 .hostname = "tablet",
+                                                 .client_id = "",
+                                                 .expires = s.clock.monotonicNow() + hours{1}});
+
+    rules.analyzer.stop();
+    REQUIRE(s.notified.size() == 1);
+    CHECK(s.notified[0].type == AlertType::kNewDevice);
+    CHECK(s.notified[0].subject == Subject{mac(2)});
+    CHECK(s.notified[0].summary == "New device tablet");
+
+    // It is not alerted twice.
+    s.advance(minutes{2});
+    CHECK(s.notified.size() == 1);
+}
+
 TEST_CASE("a stopped analyzer raises no alert", "[rules]") {
     Scenario s;
     Rules rules(s);

@@ -38,6 +38,16 @@ count of an alert grows only when a condition returns inside the hold time of it
 - `resource_rules`: high CPU load, high memory use, high temperature, low flash space.
 - `load_rules`: WAN saturated, a device with a high traffic rate, overloaded Wi-Fi channel.
 
+Time: a router has no real-time clock, so its wall time may be wrong for a while after the boot.
+The measurements and the holds of the rules run on monotonic time from the start of the daemon:
+`cpu_high`, `ram_high`, `temperature_high`, `storage_low`, `wan_saturated`, `device_traffic`,
+`wifi_channel_overloaded` and `error_rate` hold their levels, `device_gone` waits for the offline
+time of the Inventory, `new_device` waits for the lease and `new_open_port` for the learning time,
+and `port_down`, `wan_down`, `speed_changed` and `device_moved` react to events, so none of them
+waits for the wall time. Only decisions that use absolute timestamps wait until the wall time is
+usable: `ip_without_lease` (a DHCP lease expires at a wall time, so its grace time starts then)
+and the ageing of the history that was restored at the start (done by the core, not by a rule).
+
 Limitations:
 - On a network without DHCP every device raises `ip_without_lease`, disable the rule there
   (`ip_without_lease_enabled '0'` in the section `inventory_rules`).

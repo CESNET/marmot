@@ -15,6 +15,7 @@
 #include "core/events.h"
 #include "core/module.h"
 #include "core/subject.h"
+#include "modules/analyzers/inventory_rules.h"
 #include "modules/analyzers/resource_rules.h"
 #include "tests/scenarios/scenario.h"
 
@@ -266,6 +267,36 @@ TEST_CASE("samples that stop in between do not add up to the hold time", "[resou
     poll(s, cpu(10), 6);
     s.advance(minutes{6});
     CHECK(openCount(s, AlertType::kCpuHigh) == 0);
+}
+
+TEST_CASE("a rule on monotonic time runs before the wall time is usable and the lease rule waits",
+          "[resource_rules]") {
+    Scenario s;
+    Rules rules(s);
+    Context lease_context{
+        .core = *s.core, .timers = s.timers, .clock = s.clock, .config = ModuleConfig{}};
+    InventoryRules leases;
+    REQUIRE(leases.start(lease_context).has_value());
+    s.core->inventory.neighborSeen(mac(2), ip("192.168.1.11"), "br-lan");
+
+    // The address has no lease for much longer than the grace time, the CPU is high all along.
+    const auto minutes_pass = [&](int count) {
+        for (int i = 0; i < count; ++i) {
+            poll(s, cpu(99), 1);
+            s.core->inventory.neighborSeen(mac(2), ip("192.168.1.11"), "br-lan");
+        }
+    };
+    minutes_pass(40);
+    CHECK(openCount(s, AlertType::kCpuHigh) == 1);
+    CHECK(openCount(s, AlertType::kIpWithoutLease) == 0);
+
+    // The grace time of the address counts from when the wall time is usable.
+    s.core->onWallTimeUsable();
+    minutes_pass(20);
+    CHECK(openCount(s, AlertType::kIpWithoutLease) == 0);
+    minutes_pass(12);
+    CHECK(openCount(s, AlertType::kIpWithoutLease) == 1);
+    leases.stop();
 }
 
 }  // namespace

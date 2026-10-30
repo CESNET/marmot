@@ -12,7 +12,6 @@
 #include "core/core.h"
 #include "core/event_bus.h"
 #include "core/events.h"
-#include "core/inventory.h"
 #include "core/module.h"
 #include "core/subject.h"
 #include "modules/analyzers/load_rules.h"
@@ -70,31 +69,17 @@ std::vector<Alert> sent(const Scenario& s, AlertType type) {
     return found;
 }
 
-/// Makes the Inventory know the devices 1 and 2.
-void addDevices(Scenario& s) {
-    s.core->inventory.neighborSeen(mac(1), ip("192.168.1.11"), "br-lan");
-    s.core->inventory.neighborSeen(mac(2), ip("192.168.1.12"), "br-lan");
-}
-
-/// The rates of the two devices in Mbit/s, received and sent.
+/// The rate of the WAN in Mbit/s, received and sent.
 struct Load {
-    double rx1 = 0;  ///< Device 1 received.
-    double tx1 = 0;  ///< Device 1 sent.
-    double rx2 = 0;  ///< Device 2 received.
-    double tx2 = 0;  ///< Device 2 sent.
+    double rx = 0;  ///< The download.
+    double tx = 0;  ///< The upload.
 };
 
-/// Publishes a TrafficSample of @p load every minute for @p minutes_count minutes.
+/// Publishes a WanSample of @p load every minute for @p minutes_count minutes.
 void dumps(Scenario& s, const Load& load, int minutes_count) {
     for (int i = 0; i < minutes_count; ++i) {
         s.core->bus.publish(
-            TrafficSample{.devices = {DeviceRate{.mac = mac(1),
-                                                 .rx_bytes_per_s = load.rx1 * kMbit,
-                                                 .tx_bytes_per_s = load.tx1 * kMbit},
-                                      DeviceRate{.mac = mac(2),
-                                                 .rx_bytes_per_s = load.rx2 * kMbit,
-                                                 .tx_bytes_per_s = load.tx2 * kMbit}},
-                          .seconds = 60});
+            WanSample{.rx_bytes_per_s = load.rx * kMbit, .tx_bytes_per_s = load.tx * kMbit});
         s.advance(minutes{1});
     }
 }
@@ -102,44 +87,51 @@ void dumps(Scenario& s, const Load& load, int minutes_count) {
 TEST_CASE("a saturated direction alerts after the hold time and a quiet one resolves",
           "[load_rules]") {
     Scenario s;
-    addDevices(s);
     Rules rules(s);
     // The download is at 96 % of 100 Mbit/s, the upload far under.
-    dumps(s, Load{.rx1 = 50, .tx1 = 1, .rx2 = 46}, 14);
+    dumps(s, Load{.rx = 96, .tx = 1}, 14);
     CHECK(openCount(s, AlertType::kWanSaturated) == 0);
-    dumps(s, Load{.rx1 = 50, .tx1 = 1, .rx2 = 46}, 2);
+    dumps(s, Load{.rx = 96, .tx = 1}, 2);
     REQUIRE(openCount(s, AlertType::kWanSaturated) == 1);
     const std::vector<Alert> alerts = sent(s, AlertType::kWanSaturated);
     REQUIRE(alerts.size() == 1);
     CHECK(alerts[0].subject == Subject{NetworkName{.name = "wan"}});
     CHECK(alerts[0].key == "download");
 
-    dumps(s, Load{.rx1 = 1}, 16);
+    dumps(s, Load{.rx = 1}, 16);
     s.advance(minutes{6});
     CHECK(openCount(s, AlertType::kWanSaturated) == 0);
 }
 
 TEST_CASE("each direction is its own alert", "[load_rules]") {
     Scenario s;
-    addDevices(s);
     Rules rules(s);
-    dumps(s, Load{.tx1 = 5, .rx2 = 1, .tx2 = 5}, 16);
+    dumps(s, Load{.rx = 1, .tx = 10}, 16);
     REQUIRE(openCount(s, AlertType::kWanSaturated) == 1);
     CHECK(sent(s, AlertType::kWanSaturated)[0].key == "upload");
 }
 
+TEST_CASE("the traffic of the devices is not the load of the WAN", "[load_rules]") {
+    Scenario s;
+    Rules rules(s);
+    s.core->bus.publish(TrafficSample{
+        .devices = {DeviceRate{.mac = mac(1), .rx_bytes_per_s = 500 * kMbit, .tx_bytes_per_s = 0}},
+        .seconds = 60});
+    s.advance(minutes{30});
+    CHECK(s.notified.empty());
+}
+
 TEST_CASE("without a speed nothing is evaluated", "[load_rules]") {
     Scenario s;
-    addDevices(s);
     Rules rules(s, ModuleConfig{});
-    dumps(s, Load{.rx1 = 5000, .tx1 = 5000}, 30);
+    dumps(s, Load{.rx = 5000, .tx = 5000}, 30);
     CHECK(s.notified.empty());
 
     // Only the direction with a speed is evaluated.
     rules.analyzer.reload(ModuleConfig{.options = {{"wan_upload_mbps", {"10"}}}});
-    dumps(s, Load{.rx1 = 5000}, 30);
+    dumps(s, Load{.rx = 5000}, 30);
     CHECK(s.notified.empty());
-    dumps(s, Load{.tx1 = 50}, 16);
+    dumps(s, Load{.tx = 50}, 16);
     CHECK(openCount(s, AlertType::kWanSaturated) == 1);
 
     // Taking the speed away resolves what it reported.
@@ -148,18 +140,46 @@ TEST_CASE("without a speed nothing is evaluated", "[load_rules]") {
     CHECK(openCount(s, AlertType::kWanSaturated) == 0);
 }
 
-TEST_CASE("a loaded saturation alert is resolved by the first quiet level", "[load_rules]") {
+TEST_CASE("the alert is about the interface of wan_interface and a change resolves the old one",
+          "[load_rules]") {
     Scenario s;
-    addDevices(s);
+    Rules rules(s,
+                ModuleConfig{.options = {{"wan_download_mbps", {"100"}}}, .wan_interface = "wan2"});
+    dumps(s, Load{.rx = 96}, 16);
+    REQUIRE(openCount(s, AlertType::kWanSaturated) == 1);
+    CHECK(sent(s, AlertType::kWanSaturated)[0].subject == Subject{NetworkName{.name = "wan2"}});
+
+    rules.analyzer.reload(
+        ModuleConfig{.options = {{"wan_download_mbps", {"100"}}}, .wan_interface = "wan"});
+    s.advance(minutes{6});
+    CHECK(openCount(s, AlertType::kWanSaturated) == 0);
+    // The new interface starts afresh and holds its own alert.
+    dumps(s, Load{.rx = 96}, 16);
+    REQUIRE(openCount(s, AlertType::kWanSaturated) == 1);
+    CHECK(sent(s, AlertType::kWanSaturated).back().subject == Subject{NetworkName{.name = "wan"}});
+}
+
+TEST_CASE("a loaded saturation alert is folded and then resolved by the first quiet level",
+          "[load_rules]") {
+    Scenario s;
     {
         Rules rules(s);
-        dumps(s, Load{.rx1 = 50, .rx2 = 46}, 16);
+        dumps(s, Load{.rx = 96}, 16);
         REQUIRE(openCount(s, AlertType::kWanSaturated) == 1);
     }
 
     s.restart();
+    s.notified.clear();
+    {
+        Rules rules(s);
+        dumps(s, Load{.rx = 96}, 16);
+        CHECK(openCount(s, AlertType::kWanSaturated) == 1);
+        CHECK(s.notified.empty());
+    }
+
+    s.restart();
     Rules rules(s);
-    dumps(s, Load{.rx1 = 1}, 16);
+    dumps(s, Load{.rx = 1}, 16);
     s.advance(minutes{6});
     CHECK(openCount(s, AlertType::kWanSaturated) == 0);
 }
@@ -216,20 +236,18 @@ TEST_CASE("a loaded channel alert is folded and then resolved", "[load_rules]") 
 
 TEST_CASE("the thresholds and the holds are options", "[load_rules]") {
     Scenario s;
-    addDevices(s);
     Rules rules(s, ModuleConfig{.options = {{"wan_download_mbps", {"100"}},
                                             {"wan_percent", {"50"}},
                                             {"wan_hold_min", {"2"}}}});
-    dumps(s, Load{.rx1 = 30, .rx2 = 30}, 3);
+    dumps(s, Load{.rx = 60}, 3);
     CHECK(openCount(s, AlertType::kWanSaturated) == 1);
 }
 
 TEST_CASE("disabled rules are silent, resolve on reload and bad options are reported",
           "[load_rules]") {
     Scenario s;
-    addDevices(s);
     Rules rules(s);
-    dumps(s, Load{.rx1 = 92, .rx2 = 4}, 16);
+    dumps(s, Load{.rx = 96}, 16);
     REQUIRE(openCount(s, AlertType::kWanSaturated) == 1);
 
     rules.analyzer.reload(ModuleConfig{.options = {{"wan_download_mbps", {"100"}},

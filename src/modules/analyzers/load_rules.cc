@@ -2,7 +2,6 @@
 
 #include <array>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <map>
@@ -44,14 +43,15 @@ std::expected<void, std::string> LoadRules::start(Context& context) {
     for (Direction& direction : directions_) {
         direction.sustained = Sustained(Duration{});
     }
+    wan_interface_.clear();
     // What the last run reported is carried on, so that the first settled level resolves it.
     radios_.clear();
     for (const Alert& alert : openAlerts(context.core.alerts, AlertType::kWifiChannelOverloaded)) {
         radios_.try_emplace(alert.key, Duration{});
     }
     applyConfig(context.config);
-    traffic_ = context.core.bus.subscribe<TrafficSample>(
-        [this](const TrafficSample& sample) { onTraffic(sample); });
+    wan_ =
+        context.core.bus.subscribe<WanSample>([this](const WanSample& sample) { onWan(sample); });
     radio_ = context.core.bus.subscribe<RadioSample>(
         [this](const RadioSample& sample) { onRadio(sample); });
     return {};
@@ -61,7 +61,7 @@ void LoadRules::reload(const ModuleConfig& config) { applyConfig(config); }
 
 void LoadRules::stop() {
     radio_.reset();
-    traffic_.reset();
+    wan_.reset();
     context_ = nullptr;
     status_.state = ModuleState::kStopped;
 }
@@ -81,8 +81,19 @@ void LoadRules::applyConfig(const ModuleConfig& config) {
     directions_[1].bytes_per_s = options.number("wan_upload_mbps", 1, 100000, 0) * kBytesPerMbit;
     status_.message = options.message();
 
+    // The alerts of another interface than the WAN are over, also those loaded at the start.
+    const bool renamed = wan_interface_ != config.wan_interface;
+    wan_interface_ = config.wan_interface;
+    for (const Alert& alert : openAlerts(alerts, AlertType::kWanSaturated)) {
+        if (alert.subject != Subject{NetworkName{.name = wan_interface_}}) {
+            alerts.set(AlertType::kWanSaturated, alert.subject, alert.key, false);
+        }
+    }
     for (Direction& direction : directions_) {
         direction.sustained.setHold(wan_hold);
+        if (renamed) {
+            direction.sustained = Sustained(wan_hold);
+        }
         // A direction that is not evaluated any more resolves what it reported.
         if (!saturated_enabled_ || direction.bytes_per_s == 0) {
             for (const Alert& alert : openAlerts(alerts, AlertType::kWanSaturated)) {
@@ -102,26 +113,17 @@ void LoadRules::applyConfig(const ModuleConfig& config) {
     }
 }
 
-void LoadRules::onTraffic(const TrafficSample& sample) {
-    std::array<double, 2> totals = {0.0, 0.0};
-    for (const DeviceRate& device : sample.devices) {
-        for (size_t i = 0; i < directions_.size(); ++i) {
-            totals[i] += device.*directions_[i].rate;
-        }
+void LoadRules::onWan(const WanSample& sample) {
+    if (!saturated_enabled_) {
+        return;
     }
-    if (saturated_enabled_) {
-        checkSaturation(totals);
-    }
-}
-
-void LoadRules::checkSaturation(const std::array<double, 2>& totals) {
     const TimePoint now = context_->clock.monotonicNow();
-    for (size_t i = 0; i < directions_.size(); ++i) {
-        Direction& direction = directions_[i];
+    for (Direction& direction : directions_) {
         if (direction.bytes_per_s == 0) {
             continue;
         }
-        const double percent = percentOf(totals[i], static_cast<double>(direction.bytes_per_s));
+        const double percent =
+            percentOf(sample.*direction.rate, static_cast<double>(direction.bytes_per_s));
         const std::optional<bool> level =
             direction.sustained.update(percent >= static_cast<double>(wan_percent_), now);
         if (!level) {
@@ -129,7 +131,7 @@ void LoadRules::checkSaturation(const std::array<double, 2>& totals) {
         }
         const std::string speed = std::to_string(direction.bytes_per_s / kBytesPerMbit);
         context_->core.alerts.set(
-            AlertType::kWanSaturated, NetworkName{.name = "wan"}, direction.name, *level,
+            AlertType::kWanSaturated, NetworkName{.name = wan_interface_}, direction.name, *level,
             "WAN " + std::string(direction.name) + " is at " + whole(percent) + " % of " + speed +
                 " Mbit/s",
             {{"direction", std::string(direction.name)}, {"percent", whole(percent)}});

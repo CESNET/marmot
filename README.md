@@ -39,10 +39,11 @@ is still open stays open and is not sent again.
 Limitations:
 - On a network without DHCP every device raises `ip_without_lease`, disable the rule there
   (`ip_without_lease_enabled '0'` in the section `inventory_rules`).
-- Traffic is counted from conntrack, so routed traffic between two monitored networks counts as WAN
-  traffic.
-- `wan_saturated` needs the speed of the WAN in `wan_download_mbps` and
-  `wan_upload_mbps` of the section `load_rules`, without them they never alert.
+- The load of the WAN is the rate of the network device of the interface `wan_interface` (`wan` by
+  default) as netifd reports it, such as `eth1` or `pppoe-wan`. Only that one interface is
+  measured: a second WAN, or a `wan6` on a device of its own, is ignored.
+- `wan_saturated` needs the speed of the WAN in `wan_download_mbps` and `wan_upload_mbps` of the
+  section `load_rules`, without them it never alerts.
 - The load of a Wi-Fi channel needs the survey data of `rpcd-mod-iwinfo`.
 - A new device that is first seen in the last minute before a restart gets no alert.
 

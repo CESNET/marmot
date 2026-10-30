@@ -21,13 +21,15 @@ namespace marmot {
 
 /// The analyzer `load_rules`: alerts about how busy the WAN and the Wi-Fi channels are.
 ///
-/// The WAN rules read the TrafficSample of the source `traffic`. The download is the sum of what
-/// all devices received and the upload the sum of what they sent, so routed traffic between two
-/// monitored networks counts as WAN traffic. They need the speed of the WAN in the options
-/// `wan_download_mbps` and `wan_upload_mbps` (from 1 to 100000, not set by default). A direction
-/// without a speed is not evaluated, so without any speed both rules stay silent.
+/// The WAN rule reads the WanSample of the source `links`, the rate of the L3 device of the
+/// interface that the main option `wan_interface` names (default `wan`). Only that interface
+/// counts, a second WAN or a `wan6` on a device of its own is ignored. It needs the speed of the
+/// WAN in the options `wan_download_mbps` and `wan_upload_mbps` (from 1 to 100000, not set by
+/// default). A direction without a speed is not evaluated, so without any speed the rule stays
+/// silent.
 /// - `wan_saturated`: a direction carries `wan_percent` (default 95, from 1 to 100) of its speed
-///   or more. The key of the alert is `download` or `upload`.
+///   or more. The key of the alert is `download` or `upload`, the subject is the WAN interface.
+///   When the option `wan_interface` changes, the alerts of the old interface are resolved.
 ///
 /// The Wi-Fi rule reads the RadioSample of the source `wifi`.
 /// - `wifi_channel_overloaded`: the channel of a radio is busy for `wifi_busy_percent` (default
@@ -54,26 +56,24 @@ class LoadRules final : public Module {
     /// One direction of the WAN.
     struct Direction {
         /// Creates a direction that is called @p direction_name and reads @p direction_rate.
-        Direction(std::string_view direction_name, double DeviceRate::* direction_rate)
+        Direction(std::string_view direction_name, double WanSample::* direction_rate)
             : name(direction_name), rate(direction_rate), sustained(Duration{}) {}
 
-        std::string_view name;      ///< The key of its alert.
-        double DeviceRate::* rate;  ///< The rate of a device in this direction.
-        uint64_t bytes_per_s = 0;   ///< The speed of the WAN, 0 if not set.
-        Sustained sustained;        ///< Holds the saturation, for wan_saturated.
+        std::string_view name;     ///< The key of its alert.
+        double WanSample::* rate;  ///< The rate of the WAN in this direction.
+        uint64_t bytes_per_s = 0;  ///< The speed of the WAN, 0 if not set.
+        Sustained sustained;       ///< Holds the saturation, for wan_saturated.
     };
 
     /// Reads the options and resolves what the disabled rules reported.
     void applyConfig(const ModuleConfig& config);
     /// Handles the rates of a dump.
-    void onTraffic(const TrafficSample& sample);
+    void onWan(const WanSample& sample);
     /// Handles the load of the channel of a radio.
     void onRadio(const RadioSample& sample);
-    /// Takes the total rates @p totals (download, upload) for wan_saturated.
-    void checkSaturation(const std::array<double, 2>& totals);
 
     Context* context_ = nullptr;     ///< Set while running.
-    Subscription traffic_;           ///< The subscription to TrafficSample.
+    Subscription wan_;               ///< The subscription to WanSample.
     Subscription radio_;             ///< The subscription to RadioSample.
     bool saturated_enabled_ = true;  ///< Option `wan_saturated_enabled`.
     bool wifi_enabled_ = true;       ///< Option `wifi_enabled`.
@@ -81,11 +81,12 @@ class LoadRules final : public Module {
     uint64_t busy_percent_ = 90;     ///< Option `wifi_busy_percent`.
     Duration wifi_hold_{};           ///< Option `wifi_hold_min`.
     /// The download and the upload.
-    std::array<Direction, 2> directions_{Direction("download", &DeviceRate::rx_bytes_per_s),
-                                         Direction("upload", &DeviceRate::tx_bytes_per_s)};
+    std::array<Direction, 2> directions_{Direction("download", &WanSample::rx_bytes_per_s),
+                                         Direction("upload", &WanSample::tx_bytes_per_s)};
     /// The radios, at most kMaxFollowed.
     std::map<std::string, Sustained> radios_;
-    ModuleStatus status_;  ///< What status() returns, with the counter alerts.
+    std::string wan_interface_;  ///< Option `wan_interface` of the configuration.
+    ModuleStatus status_;        ///< What status() returns, with the counter alerts.
 };
 
 }  // namespace marmot

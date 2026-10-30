@@ -5,6 +5,7 @@ marmot_add_unit_tests(marmot_scenario_test
         event_scenarios.cc
         inventory_scenarios.cc
         link_rule_scenarios.cc
+        load_rule_scenarios.cc
         resource_rule_scenarios.cc
         rule_scenarios.cc
     LIBRARIES

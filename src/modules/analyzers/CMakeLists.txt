@@ -2,6 +2,7 @@
 add_library(marmot_analyzers STATIC
     inventory_rules.cc
     link_rules.cc
+    load_rules.cc
     open_alerts.cc
     option_reader.cc
     resource_rules.cc

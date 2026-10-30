@@ -6,6 +6,7 @@
 #include "core/module.h"
 #include "modules/analyzers/inventory_rules.h"
 #include "modules/analyzers/link_rules.h"
+#include "modules/analyzers/load_rules.h"
 #include "modules/analyzers/resource_rules.h"
 #include "modules/sources/dhcp.h"
 #include "modules/sources/links.h"
@@ -23,6 +24,7 @@ std::vector<std::unique_ptr<Module>> builtInModules(UbusConnection& connection) 
     // replies of the sources that started earlier.
     modules.push_back(std::make_unique<InventoryRules>());
     modules.push_back(std::make_unique<LinkRules>());
+    modules.push_back(std::make_unique<LoadRules>());
     modules.push_back(std::make_unique<ResourceRules>());
     // The sources that report the interfaces come before the ones that need them.
     modules.push_back(std::make_unique<LinksSource>(connection));

@@ -1,15 +1,20 @@
 #pragma once
 
+#include <chrono>
 #include <expected>
+#include <map>
 #include <memory>
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "core/address.h"
 #include "core/alert_type.h"
+#include "core/clock.h"
 #include "core/event_bus.h"
+#include "core/inventory_types.h"
 #include "core/module.h"
 #include "core/timer.h"
 
@@ -17,10 +22,14 @@ namespace marmot {
 
 /// The analyzer `inventory_rules`: alerts about what the Inventory learns.
 ///
-/// A device that is seen for the first time raises a `new_device` alert, and an important device
-/// that is offline keeps a `device_gone` condition. Each rule has an enable flag in the module
-/// options (`new_device_enabled`, `device_gone_enabled`, default 1). A disabled rule resolves
-/// what it reported.
+/// A device that is seen for the first time raises a `new_device` alert, an important device
+/// that is offline keeps a `device_gone` condition, and an address that its device uses without
+/// a DHCP lease keeps an `ip_without_lease` condition. Each rule has an enable flag in the module
+/// options (`new_device_enabled`, `device_gone_enabled`, `ip_without_lease_enabled`, default 1).
+/// A disabled rule resolves what it reported. `lease_grace_min` (default 30, from 1 to 1440) is
+/// how long an address is used without a lease before it alerts.
+///
+/// On a network without DHCP every device alerts, so the rule is meant to be disabled there.
 class InventoryRules final : public Module {
   public:
     std::string_view name() const override { return "inventory_rules"; }
@@ -29,7 +38,7 @@ class InventoryRules final : public Module {
     void stop() override;
     ModuleStatus status() const override;
     std::vector<AlertType> alertTypes() const override {
-        return {AlertType::kNewDevice, AlertType::kDeviceGone};
+        return {AlertType::kNewDevice, AlertType::kDeviceGone, AlertType::kIpWithoutLease};
     }
 
   private:
@@ -41,6 +50,13 @@ class InventoryRules final : public Module {
     void tick();
     /// Keeps `device_gone` for the important devices that are offline, reporting changes only.
     void checkDevicesGone();
+    /// Keeps `ip_without_lease` for the addresses that are used without a lease for the grace
+    /// time, reporting changes only. Does nothing until the wall time is usable, because the
+    /// expiry of a lease is a wall time.
+    void checkLeases();
+    /// Tells whether the online device @p device uses the address @p ip, which it owns and has
+    /// seen recently, without a current lease at @p now.
+    bool unleased(const Device& device, const IpAddr& ip, TimePoint now) const;
     /// Resolves the open alerts of @p type.
     void resolveAll(AlertType type);
 
@@ -49,8 +65,19 @@ class InventoryRules final : public Module {
     std::unique_ptr<Timer> timer_;     ///< The tick, empty while stopped.
     bool new_device_enabled_ = true;   ///< Option `new_device_enabled`.
     bool device_gone_enabled_ = true;  ///< Option `device_gone_enabled`.
+    bool lease_enabled_ = true;        ///< Option `ip_without_lease_enabled`.
+    Duration lease_grace_ = std::chrono::minutes{30};  ///< Option `lease_grace_min`.
     /// The devices that `device_gone` was reported active for, from the open alerts at the start.
     std::set<MacAddr> gone_;
+
+    /// An address that is used without a lease.
+    struct Unleased {
+        TimePoint since;  ///< When the tick first found it.
+        bool active;      ///< Whether `ip_without_lease` was reported for it.
+    };
+    /// The unleased addresses by device and address, from the open alerts at the start. Every tick
+    /// drops the ones that no longer hold, so it is bounded by the addresses of the Inventory.
+    std::map<std::pair<MacAddr, IpAddr>, Unleased> unleased_;
     ModuleStatus status_;  ///< What status() returns, with the counter alerts.
 };
 

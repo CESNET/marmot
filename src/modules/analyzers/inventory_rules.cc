@@ -51,6 +51,15 @@ std::expected<void, std::string> InventoryRules::start(Context& context) {
             gone_.insert(*mac);
         }
     }
+    unleased_.clear();
+    const TimePoint now = context.clock.monotonicNow();
+    for (const Alert& alert : openAlerts(context.core.alerts, AlertType::kIpWithoutLease)) {
+        const auto* mac = std::get_if<MacAddr>(&alert.subject);
+        const auto ip = IpAddr::parse(alert.key);
+        if (mac != nullptr && ip) {
+            unleased_[{*mac, *ip}] = Unleased{.since = now, .active = true};
+        }
+    }
     applyConfig(context.config);
     device_added_ = context.core.bus.subscribe<DeviceAdded>(
         [this](const DeviceAdded& added) { onDeviceAdded(added.mac); });
@@ -74,10 +83,16 @@ void InventoryRules::applyConfig(const ModuleConfig& config) {
     OptionReader options(config);
     new_device_enabled_ = options.flag("new_device_enabled", true);
     device_gone_enabled_ = options.flag("device_gone_enabled", true);
+    lease_enabled_ = options.flag("ip_without_lease_enabled", true);
+    lease_grace_ = options.minutes("lease_grace_min", 1, 1440, std::chrono::minutes{30});
     status_.message = options.message();
     if (!device_gone_enabled_) {
         resolveAll(AlertType::kDeviceGone);
         gone_.clear();
+    }
+    if (!lease_enabled_) {
+        resolveAll(AlertType::kIpWithoutLease);
+        unleased_.clear();
     }
 }
 
@@ -118,6 +133,9 @@ void InventoryRules::tick() {
     if (device_gone_enabled_) {
         checkDevicesGone();
     }
+    if (lease_enabled_) {
+        checkLeases();
+    }
 }
 
 void InventoryRules::checkDevicesGone() {
@@ -148,6 +166,58 @@ void InventoryRules::checkDevicesGone() {
         core.alerts.set(AlertType::kDeviceGone, *it, "", false);
         it = gone_.erase(it);
     }
+}
+
+bool InventoryRules::unleased(const Device& device, const IpAddr& ip, TimePoint now) const {
+    const Inventory& inventory = context_->core.inventory;
+    const auto* seen = device.addrs.find(ip);
+    if (ip.v6 || device.online.current() != true || seen == nullptr ||
+        inventory.owner(ip) != device.mac ||
+        now - seen->last_seen > inventory.tuning().offline_after) {
+        return false;
+    }
+    return !device.lease || device.lease->ip != ip || device.lease->expires <= now;
+}
+
+void InventoryRules::checkLeases() {
+    Core& core = context_->core;
+    if (!core.wallTimeUsable()) {
+        return;
+    }
+    const TimePoint now = context_->clock.monotonicNow();
+    for (auto it = unleased_.begin(); it != unleased_.end();) {
+        const auto& [mac, ip] = it->first;
+        Unleased& state = it->second;
+        const Device* device = core.inventory.device(mac);
+        // An unknown presence decides nothing.
+        if (device != nullptr && !device->online.current().has_value()) {
+            ++it;
+        } else if (device == nullptr || !unleased(*device, ip, now)) {
+            if (state.active) {
+                core.alerts.set(AlertType::kIpWithoutLease, mac, ip.toString(), false);
+            }
+            it = unleased_.erase(it);
+        } else {
+            if (!state.active && now - state.since >= lease_grace_) {
+                const std::string ip_text = ip.toString();
+                core.alerts.set(
+                    AlertType::kIpWithoutLease, mac, ip_text, true,
+                    core.inventory.displayName(mac) + " uses " + ip_text + " without a DHCP lease",
+                    {{"mac", mac.toString()}, {"ip", ip_text}});
+                state.active = true;
+                ++status_.counters["alerts"];
+                status_.last_data = now;
+            }
+            ++it;
+        }
+    }
+    core.inventory.devices().forEach([&](const MacAddr& mac, const Device& device) {
+        for (const auto& entry : device.addrs) {
+            if (unleased(device, entry.value, now)) {
+                unleased_.try_emplace({mac, entry.value}, Unleased{.since = now, .active = false});
+            }
+        }
+    });
 }
 
 }  // namespace marmot

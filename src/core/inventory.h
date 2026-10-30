@@ -90,6 +90,9 @@ class Inventory {
     /// and age(), so a shorter time can take effect on what is already stored.
     void setTuning(const Tuning& tuning) { tuning_ = tuning; }
 
+    /// Returns the timing in use.
+    const Tuning& tuning() const { return tuning_; }
+
     /// Sets the function that is told about every subject that leaves the Inventory.
     ///
     /// It is called for each removal: a capacity eviction, ageing, forgetDevice() (also for an

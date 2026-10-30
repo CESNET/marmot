@@ -109,8 +109,9 @@ TEST_CASE("a stopped analyzer raises no alert", "[rules]") {
     s.core->inventory.neighborSeen(mac(2), ip("192.168.1.11"), "br-lan");
     CHECK(s.notified.empty());
     CHECK(rules.analyzer.status().state == ModuleState::kStopped);
-    CHECK(rules.analyzer.alertTypes() ==
-          std::vector<AlertType>{AlertType::kNewDevice, AlertType::kDeviceGone});
+    CHECK(rules.analyzer.alertTypes() == std::vector<AlertType>{AlertType::kNewDevice,
+                                                                AlertType::kDeviceGone,
+                                                                AlertType::kIpWithoutLease});
     rules.analyzer.reload(ModuleConfig{});
 }
 
@@ -234,6 +235,125 @@ TEST_CASE("disabling the device_gone rule resolves what it reported", "[rules]")
     rules.analyzer.reload(ModuleConfig{.options = {{"device_gone_enabled", {"0"}}}});
     s.advance(minutes{6});
     CHECK_FALSE(goneOpen(s, 2));
+}
+
+/// Keeps the device @p last online at 192.168.1.11 for @p count minutes.
+void keepOnline(Scenario& s, uint8_t last, int count) {
+    for (int i = 0; i < count; ++i) {
+        s.advance(minutes{1});
+        s.core->inventory.neighborSeen(mac(last), ip("192.168.1.11"), "br-lan");
+    }
+}
+
+/// Gives the device @p last a lease of 192.168.1.11 for the next @p lifetime.
+void lease(Scenario& s, uint8_t last, Duration lifetime) {
+    s.core->inventory.leaseSeen(mac(last),
+                                LeaseObservation{.ip = ip("192.168.1.11"),
+                                                 .hostname = "",
+                                                 .client_id = "",
+                                                 .expires = s.clock.monotonicNow() + lifetime});
+}
+
+/// Returns whether an `ip_without_lease` alert is open.
+bool unleasedOpen(const Scenario& s) {
+    bool open = false;
+    s.core->alerts.alerts().forEach([&](uint64_t, const Alert& alert) {
+        open = open || (alert.type == AlertType::kIpWithoutLease && isOpen(alert));
+    });
+    return open;
+}
+
+TEST_CASE("an address without a lease alerts after the grace time", "[rules]") {
+    Scenario s;
+    Rules rules(s);
+    s.core->onWallTimeUsable();
+    s.core->inventory.neighborSeen(mac(2), ip("192.168.1.11"), "br-lan");
+    keepOnline(s, 2, 29);
+    CHECK_FALSE(unleasedOpen(s));
+    keepOnline(s, 2, 3);
+    REQUIRE(unleasedOpen(s));
+
+    const Alert& alert = s.notified.back();
+    CHECK(alert.subject == Subject{mac(2)});
+    CHECK(alert.key == "192.168.1.11");
+    CHECK(alert.summary == "00:11:22:33:44:02 uses 192.168.1.11 without a DHCP lease");
+    CHECK(detail(alert, "ip") == "192.168.1.11");
+
+    lease(s, 2, hours{1});
+    s.advance(minutes{7});
+    CHECK_FALSE(unleasedOpen(s));
+}
+
+TEST_CASE("nothing is judged while the wall time is not usable", "[rules]") {
+    Scenario s;
+    Rules rules(s);
+    s.core->inventory.neighborSeen(mac(2), ip("192.168.1.11"), "br-lan");
+    keepOnline(s, 2, 40);
+    CHECK_FALSE(unleasedOpen(s));
+
+    // The grace time counts from the first tick that can judge.
+    s.core->onWallTimeUsable();
+    keepOnline(s, 2, 29);
+    CHECK_FALSE(unleasedOpen(s));
+    keepOnline(s, 2, 3);
+    CHECK(unleasedOpen(s));
+}
+
+TEST_CASE("a leased address, an offline device and a lapsed lease", "[rules]") {
+    Scenario s;
+    Rules rules(s);
+    s.core->onWallTimeUsable();
+    s.core->inventory.neighborSeen(mac(2), ip("192.168.1.11"), "br-lan");
+    lease(s, 2, hours{2});
+    keepOnline(s, 2, 40);
+    CHECK_FALSE(unleasedOpen(s));
+
+    // The lease runs out while the device stays.
+    keepOnline(s, 2, 120);
+    CHECK(unleasedOpen(s));
+
+    // The device leaves, so the address is not in use any more.
+    s.advance(minutes{20});
+    CHECK_FALSE(unleasedOpen(s));
+}
+
+TEST_CASE("a loaded ip_without_lease alert stays open and is resolved by the first lease",
+          "[rules]") {
+    Scenario s;
+    s.core->onWallTimeUsable();
+    {
+        Rules rules(s);
+        s.core->inventory.neighborSeen(mac(2), ip("192.168.1.11"), "br-lan");
+        keepOnline(s, 2, 32);
+        REQUIRE(unleasedOpen(s));
+    }
+
+    s.restart();
+    s.core->onWallTimeUsable();
+    s.notified.clear();
+    Rules rules(s);
+    s.core->inventory.neighborSeen(mac(2), ip("192.168.1.11"), "br-lan");
+    keepOnline(s, 2, 3);
+    CHECK(unleasedOpen(s));
+    CHECK(s.notified.empty());
+
+    lease(s, 2, hours{1});
+    keepOnline(s, 2, 8);
+    CHECK_FALSE(unleasedOpen(s));
+    CHECK(s.notified.size() == 1);
+}
+
+TEST_CASE("the lease rule can be disabled and its grace time set", "[rules]") {
+    Scenario s;
+    Rules rules(s, ModuleConfig{.options = {{"lease_grace_min", {"5"}}}});
+    s.core->onWallTimeUsable();
+    s.core->inventory.neighborSeen(mac(2), ip("192.168.1.11"), "br-lan");
+    keepOnline(s, 2, 7);
+    REQUIRE(unleasedOpen(s));
+
+    rules.analyzer.reload(ModuleConfig{.options = {{"ip_without_lease_enabled", {"0"}}}});
+    keepOnline(s, 2, 7);
+    CHECK_FALSE(unleasedOpen(s));
 }
 
 }  // namespace

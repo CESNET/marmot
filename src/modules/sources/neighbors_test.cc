@@ -122,13 +122,14 @@ TEST_CASE("an IPv6 entry gives an IPv6 address", "[neighbors]") {
     CHECK(observation.ip.bytes[15] == 0x0a);
 }
 
-TEST_CASE("delay and probe count, the other states do not", "[neighbors]") {
-    const std::array<uint16_t, 3> live = {NUD_DELAY, NUD_PROBE, NUD_REACHABLE | NUD_PERMANENT};
+TEST_CASE("only reachable counts, the other states do not", "[neighbors]") {
+    const std::array<uint16_t, 2> live = {NUD_REACHABLE, NUD_REACHABLE | NUD_PERMANENT};
     for (const uint16_t state : live) {
         CHECK(parseNeighbor(payload(Entry{.state = state})).has_value());
     }
-    const std::array<uint16_t, 6> dead = {NUD_STALE, NUD_FAILED,    NUD_INCOMPLETE,
-                                          NUD_NOARP, NUD_PERMANENT, NUD_NONE};
+    // DELAY and PROBE are what the probe of an important device leaves behind, not a reply.
+    const std::array<uint16_t, 8> dead = {NUD_DELAY,      NUD_PROBE, NUD_STALE,     NUD_FAILED,
+                                          NUD_INCOMPLETE, NUD_NOARP, NUD_PERMANENT, NUD_NONE};
     for (const uint16_t state : dead) {
         const auto result = parseNeighbor(payload(Entry{.state = state}));
         REQUIRE_FALSE(result.has_value());
@@ -599,6 +600,35 @@ TEST_CASE("the timer probes an important device that was not seen for a while", 
     CHECK(source.status().counters["probes"] == 1);
     env.timers.advance(NeighborsSource::kDumpInterval);
     CHECK(source.status().counters["probes"] == 2);
+}
+
+TEST_CASE("the probe of a device that left does not keep it seen", "[neighbors]") {
+    Env env;
+    env.core.inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
+    env.core.inventory.interfaceState(
+        InterfaceState{.network = "lan",
+                       .device = "lo",
+                       .up = true,
+                       .prefixes = {IpPrefix::parse("127.0.0.0/8").value_or(IpPrefix{})},
+                       .members = {}});
+    NeighborsSource source;
+    REQUIRE(source.start(env.context).has_value());
+    const auto lo = static_cast<int32_t>(if_nametoindex("lo"));
+    const MacAddr mac{.bytes = {0x02, 0x11, 0x11, 0x11, 0x11, 0x11}};
+    NeighborsSourceTest::feed(source, RTM_NEWNEIGH,
+                              payload(Entry{.state = NUD_REACHABLE, .ifindex = lo}));
+    const Device* dev = env.core.inventory.device(mac);
+    REQUIRE(dev != nullptr);
+    const TimePoint seen = dev->last_seen;
+
+    // The probe of an important device moves its stale entry to delay and probe, the device
+    // never replies.
+    env.timers.advance(std::chrono::minutes{10});
+    NeighborsSourceTest::feed(source, RTM_NEWNEIGH,
+                              payload(Entry{.state = NUD_DELAY, .ifindex = lo}));
+    NeighborsSourceTest::feed(source, RTM_NEWNEIGH,
+                              payload(Entry{.state = NUD_PROBE, .ifindex = lo}));
+    CHECK(dev->last_seen == seen);
 }
 
 TEST_CASE("a stopped source dumps no more", "[neighbors]") {

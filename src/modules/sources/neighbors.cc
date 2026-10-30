@@ -35,8 +35,11 @@ namespace marmot {
 
 namespace {
 
-/// The states of an entry that tell the device is there.
-constexpr uint16_t kLiveStates = NUD_REACHABLE | NUD_DELAY | NUD_PROBE;
+/// The state of an entry that tells the device is there.
+///
+/// DELAY and PROBE do not count, the router's own traffic and the probe of an important device
+/// move a STALE entry there, and only a reply turns it REACHABLE.
+constexpr uint16_t kLiveStates = NUD_REACHABLE;
 
 /// The multicast group of the neighbour events.
 constexpr std::array<unsigned, 1> kGroups = {RTNLGRP_NEIGH};

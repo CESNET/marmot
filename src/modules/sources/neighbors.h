@@ -38,8 +38,9 @@ enum class NeighborReject : uint8_t {
 
 /// Reads the payload of an RTM_NEWNEIGH message.
 ///
-/// An entry counts only in the state reachable, delay or probe. A stale entry may be a device
-/// that left long ago, and an incomplete or failed one has no address. The link-layer address
+/// An entry counts only in the state reachable. A stale, delay or probe entry may be a device
+/// that left long ago (the router's own traffic and the probe of an important device move a
+/// stale entry there), and an incomplete or failed one has no address. The link-layer address
 /// must be a unicast, non-zero MAC.
 std::expected<NeighborObservation, NeighborReject> parseNeighbor(
     std::span<const std::byte> payload);

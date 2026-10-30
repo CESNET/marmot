@@ -21,6 +21,31 @@ marmotd works without configuration: every option has a default in the code, so
 [docs/marmot.uci.example](docs/marmot.uci.example). Credentials are options of the
 section that uses them. The file is root-only (mode 0600) because it holds credentials.
 
+## Alerts
+
+The analyzers raise an alert when something needs attention. A problem that lasts (CPU load, a link
+that is down) is one alert that is resolved when it ends, a one-off event (a new device) is sent
+once. Conditions that can flicker have to hold for `hold_min` minutes (15 by default) before they
+alert and before they resolve. Each rule can be turned off and tuned in the section of its module,
+see [docs/marmot.uci.example](docs/marmot.uci.example). The state survives a restart: an alert that
+is still open stays open and is not sent again.
+- `inventory_rules`: new device, important device gone, IP address without a DHCP lease, new open
+  TCP port.
+- `link_rules`: port down, link speed changed, error rate on a port, WAN down, device moved to
+  another port.
+- `resource_rules`: high CPU load, high memory use, high temperature, low flash space.
+- `load_rules`: WAN saturated, one device dominating the WAN, overloaded Wi-Fi channel.
+
+Limitations:
+- On a network without DHCP every device raises `ip_without_lease`, disable the rule there
+  (`ip_without_lease_enabled '0'` in the section `inventory_rules`).
+- Traffic is counted from conntrack, so routed traffic between two monitored networks counts as WAN
+  traffic.
+- `wan_saturated` and `device_dominating` need the speed of the WAN in `wan_download_mbps` and
+  `wan_upload_mbps` of the section `load_rules`, without them they never alert.
+- The load of a Wi-Fi channel needs the survey data of `rpcd-mod-iwinfo`.
+- A new device that is first seen in the last minute before a restart gets no alert.
+
 ## Setup
 
 <!-- TODO: update installation instructions later -->

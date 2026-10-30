@@ -102,3 +102,84 @@
 	# The lease file of dnsmasq (`leasefile` of its section in /etc/config/dhcp), an absolute path.
 	# The default is /tmp/dhcp.leases.
 	#option lease_file '/tmp/dhcp.leases'
+
+# The built-in analyzers are modules too. Each rule has an enable flag (1, the default, runs it,
+# 0 stops it and resolves what it reported on reload), thresholds and, for the rules that wait for
+# a condition to hold, a hold in minutes (from 1 to 1440, default: hold_min of the main section).
+# A value that is not a number or is out of bounds is skipped and named in the status of the module.
+
+# Alerts about devices and their services.
+#config module 'inventory_rules'
+	# A device that was seen for the first time. A device that only changed its MAC address (a
+	# randomized one with the same DHCP client ID or hostname as another device) is not alerted.
+	#option new_device_enabled '1'
+	# A device marked important went offline.
+	#option device_gone_enabled '1'
+	# A device is online with an IPv4 address that has no DHCP lease for `lease_grace_min`
+	# minutes (default 30, from 1 to 1440). On a network without DHCP every device alerts, so
+	# disable the rule there.
+	#option ip_without_lease_enabled '1'
+	#option lease_grace_min '30'
+	# A device opened a TCP port that was not seen before, not within the first
+	# `service_learning_h` hours (default 24, from 1 to 720) after the device was first seen.
+	#option new_open_port_enabled '1'
+	#option service_learning_h '24'
+
+# Alerts about ports, the WAN and where devices are.
+#config module 'link_rules'
+	# A port lost its carrier.
+	#option port_down_enabled '1'
+	# A link came up with another speed than the last time.
+	#option speed_changed_enabled '1'
+	# A port counts errors on `error_percent` of its packets (default 1, from 1 to 100, and at
+	# least 10 errors per minute) for `error_hold_min` minutes.
+	#option error_rate_enabled '1'
+	#option error_percent '1'
+	#option error_hold_min '30'  # Default: hold_min.
+	# The interface `wan` is down or its device has no carrier.
+	#option wan_down_enabled '1'
+	# A device appeared on another wired port.
+	#option device_moved_enabled '1'
+
+# Alerts about how loaded the router is. Each alert needs its level to hold for the hold minutes
+# (`cpu_hold_min`, `ram_hold_min`, `temperature_hold_min`, `storage_hold_min`).
+#config module 'resource_rules'
+	# CPU load at `cpu_percent` or more (default 95, from 1 to 100).
+	#option cpu_enabled '1'
+	#option cpu_percent '95'
+	#option cpu_hold_min '30'  # Default: hold_min.
+	# Memory in use at `ram_percent` or more (default 90, from 1 to 100).
+	#option ram_enabled '1'
+	#option ram_percent '90'
+	#option ram_hold_min '30'  # Default: hold_min.
+	# Highest temperature at `temperature_c` degrees Celsius or more (default 95, from 1 to
+	# 150). A router without temperature sensors never alerts.
+	#option temperature_enabled '1'
+	#option temperature_c '95'
+	#option temperature_hold_min '30'  # Default: hold_min.
+	# Free space of the flash under `flash_free_percent` of its size (default 5, from 1 to 99).
+	#option storage_enabled '1'
+	#option flash_free_percent '5'
+	#option storage_hold_min '30'  # Default: hold_min.
+
+# Alerts about the load of the WAN and of the Wi-Fi channels.
+#config module 'load_rules'
+	# The speed of the WAN in Mbit/s, from 1 to 100000, not set by default. The two WAN rules
+	# below only look at a direction whose speed is set, so without it they never alert.
+	#option wan_download_mbps '100'
+	#option wan_upload_mbps '20'
+	# The WAN carries `wan_percent` of its speed or more (default 95, from 1 to 100) in a
+	# direction. Routed traffic between two monitored networks counts as WAN traffic.
+	#option wan_saturated_enabled '1'
+	#option wan_percent '95'
+	#option wan_hold_min '30'  # Default: hold_min.
+	# While the WAN is at `wan_percent`, one device has `device_share_percent` or more of the
+	# traffic of that direction (default 90, from 1 to 100).
+	#option device_dominating_enabled '1'
+	#option device_share_percent '90'
+	#option device_hold_min '30'  # Default: hold_min.
+	# The channel of a radio is busy for `wifi_busy_percent` of the time or more (default 90,
+	# from 1 to 100). Needs the survey data of rpcd-mod-iwinfo.
+	#option wifi_enabled '1'
+	#option wifi_busy_percent '90'
+	#option wifi_hold_min '30'  # Default: hold_min.

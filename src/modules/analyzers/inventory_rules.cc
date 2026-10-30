@@ -8,7 +8,6 @@
 #include <string>
 #include <utility>
 #include <variant>
-#include <vector>
 
 #include "core/address.h"
 #include "core/alert_manager.h"
@@ -20,6 +19,7 @@
 #include "core/inventory_types.h"
 #include "core/module.h"
 #include "core/subject.h"
+#include "modules/analyzers/open_alerts.h"
 #include "modules/analyzers/option_reader.h"
 
 namespace marmot {
@@ -34,17 +34,6 @@ constexpr Duration kNewDeviceDelay = std::chrono::minutes{1};
 
 /// The most new devices that wait, further ones raise their alert at once.
 constexpr size_t kMaxPending = 256;
-
-/// Returns the open alerts of @p type, as copies, because the caller changes the AlertManager.
-std::vector<Alert> openAlerts(const AlertManager& alerts, AlertType type) {
-    std::vector<Alert> found;
-    alerts.alerts().forEach([&](uint64_t, const Alert& alert) {
-        if (alert.type == type && isOpen(alert)) {
-            found.push_back(alert);
-        }
-    });
-    return found;
-}
 
 }  // namespace
 
@@ -104,18 +93,12 @@ void InventoryRules::applyConfig(const ModuleConfig& config) {
         pending_.clear();
     }
     if (!device_gone_enabled_) {
-        resolveAll(AlertType::kDeviceGone);
+        resolveOpen(context_->core.alerts, AlertType::kDeviceGone);
         gone_.clear();
     }
     if (!lease_enabled_) {
-        resolveAll(AlertType::kIpWithoutLease);
+        resolveOpen(context_->core.alerts, AlertType::kIpWithoutLease);
         unleased_.clear();
-    }
-}
-
-void InventoryRules::resolveAll(AlertType type) {
-    for (const Alert& alert : openAlerts(context_->core.alerts, type)) {
-        context_->core.alerts.set(type, alert.subject, alert.key, false);
     }
 }
 

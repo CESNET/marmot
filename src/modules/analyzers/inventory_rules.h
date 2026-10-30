@@ -88,8 +88,6 @@ class InventoryRules final : public Module {
     /// Tells whether the online device @p device uses the address @p ip, which it owns and has
     /// seen recently, without a current lease at @p now.
     bool unleased(const Device& device, const IpAddr& ip, TimePoint now) const;
-    /// Resolves the open alerts of @p type.
-    void resolveAll(AlertType type);
 
     bool new_device_enabled_ = true;                   ///< Option `new_device_enabled`.
     bool device_gone_enabled_ = true;                  ///< Option `device_gone_enabled`.

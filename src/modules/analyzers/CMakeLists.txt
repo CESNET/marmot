@@ -1,6 +1,8 @@
 # Analyzers: Logic over events that raises alerts. They link only the core.
 add_library(marmot_analyzers STATIC
     inventory_rules.cc
+    link_rules.cc
+    open_alerts.cc
     option_reader.cc
     sustained.cc
 )

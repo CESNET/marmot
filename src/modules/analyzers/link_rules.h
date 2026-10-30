@@ -1,0 +1,95 @@
+#pragma once
+
+#include <chrono>
+#include <cstdint>
+#include <expected>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "core/alert_type.h"
+#include "core/clock.h"
+#include "core/event_bus.h"
+#include "core/events.h"
+#include "core/inventory_types.h"
+#include "core/module.h"
+#include "core/subject.h"
+#include "core/timer.h"
+#include "modules/analyzers/sustained.h"
+
+namespace marmot {
+
+/// The analyzer `link_rules`: alerts about ports, the WAN and where devices are.
+///
+/// - `port_down`: a port lost its carrier (a port that was never connected does not alert, and
+///   the device of the `wan` interface is left to `wan_down`).
+/// - `speed_changed`: a link came up with another speed than the last time.
+/// - `error_rate`: a port counts errors on `error_percent` (default 1, from 1 to 100) of its
+///   packets and at least 10 errors per minute, held for `error_hold_min` (default: the hold time
+///   of the configuration).
+/// - `wan_down`: the interface `wan` is down or its device has no carrier.
+/// - `device_moved`: a device appeared on another wired port.
+///
+/// Each rule has an enable flag in the module options (`port_down_enabled`,
+/// `speed_changed_enabled`, `error_rate_enabled`, `wan_down_enabled`, `device_moved_enabled`,
+/// default 1). A disabled rule resolves what it reported.
+class LinkRules final : public Module {
+  public:
+    std::string_view name() const override { return "link_rules"; }
+    std::expected<void, std::string> start(Context& context) override;
+    void reload(const ModuleConfig& config) override;
+    void stop() override;
+    ModuleStatus status() const override;
+    std::vector<AlertType> alertTypes() const override {
+        return {AlertType::kPortDown, AlertType::kSpeedChanged, AlertType::kErrorRate,
+                AlertType::kWanDown, AlertType::kDeviceMoved};
+    }
+
+  private:
+    /// What the tick knows about the counters of a port.
+    struct ErrorState {
+        explicit ErrorState(Duration hold) : sustained(hold) {}
+
+        std::optional<Counters64> last;  ///< Counters at the previous tick.
+        Sustained sustained;             ///< Holds the raw level of the rate.
+    };
+
+    /// Reads the options and resolves what the disabled rules reported.
+    void applyConfig(const ModuleConfig& config);
+    /// Handles the change of the link of a port.
+    void onLinkChanged(const LinkChanged& change);
+    /// Handles the change of an interface.
+    void onInterfaceChanged(const InterfaceChanged& change);
+    /// Handles the change of the port of a device.
+    void onAttachmentChanged(const AttachmentChanged& change);
+    /// Reports the state of the WAN if it changed since the last report.
+    void checkWan();
+    /// Looks at the error counters once a minute, and arms the timer again.
+    void tick();
+    /// Counts an alert in the status.
+    void countAlert();
+
+    Context* context_ = nullptr;         ///< Set while running.
+    Subscription link_changed_;          ///< The subscription to LinkChanged, empty while stopped.
+    Subscription interface_changed_;     ///< The subscription to InterfaceChanged.
+    Subscription attachment_changed_;    ///< The subscription to AttachmentChanged.
+    std::unique_ptr<Timer> timer_;       ///< The tick, empty while stopped.
+    bool port_down_enabled_ = true;      ///< Option `port_down_enabled`.
+    bool speed_changed_enabled_ = true;  ///< Option `speed_changed_enabled`.
+    bool error_rate_enabled_ = true;     ///< Option `error_rate_enabled`.
+    bool wan_down_enabled_ = true;       ///< Option `wan_down_enabled`.
+    bool device_moved_enabled_ = true;   ///< Option `device_moved_enabled`.
+    uint64_t error_percent_ = 1;         ///< Option `error_percent`.
+    Duration error_hold_ = std::chrono::minutes{15};  ///< Option `error_hold_min`.
+    /// The last speed of each port that was up, at most Inventory::kMaxPorts, pruned by the tick.
+    std::map<PortRef, uint32_t> speeds_;
+    /// The counters and the raw level of each port, pruned by the tick.
+    std::map<PortRef, ErrorState> errors_;
+    std::optional<bool> wan_down_;  ///< What was reported for the WAN, empty before the first.
+    ModuleStatus status_;           ///< What status() returns, with the counter alerts.
+};
+
+}  // namespace marmot

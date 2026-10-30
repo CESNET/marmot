@@ -4,6 +4,7 @@ add_library(marmot_analyzers STATIC
     link_rules.cc
     open_alerts.cc
     option_reader.cc
+    resource_rules.cc
     sustained.cc
 )
 target_link_libraries(marmot_analyzers

@@ -103,7 +103,8 @@ bool AlertManager::ignored(AlertType type, const Subject& subject) const {
 }
 
 void AlertManager::openAlert(AlertType type, const Subject& subject, std::string_view key,
-                             std::string summary, Details details) {
+                             std::string summary, Details details,
+                             std::optional<Severity> severity) {
     if (alerts_.full()) {
         // Open alerts are never evicted. The victim is the closed alert that opened longest ago
         // (ties go to the lowest id).
@@ -122,24 +123,25 @@ void AlertManager::openAlert(AlertType type, const Subject& subject, std::string
     while (alerts_.find(id) != nullptr) {
         id = ids_();
     }
-    Alert* alert = alerts_.insert(id, Alert{.id = id,
-                                            .type = type,
-                                            .severity = alertTypeInfo(type).severity,
-                                            .subject = subject,
-                                            .key = std::string(key),
-                                            .summary = std::move(summary),
-                                            .details = std::move(details),
-                                            .first = now,
-                                            .last = now,
-                                            .count = 1,
-                                            .resolved = std::nullopt,
-                                            .resolving_since = std::nullopt,
-                                            .acked = std::nullopt});
+    Alert* alert =
+        alerts_.insert(id, Alert{.id = id,
+                                 .type = type,
+                                 .severity = severity.value_or(alertTypeInfo(type).severity),
+                                 .subject = subject,
+                                 .key = std::string(key),
+                                 .summary = std::move(summary),
+                                 .details = std::move(details),
+                                 .first = now,
+                                 .last = now,
+                                 .count = 1,
+                                 .resolved = std::nullopt,
+                                 .resolving_since = std::nullopt,
+                                 .acked = std::nullopt});
     notify_(*alert);
 }
 
 void AlertManager::set(AlertType type, const Subject& subject, std::string_view key, bool active,
-                       std::string summary, Details details) {
+                       std::string summary, Details details, std::optional<Severity> severity) {
     if (alertTypeInfo(type).kind != AlertKind::kCondition) {
         contractViolation("AlertManager::set: not a condition type");
     }
@@ -156,7 +158,7 @@ void AlertManager::set(AlertType type, const Subject& subject, std::string_view 
             ++open->count;
             open->last = now;
         } else if (!ignored(type, subject)) {
-            openAlert(type, subject, key, std::move(summary), std::move(details));
+            openAlert(type, subject, key, std::move(summary), std::move(details), severity);
         }
     } else if (open != nullptr && !open->resolving_since) {
         if (flap_window_ <= Duration::zero()) {
@@ -188,7 +190,7 @@ void AlertManager::fire(AlertType type, const Subject& subject, std::string_view
         ++recent->count;
         recent->last = now;
     } else if (!ignored(type, subject)) {
-        openAlert(type, subject, key, std::move(summary), std::move(details));
+        openAlert(type, subject, key, std::move(summary), std::move(details), std::nullopt);
     }
 }
 

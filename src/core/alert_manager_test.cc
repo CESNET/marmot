@@ -76,6 +76,28 @@ TEST_CASE("an opening condition keeps its summary and details through folds", "[
     CHECK(alert.count == 2);
 }
 
+TEST_CASE("a condition opens with the severity it is given and a fold keeps it", "[alerts]") {
+    Fixture f;
+    f.manager.set(AlertType::kDeviceGone, device(1), "", true, "", {}, Severity::kCritical);
+    f.manager.set(AlertType::kDeviceGone, device(1), "", true, "", {}, Severity::kInfo);
+    f.manager.set(AlertType::kDeviceGone, device(2), "", true);
+
+    REQUIRE(f.notified.size() == 2);
+    CHECK(f.notified[0].severity == Severity::kCritical);
+    CHECK(f.notified[1].severity == Severity::kWarning);
+    CHECK(f.manager.find(f.notified[0].id)->severity == Severity::kCritical);
+}
+
+TEST_CASE("a restored alert keeps its severity", "[alerts]") {
+    Fixture f;
+    f.manager.set(AlertType::kDeviceGone, device(1), "", true, "", {}, Severity::kCritical);
+    Alert saved = f.only();
+    Fixture g;
+    const bool restored = g.manager.restore(std::move(saved));
+    REQUIRE(restored);
+    CHECK(g.only().severity == Severity::kCritical);
+}
+
 TEST_CASE("a repeated active condition folds into the open alert without a message", "[alerts]") {
     Fixture f;
     f.manager.set(AlertType::kDeviceGone, device(1), "", true);

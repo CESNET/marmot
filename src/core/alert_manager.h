@@ -40,7 +40,7 @@ bool subjectWithinBounds(const Subject& subject);
 struct Alert {
     uint64_t id = 0;  ///< Identifies the alert, random and unique in the history.
     AlertType type = AlertType::kNewDevice;  ///< What happened.
-    Severity severity = Severity::kInfo;     ///< Copied from the type when the alert opens.
+    Severity severity = Severity::kInfo;     ///< From the type, or from set(), when it opens.
     Subject subject;                         ///< What it is about, within subjectWithinBounds().
     /// Tells apart several alerts of a subject, at most AlertManager::kMaxKeyBytes.
     std::string key;
@@ -125,9 +125,12 @@ class AlertManager {
     ///
     /// The @p summary and @p details are used only when a new alert opens, a fold keeps the
     /// content of the open alert, and they are ignored when inactive. Like for fire(), they may
-    /// include text from the network and are cut to the limits above.
+    /// include text from the network and are cut to the limits above. A new alert gets the
+    /// severity @p severity if there is one, else the default severity of the type. A fold keeps
+    /// the severity of the open alert.
     void set(AlertType type, const Subject& subject, std::string_view key, bool active,
-             std::string summary = {}, Details details = {});
+             std::string summary = {}, Details details = {},
+             std::optional<Severity> severity = std::nullopt);
 
     /// Sets the flap window of Tuning, for a reload of the configuration. expire() reads it, so
     /// it applies to the holds that are already running.
@@ -207,7 +210,7 @@ class AlertManager {
     bool ignored(AlertType type, const Subject& subject) const;
     /// Opens a new alert and notifies, or counts a drop if the history is full of open ones.
     void openAlert(AlertType type, const Subject& subject, std::string_view key,
-                   std::string summary, Details details);
+                   std::string summary, Details details, std::optional<Severity> severity);
     /// Resolves the open alerts that @p matches accepts, optionally notifying the sinks.
     /// @return The number of alerts resolved.
     template <typename Pred>

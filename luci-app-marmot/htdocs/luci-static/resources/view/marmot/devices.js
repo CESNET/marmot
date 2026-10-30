@@ -60,7 +60,9 @@ function deviceCells(device, vendors) {
     if (device.important)
         tags.push(E('span', { 'class': 'label' }, [ _('important') ]), ' ');
     if (device.randomized)
-        tags.push(E('span', { 'class': 'label' }, [ _('randomized') ]));
+        tags.push(E('span', { 'class': 'label' }, [ _('randomized') ]), ' ');
+    if (device.first_seen > Date.now() / 1000 - 86400)
+        tags.push(E('span', { 'class': 'label' }, [ _('new') ]));
 
     return [
         common.orDash(device.name),
@@ -91,6 +93,20 @@ function historyTable(items, valueOf) {
 /* Returns the change log @p log, which the daemon lists oldest first, newest first. */
 function newestFirst(log) {
     return (log || []).slice().reverse();
+}
+
+/* Returns a table of the alerts of the device @p mac, which are its open alerts among @p open
+ * and the others among the newest alerts @p recent. */
+function alertTable(open, recent, mac) {
+    const mine = open.concat(recent.filter(alert => !alert.open)).filter(alert =>
+        alert.subject && alert.subject.kind === 'mac' && alert.subject.mac === mac);
+
+    return listTable([ _('Type'), _('Summary'), _('Since'), _('State') ], mine, alert => [
+        common.typeLabel(alert.alert_type),
+        common.orDash(alert.summary),
+        common.formatTime(alert.first),
+        common.stateText(alert)
+    ]);
 }
 
 /* Returns a section of the detail with the title @p title. */
@@ -132,22 +148,8 @@ return view.extend({
             onclick: () => this.showDevice(device)
         })), _('No devices yet'));
 
-        const last = Math.min(this.offset + PAGE_SIZE, this.total);
-
-        this.pager.replaceChildren(
-            E('button', {
-                'class': 'cbi-button',
-                'disabled': this.offset > 0 ? null : true,
-                'click': () => this.goTo(Math.max(0, this.offset - PAGE_SIZE))
-            }, [ _('Previous') ]),
-            ' ',
-            this.total ? _('%d to %d of %d').format(this.offset + 1, last, this.total) : '',
-            ' ',
-            E('button', {
-                'class': 'cbi-button',
-                'disabled': last < this.total ? null : true,
-                'click': () => this.goTo(this.offset + PAGE_SIZE)
-            }, [ _('Next') ]));
+        common.fillPager(this.pager, this.offset, this.total, PAGE_SIZE,
+            offset => this.goTo(offset));
     },
 
     /* Shows the page that starts at @p offset. */
@@ -161,9 +163,11 @@ return view.extend({
         const device = await common.callDevice(mac);
         const annotation = device.annotation || {};
         const vendor = vendorOf(this.vendors, mac, row.randomized);
-        const [ rx, tx ] = await Promise.all([
+        const [ rx, tx, open, recent ] = await Promise.all([
             common.getSeries('traffic', mac + '/rx', 86400, 360),
-            common.getSeries('traffic', mac + '/tx', 86400, 360)
+            common.getSeries('traffic', mac + '/tx', 86400, 360),
+            L.resolveDefault(common.callAlerts('open', 0, 100), {}),
+            L.resolveDefault(common.callAlerts('all', 0, 100), {})
         ]);
 
         const name = E('input', {
@@ -223,6 +227,9 @@ return view.extend({
                     common.formatTime(item.since) ]))
         ];
 
+        content.push(section(_('Recent alerts'),
+            alertTable(open.alerts || [], recent.alerts || [], mac)));
+
         if (rx || tx)
             content.push(section(_('Traffic of the last 24 hours'), common.trafficChart(rx, tx)));
 
@@ -233,6 +240,12 @@ return view.extend({
         ])));
 
         content.push(E('div', { 'class': 'right' }, [
+            E('button', {
+                'class': 'cbi-button',
+                'disabled': this.readonly ? true : null,
+                'click': () => this.confirmIgnore(mac)
+            }, [ _('Ignore alerts') ]),
+            ' ',
             E('button', {
                 'class': 'cbi-button cbi-button-negative',
                 'disabled': this.readonly ? true : null,
@@ -257,9 +270,37 @@ return view.extend({
         return callDeviceSet(mac, name.value, important.checked, description.value).then(() => {
             ui.hideModal();
             return this.goTo(this.offset);
-        }).catch(e => ui.addNotification(null, E('p', {}, [
-            _('The device could not be changed: %s').format(e.message || e)
-        ]), 'danger'));
+        }).catch(e => common.notify(
+            _('The device could not be changed: %s').format(e.message || e), 'danger'));
+    },
+
+    /* Asks before all alerts of the device @p mac are ignored. */
+    confirmIgnore(mac) {
+        ui.showModal([ _('Ignore alerts') ], [
+            E('p', {}, [ _('Ignore all alerts of %s? The rule can be deleted in the alerts view.')
+                .format(mac) ]),
+            E('div', { 'class': 'right' }, [
+                E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, [ _('Cancel') ]),
+                ' ',
+                E('button', {
+                    'class': 'cbi-button cbi-button-positive',
+                    'click': ui.createHandlerFn(this, 'handleIgnore', mac)
+                }, [ _('Ignore') ])
+            ])
+        ]);
+    },
+
+    /* Ignores all alerts of the device @p mac. */
+    handleIgnore(mac) {
+        return common.callIgnoreAdd(undefined, { kind: 'mac', mac }).then(() => {
+            ui.hideModal();
+            common.notify(
+                _('The alerts of %s are ignored.').format(mac), 'info');
+        }).catch(e => {
+            ui.hideModal();
+            common.notify(_('The ignore rule could not be added: %s').format(e.message || e),
+                'danger');
+        });
     },
 
     /* Asks before the device @p mac is forgotten. */
@@ -285,9 +326,8 @@ return view.extend({
             return this.goTo(this.offset);
         }).catch(e => {
             ui.hideModal();
-            ui.addNotification(null, E('p', {}, [
-                _('The device could not be forgotten: %s').format(e.message || e)
-            ]), 'danger');
+            common.notify(_('The device could not be forgotten: %s').format(e.message || e),
+                'danger');
         });
     },
 

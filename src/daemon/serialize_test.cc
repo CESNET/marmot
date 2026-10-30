@@ -537,6 +537,30 @@ TEST_CASE("an open alert has no resolution", "[serialize]") {
     CHECK_FALSE(restored.resolved.has_value());
     CHECK_FALSE(restored.acked.has_value());
     CHECK(isOpen(restored) == isOpen(alert));
+    CHECK(out.toJson().find("closure") == std::string::npos);
+}
+
+TEST_CASE("the closure of a resolved alert survives, and a missing one is recovered",
+          "[serialize]") {
+    const Fixture f;
+    Alert alert;
+    alert.id = 1;
+    alert.subject = Subject{};
+    alert.resolved = f.at(-100);
+    for (const Closure closure : {Closure::kRecovered, Closure::kIgnored, Closure::kUntracked}) {
+        alert.closure = closure;
+        BlobBuilder out;
+        toBlob(alert, f.clock, out);
+        CHECK(alertOf(out, f).closure == closure);
+    }
+
+    alert.closure = Closure::kIgnored;
+    BlobBuilder out;
+    toBlob(alert, f.clock, out);
+    CHECK(out.toJson().find(R"("closure":"ignored")") != std::string::npos);
+    const BlobBuilder without = json(R"({"id":1,"alert_type":"scan","subject":{"kind":"none"},)"
+                                     R"("resolved":5})");
+    CHECK(alertOf(without, f).closure == Closure::kRecovered);
 }
 
 TEST_CASE("an alert without a valid id, type or subject is rejected", "[serialize]") {

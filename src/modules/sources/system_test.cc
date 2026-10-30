@@ -117,7 +117,8 @@ struct Fixture {
     test::TempDir dir;
     test::ManualClock clock;
     test::ManualTimerFactory timers{clock};
-    Core core{clock, timers, Limits{.max_devices = 10}, [](const Alert&) {}, test::countingIds()};
+    Core core{clock, timers, Limits{.max_devices = 10}, [](const Alert&, AlertEvent) {},
+              test::countingIds()};
     Context context{.core = core, .timers = timers, .clock = clock, .config = ModuleConfig{}};
     FsStats flash{.total_bytes = 1000 * kKiB, .free_bytes = 500 * kKiB};
     FsStats tmp{.total_bytes = 200 * kKiB, .free_bytes = 100 * kKiB};
@@ -316,7 +317,8 @@ TEST_CASE("a filesystem that cannot be read is counted", "[system]") {
 TEST_CASE("the real system gives values", "[system]") {
     test::ManualClock clock;
     test::ManualTimerFactory timers{clock};
-    Core core{clock, timers, Limits{.max_devices = 10}, [](const Alert&) {}, test::countingIds()};
+    Core core{clock, timers, Limits{.max_devices = 10}, [](const Alert&, AlertEvent) {},
+              test::countingIds()};
     Context context{.core = core, .timers = timers, .clock = clock, .config = ModuleConfig{}};
     SystemSource source;
     REQUIRE(source.start(context).has_value());

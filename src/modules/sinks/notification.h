@@ -39,11 +39,13 @@ std::string titleOf(AlertType type);
 /// IP, the name of a port, a switch or a network.
 std::string describeSubject(const Subject& subject, const Inventory& inventory);
 
-/// Builds the notification for @p alert, which is opening, repeating as a new alert or resolved.
+/// Builds the notification for @p alert and the @p event that is sent.
 ///
+/// A resolution has no details, and a summary that tells how the alert closed and how long it
+/// lasted, because the old summary describes the problem and no longer the state.
 /// The time is that of the alert, as wall time if @p core says that the wall time is usable.
-Notification makeNotification(const Alert& alert, const Core& core, const Clock& clock,
-                              const std::string& router);
+Notification makeNotification(const Alert& alert, AlertEvent event, const Core& core,
+                              const Clock& clock, const std::string& router);
 
 /// Builds the message of a test, which the user asked for.
 Notification makeTestNotification(const Core& core, const Clock& clock, const std::string& router);

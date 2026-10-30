@@ -36,6 +36,19 @@ using Details = std::vector<Detail>;
 /// make two subjects one.
 bool subjectWithinBounds(const Subject& subject);
 
+/// How a condition alert was closed.
+enum class Closure : uint8_t {
+    kRecovered,  ///< The condition ended.
+    kIgnored,    ///< An ignore rule closed it.
+    kUntracked,  ///< Nothing can tell the state any more (the subject or the rule is gone).
+};
+
+/// Why the AlertManager hands an alert to the sinks.
+enum class AlertEvent : uint8_t {
+    kOpened,    ///< The alert opened, or a one-off alert happened.
+    kResolved,  ///< The condition alert closed, @c closure tells how.
+};
+
 /// A problem or an event worth the user's attention.
 struct Alert {
     uint64_t id = 0;  ///< Identifies the alert, random and unique in the history.
@@ -49,7 +62,8 @@ struct Alert {
     TimePoint first;      ///< When it opened.
     TimePoint last;       ///< Latest repeat or fold.
     uint32_t count = 1;   ///< Opening plus repeats (of a condition, the cancelled holds).
-    std::optional<TimePoint> resolved;         ///< When a condition ended.
+    std::optional<TimePoint> resolved;      ///< When a condition ended.
+    Closure closure = Closure::kRecovered;  ///< How it ended, meaningful when @c resolved is set.
     std::optional<TimePoint> resolving_since;  ///< Resolution on hold since (RAM only).
     std::optional<TimePoint> acked;            ///< When the user acknowledged it.
 };
@@ -101,13 +115,13 @@ class AlertManager {
 
     /// Creates an empty manager.
     /// @param clock Source of the alert times.
-    /// @param notify Hands alerts to the sinks: called when an alert opens and when a
-    /// resolution is sent (@c resolved tells which), not for folds, holds, acknowledgements
-    /// and silent resolutions.
+    /// @param notify Hands alerts to the sinks: called when an alert opens and when it closes
+    /// (the event tells which), not for folds, holds, acknowledgements and the resolution of a
+    /// restored alert.
     /// @param max_alerts Size of the history, at least 1.
     /// @param ids Source of the alert ids. A number that is already in the history is not used,
     /// the next one is taken.
-    AlertManager(const Clock& clock, std::move_only_function<void(const Alert&)> notify,
+    AlertManager(const Clock& clock, std::move_only_function<void(const Alert&, AlertEvent)> notify,
                  size_t max_alerts, IdSource ids);
 
     AlertManager(const AlertManager&) = delete;
@@ -155,17 +169,17 @@ class AlertManager {
     /// Resolves held alerts whose flap window has passed. Call it every minute.
     void expire();
 
-    /// Resolves all open alerts of a subject that left the Inventory, without a hold.
-    ///
-    /// The user saw these alerts open, so they get the resolution message.
+    /// Closes all open alerts of a subject that left the Inventory as untracked, without a hold.
     void resolveSubject(const Subject& subject);
 
-    /// Resolves the open alerts that @p matches accepts, without a message.
-    /// @return The number of alerts resolved.
-    size_t resolveSilently(std::move_only_function<bool(const Alert&)> matches);
+    /// Closes the open alerts that @p matches accepts as untracked, without a hold. The user saw
+    /// them open, so they get the resolution message.
+    /// @return The number of alerts closed.
+    size_t resolveUntracked(std::move_only_function<bool(const Alert&)> matches);
 
-    /// Adds an ignore rule and silently resolves the open alerts it matches. A rule with the
-    /// same type and subject is not added again (its id is returned), so a retry is safe.
+    /// Adds an ignore rule and closes the open alerts it matches as ignored, with the message. A
+    /// rule with the same type and subject is not added again (its id is returned), so a retry is
+    /// safe.
     /// @return The rule id, or nullopt if a new rule would exceed the limit of the rules.
     std::optional<uint32_t> addIgnore(std::optional<AlertType> type,
                                       std::optional<Subject> subject);
@@ -185,7 +199,8 @@ class AlertManager {
     /// Loads a saved alert, without notifying. Call it on a fresh manager, after the rules.
     ///
     /// The summary and the details are cut to the limits before the alert is kept, and a hold of
-    /// the resolution is dropped. An open alert that a restored rule matches is resolved.
+    /// the resolution is dropped. An open alert that a restored rule matches is closed as ignored,
+    /// without a message (it may have been sent before a crash).
     /// @return False if the alert was not kept because its id is in the history or it is full.
     bool restore(Alert alert);
 
@@ -212,15 +227,19 @@ class AlertManager {
     /// Opens a new alert and notifies, or counts a drop if the history is full of open ones.
     void openAlert(AlertType type, const Subject& subject, std::string_view key,
                    std::string summary, Details details, std::optional<Severity> severity);
-    /// Resolves the open alerts that @p matches accepts, optionally notifying the sinks.
-    /// @return The number of alerts resolved.
+    /// Closes @p alert at @p when with @p closure and notifies the sinks. An alert whose
+    /// resolution is on hold closes as recovered at the start of the hold, because its condition
+    /// had already ended.
+    void close(Alert& alert, TimePoint when, Closure closure);
+    /// Closes the open alerts that @p matches accepts with @p closure and notifies the sinks.
+    /// @return The number of alerts closed.
     template <typename Pred>
-    size_t resolveMatching(Pred matches, bool notify_sinks);
+    size_t resolveMatching(Pred matches, Closure closure);
 
-    const Clock& clock_;                                  ///< Source of the alert times.
-    std::move_only_function<void(const Alert&)> notify_;  ///< Hand-off to the sinks.
-    TimePoint start_;                                     ///< Construction time.
-    Duration flap_window_ = Tuning{}.flap_window;         ///< How long a resolution is held back.
+    const Clock& clock_;  ///< Source of the alert times.
+    std::move_only_function<void(const Alert&, AlertEvent)> notify_;  ///< Hand-off to the sinks.
+    TimePoint start_;                                                 ///< Construction time.
+    Duration flap_window_ = Tuning{}.flap_window;  ///< How long a resolution is held back.
     CappedMap<uint64_t, Alert> alerts_;  ///< The history (evicts the oldest closed alert).
     size_t max_ignore_rules_ = kDefaultIgnoreRules;  ///< Limit for addIgnore().
     std::vector<IgnoreRule> rules_;                  ///< Applied when an alert would open.

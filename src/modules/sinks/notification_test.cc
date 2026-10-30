@@ -19,12 +19,15 @@
 namespace marmot {
 namespace {
 
+using std::chrono::minutes;
 using std::chrono::seconds;
 
 /// A Core on manual time with a device that has a DHCP name.
 struct Fixture {
     Fixture()
-        : core(clock, timers, Limits{.max_devices = 10}, [](const Alert&) {}, test::countingIds()) {
+        : core(
+              clock, timers, Limits{.max_devices = 10}, [](const Alert&, AlertEvent) {},
+              test::countingIds()) {
         core.inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
         core.inventory.interfaceState(
             InterfaceState{.network = "lan",
@@ -75,7 +78,8 @@ TEST_CASE("an alert becomes a notification", "[notification]") {
     alert.details = {{"ip", "192.168.1.9"}};
     alert.first = f.clock.monotonicNow();
 
-    const Notification before = makeNotification(alert, f.core, f.clock, "router1");
+    const Notification before =
+        makeNotification(alert, AlertEvent::kOpened, f.core, f.clock, "router1");
     CHECK(before.kind == NotificationKind::kFiring);
     CHECK(before.title == "New device");
     CHECK(before.summary == "New device phone");
@@ -89,9 +93,43 @@ TEST_CASE("an alert becomes a notification", "[notification]") {
     f.core.onWallTimeUsable();
     f.clock.advance(seconds{30});
     alert.resolved = f.clock.monotonicNow();
-    const Notification after = makeNotification(alert, f.core, f.clock, "router1");
+    const Notification after =
+        makeNotification(alert, AlertEvent::kResolved, f.core, f.clock, "router1");
     CHECK(after.kind == NotificationKind::kResolved);
     CHECK(after.time == f.clock.wallNow());
+}
+
+/// Returns the resolution of a CPU alert that opened at the start and was resolved after
+/// @p lasted, closed as @p closure.
+Notification resolutionOf(Fixture& f, Duration lasted, Closure closure) {
+    Alert alert;
+    alert.type = AlertType::kCpuHigh;
+    alert.summary = "CPU load is 99 %";
+    alert.details = {{"load", "99"}};
+    alert.first = f.clock.monotonicNow();
+    alert.resolved = alert.first + lasted;
+    alert.closure = closure;
+    return makeNotification(alert, AlertEvent::kResolved, f.core, f.clock, "r");
+}
+
+TEST_CASE("a resolution says how the alert closed and drops the old details", "[notification]") {
+    Fixture f;
+    const Notification recovered = resolutionOf(f, seconds{(14 * 60) + 59}, Closure::kRecovered);
+    CHECK(recovered.kind == NotificationKind::kResolved);
+    CHECK(recovered.title == "Cpu high");
+    CHECK(recovered.summary == "Resolved after 14 min");
+    CHECK(recovered.details.empty());
+    CHECK(resolutionOf(f, minutes{14}, Closure::kIgnored).summary ==
+          "Closed by an ignore rule after 14 min");
+    CHECK(resolutionOf(f, minutes{14}, Closure::kUntracked).summary ==
+          "No longer monitored, last state unknown");
+}
+
+TEST_CASE("the duration of a resolution is in whole minutes and hours", "[notification]") {
+    Fixture f;
+    CHECK(resolutionOf(f, minutes{75}, Closure::kRecovered).summary == "Resolved after 1 h 15 min");
+    CHECK(resolutionOf(f, minutes{120}, Closure::kRecovered).summary == "Resolved after 2 h");
+    CHECK(resolutionOf(f, seconds{20}, Closure::kRecovered).summary == "Resolved after 0 min");
 }
 
 TEST_CASE("an alert without a summary is named by its title", "[notification]") {
@@ -99,7 +137,8 @@ TEST_CASE("an alert without a summary is named by its title", "[notification]") 
     Alert alert;
     alert.type = AlertType::kWanDown;
     alert.severity = Severity::kCritical;
-    const Notification notification = makeNotification(alert, f.core, f.clock, "r");
+    const Notification notification =
+        makeNotification(alert, AlertEvent::kOpened, f.core, f.clock, "r");
     CHECK(notification.summary == "Wan down");
     CHECK(notification.severity == Severity::kCritical);
 }

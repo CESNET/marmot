@@ -418,7 +418,8 @@ struct Env {
           server(UbusConnection::connect(ubusd->socketPath()).value()),
           client(UbusConnection::connect(ubusd->socketPath()).value()),
           core(
-              clock, timers, Limits{.max_devices = 10}, [](const Alert&) {}, test::countingIds()),
+              clock, timers, Limits{.max_devices = 10}, [](const Alert&, AlertEvent) {},
+              test::countingIds()),
           context{.core = core, .timers = timers, .clock = clock, .config = ModuleConfig{}},
           source(*client, LinksPaths{.board = dir.file("board.json"), .sys = dir.file("sys")},
                  kTestTimeout) {

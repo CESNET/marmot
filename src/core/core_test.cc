@@ -40,7 +40,8 @@ struct Fixture {
     explicit Fixture(size_t max_devices = 100)
         : core(
               clock, timers, Limits{.max_devices = max_devices},
-              [this](const Alert& alert) { notified.push_back(alert); }, test::countingIds()) {
+              [this](const Alert& alert, AlertEvent) { notified.push_back(alert); },
+              test::countingIds()) {
         core.inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
         InterfaceState lan{
             .network = "lan", .device = "br-lan", .up = true, .prefixes = {}, .members = {}};

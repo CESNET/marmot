@@ -89,7 +89,9 @@ TEST_CASE("the neighbours are dumped again when the delayed dump of netifd bring
     const auto client = UbusConnection::connect(ubusd->socketPath()).value();
     test::ManualClock clock;
     test::ManualTimerFactory timers{clock};
-    Core core(clock, timers, Limits{.max_devices = 10}, [](const Alert&) {}, test::countingIds());
+    Core core(
+        clock, timers, Limits{.max_devices = 10}, [](const Alert&, AlertEvent) {},
+        test::countingIds());
     core.inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
     const auto netifd =
         test::DeferredUbusObject::add(*server, "network.interface", "dump").value_or(nullptr);
@@ -127,7 +129,7 @@ TEST_CASE("every device that the sources find during the start raises a new-devi
     std::vector<Alert> alerts;
     Core core(
         clock, timers, Limits{.max_devices = 10},
-        [&](const Alert& alert) { alerts.push_back(alert); }, test::countingIds());
+        [&](const Alert& alert, AlertEvent) { alerts.push_back(alert); }, test::countingIds());
     core.inventory.setMonitoredNetworks({NetworkName{.name = "lan"}, NetworkName{.name = "guest"}});
 
     // netifd and two access points answer at once, so that their replies arrive while the

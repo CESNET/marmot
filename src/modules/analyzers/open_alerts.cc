@@ -19,9 +19,7 @@ std::vector<Alert> openAlerts(const AlertManager& alerts, AlertType type) {
 }
 
 void resolveOpen(AlertManager& alerts, AlertType type) {
-    for (const Alert& alert : openAlerts(alerts, type)) {
-        alerts.set(type, alert.subject, alert.key, false);
-    }
+    alerts.resolveUntracked([type](const Alert& alert) { return alert.type == type; });
 }
 
 }  // namespace marmot

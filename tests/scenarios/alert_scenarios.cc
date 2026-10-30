@@ -87,7 +87,7 @@ TEST_CASE(
     CHECK(s.notified.size() == 3);
 }
 
-TEST_CASE("an ignore rule added while an alert is open resolves it silently and hides later ones",
+TEST_CASE("an ignore rule added while an alert is open closes it and hides later ones",
           "[alerts]") {
     Scenario s;
     s.core->alerts.set(kCondition, mac(1), "", true);
@@ -95,19 +95,20 @@ TEST_CASE("an ignore rule added while an alert is open resolves it silently and 
 
     const std::optional<uint32_t> rule = s.core->alerts.addIgnore(std::nullopt, mac(1));
     REQUIRE(rule.has_value());
-    CHECK(s.notified.empty());
+    REQUIRE(s.notified.size() == 1);
+    CHECK(s.notified[0].closure == Closure::kIgnored);
     CHECK_FALSE(isOpen(test::storedAlert(s.core->alerts, 1)));
 
     s.core->alerts.set(kCondition, mac(1), "", true);
     s.core->alerts.fire(kOneOff, mac(1), "22", "", {});
     s.core->alerts.fire(kOneOff, mac(2), "22", "", {});
     CHECK(s.core->alerts.alerts().size() == 2);
-    CHECK(s.notified.size() == 1);
+    CHECK(s.notified.size() == 2);
 
     CHECK(s.core->alerts.removeIgnore(rule.value_or(0)));
     s.core->alerts.set(kCondition, mac(1), "", true);
     CHECK(s.core->alerts.alerts().size() == 3);
-    CHECK(s.notified.size() == 2);
+    CHECK(s.notified.size() == 3);
 }
 
 TEST_CASE("forgetting a device with an open alert resolves the alert and notifies", "[alerts]") {
@@ -120,13 +121,14 @@ TEST_CASE("forgetting a device with an open alert resolves the alert and notifie
 
     REQUIRE(s.notified.size() == 1);
     CHECK(s.notified[0].resolved.has_value());
+    CHECK(s.notified[0].closure == Closure::kUntracked);
     CHECK(s.notified[0].subject == Subject{mac(1)});
     CHECK_FALSE(isOpen(test::storedAlert(s.core->alerts, 1)));
 }
 
 TEST_CASE("the history is bounded: closed alerts go oldest first, open ones stay", "[alerts]") {
     ManualClock clock;
-    AlertManager manager(clock, [](const Alert&) {}, 3, countingIds());
+    AlertManager manager(clock, [](const Alert&, AlertEvent) {}, 3, countingIds());
     manager.set(kCondition, mac(1), "", true);
     manager.fire(kOneOff, mac(1), "a", "", {});
     manager.fire(kOneOff, mac(1), "b", "", {});
@@ -140,7 +142,7 @@ TEST_CASE("the history is bounded: closed alerts go oldest first, open ones stay
 
 TEST_CASE("a new alert is dropped and counted when the history is full of open ones", "[alerts]") {
     ManualClock clock;
-    AlertManager manager(clock, [](const Alert&) {}, 2, countingIds());
+    AlertManager manager(clock, [](const Alert&, AlertEvent) {}, 2, countingIds());
     manager.set(kCondition, mac(1), "", true);
     manager.set(kCondition, mac(2), "", true);
     manager.set(kCondition, mac(3), "", true);

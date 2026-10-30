@@ -513,7 +513,8 @@ struct Env {
     Env()
         : loop(Uloop::create().value()),
           core(
-              clock, timers, Limits{.max_devices = 10}, [](const Alert&) {}, test::countingIds()),
+              clock, timers, Limits{.max_devices = 10}, [](const Alert&, AlertEvent) {},
+              test::countingIds()),
           context{.core = core, .timers = timers, .clock = clock, .config = ModuleConfig{}} {
         core.inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
         core.inventory.interfaceState(

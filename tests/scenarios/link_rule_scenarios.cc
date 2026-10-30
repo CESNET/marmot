@@ -224,9 +224,12 @@ TEST_CASE("the error share and the hold are options", "[link_rules]") {
     steps(s, 5, Tally{.errors = 60, .packets = 100}, total);
     CHECK(openCount(s, AlertType::kErrorRate) == 1);
 
+    s.notified.clear();
     rules.analyzer.reload(ModuleConfig{.options = {{"error_rate_enabled", {"0"}}}});
-    s.advance(minutes{6});
+    // A disabled rule closes at once, not as a recovery.
     CHECK(openCount(s, AlertType::kErrorRate) == 0);
+    REQUIRE(s.notified.size() == 1);
+    CHECK(s.notified[0].closure == Closure::kUntracked);
 }
 
 TEST_CASE("a loaded error_rate alert is folded while the errors last and resolved after",
@@ -337,16 +340,14 @@ TEST_CASE("the WAN is the interface of the option, and a change resolves the old
     report(s, "eth2", kDown);
     CHECK(openCount(s, AlertType::kPortDown) == 0);
 
+    s.notified.clear();
     rules.analyzer.reload(ModuleConfig{.options = {}, .wan_interface = "wan"});
-    s.advance(minutes{6});
-    // The alert of wan2 is resolved and wan, which is down, has its own.
-    std::vector<Subject> open;
-    s.core->alerts.alerts().forEach([&](uint64_t, const Alert& alert) {
-        if (alert.type == AlertType::kWanDown && isOpen(alert)) {
-            open.push_back(alert.subject);
-        }
-    });
-    CHECK(open == std::vector<Subject>{Subject{NetworkName{.name = "wan"}}});
+    // The alert of wan2 closes at once as untracked and wan, which is down, has its own.
+    REQUIRE(s.notified.size() == 2);
+    CHECK(s.notified[0].subject == Subject{NetworkName{.name = "wan2"}});
+    CHECK(s.notified[0].closure == Closure::kUntracked);
+    CHECK(s.notified[1].subject == Subject{NetworkName{.name = "wan"}});
+    CHECK(openCount(s, AlertType::kWanDown) == 1);
 }
 
 TEST_CASE("a WAN whose device has no carrier is down while the interface is up", "[link_rules]") {

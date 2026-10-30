@@ -29,7 +29,8 @@ constexpr const char* kPluginDir = MARMOT_TEST_PLUGIN_DIR;
 struct Fixture {
     test::ManualClock clock;
     test::ManualTimerFactory timers{clock};
-    Core core{clock, timers, Limits{.max_devices = 10}, [](const Alert&) {}, test::countingIds()};
+    Core core{clock, timers, Limits{.max_devices = 10}, [](const Alert&, AlertEvent) {},
+              test::countingIds()};
     ModuleManager manager{core, timers, clock};
 };
 

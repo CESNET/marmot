@@ -508,7 +508,7 @@ void Persistence::setIntervals(Duration snapshot_interval, Duration important_in
 
 void Persistence::resolveOrphans(const std::set<AlertType>& module_types) {
     const Inventory& inventory = core_.inventory;
-    health_.orphan_alerts_resolved += core_.alerts.resolveSilently([&](const Alert& alert) {
+    health_.orphan_alerts_resolved += core_.alerts.resolveUntracked([&](const Alert& alert) {
         if (!module_types.contains(alert.type)) {
             return true;
         }

@@ -161,10 +161,13 @@ TEST_CASE("the alert is about the interface of wan_interface and a change resolv
     REQUIRE(openCount(s, AlertType::kWanSaturated) == 1);
     CHECK(sent(s, AlertType::kWanSaturated)[0].subject == Subject{NetworkName{.name = "wan2"}});
 
+    s.notified.clear();
     rules.analyzer.reload(
         ModuleConfig{.options = {{"wan_download_mbps", {"100"}}}, .wan_interface = "wan"});
-    s.advance(minutes{6});
+    // The old alert closes at once, as one that is no longer monitored.
     CHECK(openCount(s, AlertType::kWanSaturated) == 0);
+    REQUIRE(s.notified.size() == 1);
+    CHECK(s.notified[0].closure == Closure::kUntracked);
     // The new interface starts afresh and holds its own alert.
     dumps(s, Load{.rx = 96}, 16);
     REQUIRE(openCount(s, AlertType::kWanSaturated) == 1);
@@ -546,13 +549,15 @@ TEST_CASE("disabled rules are silent, resolve on reload and bad options are repo
     Rules rules(s);
     dumps(s, Load{.rx = 96}, 16);
     REQUIRE(openCount(s, AlertType::kWanSaturated) == 1);
+    s.notified.clear();
 
     rules.analyzer.reload(ModuleConfig{.options = {{"wan_download_mbps", {"100"}},
                                                    {"wan_saturated_enabled", {"0"}},
                                                    {"wifi_busy_percent", {"101"}}}});
     CHECK(rules.analyzer.status().message == "ignored options: wifi_busy_percent");
-    s.advance(minutes{6});
     CHECK(openCount(s, AlertType::kWanSaturated) == 0);
+    REQUIRE(s.notified.size() == 1);
+    CHECK(s.notified[0].closure == Closure::kUntracked);
 }
 
 TEST_CASE("wan_saturated is reported on every dump and follows the ignore rules", "[load_rules]") {

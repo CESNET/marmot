@@ -11,7 +11,7 @@ namespace marmot {
 /// AlertManager.
 std::vector<Alert> openAlerts(const AlertManager& alerts, AlertType type);
 
-/// Reports the condition @p type as cleared for every open alert of it, for a rule that was
+/// Closes every open alert of the condition @p type at once as untracked, for a rule that was
 /// disabled.
 void resolveOpen(AlertManager& alerts, AlertType type);
 

@@ -81,7 +81,8 @@ struct Fixture {
             const PersistenceSeams& seams)
         : clock(TimePoint{hours{10}}, Clock::WallTime{seconds{wall}}),
           core(
-              clock, timers, Limits{.max_devices = 10}, [](const Alert&) {}, test::countingIds()),
+              clock, timers, Limits{.max_devices = 10}, [](const Alert&, AlertEvent) {},
+              test::countingIds()),
           persistence(core, clock, timers, settings, seams),
           sync(core, clock, SyncMarker(dir.file("time-synced")), persistence) {}
 

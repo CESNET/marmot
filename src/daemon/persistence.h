@@ -172,7 +172,7 @@ class Persistence {
     /// its next run and a snapshot that is waiting for its time is kept.
     void setIntervals(Duration snapshot_interval, Duration important_interval);
 
-    /// Resolves the open alerts that nothing can close any more, without a message.
+    /// Closes the open alerts that nothing can close any more as untracked, with a message.
     ///
     /// These are alerts of a type that is not in @p module_types and alerts about a device or
     /// port that was not loaded. Call it after the modules are known and before they start.

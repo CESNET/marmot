@@ -104,8 +104,12 @@ return baseclass.extend({
             return alert.acked ? _('open, acknowledged') : _('open');
         }
 
-        if (alert.resolved)
-            return _('resolved');
+        if (alert.resolved) {
+            if (alert.closure == 'ignored')
+                return _('ignored');
+
+            return alert.closure == 'untracked' ? _('no longer monitored') : _('resolved');
+        }
 
         return alert.acked ? _('event, acknowledged') : _('event');
     },

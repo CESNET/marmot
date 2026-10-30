@@ -110,11 +110,10 @@ void LinkRules::applyConfig(const ModuleConfig& config) {
     error_hold_ = options.hold("error_hold_min");
     status_.message = options.message();
     // The alerts of another interface than the WAN are over, also those loaded at the start.
-    for (const Alert& alert : openAlerts(alerts, AlertType::kWanDown)) {
-        if (alert.subject != Subject{NetworkName{.name = config.wan_interface}}) {
-            alerts.set(AlertType::kWanDown, alert.subject, alert.key, false);
-        }
-    }
+    alerts.resolveUntracked([&](const Alert& alert) {
+        return alert.type == AlertType::kWanDown &&
+               alert.subject != Subject{NetworkName{.name = config.wan_interface}};
+    });
     if (wan_ != config.wan_interface) {
         wan_ = config.wan_interface;
         wan_down_.reset();

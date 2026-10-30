@@ -263,12 +263,19 @@ void InventoryRules::checkDevicesGone() {
     // The device left the Inventory, is online, or is not important any more.
     for (auto it = gone_.begin(); it != gone_.end();) {
         const Device* device = core.inventory.device(*it);
-        if (device != nullptr && core.inventory.important(*it) &&
-            device->online.current() != true) {
+        const bool important = device != nullptr && core.inventory.important(*it);
+        if (important && device->online.current() != true) {
             ++it;
             continue;
         }
-        core.alerts.set(AlertType::kDeviceGone, *it, "", false);
+        if (important) {
+            core.alerts.set(AlertType::kDeviceGone, *it, "", false);
+        } else {
+            const Subject subject = *it;
+            core.alerts.resolveUntracked([&](const Alert& alert) {
+                return alert.type == AlertType::kDeviceGone && alert.subject == subject;
+            });
+        }
         it = gone_.erase(it);
     }
 }

@@ -36,7 +36,7 @@ class Core {
     /// @param ids Source of the alert ids, randomId() outside of tests.
     /// @param max_alerts Size of the alert history, at least 1.
     Core(const Clock& clock, TimerFactory& timers, const Limits& limits,
-         std::move_only_function<void(const Alert&)> notify, IdSource ids,
+         std::move_only_function<void(const Alert&, AlertEvent)> notify, IdSource ids,
          size_t max_alerts = kDefaultMaxAlerts);
 
     Core(const Core&) = delete;

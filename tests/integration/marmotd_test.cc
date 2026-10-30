@@ -280,6 +280,32 @@ TEST_CASE("a SIGTERM writes the state and the next start loads it", "[marmotd]")
     CHECK(stringAt(daemon.call("device", kMac).view(), {"annotation", "name"}) == "Laptop");
 }
 
+TEST_CASE("a reload that disables a module closes its open alerts as untracked", "[marmotd]") {
+    const auto bus = startBus();
+    Marmotd daemon(*bus, kConfig);
+    daemon.markTimeSynced();
+    REQUIRE(daemon.start());
+    CHECK(daemon.stop() == 0);
+    // An open cpu_high alert of the last run.
+    const std::string saved = slurp(daemon.state("alerts.jsonl"));
+    daemon.write("state/alerts.jsonl",
+                 saved + R"({"type":"alert","id":5,"alert_type":"cpu_high","severity":"warning",)"
+                         R"("subject":{"kind":"none"},"key":"","summary":"CPU load is 99 %",)"
+                         R"("details":{},"first":1,"last":1,"count":1})"
+                         "\n");
+    REQUIRE(daemon.start());
+    CHECK(numberAt(daemon.call("alerts", R"({"state":"open"})").view(), {"total"}) == 1);
+
+    daemon.write("conf/marmot",
+                 std::string(kConfig) + "config module 'resource_rules'\n\toption enabled '0'\n");
+    daemon.call("reload");
+
+    const BlobBuilder resolved = daemon.call("alerts", R"({"state":"resolved"})");
+    CHECK(numberAt(resolved.view(), {"total"}) == 1);
+    const std::string json = resolved.toJson();
+    CHECK(json.find(R"("closure":"untracked")") != std::string::npos);
+}
+
 TEST_CASE("a reload reports what it ignored", "[marmotd]") {
     const auto bus = startBus();
     Marmotd daemon(*bus, kConfig);

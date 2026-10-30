@@ -32,8 +32,8 @@ Subject device(uint8_t last) { return MacAddr{.bytes = {0, 0, 0, 0, 0, last}}; }
 struct Fixture {
     explicit Fixture(size_t max_alerts = 1000, IdSource ids = test::countingIds())
         : manager(
-              clock, [this](const Alert& alert) { notified.push_back(alert); }, max_alerts,
-              std::move(ids)) {}
+              clock, [this](const Alert& alert, AlertEvent) { notified.push_back(alert); },
+              max_alerts, std::move(ids)) {}
 
     /// A copy of the first alert in the history, for tests that have exactly one.
     Alert only() const {
@@ -194,6 +194,7 @@ TEST_CASE("a held resolution is sent after the flap window with the time it was 
     f.manager.expire();
     REQUIRE(f.notified.size() == 2);
     CHECK(f.notified[1].resolved == held);
+    CHECK(f.notified[1].closure == Closure::kRecovered);
     CHECK_FALSE(isOpen(f.only()));
     CHECK_FALSE(f.only().resolving_since.has_value());
 
@@ -309,7 +310,8 @@ TEST_CASE("an ignore rule does not match other types or subjects", "[alerts]") {
     CHECK(f.manager.alerts().size() == 2);
 }
 
-TEST_CASE("an ignore rule added while an alert is open resolves it silently", "[alerts]") {
+TEST_CASE("an ignore rule added while an alert is open closes it as ignored and notifies",
+          "[alerts]") {
     Fixture f;
     f.manager.set(AlertType::kDeviceGone, device(1), "", true);
     f.manager.fire(AlertType::kNewDevice, device(1), "", "", {});
@@ -319,22 +321,26 @@ TEST_CASE("an ignore rule added while an alert is open resolves it silently", "[
     const std::optional<uint32_t> rule = f.manager.addIgnore(std::nullopt, device(1));
     REQUIRE(rule.has_value());
 
-    CHECK(f.notified.empty());
+    // Only the condition alert has a resolution.
+    REQUIRE(f.notified.size() == 1);
+    CHECK(f.notified[0].id == 1);
+    CHECK(f.notified[0].closure == Closure::kIgnored);
     const Alert* alert = f.manager.find(1);
     REQUIRE(alert != nullptr);
     CHECK(alert->resolved == f.clock.monotonicNow());
+    CHECK(alert->closure == Closure::kIgnored);
 
     // Later reports are not recorded, folds included.
     f.manager.set(AlertType::kDeviceGone, device(1), "", true);
     f.manager.fire(AlertType::kScan, device(1), "", "", {});
     CHECK(f.manager.alerts().size() == 2);
-    CHECK(f.notified.empty());
+    CHECK(f.notified.size() == 1);
 
     // Removing the rule restores normal behaviour.
     CHECK(f.manager.removeIgnore(rule.value_or(0)));
     CHECK_FALSE(f.manager.removeIgnore(rule.value_or(0)));
     f.manager.set(AlertType::kDeviceGone, device(1), "", true);
-    CHECK(f.notified.size() == 1);
+    CHECK(f.notified.size() == 2);
 }
 
 TEST_CASE("there are at most 100 ignore rules by default", "[alerts]") {
@@ -396,23 +402,51 @@ TEST_CASE("resolving a subject resolves its open alerts at once and notifies", "
     for (const Alert& alert : f.notified) {
         CHECK(alert.subject == device(1));
         CHECK(alert.resolved == f.clock.monotonicNow());
+        CHECK(alert.closure == Closure::kUntracked);
     }
     CHECK(isOpen(test::storedAlert(f.manager, 3)));
     // The one-off alert has no resolution.
     CHECK_FALSE(test::storedAlert(f.manager, 4).resolved.has_value());
 }
 
-TEST_CASE("resolving silently resolves the alerts the predicate accepts", "[alerts]") {
+TEST_CASE("an alert closed while its resolution is on hold recovered at the start of the hold",
+          "[alerts]") {
+    Fixture f;
+    f.manager.set(AlertType::kDeviceGone, device(1), "", true);
+    f.manager.set(AlertType::kPortDown, device(2), "", true);
+    f.clock.advance(minutes{1});
+    const TimePoint held = f.clock.monotonicNow();
+    f.manager.set(AlertType::kDeviceGone, device(1), "", false);
+    f.manager.set(AlertType::kPortDown, device(2), "", false);
+    f.clock.advance(minutes{1});
+    f.notified.clear();
+
+    REQUIRE(f.manager.addIgnore(AlertType::kDeviceGone, std::nullopt).has_value());
+    CHECK(f.manager.resolveUntracked(
+              [](const Alert& alert) { return alert.type == AlertType::kPortDown; }) == 1);
+
+    REQUIRE(f.notified.size() == 2);
+    for (const Alert& alert : f.notified) {
+        CHECK(alert.closure == Closure::kRecovered);
+        CHECK(alert.resolved == held);
+        CHECK_FALSE(alert.resolving_since.has_value());
+    }
+}
+
+TEST_CASE("resolving as untracked closes the alerts the predicate accepts and notifies",
+          "[alerts]") {
     Fixture f;
     f.manager.set(AlertType::kDeviceGone, device(1), "", true);
     f.manager.set(AlertType::kPortDown, device(2), "", true);
     f.notified.clear();
 
-    const size_t count = f.manager.resolveSilently(
+    const size_t count = f.manager.resolveUntracked(
         [](const Alert& alert) { return alert.type == AlertType::kPortDown; });
 
     CHECK(count == 1);
-    CHECK(f.notified.empty());
+    REQUIRE(f.notified.size() == 1);
+    CHECK(f.notified[0].id == 2);
+    CHECK(f.notified[0].closure == Closure::kUntracked);
     CHECK(isOpen(test::storedAlert(f.manager, 1)));
     CHECK_FALSE(isOpen(test::storedAlert(f.manager, 2)));
 }
@@ -608,6 +642,7 @@ TEST_CASE("restoring an alert that a restored rule matches notifies nothing", "[
     CHECK(f.notified.empty());
     REQUIRE(f.manager.find(7) != nullptr);
     CHECK(f.manager.find(7)->resolved.has_value());
+    CHECK(f.manager.find(7)->closure == Closure::kIgnored);
     CHECK(f.manager.find(8)->resolved == f.clock.monotonicNow() - seconds{5});
 }
 

@@ -2,8 +2,11 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
+#include <cstdint>
 #include <optional>
 #include <string>
+#include <utility>
 #include <variant>
 
 #include "core/address.h"
@@ -44,6 +47,33 @@ std::optional<Clock::WallTime> wallTimeOf(TimePoint time, const Core& core, cons
     return clock.toWall(time);
 }
 
+/// Returns @p duration in whole minutes as text, such as `14 min`, `2 h` or `2 h 5 min`.
+std::string durationText(Duration duration) {
+    const int64_t total =
+        std::max<int64_t>(0, std::chrono::duration_cast<std::chrono::minutes>(duration).count());
+    const int64_t hours = total / 60;
+    const int64_t minutes = total % 60;
+    if (hours == 0) {
+        return std::to_string(minutes) + " min";
+    }
+    return std::to_string(hours) + " h" +
+           (minutes == 0 ? "" : " " + std::to_string(minutes) + " min");
+}
+
+/// Returns the summary of the resolution of @p alert.
+std::string resolutionSummary(const Alert& alert) {
+    const std::string lasted = durationText(alert.resolved.value_or(alert.first) - alert.first);
+    switch (alert.closure) {
+        case Closure::kRecovered:
+            return "Resolved after " + lasted;
+        case Closure::kIgnored:
+            return "Closed by an ignore rule after " + lasted;
+        case Closure::kUntracked:
+            return "No longer monitored, last state unknown";
+    }
+    std::unreachable();
+}
+
 }  // namespace
 
 std::string titleOf(AlertType type) {
@@ -59,16 +89,21 @@ std::string describeSubject(const Subject& subject, const Inventory& inventory) 
     return std::visit(Describer{inventory}, subject);
 }
 
-Notification makeNotification(const Alert& alert, const Core& core, const Clock& clock,
-                              const std::string& router) {
+Notification makeNotification(const Alert& alert, AlertEvent event, const Core& core,
+                              const Clock& clock, const std::string& router) {
     Notification notification;
-    notification.kind = alert.resolved ? NotificationKind::kResolved : NotificationKind::kFiring;
     notification.title = titleOf(alert.type);
-    notification.summary = alert.summary.empty() ? notification.title : alert.summary;
+    if (event == AlertEvent::kResolved) {
+        notification.kind = NotificationKind::kResolved;
+        notification.summary = resolutionSummary(alert);
+    } else {
+        notification.kind = NotificationKind::kFiring;
+        notification.summary = alert.summary.empty() ? notification.title : alert.summary;
+        notification.details = alert.details;
+    }
     notification.severity = alert.severity;
     notification.type = std::string(alertTypeInfo(alert.type).name);
     notification.subject = describeSubject(alert.subject, core.inventory);
-    notification.details = alert.details;
     notification.time = wallTimeOf(alert.resolved.value_or(alert.first), core, clock);
     notification.router = router;
     return notification;

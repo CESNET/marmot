@@ -111,9 +111,9 @@ Daemon::Daemon(DaemonOptions options)
                 [](int priority, const std::string& line) { logMessage(priority, line); }),
       core_(
           clock_, timers_, limits_,
-          [this](const Alert& alert) {
+          [this](const Alert& alert, AlertEvent event) {
               persistence_.importantChange();
-              notifier_.send(makeNotification(alert, core_, clock_, router_));
+              notifier_.send(makeNotification(alert, event, core_, clock_, router_));
           },
           randomId, config_.max_alerts),
       persistence_(core_, clock_, timers_, persistenceConfig(options_, config_)),
@@ -208,9 +208,10 @@ void Daemon::applyConfig(Config& next) {
     persistence_.setIntervals(settings.snapshot_interval, settings.important_interval);
     modules_.apply(next.modules, next.hold, next.wan_interface);
     notifier_.configure(next.notifiers);
-    // Nothing can close the alerts of a module that is no longer enabled.
+    // Nothing can close the alerts of a module that is no longer enabled, so they are closed as
+    // untracked.
     const auto types = modules_.alertTypes(next.modules);
-    core_.alerts.resolveSilently([&](const Alert& alert) { return !types.contains(alert.type); });
+    core_.alerts.resolveUntracked([&](const Alert& alert) { return !types.contains(alert.type); });
 }
 
 void Daemon::fillStatus(BlobBuilder& out) {

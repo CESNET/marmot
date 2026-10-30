@@ -31,6 +31,7 @@ namespace {
 
 constexpr std::array<std::string_view, 4> kNameSources = {"dhcp", "mdns", "netbios", "ssdp"};
 constexpr std::array<std::string_view, 3> kDuplexes = {"unknown", "half", "full"};
+constexpr std::array<std::string_view, 3> kClosures = {"recovered", "ignored", "untracked"};
 
 /// Returns the name of the enumerator @p value of an enum with consecutive values from zero.
 template <typename Enum, size_t N>
@@ -463,6 +464,7 @@ void toBlob(const Alert& alert, const Clock& clock, BlobBuilder& out) {
     out.addInt64("count", alert.count);
     if (alert.resolved) {
         addTime(out, "resolved", clock, *alert.resolved);
+        out.addString("closure", enumName(kClosures, alert.closure));
     }
     if (alert.acked) {
         addTime(out, "acked", clock, *alert.acked);
@@ -505,6 +507,8 @@ std::optional<Alert> alertFromBlob(const BlobView& in, const LoadTimes& times) {
     alert.last = getTime(in, "last", times);
     alert.count = getUint(in, "count", std::numeric_limits<uint32_t>::max(), 1);
     alert.resolved = getOptionalTime(in, "resolved", times);
+    alert.closure =
+        enumFromName<Closure>(kClosures, getString(in, "closure")).value_or(Closure::kRecovered);
     alert.acked = getOptionalTime(in, "acked", times);
     return alert;
 }

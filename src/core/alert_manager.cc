@@ -78,7 +78,8 @@ bool isOpen(const Alert& alert) {
     return alertTypeInfo(alert.type).kind == AlertKind::kCondition && !alert.resolved;
 }
 
-AlertManager::AlertManager(const Clock& clock, std::move_only_function<void(const Alert&)> notify,
+AlertManager::AlertManager(const Clock& clock,
+                           std::move_only_function<void(const Alert&, AlertEvent)> notify,
                            size_t max_alerts, IdSource ids)
     : clock_(clock),
       notify_(std::move(notify)),
@@ -135,9 +136,10 @@ void AlertManager::openAlert(AlertType type, const Subject& subject, std::string
                                  .last = now,
                                  .count = 1,
                                  .resolved = std::nullopt,
+                                 .closure = Closure::kRecovered,
                                  .resolving_since = std::nullopt,
                                  .acked = std::nullopt});
-    notify_(*alert);
+    notify_(*alert, AlertEvent::kOpened);
 }
 
 void AlertManager::set(AlertType type, const Subject& subject, std::string_view key, bool active,
@@ -163,8 +165,7 @@ void AlertManager::set(AlertType type, const Subject& subject, std::string_view 
         }
     } else if (open != nullptr && !open->resolving_since) {
         if (flap_window_ <= Duration::zero()) {
-            open->resolved = now;
-            notify_(*open);
+            close(*open, now, Closure::kRecovered);
         } else {
             open->resolving_since = now;
         }
@@ -195,8 +196,20 @@ void AlertManager::fire(AlertType type, const Subject& subject, std::string_view
     }
 }
 
+void AlertManager::close(Alert& alert, TimePoint when, Closure closure) {
+    // A resolution on hold means that the condition had already ended.
+    if (alert.resolving_since) {
+        when = *alert.resolving_since;
+        closure = Closure::kRecovered;
+    }
+    alert.resolved = when;
+    alert.closure = closure;
+    alert.resolving_since.reset();
+    notify_(alert, AlertEvent::kResolved);
+}
+
 template <typename Pred>
-size_t AlertManager::resolveMatching(Pred matches, bool notify_sinks) {
+size_t AlertManager::resolveMatching(Pred matches, Closure closure) {
     const TimePoint now = clock_.monotonicNow();
     std::vector<uint64_t> ids;
     alerts_.forEach([&](uint64_t id, const Alert& alert) {
@@ -205,12 +218,7 @@ size_t AlertManager::resolveMatching(Pred matches, bool notify_sinks) {
         }
     });
     for (const uint64_t id : ids) {
-        Alert* alert = alerts_.find(id);
-        alert->resolved = now;
-        alert->resolving_since.reset();
-        if (notify_sinks) {
-            notify_(*alert);
-        }
+        close(*alerts_.find(id), now, closure);
     }
     return ids.size();
 }
@@ -225,19 +233,16 @@ void AlertManager::expire() {
         }
     });
     for (const uint64_t id : ids) {
-        Alert* alert = alerts_.find(id);
-        alert->resolved = alert->resolving_since;
-        alert->resolving_since.reset();
-        notify_(*alert);
+        close(*alerts_.find(id), now, Closure::kRecovered);
     }
 }
 
 void AlertManager::resolveSubject(const Subject& subject) {
-    resolveMatching([&](const Alert& alert) { return alert.subject == subject; }, true);
+    resolveUntracked([&](const Alert& alert) { return alert.subject == subject; });
 }
 
-size_t AlertManager::resolveSilently(std::move_only_function<bool(const Alert&)> matches) {
-    return resolveMatching([&](const Alert& alert) { return matches(alert); }, false);
+size_t AlertManager::resolveUntracked(std::move_only_function<bool(const Alert&)> matches) {
+    return resolveMatching([&](const Alert& alert) { return matches(alert); }, Closure::kUntracked);
 }
 
 std::optional<uint32_t> AlertManager::addIgnore(std::optional<AlertType> type,
@@ -255,7 +260,8 @@ std::optional<uint32_t> AlertManager::addIgnore(std::optional<AlertType> type,
     const IgnoreRule& rule =
         rules_.emplace_back(IgnoreRule{.id = id, .type = type, .subject = std::move(subject)});
     resolveMatching(
-        [&](const Alert& alert) { return ruleMatches(rule, alert.type, alert.subject); }, false);
+        [&](const Alert& alert) { return ruleMatches(rule, alert.type, alert.subject); },
+        Closure::kIgnored);
     return id;
 }
 
@@ -290,6 +296,7 @@ bool AlertManager::restore(Alert alert) {
     // The alert may be older than the rules, which are saved as soon as they are added.
     if (isOpen(alert) && ignored(alert.type, alert.subject)) {
         alert.resolved = clock_.monotonicNow();
+        alert.closure = Closure::kIgnored;
     }
     const uint64_t id = alert.id;
     alerts_.insert(id, std::move(alert));

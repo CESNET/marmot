@@ -108,11 +108,10 @@ void LoadRules::applyConfig(const ModuleConfig& config) {
     // The alerts of another interface than the WAN are over, also those loaded at the start.
     const bool renamed = wan_interface_ != config.wan_interface;
     wan_interface_ = config.wan_interface;
-    for (const Alert& alert : openAlerts(alerts, AlertType::kWanSaturated)) {
-        if (alert.subject != Subject{NetworkName{.name = wan_interface_}}) {
-            alerts.set(AlertType::kWanSaturated, alert.subject, alert.key, false);
-        }
-    }
+    alerts.resolveUntracked([&](const Alert& alert) {
+        return alert.type == AlertType::kWanSaturated &&
+               alert.subject != Subject{NetworkName{.name = wan_interface_}};
+    });
     for (Direction& direction : directions_) {
         direction.sustained.setHold(wan_hold);
         if (renamed) {
@@ -120,11 +119,9 @@ void LoadRules::applyConfig(const ModuleConfig& config) {
         }
         // A direction that is not evaluated any more resolves what it reported.
         if (!saturated_enabled_ || direction.bytes_per_s == 0) {
-            for (const Alert& alert : openAlerts(alerts, AlertType::kWanSaturated)) {
-                if (alert.key == direction.name) {
-                    alerts.set(AlertType::kWanSaturated, alert.subject, alert.key, false);
-                }
-            }
+            alerts.resolveUntracked([&](const Alert& alert) {
+                return alert.type == AlertType::kWanSaturated && alert.key == direction.name;
+            });
             direction.sustained = Sustained(wan_hold, kMaxWanGap);
         }
     }

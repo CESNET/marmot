@@ -366,9 +366,13 @@ TEST_CASE("a device that is not important any more ends its alert", "[rules]") {
     s.advance(minutes{12});
     REQUIRE(goneOpen(s, 2));
 
+    s.notified.clear();
     s.core->inventory.removeAnnotation(mac(2));
-    s.advance(minutes{7});
+    s.advance(minutes{1});
+    // It closes at the next evaluation, without the flap window, as untracked.
     CHECK_FALSE(goneOpen(s, 2));
+    REQUIRE(s.notified.size() == 1);
+    CHECK(s.notified[0].closure == Closure::kUntracked);
 }
 
 TEST_CASE("an important device that was never offline raises nothing", "[rules]") {

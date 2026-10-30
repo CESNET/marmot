@@ -4,6 +4,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -103,7 +104,12 @@ struct Node {
               Limits{.max_devices = options.max_devices,
                      .max_annotations = options.max_annotations,
                      .restore_annotations = options.restore_annotations},
-              [](const Alert&) {}, options.falling_ids ? test::fallingIds() : test::countingIds()),
+              [this](const Alert& alert, AlertEvent event) {
+                  if (event == AlertEvent::kResolved) {
+                      resolutions.push_back(alert);
+                  }
+              },
+              options.falling_ids ? test::fallingIds() : test::countingIds()),
           persistence(
               core, clock, timers,
               PersistenceConfig{.dir = dir.path() + options.subdir,
@@ -145,6 +151,7 @@ struct Node {
     test::ManualTimerFactory timers{clock};  ///< Its timers.
     Core core;                               ///< The state.
     Persistence persistence;                 ///< Under test.
+    std::vector<Alert> resolutions;          ///< The closings that the Core handed to the sinks.
     int ready_calls = 0;                     ///< How often start() called back.
 };
 
@@ -1408,6 +1415,12 @@ TEST_CASE("invalid ports and interfaces are dropped and counted", "[persistence]
     CHECK(node.core.inventory.interfaces().size() == 1);
 }
 
+/// Tells whether every alert in @p closed was closed as untracked.
+bool allUntracked(const std::vector<Alert>& closed) {
+    return std::ranges::all_of(
+        closed, [](const Alert& alert) { return alert.closure == Closure::kUntracked; });
+}
+
 TEST_CASE("orphan alerts are resolved after the load, the others stay open", "[persistence]") {
     const test::TempDir dir;
     {
@@ -1442,6 +1455,24 @@ TEST_CASE("orphan alerts are resolved after the load, the others stay open", "[p
     CHECK(open == std::set<AlertType>{AlertType::kDeviceGone, AlertType::kWanDown});
     CHECK(open_devices == std::vector<MacAddr>{mac(1)});
     CHECK(node.persistence.health().orphan_alerts_resolved == 3);
+}
+
+TEST_CASE("orphan alerts are closed as untracked and the closings are sent", "[persistence]") {
+    const test::TempDir dir;
+    {
+        Node node(dir, Options());
+        REQUIRE(node.start());
+        node.core.alerts.set(AlertType::kDeviceGone, mac(9), "", true);
+        node.core.alerts.set(AlertType::kCpuHigh, Subject{}, "", true);
+        node.core.onWallTimeUsable();
+        node.persistence.flush();
+    }
+    Node node(dir, Options());
+    REQUIRE(node.start());
+    node.persistence.resolveOrphans({AlertType::kDeviceGone});
+    // The user saw these alerts open, so they get the closing message.
+    CHECK(node.resolutions.size() == 2);
+    CHECK(allUntracked(node.resolutions));
 }
 
 TEST_CASE("an alert that a saved rule matches is resolved after the load", "[persistence]") {

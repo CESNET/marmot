@@ -77,7 +77,8 @@ struct Fixture {
     std::vector<ChannelStatus> channels;  ///< The notification channels.
     test::ManualClock clock;
     test::ManualTimerFactory timers{clock};
-    Core core{clock, timers, Limits{.max_devices = 10}, [](const Alert&) {}, test::countingIds()};
+    Core core{clock, timers, Limits{.max_devices = 10}, [](const Alert&, AlertEvent) {},
+              test::countingIds()};
     Config config;
     PersistenceHealth health;
     ManagerStatus modules;

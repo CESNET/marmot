@@ -205,7 +205,8 @@ struct Env {
           clock(test::ManualClock::MonotonicTime{hours{1}},
                 test::ManualClock::WallTime{seconds{1'000'000}}),
           core(
-              clock, timers, Limits{.max_devices = 10}, [](const Alert&) {}, test::countingIds()),
+              clock, timers, Limits{.max_devices = 10}, [](const Alert&, AlertEvent) {},
+              test::countingIds()),
           context{.core = core, .timers = timers, .clock = clock, .config = ModuleConfig{}},
           source(*client, call_timeout) {
         core.inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});

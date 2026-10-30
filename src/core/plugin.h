@@ -19,7 +19,7 @@
 namespace marmot {
 
 /// The version of this interface. A plugin that reports another one is not loaded.
-inline constexpr uint32_t kPluginApiVersion = 4;
+inline constexpr uint32_t kPluginApiVersion = 5;
 
 /// Creates a module. The caller owns it and destroys it before the plugin is unloaded.
 using ModuleFactory = std::unique_ptr<Module> (*)();

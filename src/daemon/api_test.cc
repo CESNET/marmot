@@ -220,7 +220,8 @@ struct Env {
     std::unique_ptr<Uloop> loop;                ///< Lives longest of the loop users.
     std::unique_ptr<test::PrivateUbusd> ubusd;  ///< The bus.
     UloopTimerFactory timers;                   ///< Timers of the core and persistence.
-    Core core{clock, timers, Limits{.max_devices = 100}, [](const Alert&) {}, test::fallingIds()};
+    Core core{clock, timers, Limits{.max_devices = 100}, [](const Alert&, AlertEvent) {},
+              test::fallingIds()};
     Persistence persistence{core, clock, timers, storageIn(dir.path())};
     std::unique_ptr<UbusConnection> server;  ///< Serves the object.
     std::unique_ptr<UbusConnection> client;  ///< Makes the calls.

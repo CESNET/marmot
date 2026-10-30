@@ -53,6 +53,7 @@ class LinkRules final : public Module {
   private:
     /// What the tick knows about the counters of a port.
     struct ErrorState {
+        /// Creates the state of a port whose rate holds for @p hold.
         explicit ErrorState(Duration hold) : sustained(hold) {}
 
         std::optional<Counters64> last;  ///< Counters at the previous tick.

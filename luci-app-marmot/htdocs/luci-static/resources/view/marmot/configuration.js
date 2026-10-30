@@ -29,16 +29,11 @@ function channelsOf(status) {
     return channels;
 }
 
-/* Shows @p text as a notification of the kind @p type, which is info, warning or danger. */
-function notify(text, type) {
-    ui.addNotification(null, E('p', {}, [ text ]), type);
-}
-
-/* Adds the number option @p name to the Advanced tab of @p section, from @p min to @p max (0 for
+/* Adds the number option @p name to the tab @p tab of @p section, from @p min to @p max (0 for
  * no maximum), and describes it with @p text, the range and the @p fallback that the daemon
  * uses. */
-function addNumber(section, name, title, text, min, max, fallback) {
-    const o = section.taboption('advanced', form.Value, name, title,
+function addNumber(section, tab, name, title, text, min, max, fallback) {
+    const o = section.taboption(tab, form.Value, name, title,
         text + ' ' + (max ? _('From %d to %d.').format(min, max) : _('At least %d.').format(min)));
 
     o.datatype = max ? 'and(uinteger,range(%d,%d))'.format(min, max)
@@ -49,12 +44,128 @@ function addNumber(section, name, title, text, min, max, fallback) {
     return o;
 }
 
+/* Makes the option @p o an option of the section of the module @p module. The section is made
+ * when it is first changed, because uci.set ignores a section that does not exist. */
+function inModule(o, module) {
+    const write = o.write;
+
+    o.ucisection = module;
+    o.write = function(section_id, value) {
+        if (uci.get('marmot', module) == null)
+            uci.add('marmot', 'module', module);
+
+        return write.call(this, section_id, value);
+    };
+
+    return o;
+}
+
+/* Adds the number option @p name of the module @p module to the Advanced tab of @p section. */
+function addModuleNumber(section, module, name, title, text, min, max, fallback) {
+    return inModule(addNumber(section, 'advanced', name, title, text, min, max, fallback), module);
+}
+
+/* Adds the switch @p name of the module @p module to the Advanced tab of @p section, which is on
+ * by default. */
+function addModuleFlag(section, module, name, title, text) {
+    const o = section.taboption('advanced', form.Flag, name, title, text);
+
+    o.default = o.enabled;
+
+    return inModule(o, module);
+}
+
+/* Adds a heading with the title @p title to the Advanced tab of @p section. */
+function addHeading(section, name, title) {
+    const o = section.taboption('advanced', form.DummyValue, '_heading_' + name);
+
+    o.render = () => E('h4', {}, [ title ]);
+}
+
+/* Adds the options of the rules of the analyzer modules to the Advanced tab of @p s. A hold in
+ * minutes that is not set is the general one, @p holdMin. */
+function addAnalyzers(s, holdMin) {
+    const hold = (module, name, title) => addModuleNumber(s, module, name, title,
+        _('Minutes the condition must hold, or must be gone, before it is reported.'), 1, 1440,
+        holdMin);
+
+    addHeading(s, 'inventory_rules', _('Inventory rules'));
+    addModuleFlag(s, 'inventory_rules', 'new_device_enabled', _('New device'),
+        _('Alert about a device that is seen for the first time.'));
+    addModuleFlag(s, 'inventory_rules', 'device_gone_enabled', _('Important device gone'),
+        _('Alert when a device marked important goes offline.'));
+    addModuleFlag(s, 'inventory_rules', 'ip_without_lease_enabled', _('Address without lease'),
+        _('Alert about a device with an IPv4 address but no DHCP lease. Turn off without DHCP.'));
+    addModuleNumber(s, 'inventory_rules', 'lease_grace_min', _('Lease grace'),
+        _('Minutes without a lease until it is reported.'), 1, 1440, 30);
+    addModuleFlag(s, 'inventory_rules', 'new_open_port_enabled', _('New open port'),
+        _('Alert when a device opens a port that was not seen before.'));
+    addModuleNumber(s, 'inventory_rules', 'service_learning_h', _('Service learning'),
+        _('Hours after a device is first seen in which its ports are learned without an alert.'),
+        1, 720, 24);
+
+    addHeading(s, 'link_rules', _('Link rules'));
+    addModuleFlag(s, 'link_rules', 'port_down_enabled', _('Port down'),
+        _('Alert when a port loses its carrier.'));
+    addModuleFlag(s, 'link_rules', 'speed_changed_enabled', _('Speed changed'),
+        _('Alert when a link comes up with another speed than the last time.'));
+    addModuleFlag(s, 'link_rules', 'error_rate_enabled', _('Error rate'),
+        _('Alert when a port counts many errors.'));
+    addModuleNumber(s, 'link_rules', 'error_percent', _('Errors'),
+        _('Percent of the packets that are errors, with at least 10 errors per minute.'), 1,
+        100, 1);
+    hold('link_rules', 'error_hold_min', _('Error hold'));
+    addModuleFlag(s, 'link_rules', 'wan_down_enabled', _('WAN down'),
+        _('Alert when the interface wan is down or its port has no carrier.'));
+    addModuleFlag(s, 'link_rules', 'device_moved_enabled', _('Device moved'),
+        _('Alert when a device appears on another wired port.'));
+
+    addHeading(s, 'resource_rules', _('Resource rules'));
+    addModuleFlag(s, 'resource_rules', 'cpu_enabled', _('CPU load'),
+        _('Alert about a high CPU load.'));
+    addModuleNumber(s, 'resource_rules', 'cpu_percent', _('CPU load from'),
+        _('Percent of the CPU.'), 1, 100, 95);
+    hold('resource_rules', 'cpu_hold_min', _('CPU hold'));
+    addModuleFlag(s, 'resource_rules', 'ram_enabled', _('Memory use'),
+        _('Alert about a high memory use.'));
+    addModuleNumber(s, 'resource_rules', 'ram_percent', _('Memory use from'),
+        _('Percent of the memory.'), 1, 100, 90);
+    hold('resource_rules', 'ram_hold_min', _('Memory hold'));
+    addModuleFlag(s, 'resource_rules', 'temperature_enabled', _('Temperature'),
+        _('Alert about a high temperature. A router without sensors never alerts.'));
+    addModuleNumber(s, 'resource_rules', 'temperature_c', _('Temperature from'),
+        _('Degrees Celsius.'), 1, 150, 95);
+    hold('resource_rules', 'temperature_hold_min', _('Temperature hold'));
+    addModuleFlag(s, 'resource_rules', 'storage_enabled', _('Flash storage'),
+        _('Alert when the flash storage is almost full.'));
+    addModuleNumber(s, 'resource_rules', 'flash_free_percent', _('Flash free under'),
+        _('Percent of the flash that is free.'), 1, 99, 5);
+    hold('resource_rules', 'storage_hold_min', _('Storage hold'));
+
+    addHeading(s, 'load_rules', _('Load rules'));
+    addModuleFlag(s, 'load_rules', 'wan_saturated_enabled', _('WAN saturated'),
+        _('Alert when the WAN is used up to its speed. Needs the speeds on the General tab.'));
+    addModuleNumber(s, 'load_rules', 'wan_percent', _('WAN use from'),
+        _('Percent of the speed of the WAN.'), 1, 100, 95);
+    hold('load_rules', 'wan_hold_min', _('WAN hold'));
+    addModuleFlag(s, 'load_rules', 'device_dominating_enabled', _('Device dominating'),
+        _('Alert when one device has most of a saturated WAN. Needs the General tab speeds.'));
+    addModuleNumber(s, 'load_rules', 'device_share_percent', _('Device share from'),
+        _('Percent of the traffic of the WAN.'), 1, 100, 90);
+    hold('load_rules', 'device_hold_min', _('Device hold'));
+    addModuleFlag(s, 'load_rules', 'wifi_enabled', _('Wi-Fi channel'),
+        _('Alert when the channel of a radio is busy most of the time.'));
+    addModuleNumber(s, 'load_rules', 'wifi_busy_percent', _('Channel busy from'),
+        _('Percent of the time.'), 1, 100, 90);
+    hold('load_rules', 'wifi_hold_min', _('Channel hold'));
+}
+
 return view.extend({
     load() {
-        return L.resolveDefault(common.callStatus(), {});
+        return Promise.all([ L.resolveDefault(common.callStatus(), {}), uci.load('marmot') ]);
     },
 
-    render(status) {
+    render([ status ]) {
         this.channels = channelsOf(status);
         this.modules = {};
         for (const module of status.modules || [])
@@ -85,6 +196,17 @@ return view.extend({
         o.validate = (section_id, value) =>
             value === '' || /^\/\S*$/.test(value) ||
                 _('Expecting: %s').format(_('an absolute path'));
+
+        addNumber(s, 'general', 'hold_min', _('Hold time'),
+            _('Minutes a measured problem must last before it is reported, and before its end is.'),
+            1, 1440, 15);
+
+        inModule(addNumber(s, 'general', 'wan_download_mbps', _('WAN download speed'),
+            _('The speed of the WAN in Mbit/s. Without it the WAN rules are off.'), 1, 100000,
+            _('not set')), 'load_rules');
+        inModule(addNumber(s, 'general', 'wan_upload_mbps', _('WAN upload speed'),
+            _('The speed of the WAN in Mbit/s. Without it the WAN rules are off.'), 1, 100000,
+            _('not set')), 'load_rules');
 
         o = s.taboption('notifications', form.SectionValue, '_notifiers', form.GridSection,
             'notifier');
@@ -139,55 +261,50 @@ return view.extend({
             'data-channel': section_id
         }, [ this.deliveryText(section_id) ]);
 
-        // Every module that marmotd reports has its switch. The section of the module is made
-        // when it is first changed, because uci.set ignores a section that does not exist.
+        // Every module that marmotd reports has its switch.
         for (const module of status.modules || []) {
             const name = module.name;
 
             o = s.taboption('modules', form.Flag, '_mod_' + name, '%h'.format(name),
                 '%h'.format(this.moduleText(name)));
-            o.ucisection = name;
             o.ucioption = 'enabled';
             o.default = o.enabled;
-            o.write = function(section_id, value) {
-                if (uci.get('marmot', name) == null)
-                    uci.add('marmot', 'module', name);
-
-                return form.Flag.prototype.write.call(this, section_id, value);
-            };
+            inModule(o, name);
         }
 
-        addNumber(s, 'max_devices', _('Most devices'),
+        addNumber(s, 'advanced', 'max_devices', _('Most devices'),
             _('The device limit of the inventory, lowered to what the memory holds.'), 2, 0,
             _('by memory'));
-        addNumber(s, 'inventory_max_kib', _('Inventory size'),
+        addNumber(s, 'advanced', 'inventory_max_kib', _('Inventory size'),
             _('The size of the inventory file, in KiB.'), 64, 0, _('5 % of the storage'));
-        addNumber(s, 'alerts_max_kib', _('Alerts size'),
+        addNumber(s, 'advanced', 'alerts_max_kib', _('Alerts size'),
             _('The size of the alerts file, in KiB.'), 64, 0, _('2.5 % of the storage'));
-        addNumber(s, 'offline_after_min', _('Offline after'),
+        addNumber(s, 'advanced', 'offline_after_min', _('Offline after'),
             _('Minutes without a sighting until a device is offline.'), 2, 1440, 10);
-        addNumber(s, 'forget_after_days', _('Forget after'),
+        addNumber(s, 'advanced', 'forget_after_days', _('Forget after'),
             _('Days without a sighting until a device that has no name, note or mark is forgotten.'),
             1, 3650, 30);
-        addNumber(s, 'snapshot_interval_min', _('Save every'),
+        addNumber(s, 'advanced', 'snapshot_interval_min', _('Save every'),
             _('Minutes between the writes of the inventory and the alerts.'), 15, 10080, 240);
-        addNumber(s, 'important_snapshot_interval_min', _('Save sooner every'),
+        addNumber(s, 'advanced', 'important_snapshot_interval_min', _('Save sooner every'),
             _('Minutes between the writes after a new device or an alert, at most the interval above.'),
             1, 1440, 15);
-        addNumber(s, 'flap_window_min', _('Hold back a resolution for'),
+        addNumber(s, 'advanced', 'flap_window_min', _('Hold back a resolution for'),
             _('Minutes that the end of a problem waits before it is reported, 0 reports it at once.'),
             0, 60, 5);
-        addNumber(s, 'max_alerts', _('Alerts kept'),
+        addNumber(s, 'advanced', 'max_alerts', _('Alerts kept'),
             _('The number of alerts in the history. Marmotd must be restarted to use a new value.'),
             100, 10000, 1000);
-        addNumber(s, 'max_annotations', _('Most annotations'),
+        addNumber(s, 'advanced', 'max_annotations', _('Most annotations'),
             _('The number of device names and notes, at most half of the devices.'), 1, 0,
             _('half of the devices'));
-        addNumber(s, 'max_ignore_rules', _('Most ignore rules'),
+        addNumber(s, 'advanced', 'max_ignore_rules', _('Most ignore rules'),
             _('The number of ignore rules.'), 1, 1000, 100);
-        addNumber(s, 'mount_wait_s', _('Wait for the storage'),
+        addNumber(s, 'advanced', 'mount_wait_s', _('Wait for the storage'),
             _('Seconds to wait at start for a disk that is not mounted yet, 0 does not wait. Marmotd must be restarted to use a new value.'),
             0, 3600, 120);
+
+        addAnalyzers(s, uci.get('marmot', 'main', 'hold_min') || '15');
 
         poll.add(() => common.callStatus().then(next => {
             this.channels = channelsOf(next);
@@ -238,13 +355,13 @@ return view.extend({
         const edited = section.children.some(o => o.getUIElement(section_id)?.isChanged());
 
         if (edited || (changes.marmot || []).length > 0) {
-            notify(_('There are unsaved changes. Save and apply them, then send the test.'),
+            common.notify(_('There are unsaved changes. Save and apply them, then send the test.'),
                 'warning');
             return;
         }
 
         if (!channelsOf(await common.callStatus())[section_id]) {
-            notify(_('Marmotd does not know this channel yet. Save and apply it, then send the test.'),
+            common.notify(_('Marmotd does not know this channel yet. Save and apply it first.'),
                 'warning');
             return;
         }
@@ -252,7 +369,7 @@ return view.extend({
         try {
             await callTestNotification(section_id);
         } catch (e) {
-            notify(_('The test failed: %s').format(e.message || e), 'danger');
+            common.notify(_('The test failed: %s').format(e.message || e), 'danger');
             return;
         }
 
@@ -268,15 +385,15 @@ return view.extend({
             this.updateDelivery();
 
             if (now.test_state == 'sent') {
-                notify(_('The test message was sent.'), 'info');
+                common.notify(_('The test message was sent.'), 'info');
                 return;
             }
             if (now.test_state == 'failed') {
-                notify(_('The test message failed: %s').format(now.test_error), 'danger');
+                common.notify(_('The test message failed: %s').format(now.test_error), 'danger');
                 return;
             }
         }
 
-        notify(_('There is no answer from the service yet.'), 'warning');
+        common.notify(_('There is no answer from the service yet.'), 'warning');
     }
 });

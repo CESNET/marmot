@@ -1,0 +1,54 @@
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+
+#include "core/clock.h"
+#include "core/module.h"
+
+namespace marmot {
+
+/// Reads the options of an analyzer from its ModuleConfig, with a default for each.
+///
+/// An option that is not set gives the default. One that is not a plain number, is out of
+/// bounds or has several values gives the default too, and its name is remembered for message().
+class OptionReader {
+  public:
+    /// Creates a reader of @p config, which has to outlive the reader.
+    explicit OptionReader(const ModuleConfig& config) : config_(config) {}
+
+    /// Reads the flag @p name, which is 1, true, yes, on or enabled, or 0, false, no, off or
+    /// disabled.
+    bool flag(std::string_view name, bool fallback);
+
+    /// Reads the integer option @p name from @p minimum to @p maximum.
+    uint64_t number(std::string_view name, uint64_t minimum, uint64_t maximum, uint64_t fallback);
+
+    /// Reads the option @p name as minutes from @p minimum to @p maximum.
+    Duration minutes(std::string_view name, uint64_t minimum, uint64_t maximum, Duration fallback);
+
+    /// Reads the option @p name as a hold time in minutes from 1 to 1440, which defaults to the
+    /// hold time of the configuration.
+    Duration hold(std::string_view name) { return minutes(name, 1, 1440, config_.default_hold); }
+
+    /// Returns the text for the status message that names the ignored options, empty if none.
+    std::string message() const;
+
+  private:
+    /// Returns the value of the option @p name, or nullptr if it is not set. An option with
+    /// several values is ignored.
+    const std::string* single(std::string_view name);
+
+    /// Reads the integer option @p name, or returns std::nullopt if it is not set or ignored.
+    std::optional<uint64_t> parse(std::string_view name, uint64_t minimum, uint64_t maximum);
+
+    /// Notes that the option @p name was ignored.
+    void ignore(std::string_view name);
+
+    const ModuleConfig& config_;  ///< What is read.
+    std::string ignored_;         ///< Names of the ignored options, separated by commas.
+};
+
+}  // namespace marmot

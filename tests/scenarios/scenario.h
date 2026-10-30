@@ -45,11 +45,10 @@ inline PortRef switchPort(std::string name) {
 /// Returns a count of days.
 inline Duration days(int count) { return std::chrono::hours{24 * count}; }
 
-/// A Core on manual time with a monitored `lan`, and a stub analyzer.
+/// A Core on manual time with a monitored `lan`.
 ///
 /// The `lan` network has the bridge `br-lan`, the members `lan1` to `lan4` and the prefix
-/// 192.168.1.1/24. The stub analyzer keeps a `kDeviceGone` condition for every important
-/// device: active while the device is offline.
+/// 192.168.1.1/24. No analyzer runs, the tests start the one they check.
 class Scenario {
   public:
     /// Starts with an empty Core that can hold @p max_devices devices.
@@ -98,7 +97,6 @@ class Scenario {
             [&](uint64_t, const Alert& alert) { alerts.push_back(alert); });
 
         notified.clear();
-        stub_.reset();
         events.reset();
         core.reset();
         start();
@@ -131,17 +129,12 @@ class Scenario {
     std::unique_ptr<EventRecorder> events;  ///< Domain events since the last clear().
 
   private:
-    /// Creates the Core, the recorder and the stub analyzer.
+    /// Creates the Core and the recorder.
     void start() {
         core = std::make_unique<Core>(
             clock, timers, Limits{.max_devices = max_devices_, .max_annotations = max_devices_ / 2},
             [this](const Alert& alert) { notified.push_back(alert); }, countingIds());
         events = std::make_unique<EventRecorder>(core->bus);
-        stub_ = core->bus.subscribe<PresenceChanged>([this](const PresenceChanged& change) {
-            if (core->inventory.important(change.mac)) {
-                core->alerts.set(AlertType::kDeviceGone, change.mac, "", !change.online);
-            }
-        });
     }
 
     /// Tells the Inventory about the monitored `lan`.
@@ -156,7 +149,6 @@ class Scenario {
     }
 
     size_t max_devices_;  ///< Device limit of every Core.
-    Subscription stub_;   ///< The stub analyzer.
 };
 
 }  // namespace marmot::test

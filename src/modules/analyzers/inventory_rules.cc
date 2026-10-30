@@ -1,31 +1,68 @@
 #include "modules/analyzers/inventory_rules.h"
 
+#include <chrono>
+#include <cstdint>
 #include <expected>
 #include <string>
 #include <utility>
+#include <variant>
+#include <vector>
 
 #include "core/address.h"
 #include "core/alert_manager.h"
 #include "core/alert_type.h"
+#include "core/clock.h"
 #include "core/core.h"
 #include "core/event_bus.h"
 #include "core/events.h"
 #include "core/inventory_types.h"
 #include "core/module.h"
+#include "core/subject.h"
+#include "modules/analyzers/option_reader.h"
 
 namespace marmot {
 
+namespace {
+
+/// How often the rules that look at the state run.
+constexpr Duration kTickInterval = std::chrono::minutes{1};
+
+/// Returns the open alerts of @p type, as copies, because the caller changes the AlertManager.
+std::vector<Alert> openAlerts(const AlertManager& alerts, AlertType type) {
+    std::vector<Alert> found;
+    alerts.alerts().forEach([&](uint64_t, const Alert& alert) {
+        if (alert.type == type && isOpen(alert)) {
+            found.push_back(alert);
+        }
+    });
+    return found;
+}
+
+}  // namespace
+
 std::expected<void, std::string> InventoryRules::start(Context& context) {
     context_ = &context;
+    status_ = ModuleStatus{};
     status_.state = ModuleState::kRunning;
+    // What the last run reported is carried on, so that the first decided level resolves it.
+    gone_.clear();
+    for (const Alert& alert : openAlerts(context.core.alerts, AlertType::kDeviceGone)) {
+        if (const auto* mac = std::get_if<MacAddr>(&alert.subject)) {
+            gone_.insert(*mac);
+        }
+    }
+    applyConfig(context.config);
     device_added_ = context.core.bus.subscribe<DeviceAdded>(
         [this](const DeviceAdded& added) { onDeviceAdded(added.mac); });
+    timer_ = context.timers.create([this] { tick(); });
+    timer_->start(kTickInterval);
     return {};
 }
 
-void InventoryRules::reload(const ModuleConfig& /*config*/) {}
+void InventoryRules::reload(const ModuleConfig& config) { applyConfig(config); }
 
 void InventoryRules::stop() {
+    timer_.reset();
     device_added_.reset();
     context_ = nullptr;
     status_.state = ModuleState::kStopped;
@@ -33,7 +70,27 @@ void InventoryRules::stop() {
 
 ModuleStatus InventoryRules::status() const { return status_; }
 
+void InventoryRules::applyConfig(const ModuleConfig& config) {
+    OptionReader options(config);
+    new_device_enabled_ = options.flag("new_device_enabled", true);
+    device_gone_enabled_ = options.flag("device_gone_enabled", true);
+    status_.message = options.message();
+    if (!device_gone_enabled_) {
+        resolveAll(AlertType::kDeviceGone);
+        gone_.clear();
+    }
+}
+
+void InventoryRules::resolveAll(AlertType type) {
+    for (const Alert& alert : openAlerts(context_->core.alerts, type)) {
+        context_->core.alerts.set(type, alert.subject, alert.key, false);
+    }
+}
+
 void InventoryRules::onDeviceAdded(const MacAddr& mac) {
+    if (!new_device_enabled_) {
+        return;
+    }
     Core& core = context_->core;
     const std::string mac_text = mac.toString();
     const std::string display = core.inventory.displayName(mac);
@@ -54,6 +111,43 @@ void InventoryRules::onDeviceAdded(const MacAddr& mac) {
     core.alerts.fire(AlertType::kNewDevice, mac, "", "New device " + subject, std::move(details));
     ++status_.counters["alerts"];
     status_.last_data = context_->clock.monotonicNow();
+}
+
+void InventoryRules::tick() {
+    timer_->start(kTickInterval);
+    if (device_gone_enabled_) {
+        checkDevicesGone();
+    }
+}
+
+void InventoryRules::checkDevicesGone() {
+    Core& core = context_->core;
+    for (const auto& [mac, note] : core.inventory.annotations()) {
+        const Device* device = core.inventory.device(mac);
+        if (!note.important || device == nullptr || gone_.contains(mac)) {
+            continue;
+        }
+        // An unknown presence decides nothing.
+        if (device->online.current() == false) {
+            const std::string device_name = core.inventory.displayName(mac);
+            core.alerts.set(AlertType::kDeviceGone, mac, "", true, device_name + " is offline",
+                            {{"mac", mac.toString()}});
+            gone_.insert(mac);
+            ++status_.counters["alerts"];
+            status_.last_data = context_->clock.monotonicNow();
+        }
+    }
+    // The device left the Inventory, is online, or is not important any more.
+    for (auto it = gone_.begin(); it != gone_.end();) {
+        const Device* device = core.inventory.device(*it);
+        if (device != nullptr && core.inventory.important(*it) &&
+            device->online.current() != true) {
+            ++it;
+            continue;
+        }
+        core.alerts.set(AlertType::kDeviceGone, *it, "", false);
+        it = gone_.erase(it);
+    }
 }
 
 }  // namespace marmot

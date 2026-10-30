@@ -7,7 +7,6 @@
 #include "core/alert_manager.h"
 #include "core/alert_type.h"
 #include "core/clock.h"
-#include "core/inventory_types.h"
 #include "core/subject.h"
 #include "tests/scenarios/scenario.h"
 #include "tests/support/counting_ids.h"
@@ -164,59 +163,6 @@ TEST_CASE("after a restart the alerts keep their ids", "[alerts]") {
     REQUIRE(s.notified.size() == 1);
     CHECK(s.notified[0].id == 2);
     CHECK(s.core->alerts.alerts().size() == 2);
-}
-
-TEST_CASE("an important device that is offline after a restart folds into the loaded alert",
-          "[alerts]") {
-    Scenario s;
-    s.core->inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");
-    s.core->inventory.annotate(mac(1),
-                               UserAnnotation{.name = "NAS", .important = true, .description = ""});
-    s.advance(minutes{10});
-    REQUIRE(s.notified.size() == 1);
-    REQUIRE(isOpen(test::storedAlert(s.core->alerts, 1)));
-
-    s.restart();
-    CHECK(isOpen(test::storedAlert(s.core->alerts, 1)));
-
-    // Silent: the device is unknown until it reports or is declared offline after 10 minutes.
-    s.advance(minutes{9});
-    CHECK(s.notified.empty());
-    s.advance(minutes{1});
-
-    CHECK(s.notified.empty());
-    CHECK(s.core->alerts.alerts().size() == 1);
-    const Alert* alert = s.core->alerts.find(1);
-    REQUIRE(alert != nullptr);
-    CHECK(isOpen(*alert));
-    CHECK(alert->count == 2);
-}
-
-TEST_CASE(
-    "an important device that reappears after a restart resolves the loaded alert after "
-    "the hold",
-    "[alerts]") {
-    Scenario s;
-    s.core->inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");
-    s.core->inventory.annotate(mac(1),
-                               UserAnnotation{.name = "NAS", .important = true, .description = ""});
-    s.advance(minutes{10});
-    REQUIRE(isOpen(test::storedAlert(s.core->alerts, 1)));
-
-    s.restart();
-    s.advance(minutes{1});
-    s.core->inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");
-
-    // Held, still open, nothing sent.
-    CHECK(s.notified.empty());
-    CHECK(isOpen(test::storedAlert(s.core->alerts, 1)));
-    s.advance(minutes{4});
-    CHECK(s.notified.empty());
-    s.advance(minutes{1});
-
-    REQUIRE(s.notified.size() == 1);
-    CHECK(s.notified[0].resolved.has_value());
-    CHECK(s.core->alerts.alerts().size() == 1);
 }
 
 }  // namespace

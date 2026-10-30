@@ -4,29 +4,29 @@
 'require marmot.common as common';
 
 const PROBLEMS_SHOWN = 10;
+const RECENT_SHOWN = 10;
+/* The API sorts by when an alert opened, so more are read to find the newest activity. */
+const RECENT_READ = 50;
 
-/* Returns the cells of an alert. The text comes from the network, so it is only set as text. */
-function alertCells(alert, withState) {
+/* Returns when something last happened to @p alert: it closed, or it opened. */
+function activityOf(alert) {
+    return alert.resolved || alert.first;
+}
+
+/* Returns the cells of an alert, with its state and the time of its activity if @p past is set,
+ * else with the time it opened. The text comes from the network, so it is only set as text. */
+function alertCells(alert, past) {
     const cells = [
         common.severityLabel(alert),
         common.typeLabel(alert.alert_type),
         common.orDash(alert.summary),
-        common.formatTime(alert.first)
+        common.formatTime(past ? activityOf(alert) : alert.first)
     ];
 
-    if (withState)
+    if (past)
         cells.push(common.stateText(alert));
 
     return cells;
-}
-
-/* Returns the problems, which are the open alerts @p open and the events of the last 24 hours
- * among the newest alerts @p recent. */
-function problemsOf(open, recent) {
-    const since = Date.now() / 1000 - 86400;
-
-    return open.concat(recent.filter(alert =>
-        !alert.open && !alert.resolved && alert.last > since));
 }
 
 /* Returns the periods in which the up log @p log (oldest first) of an interface says that it was
@@ -107,8 +107,8 @@ return view.extend({
     /* Reads what the daemon reports. Without the daemon the lists are empty. */
     loadLists() {
         return common.callStatus().then(status => status.version
-            ? Promise.all([ status, common.callAlerts('open', 0, 100),
-                common.callAlerts('all', 0, 100), common.callPorts(0, 1) ])
+            ? Promise.all([ status, common.callAlerts('open', 0, PROBLEMS_SHOWN),
+                common.callAlerts('resolved', 0, RECENT_READ), common.callPorts(0, 1) ])
             : [ status, {}, {}, {} ]);
     },
 
@@ -127,7 +127,7 @@ return view.extend({
         this.outage_table = common.makeTable([ _('Down since'), _('Duration') ]);
         this.outages = E('div', { 'class': 'cbi-section' }, [ E('h3', {}, [ _('WAN outages') ]),
             this.outage_table ]);
-        this.recent_table = common.makeTable([ _('Severity'), _('Type'), _('Summary'), _('Since'),
+        this.recent_table = common.makeTable([ _('Severity'), _('Type'), _('Summary'), _('When'),
             _('State') ]);
         this.module_table = common.makeTable([ _('Module'), _('State'), _('Message') ]);
 
@@ -136,10 +136,10 @@ return view.extend({
             this.notices,
             this.tiles,
             E('div', { 'class': 'cbi-section' }, [ E('h3', {}, [ _('Network') ]), this.summary ]),
-            E('div', { 'class': 'cbi-section' }, [ E('h3', {}, [ _('Open problems') ]),
+            E('div', { 'class': 'cbi-section' }, [ E('h3', {}, [ _('Current problems') ]),
                 this.problem_note, this.problem_table ]),
             this.outages,
-            E('div', { 'class': 'cbi-section' }, [ E('h3', {}, [ _('Recent alerts') ]),
+            E('div', { 'class': 'cbi-section' }, [ E('h3', {}, [ _('Recent activity') ]),
                 this.recent_table ]),
             E('div', { 'class': 'cbi-section' }, [ E('h3', {}, [ _('Modules') ]),
                 this.module_table ])
@@ -157,8 +157,7 @@ return view.extend({
 
     /* Shows what the daemon reports, in the parts that change. */
     update(status, open, recent, ports) {
-        const all = recent.alerts || [];
-        const problems = problemsOf(open.alerts || [], all);
+        const problems = open.alerts || [];
 
         this.status = status;
         this.updateNotices(status);
@@ -187,9 +186,12 @@ return view.extend({
                 cells: alertCells(alert, false),
                 onclick: () => location.assign(L.url('admin/services/marmot/alerts') +
                     '?state=open')
-            })), _('No open problems'));
-        common.fillTable(this.recent_table, all.slice(0, 10).map(alert => alertCells(alert, true)),
-            _('No alerts yet'));
+            })), _('No current problems'));
+        const past = (recent.alerts || []).slice().sort((a, b) => activityOf(b) - activityOf(a));
+
+        common.fillTable(this.recent_table,
+            past.slice(0, RECENT_SHOWN).map(alert => alertCells(alert, true)),
+            _('No activity yet'));
 
         const wan_name = ((status.config || {}).wan_interface) || 'wan';
         const wan = (ports.interfaces || []).find(item => item.network === wan_name);

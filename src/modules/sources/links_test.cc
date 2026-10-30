@@ -1163,17 +1163,19 @@ struct WanSamples {
     Subscription subscription;       ///< Keeps the subscription alive.
 };
 
-/// Runs a whole dump, ten seconds after the last, that reports the netdev @p link (and ends with
+/// Runs a whole dump, a minute after the last, that reports the netdev @p link (and ends with
 /// the flags @p flags).
 void wanDump(Env& env, const Link& link, uint16_t flags = 0) {
-    env.timers.advance(LinksSource::kDumpInterval);
+    env.timers.advance(seconds{60});
     feedLink(env, link);
     LinksSourceTest::feed(env.source, NLMSG_DONE, {}, flags);
 }
 
-/// Returns the netdev `eth1`, the device of the interface `wan` of kDump, with the counters.
+/// Returns the netdev `eth1`, the device of the interface `wan` of kDump, with the counters that
+/// make @p rx_bytes and @p tx_bytes per second after a minute.
 Link wanLink(uint64_t rx_bytes, uint64_t tx_bytes, int32_t ifindex = 21) {
-    return Link{.ifindex = ifindex, .name = "eth1", .rx_bytes = rx_bytes, .tx_bytes = tx_bytes};
+    return Link{
+        .ifindex = ifindex, .name = "eth1", .rx_bytes = rx_bytes * 60, .tx_bytes = tx_bytes * 60};
 }
 
 TEST_CASE("the rate of the WAN device is published at the end of a complete dump", "[links]") {
@@ -1186,13 +1188,14 @@ TEST_CASE("the rate of the WAN device is published at the end of a complete dump
     CHECK(wan.samples.empty());
     wanDump(env, wanLink(11000, 2500));
     REQUIRE(wan.samples.size() == 1);
-    CHECK(wan.samples[0].rx_bytes_per_s == 1000);
-    CHECK(wan.samples[0].tx_bytes_per_s == 50);
+    CHECK(wan.samples[0].rx_bytes_per_s == 10000);
+    CHECK(wan.samples[0].tx_bytes_per_s == 500);
 
     // The device is no router port, and other netdevs make no sample.
     CHECK(env.source.series("eth1/rx") == nullptr);
     wanDump(env, Link{.ifindex = 22, .name = "lan1", .rx_bytes = 1});
     CHECK(wan.samples.size() == 1);
+    test::runFor(milliseconds{200});
 }
 
 TEST_CASE("an event of the kernel does not count for the WAN rate", "[links]") {
@@ -1200,12 +1203,13 @@ TEST_CASE("an event of the kernel does not count for the WAN rate", "[links]") {
     startWithLan(env);
     const WanSamples wan(env);
     wanDump(env, wanLink(1000, 0));
-    env.timers.advance(LinksSource::kDumpInterval);
+    env.timers.advance(seconds{60});
     LinksSourceTest::feed(env.source, RTM_NEWLINK, linkPayload(wanLink(900000, 0)), 0, 0);
     feedLink(env, wanLink(11000, 0));
     LinksSourceTest::feed(env.source, NLMSG_DONE, {});
     REQUIRE(wan.samples.size() == 1);
-    CHECK(wan.samples[0].rx_bytes_per_s == 1000);
+    CHECK(wan.samples[0].rx_bytes_per_s == 10000);
+    test::runFor(milliseconds{200});
 }
 
 TEST_CASE("a changed, missing or reset WAN device makes no sample and the next dump starts afresh",
@@ -1231,7 +1235,7 @@ TEST_CASE("a changed, missing or reset WAN device makes no sample and the next d
     CHECK(wan.samples.empty());
     wanDump(env, wanLink(17000, 7000, 99));
     REQUIRE(wan.samples.size() == 1);
-    CHECK(wan.samples[0].rx_bytes_per_s == 1000);
+    CHECK(wan.samples[0].rx_bytes_per_s == 10000);
     // The minute of the dumps made the source ask netifd, which answers.
     test::runFor(milliseconds{200});
 }
@@ -1244,10 +1248,10 @@ TEST_CASE("the WAN device is that of the interface of the option", "[links]") {
     wanDump(env, wanLink(1000, 1000));
     wanDump(env, wanLink(2000, 1000));
     CHECK(wan.samples.empty());
-    wanDump(env, Link{.ifindex = 1001, .name = "br-lan", .rx_bytes = 100});
-    wanDump(env, Link{.ifindex = 1001, .name = "br-lan", .rx_bytes = 10100});
+    wanDump(env, Link{.ifindex = 1001, .name = "br-lan", .rx_bytes = 6000});
+    wanDump(env, Link{.ifindex = 1001, .name = "br-lan", .rx_bytes = 606000});
     REQUIRE(wan.samples.size() == 1);
-    CHECK(wan.samples[0].rx_bytes_per_s == 1000);
+    CHECK(wan.samples[0].rx_bytes_per_s == 10000);
 
     // A reload to another interface starts afresh.
     env.source.reload(ModuleConfig{.options = {}, .wan_interface = "wan"});
@@ -1255,6 +1259,29 @@ TEST_CASE("the WAN device is that of the interface of the option", "[links]") {
     CHECK(wan.samples.size() == 1);
     wanDump(env, wanLink(2000, 1000));
     CHECK(wan.samples.size() == 2);
+    test::runFor(milliseconds{200});
+}
+
+TEST_CASE("the WAN rate is the average of a window, not of one dump", "[links]") {
+    Env env;
+    startWithLan(env);
+    const WanSamples wan(env);
+    // The traffic comes in bursts: 1 MB in two dumps of three, and nothing in the third.
+    uint64_t bytes = 0;
+    for (int i = 0; i < 18; ++i) {
+        env.timers.advance(LinksSource::kDumpInterval);
+        bytes += i % 3 == 2 ? 0 : 1000000;
+        feedLink(env, Link{.ifindex = 21, .name = "eth1", .rx_bytes = bytes});
+        LinksSourceTest::feed(env.source, NLMSG_DONE, {});
+    }
+    REQUIRE(wan.samples.size() >= 2);
+    for (const WanSample& sample : wan.samples) {
+        // Never the 0 of a quiet dump, always about 2 MB in 30 s.
+        CHECK(sample.rx_bytes_per_s > 50000);
+        CHECK(sample.rx_bytes_per_s < 100000);
+    }
+    // Only about one sample a minute, not one for each of the 17 dumps.
+    CHECK(wan.samples.size() <= 4);
     test::runFor(milliseconds{200});
 }
 

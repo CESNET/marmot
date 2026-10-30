@@ -176,8 +176,8 @@
 	#option wan_upload_mbps '20'
 	# The WAN carries `wan_percent` of its speed or more (default 95, from 1 to 100) in a
 	# direction. It is measured on the L3 device of the interface `wan_interface` of the main
-	# section (such as eth1 or pppoe-wan), every 10 seconds. Only that interface counts: a second
-	# WAN, or a wan6 on a device of its own, is ignored.
+	# section (such as eth1 or pppoe-wan), as the average of about a minute. Only that interface
+	# counts: a second WAN, or a wan6 on a device of its own, is ignored.
 	#option wan_saturated_enabled '1'
 	#option wan_percent '95'
 	#option wan_hold_min '30'  # Default: hold_min.

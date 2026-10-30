@@ -484,17 +484,28 @@ void LinksSource::noteWan(const LinkObservation& link) {
 
 void LinksSource::endWanDump(bool complete) {
     const std::optional<WanCounters> now = std::exchange(wan_now_, std::nullopt);
-    const std::optional<WanCounters> before =
-        std::exchange(wan_before_, complete ? now : std::nullopt);
-    if (!complete || !now || !before || before->ifindex != now->ifindex ||
-        before->name != now->name || now->time <= before->time ||
-        now->rx_bytes < before->rx_bytes || now->tx_bytes < before->tx_bytes) {
+    if (!complete || !now) {
+        wan_before_.reset();
         return;
     }
-    const double seconds = std::chrono::duration<double>(now->time - before->time).count();
+    // A reference that is missing or of another device is replaced, and one that is too young
+    // stays, so that the window covers a few dumps.
+    if (!wan_before_ || wan_before_->ifindex != now->ifindex || wan_before_->name != now->name) {
+        wan_before_ = now;
+        return;
+    }
+    if (now->time - wan_before_->time < kWanWindow) {
+        return;
+    }
+    const WanCounters before = *wan_before_;
+    wan_before_ = now;
+    if (now->rx_bytes < before.rx_bytes || now->tx_bytes < before.tx_bytes) {
+        return;
+    }
+    const double seconds = std::chrono::duration<double>(now->time - before.time).count();
     context_->core.bus.publish(WanSample{
-        .rx_bytes_per_s = static_cast<double>(now->rx_bytes - before->rx_bytes) / seconds,
-        .tx_bytes_per_s = static_cast<double>(now->tx_bytes - before->tx_bytes) / seconds});
+        .rx_bytes_per_s = static_cast<double>(now->rx_bytes - before.rx_bytes) / seconds,
+        .tx_bytes_per_s = static_cast<double>(now->tx_bytes - before.tx_bytes) / seconds});
 }
 
 void LinksSource::reportPort(const LinkObservation& link) {

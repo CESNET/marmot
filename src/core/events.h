@@ -97,11 +97,12 @@ struct TrafficSample {
 };
 
 /// The rate of the WAN interface over the time between two complete link dumps of the source
-/// `links`.
+/// `links` that are about a minute apart.
 ///
 /// It is the rate of the L3 device of the interface that the option `wan_interface` names, as
 /// netifd reports it (`eth1`, `pppoe-wan`), from the statistics of the kernel. It is published at
-/// the end of a dump when both dumps found the same device with counters that did not go back.
+/// the end of a dump when both dumps found the same device with counters that did not go back, so
+/// about once a minute.
 struct WanSample {
     double rx_bytes_per_s = 0.0;  ///< What it received, the download.
     double tx_bytes_per_s = 0.0;  ///< What it sent, the upload.

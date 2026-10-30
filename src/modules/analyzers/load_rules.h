@@ -74,9 +74,9 @@ class LoadRules final : public Module {
     static constexpr size_t kMaxFollowed = 256;
 
     /// The longest time between two samples of a rule, three times the interval of its source
-    /// (the analyzers do not see the constants of the sources). The WanSample comes with the dump
-    /// of the source `links`, every 10 seconds.
-    static constexpr Duration kMaxWanGap = 3 * std::chrono::seconds{10};
+    /// (the analyzers do not see the constants of the sources). The WanSample comes with a dump of
+    /// the source `links`, every minute.
+    static constexpr Duration kMaxWanGap = 3 * std::chrono::seconds{60};
     /// The TrafficSample comes with the dump of the source `traffic`, every 60 seconds.
     static constexpr Duration kMaxTrafficGap = 3 * std::chrono::seconds{60};
     /// The RadioSample comes with the poll of the source `wifi`, every 10 seconds.

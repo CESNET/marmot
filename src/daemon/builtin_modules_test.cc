@@ -179,6 +179,8 @@ TEST_CASE("every device that the sources find during the start raises a new-devi
     manager.apply({});
 
     REQUIRE(test::runUntil([&] { return statusOf(manager, "wifi").counters["stations"] == 3; }));
+    // The alerts wait for the DHCP leases.
+    timers.advance(std::chrono::minutes{2});
     CHECK(alerts.size() == 3);
     CHECK(macsOf(alerts).size() == 3);
     manager.stop();

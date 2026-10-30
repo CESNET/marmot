@@ -1,6 +1,7 @@
 #include "modules/analyzers/inventory_rules.h"
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <string>
@@ -27,6 +28,12 @@ namespace {
 /// How often the rules that look at the state run.
 constexpr Duration kTickInterval = std::chrono::minutes{1};
 
+/// How long a new device waits for its DHCP lease before its alert is decided.
+constexpr Duration kNewDeviceDelay = std::chrono::minutes{1};
+
+/// The most new devices that wait, further ones raise their alert at once.
+constexpr size_t kMaxPending = 256;
+
 /// Returns the open alerts of @p type, as copies, because the caller changes the AlertManager.
 std::vector<Alert> openAlerts(const AlertManager& alerts, AlertType type) {
     std::vector<Alert> found;
@@ -46,6 +53,7 @@ std::expected<void, std::string> InventoryRules::start(Context& context) {
     status_.state = ModuleState::kRunning;
     // What the last run reported is carried on, so that the first decided level resolves it.
     gone_.clear();
+    pending_.clear();
     for (const Alert& alert : openAlerts(context.core.alerts, AlertType::kDeviceGone)) {
         if (const auto* mac = std::get_if<MacAddr>(&alert.subject)) {
             gone_.insert(*mac);
@@ -86,6 +94,9 @@ void InventoryRules::applyConfig(const ModuleConfig& config) {
     lease_enabled_ = options.flag("ip_without_lease_enabled", true);
     lease_grace_ = options.minutes("lease_grace_min", 1, 1440, std::chrono::minutes{30});
     status_.message = options.message();
+    if (!new_device_enabled_) {
+        pending_.clear();
+    }
     if (!device_gone_enabled_) {
         resolveAll(AlertType::kDeviceGone);
         gone_.clear();
@@ -106,6 +117,43 @@ void InventoryRules::onDeviceAdded(const MacAddr& mac) {
     if (!new_device_enabled_) {
         return;
     }
+    if (pending_.size() >= kMaxPending) {
+        raiseNewDevice(mac);
+        return;
+    }
+    pending_.push_back(PendingDevice{.mac = mac, .added = context_->clock.monotonicNow()});
+}
+
+bool InventoryRules::knownByDhcp(const Device& device) const {
+    bool known = false;
+    context_->core.inventory.devices().forEach([&](const MacAddr& /*mac*/, const Device& other) {
+        // Only a device that was there first makes this one known.
+        if (known || other.first_seen >= device.first_seen) {
+            return;
+        }
+        known = !device.client_id.empty() && other.client_id == device.client_id;
+        for (const auto& entry : device.names) {
+            known =
+                known || (entry.value.source == NameSource::kDhcp && !entry.value.text.empty() &&
+                          other.names.find(entry.value) != nullptr);
+        }
+    });
+    return known;
+}
+
+void InventoryRules::decideNewDevice(const MacAddr& mac) {
+    const Device* device = context_->core.inventory.device(mac);
+    if (device == nullptr) {
+        return;
+    }
+    if (mac.locallyAdministered() && knownByDhcp(*device)) {
+        ++status_.counters["suppressed"];
+        return;
+    }
+    raiseNewDevice(mac);
+}
+
+void InventoryRules::raiseNewDevice(const MacAddr& mac) {
     Core& core = context_->core;
     const std::string mac_text = mac.toString();
     const std::string display = core.inventory.displayName(mac);
@@ -130,6 +178,12 @@ void InventoryRules::onDeviceAdded(const MacAddr& mac) {
 
 void InventoryRules::tick() {
     timer_->start(kTickInterval);
+    const TimePoint now = context_->clock.monotonicNow();
+    while (!pending_.empty() && now - pending_.front().added >= kNewDeviceDelay) {
+        const MacAddr mac = pending_.front().mac;
+        pending_.pop_front();
+        decideNewDevice(mac);
+    }
     if (device_gone_enabled_) {
         checkDevicesGone();
     }

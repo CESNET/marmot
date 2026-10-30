@@ -1,6 +1,7 @@
 #include <chrono>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -20,6 +21,7 @@ namespace {
 
 using std::chrono::hours;
 using std::chrono::minutes;
+using std::chrono::seconds;
 
 /// The `inventory_rules` analyzer running on the Core of a scenario.
 struct Rules {
@@ -50,6 +52,7 @@ TEST_CASE("a new device raises an alert with its address", "[rules]") {
     Scenario s;
     Rules rules(s);
     s.core->inventory.neighborSeen(mac(2), ip("192.168.1.11"), "br-lan");
+    s.advance(minutes{2});
 
     REQUIRE(s.notified.size() == 1);
     const Alert& alert = s.notified[0];
@@ -70,6 +73,7 @@ TEST_CASE("the alert names the device when it has a name", "[rules]") {
                                                  .hostname = "android-1234",
                                                  .client_id = "",
                                                  .expires = s.clock.monotonicNow() + hours{1}});
+    s.advance(minutes{2});
 
     REQUIRE(s.notified.size() == 1);
     CHECK(s.notified[0].summary == "New device android-1234");
@@ -83,6 +87,7 @@ TEST_CASE("a device that is known raises no second alert", "[rules]") {
     s.core->inventory.neighborSeen(mac(2), ip("192.168.1.11"), "br-lan");
     s.core->inventory.neighborSeen(mac(2), ip("192.168.1.11"), "br-lan");
     s.core->inventory.fdbEntry(mac(2), routerPort("lan1"));
+    s.advance(minutes{2});
     CHECK(s.notified.size() == 1);
 }
 
@@ -91,14 +96,15 @@ TEST_CASE("a device that was restored by a restart raises no alert", "[rules]") 
     {
         Rules rules(s);
         s.core->inventory.neighborSeen(mac(2), ip("192.168.1.11"), "br-lan");
+        s.advance(minutes{2});
         REQUIRE(s.notified.size() == 1);
     }
 
     s.restart();
     Rules rules(s);
     s.core->inventory.neighborSeen(mac(2), ip("192.168.1.11"), "br-lan");
-    CHECK(s.notified.empty());
     s.core->inventory.neighborSeen(mac(4), ip("192.168.1.14"), "br-lan");
+    s.advance(minutes{2});
     CHECK(s.notified.size() == 1);
 }
 
@@ -107,6 +113,7 @@ TEST_CASE("a stopped analyzer raises no alert", "[rules]") {
     Rules rules(s);
     rules.analyzer.stop();
     s.core->inventory.neighborSeen(mac(2), ip("192.168.1.11"), "br-lan");
+    s.advance(minutes{2});
     CHECK(s.notified.empty());
     CHECK(rules.analyzer.status().state == ModuleState::kStopped);
     CHECK(rules.analyzer.alertTypes() == std::vector<AlertType>{AlertType::kNewDevice,
@@ -119,12 +126,108 @@ TEST_CASE("the new device rule can be disabled and the bad option is reported", 
     Scenario s;
     Rules rules(s, ModuleConfig{.options = {{"new_device_enabled", {"0"}}}});
     s.core->inventory.neighborSeen(mac(2), ip("192.168.1.11"), "br-lan");
+    s.advance(minutes{2});
     CHECK(s.notified.empty());
 
     rules.analyzer.reload(ModuleConfig{.options = {{"new_device_enabled", {"maybe"}}}});
     CHECK(rules.analyzer.status().message == "ignored options: new_device_enabled");
     s.core->inventory.neighborSeen(mac(3), ip("192.168.1.12"), "br-lan");
+    s.advance(minutes{2});
     CHECK(s.notified.size() == 1);
+}
+
+TEST_CASE("a new device waits for its lease before it alerts", "[rules]") {
+    Scenario s;
+    Rules rules(s);
+    s.core->inventory.neighborSeen(mac(2), ip("192.168.1.11"), "br-lan");
+    s.advance(minutes{1} - std::chrono::seconds{1});
+    CHECK(s.notified.empty());
+    s.core->inventory.leaseSeen(mac(2),
+                                LeaseObservation{.ip = ip("192.168.1.11"),
+                                                 .hostname = "laptop",
+                                                 .client_id = "",
+                                                 .expires = s.clock.monotonicNow() + hours{1}});
+    s.advance(minutes{1});
+
+    REQUIRE(s.notified.size() == 1);
+    CHECK(s.notified[0].summary == "New device laptop");
+}
+
+TEST_CASE("a device that is gone by the decision raises nothing", "[rules]") {
+    Scenario s;
+    Rules rules(s);
+    s.core->inventory.neighborSeen(mac(2), ip("192.168.1.11"), "br-lan");
+    s.core->inventory.forgetDevice(mac(2));
+    s.advance(minutes{2});
+    CHECK(s.notified.empty());
+}
+
+/// Gives the device @p last a lease with the hostname and client ID.
+void leaseWithName(Scenario& s, const MacAddr& address, std::string_view hostname,
+                   std::string_view client_id) {
+    s.core->inventory.leaseSeen(address,
+                                LeaseObservation{.ip = ip("192.168.1.20"),
+                                                 .hostname = hostname,
+                                                 .client_id = client_id,
+                                                 .expires = s.clock.monotonicNow() + hours{1}});
+}
+
+TEST_CASE("a randomized address with the client ID or hostname of a known device is suppressed",
+          "[rules]") {
+    Scenario s;
+    const MacAddr known = mac(2);
+    const MacAddr random = MacAddr{.bytes = {0x02, 0x11, 0x22, 0x33, 0x44, 0x05}};
+    const MacAddr other = MacAddr{.bytes = {0x02, 0x11, 0x22, 0x33, 0x44, 0x06}};
+    const MacAddr third = MacAddr{.bytes = {0x02, 0x11, 0x22, 0x33, 0x44, 0x07}};
+    leaseWithName(s, known, "phone", "01:aa");
+    s.advance(seconds{1});
+    Rules rules(s);
+    leaseWithName(s, random, "other-name", "01:aa");
+    leaseWithName(s, other, "phone", "");
+    leaseWithName(s, third, "unique", "");
+    s.advance(minutes{2});
+
+    REQUIRE(s.notified.size() == 1);
+    CHECK(s.notified[0].subject == Subject{third});
+    CHECK(rules.analyzer.status().counters["suppressed"] == 2);
+}
+
+TEST_CASE("of two new randomized devices with one hostname only the first alerts", "[rules]") {
+    Scenario s;
+    Rules rules(s);
+    const MacAddr first = MacAddr{.bytes = {0x02, 0x11, 0x22, 0x33, 0x44, 0x05}};
+    const MacAddr second = MacAddr{.bytes = {0x02, 0x11, 0x22, 0x33, 0x44, 0x06}};
+    leaseWithName(s, first, "phone", "");
+    s.advance(seconds{5});
+    leaseWithName(s, second, "phone", "");
+    s.advance(minutes{2});
+
+    REQUIRE(s.notified.size() == 1);
+    CHECK(s.notified[0].subject == Subject{first});
+    CHECK(rules.analyzer.status().counters["suppressed"] == 1);
+}
+
+TEST_CASE("a hardware address with a known hostname still alerts", "[rules]") {
+    Scenario s;
+    leaseWithName(s, mac(2), "phone", "");
+    Rules rules(s);
+    leaseWithName(s, mac(3), "phone", "");
+    s.advance(minutes{2});
+    CHECK(s.notified.size() == 1);
+    CHECK(rules.analyzer.status().counters["suppressed"] == 0);
+}
+
+TEST_CASE("devices beyond the waiting limit alert at once", "[rules]") {
+    Scenario s(1000);
+    Rules rules(s);
+    for (int i = 0; i < 260; ++i) {
+        s.core->inventory.neighborSeen(MacAddr{.bytes = {0, 1, 2, 3, static_cast<uint8_t>(i / 256),
+                                                         static_cast<uint8_t>(i % 256)}},
+                                       ip("192.168.1.11"), "br-lan");
+    }
+    CHECK(s.notified.size() == 4);
+    s.advance(minutes{2});
+    CHECK(s.notified.size() == 260);
 }
 
 /// Adds an important device that was just seen online.

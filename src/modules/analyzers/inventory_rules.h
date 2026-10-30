@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <deque>
 #include <expected>
 #include <map>
 #include <memory>
@@ -22,7 +23,11 @@ namespace marmot {
 
 /// The analyzer `inventory_rules`: alerts about what the Inventory learns.
 ///
-/// A device that is seen for the first time raises a `new_device` alert, an important device
+/// A device that is seen for the first time raises a `new_device` alert after about a minute,
+/// when its DHCP lease has brought the name and the client ID. A device with a randomized MAC
+/// address that has the DHCP client ID or hostname of another device is the same device that
+/// changed its address, so it raises no alert (counted as `suppressed`). A new device that is
+/// first seen in the last minute before a stop or a restart gets no alert. An important device
 /// that is offline keeps a `device_gone` condition, and an address that its device uses without
 /// a DHCP lease keeps an `ip_without_lease` condition. Each rule has an enable flag in the module
 /// options (`new_device_enabled`, `device_gone_enabled`, `ip_without_lease_enabled`, default 1).
@@ -44,8 +49,14 @@ class InventoryRules final : public Module {
   private:
     /// Reads the options and resolves what the disabled rules reported.
     void applyConfig(const ModuleConfig& config);
-    /// Raises the alert for the new device @p mac.
+    /// Queues the new device @p mac, or raises its alert at once if too many wait.
     void onDeviceAdded(const MacAddr& mac);
+    /// Raises the alert for the new device @p mac unless it is suppressed or gone.
+    void decideNewDevice(const MacAddr& mac);
+    /// Raises the alert for the new device @p mac.
+    void raiseNewDevice(const MacAddr& mac);
+    /// Tells whether an older device has the DHCP client ID or a DHCP hostname of @p device.
+    bool knownByDhcp(const Device& device) const;
     /// Runs the rules that look at the state once a minute, and arms the timer again.
     void tick();
     /// Keeps `device_gone` for the important devices that are offline, reporting changes only.
@@ -65,7 +76,14 @@ class InventoryRules final : public Module {
     std::unique_ptr<Timer> timer_;     ///< The tick, empty while stopped.
     bool new_device_enabled_ = true;   ///< Option `new_device_enabled`.
     bool device_gone_enabled_ = true;  ///< Option `device_gone_enabled`.
-    bool lease_enabled_ = true;        ///< Option `ip_without_lease_enabled`.
+    /// A new device that waits for its lease.
+    struct PendingDevice {
+        MacAddr mac;      ///< The device.
+        TimePoint added;  ///< When it appeared.
+    };
+    /// The new devices in order of arrival, at most kMaxPending.
+    std::deque<PendingDevice> pending_;
+    bool lease_enabled_ = true;                        ///< Option `ip_without_lease_enabled`.
     Duration lease_grace_ = std::chrono::minutes{30};  ///< Option `lease_grace_min`.
     /// The devices that `device_gone` was reported active for, from the open alerts at the start.
     std::set<MacAddr> gone_;

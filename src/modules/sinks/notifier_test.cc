@@ -171,6 +171,27 @@ TEST_CASE("a Discord channel sends the messages that reach its minimum, one at a
     CHECK(f.transport.calls.size() == 2);
 }
 
+TEST_CASE("a channel sends the payload of its type", "[notifier]") {
+    Fixture f;
+    f.notifier.configure({ChannelConfig{.name = "hook",
+                                        .type = ChannelType::kWebhook,
+                                        .enabled = true,
+                                        .min_severity = Severity::kInfo,
+                                        .url = "http://192.168.1.10/hook"}});
+    f.notifier.send(message());
+    REQUIRE(f.transport.calls.size() == 1);
+    CHECK(f.transport.calls[0].body.find(R"("schema":"marmot-alert/1")") != std::string::npos);
+}
+
+TEST_CASE("the URL of a channel must be https, or http for a webhook", "[notifier]") {
+    CHECK(validChannelUrl(ChannelType::kDiscord, "https://discord.com/api/webhooks/1/x"));
+    CHECK_FALSE(validChannelUrl(ChannelType::kDiscord, "http://discord.com/api/webhooks/1/x"));
+    CHECK_FALSE(validChannelUrl(ChannelType::kDiscord, "https://"));
+    CHECK(validChannelUrl(ChannelType::kWebhook, "http://192.168.1.10:8123/api/webhook/x"));
+    CHECK_FALSE(validChannelUrl(ChannelType::kWebhook, "http://"));
+    CHECK_FALSE(validChannelUrl(ChannelType::kWebhook, "ftp://host/x"));
+}
+
 TEST_CASE("every message about an incident passes when its peak reaches the minimum",
           "[notifier]") {
     Fixture f;

@@ -79,6 +79,37 @@ Limitations:
   the daemon stops, and it is saved and logged. The external channels may not deliver it, because
   the process exits.
 
+## Notifications
+
+Every alert and every resolution is written to the system log. Channels send them to an external
+service as well, each with its least serious alert:
+- `discord`: a Discord webhook.
+- `webhook`: the JSON below as a POST to any receiver, such as a Home Assistant webhook trigger,
+  Node-RED or n8n. The URL may use plain `http://` for a receiver in the local network, the
+  message then crosses the network unencrypted.
+
+```json
+{
+  "schema": "marmot-alert/1",
+  "status": "firing",
+  "type": "new_device",
+  "title": "New device",
+  "summary": "New device 192.168.1.23 (android-1234)",
+  "severity": "info",
+  "peak": "info",
+  "subject": "android-1234 (00:11:22:33:44:55)",
+  "details": {"ip": "192.168.1.23", "interface": "br-lan"},
+  "router": "router1",
+  "time": "2027-01-15T08:00:00Z"
+}
+```
+
+`schema` changes when a key changes its meaning or goes away. `status` is `firing`, `changed` (the
+severity of an open alert changed), `resolved` or `test`. `severity` is the current one and `peak`
+the highest the alert reached, both `info`, `warning` or `critical`. `subject` is empty when the
+alert is about the whole router, `details` holds keys that depend on the alert type, and `time` is
+missing while the wall time of the router is not usable yet.
+
 ## Setup
 
 <!-- TODO: update installation instructions later -->

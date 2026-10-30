@@ -306,8 +306,8 @@ TEST_CASE("notifier sections give the channels", "[config]") {
               "config notifier 'alarm'\n\toption type 'discord'\n"
               "\toption url 'https://discord.example/api/webhooks/2/token'\n"
               "\toption min_severity 'warning'\n"
-              "config notifier 'chat'\n\toption type 'discord'\n"
-              "\toption url 'https://discord.example/api/webhooks/1/token'\n"
+              "config notifier 'chat'\n\toption type 'webhook'\n"
+              "\toption url 'http://192.168.1.10:8123/api/webhook/token'\n"
               "\toption enabled '0'\n");
     const Config config = loadConfig(dir.path());
     REQUIRE(config.notifiers.size() == 2);
@@ -315,9 +315,10 @@ TEST_CASE("notifier sections give the channels", "[config]") {
     CHECK(config.notifiers[0].type == ChannelType::kDiscord);
     CHECK(config.notifiers[0].enabled);
     CHECK(config.notifiers[0].min_severity == Severity::kWarning);
+    CHECK(config.notifiers[1].type == ChannelType::kWebhook);
     CHECK_FALSE(config.notifiers[1].enabled);
     CHECK(config.notifiers[1].min_severity == Severity::kInfo);
-    CHECK(config.notifiers[1].url == "https://discord.example/api/webhooks/1/token");
+    CHECK(config.notifiers[1].url == "http://192.168.1.10:8123/api/webhook/token");
     CHECK(config.warnings.empty());
 }
 

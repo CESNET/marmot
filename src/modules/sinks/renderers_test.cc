@@ -41,6 +41,31 @@ TEST_CASE("a new device renders as a Discord embed", "[render]") {
     CHECK(renderDiscord(newDevice()) == expected);
 }
 
+TEST_CASE("a new device renders as the JSON of Marmot", "[render]") {
+    const std::string expected =
+        R"j({"schema":"marmot-alert/1","status":"firing","type":"new_device",)j"
+        R"j("title":"New device","summary":"New device 192.168.1.23 (android-1234)",)j"
+        R"j("severity":"info","peak":"info","subject":"android-1234 (00:11:22:33:44:55)",)j"
+        R"j("details":{"ip":"192.168.1.23","interface":"br-lan"},"router":"router1",)j"
+        R"j("time":"2027-01-15T08:00:00Z"})j";
+    CHECK(renderWebhook(newDevice()) == expected);
+}
+
+TEST_CASE("the JSON of Marmot carries the state and escapes text from the network", "[render]") {
+    Notification resolved = newDevice();
+    resolved.kind = NotificationKind::kResolved;
+    resolved.time.reset();
+    resolved.subject = "\"<script>\" \xff";
+    const std::string json = renderWebhook(resolved);
+    CHECK(json.find(R"("status":"resolved")") != std::string::npos);
+    CHECK(json.find(R"("subject":"\"<script>\" ?")") != std::string::npos);
+    CHECK(json.find("time") == std::string::npos);
+
+    Notification test = newDevice();
+    test.kind = NotificationKind::kTest;
+    CHECK(renderWebhook(test).find(R"("status":"test")") != std::string::npos);
+}
+
 TEST_CASE("a resolution and a test have their own look", "[render]") {
     Notification resolved = newDevice();
     resolved.kind = NotificationKind::kResolved;

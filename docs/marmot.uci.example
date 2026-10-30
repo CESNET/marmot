@@ -87,7 +87,8 @@
 # channels with their health, and `ubus call marmot test_notification '{"channel":"<name>"}'`
 # sends a test message to one.
 #config notifier 'chat'
-	# Where the messages go: `discord` (a webhook), the only type for now.
+	# Where the messages go: `discord` (a Discord webhook) or `webhook` (the JSON of Marmot to any
+	# receiver, described in the README).
 	#option type 'discord'
 	# 1 (the default) sends, 0 stops the channel.
 	#option enabled '1'
@@ -95,7 +96,8 @@
 	# `warning` or `critical`. Every message about an alert (opening, change of severity,
 	# resolution) is sent when the highest severity the alert reached is at least this.
 	#option min_severity 'info'
-	# The webhook of a `discord` channel, required, starting with https://. It contains the token,
+	# The address of the webhook, required, starting with https://, or for `webhook` also with
+	# http:// (unencrypted, for a receiver in the local network). It usually contains a token,
 	# which is a credential: it stays in this file (mode 0600) and is never returned by a call.
 	#option url 'https://discord.com/api/webhooks/<id>/<token>'
 

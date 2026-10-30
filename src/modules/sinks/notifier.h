@@ -21,6 +21,7 @@ namespace marmot {
 /// The kinds of channels.
 enum class ChannelType : uint8_t {
     kDiscord,  ///< A message through a Discord webhook.
+    kWebhook,  ///< The JSON of Marmot to any HTTP receiver, see renderWebhook().
 };
 
 /// Returns the name of @p type as the configuration writes it.
@@ -29,7 +30,8 @@ std::string_view channelTypeName(ChannelType type);
 /// Returns the type named @p name, or std::nullopt if there is none.
 std::optional<ChannelType> channelTypeFromName(std::string_view name);
 
-/// Returns whether a channel of @p type may send to @p url: an https:// address with a host.
+/// Returns whether a channel of @p type may send to @p url: an https:// address with a host, or
+/// for a webhook also an http:// one, since such a receiver is often in the local network.
 bool validChannelUrl(ChannelType type, std::string_view url);
 
 /// The settings of one channel.
@@ -77,7 +79,7 @@ struct ChannelStatus {
 ///
 /// The log line is written whatever the channels are. A message passes a channel when the highest
 /// severity of its alert reaches the minimum of the channel, and the priority of the log line
-/// follows the current severity. A Discord channel keeps a queue of 100 messages and sends one at
+/// follows the current severity. A channel keeps a queue of 100 messages and sends one at
 /// a time. A rate limit (429) waits for the time that the server gives, up to an hour, and tries
 /// again, and does not change the backoff of the errors. A server error or a network error is
 /// tried again after 30 seconds, doubled each time up to 15 minutes, with no limit of attempts.
@@ -108,7 +110,7 @@ class Notifier {
     /// Creates a notifier without channels.
     /// @param clock Gives the times of the status.
     /// @param timers Creates the timers for the waits.
-    /// @param http Sends the requests of the Discord channels.
+    /// @param http Sends the requests of the channels.
     /// @param syslog Writes the log line of every alert.
     Notifier(const Clock& clock, TimerFactory& timers, HttpTransport& http, SyslogWriter syslog);
 

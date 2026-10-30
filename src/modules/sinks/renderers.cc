@@ -14,6 +14,7 @@
 
 #include "core/alert_manager.h"
 #include "core/alert_type.h"
+#include "core/clock.h"
 #include "core/utf8.h"
 #include "modules/sinks/notification.h"
 #include "openwrt/blob.h"
@@ -95,6 +96,11 @@ std::string_view kindName(NotificationKind kind) {
             return "test";
     }
     std::unreachable();
+}
+
+/// Returns @p time as in ISO 8601 in UTC, such as `2027-01-15T08:00:00Z`.
+std::string isoTime(Clock::WallTime time) {
+    return std::format("{:%Y-%m-%dT%H:%M:%SZ}", std::chrono::floor<std::chrono::seconds>(time));
 }
 
 }  // namespace
@@ -189,15 +195,35 @@ std::string renderDiscord(const Notification& notification) {
             out.addString("text", footer);
         }
         if (notification.time) {
-            out.addString(
-                "timestamp",
-                std::format("{:%Y-%m-%dT%H:%M:%SZ}",
-                            std::chrono::floor<std::chrono::seconds>(*notification.time)));
+            out.addString("timestamp", isoTime(*notification.time));
         }
     }
     {
         const auto mentions = out.openTable("allowed_mentions");
         const auto parse = out.openArray("parse");
+    }
+    return out.toJson();
+}
+
+std::string renderWebhook(const Notification& notification) {
+    BlobBuilder out;
+    out.addString("schema", kWebhookSchema);
+    out.addString("status", kindName(notification.kind));
+    out.addString("type", notification.type);
+    out.addString("title", validUtf8(notification.title));
+    out.addString("summary", validUtf8(notification.summary));
+    out.addString("severity", severityName(notification.severity));
+    out.addString("peak", severityName(notification.peak));
+    out.addString("subject", validUtf8(notification.subject));
+    {
+        const auto details = out.openTable("details");
+        for (const Detail& detail : notification.details) {
+            out.addString(detail.key, validUtf8(detail.value));
+        }
+    }
+    out.addString("router", validUtf8(notification.router));
+    if (notification.time) {
+        out.addString("time", isoTime(*notification.time));
     }
     return out.toJson();
 }

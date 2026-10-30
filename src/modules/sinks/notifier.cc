@@ -62,13 +62,15 @@ Duration rateLimitWait(const HttpResponse& response) {
 }
 
 /// Every channel type.
-constexpr std::array kChannelTypes{ChannelType::kDiscord};
+constexpr std::array kChannelTypes{ChannelType::kDiscord, ChannelType::kWebhook};
 
 /// Renders @p notification as the body of a request of a channel of @p type.
 std::string render(ChannelType type, const Notification& notification) {
     switch (type) {
         case ChannelType::kDiscord:
             return renderDiscord(notification);
+        case ChannelType::kWebhook:
+            return renderWebhook(notification);
     }
     std::unreachable();
 }
@@ -84,6 +86,8 @@ std::string_view channelTypeName(ChannelType type) {
     switch (type) {
         case ChannelType::kDiscord:
             return "discord";
+        case ChannelType::kWebhook:
+            return "webhook";
     }
     std::unreachable();
 }
@@ -96,8 +100,9 @@ std::optional<ChannelType> channelTypeFromName(std::string_view name) {
     return *found;
 }
 
-bool validChannelUrl(ChannelType /*type*/, std::string_view url) {
-    return hasScheme(url, "https://");
+bool validChannelUrl(ChannelType type, std::string_view url) {
+    return hasScheme(url, "https://") ||
+           (type == ChannelType::kWebhook && hasScheme(url, "http://"));
 }
 
 /// One channel with its queue and its health.

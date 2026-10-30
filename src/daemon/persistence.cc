@@ -678,11 +678,7 @@ void Persistence::snapshot() {
     last_snapshot_ = clock_.monotonicNow();
     snapshot_pending_ = false;
     saveInventory();
-    const bool alerts_ok = saveAlerts();
-    // A failure waits for the next due snapshot instead of repeating every minute.
-    if (alerts_ok) {
-        alerts_dirty_ = false;
-    }
+    saveAlerts();
 }
 
 std::expected<void, std::string> Persistence::userChanged() {
@@ -697,21 +693,6 @@ std::expected<void, std::string> Persistence::userChanged() {
         return std::unexpected(health_.last_error);
     }
     user_dirty_ = false;
-    return {};
-}
-
-std::expected<void, std::string> Persistence::alertAcked() {
-    alerts_dirty_ = true;
-    if (state_ != StorageState::kReady) {
-        return std::unexpected("storage unavailable");
-    }
-    if (!canWriteTimed()) {
-        return {};
-    }
-    if (!saveAlerts()) {
-        return std::unexpected(health_.last_error);
-    }
-    alerts_dirty_ = false;
     return {};
 }
 
@@ -737,8 +718,6 @@ void Persistence::tick() {
             (snapshot_pending_ && since >= config_.important_interval)) {
             // The snapshot writes the alerts too.
             snapshot();
-        } else if (alerts_dirty_ && saveAlerts()) {
-            alerts_dirty_ = false;
         }
     }
     tick_timer_->start(kTickInterval);

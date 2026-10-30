@@ -514,7 +514,6 @@ TEST_CASE("the times of an alert survive and its hold does not", "[serialize]") 
     alert.first = f.at(-1000);
     alert.last = f.at(-500);
     alert.resolved = f.at(-100);
-    alert.acked = f.at(-50);
     alert.resolving_since = f.at(-200);
     const BlobBuilder line = roundTrip([&](BlobBuilder& out) { toBlob(alert, f.clock, out); });
 
@@ -522,7 +521,6 @@ TEST_CASE("the times of an alert survive and its hold does not", "[serialize]") 
     CHECK(restored.first == f.at(-1000));
     CHECK(restored.last == f.at(-500));
     CHECK(restored.resolved == f.at(-100));
-    CHECK(restored.acked == f.at(-50));
     CHECK_FALSE(restored.resolving_since.has_value());
 }
 
@@ -552,7 +550,6 @@ TEST_CASE("an open alert has no resolution", "[serialize]") {
     toBlob(alert, f.clock, out);
     const Alert restored = alertOf(out, f);
     CHECK_FALSE(restored.resolved.has_value());
-    CHECK_FALSE(restored.acked.has_value());
     CHECK(isOpen(restored) == isOpen(alert));
     CHECK(out.toJson().find("closure") == std::string::npos);
 }

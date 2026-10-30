@@ -33,12 +33,12 @@ function devicesText(devices) {
 }
 
 /* Returns the alerts that mark a port, by "switch/port". These are the open alerts @p open and
- * the unacknowledged events of the last 24 hours among the newest alerts @p recent. */
+ * the events of the last 24 hours among the newest alerts @p recent. */
 function portAlerts(open, recent) {
     const marks = {};
     const since = Date.now() / 1000 - 86400;
     const marking = open.concat(recent.filter(alert =>
-        !alert.open && !alert.resolved && !alert.acked && alert.last > since));
+        !alert.open && !alert.resolved && alert.last > since));
 
     for (const alert of marking) {
         const subject = alert.subject || {};

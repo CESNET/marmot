@@ -42,7 +42,7 @@ struct ApiServices {
 
 /// The `marmot` object on ubus: the read calls `status`, `devices`, `device`, `ports`, `alerts`,
 /// `ignore_list` and `metrics`, and the calls that change something: `reload`, `device_set`,
-/// `alert_ack`, `ignore_add`, `ignore_del`, `forget_device` and `test_notification`.
+/// `ignore_add`, `ignore_del`, `forget_device` and `test_notification`.
 ///
 /// The handlers check their arguments and answer a bad one with `invalid argument` and an `error`
 /// member that says what is wrong. A failed call replies with that member and nothing else, so
@@ -73,13 +73,10 @@ struct ApiServices {
 /// nothing left in it is removed. The `annotation` of `device` returns the thresholds that are set.
 ///
 /// `alerts` lists the newest alerts first, by when they opened. Its optional `state` is `open`
-/// (unresolved conditions), `resolved` (everything else, also the one-off events), `unacked` (what
-/// needs attention: the alerts that are not acknowledged and are open conditions or one-off
-/// events, so a resolved condition is not in it) or `all`, the default. An acknowledged alert has
-/// its time in `acked`. `ignore_list` lists the ignore
-/// rules as `{"rules":[{"id","alert_type","subject"}]}`, where `alert_type` and `subject` are left
-/// out when the rule does not match on them. There are at most 1000 rules, so the list is not
-/// paged.
+/// (unresolved conditions), `resolved` (everything else, also the one-off events) or `all`, the
+/// default. `ignore_list` lists the ignore rules as `{"rules":[{"id","alert_type","subject"}]}`,
+/// where `alert_type` and `subject` are left out when the rule does not match on them. There are
+/// at most 1000 rules, so the list is not paged.
 ///
 /// `metrics` reads the measurement series of a running module. `{"module":"system"}` lists them
 /// as `{"series":[{"id","last","time"}]}`, where `time` is when the last value was taken (a
@@ -125,8 +122,6 @@ class MarmotApi {
     UbusStatus testNotification(const BlobView& request, BlobBuilder& reply) const;
     /// Handles `device_set`.
     UbusStatus deviceSet(const BlobView& request, BlobBuilder& reply) const;
-    /// Handles `alert_ack`.
-    UbusStatus alertAck(const BlobView& request, BlobBuilder& reply) const;
     /// Handles `ignore_list`.
     UbusStatus ignoreList(const BlobView& request, BlobBuilder& reply) const;
     /// Handles `ignore_add`.

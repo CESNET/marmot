@@ -295,7 +295,6 @@ void saveAllKinds(const test::TempDir& dir) {
     REQUIRE(node.core.inventory.restorePort(port));
     node.core.alerts.set(AlertType::kDeviceGone, mac(1), "", true);
     node.core.alerts.set(AlertType::kDeviceGone, mac(2), "", true);
-    node.core.alerts.acknowledge(1);
     node.timers.advance(minutes{1});
     node.core.alerts.set(AlertType::kDeviceGone, mac(2), "", false);
     node.timers.advance(minutes{6});
@@ -588,7 +587,6 @@ TEST_CASE("user data is written at once but files with times wait for the wall t
 
     node.addDevice(1, minutes{1});
     node.core.alerts.set(AlertType::kDeviceGone, mac(1), "", true);
-    CHECK(node.persistence.alertAcked().has_value());
     node.persistence.importantChange();
     node.persistence.flush();
     node.timers.advance(hours{5});
@@ -600,18 +598,6 @@ TEST_CASE("user data is written at once but files with times wait for the wall t
     CHECK(node.core.wallTimeUsable());
     CHECK(exists(dir.file("inventory.jsonl")));
     CHECK(exists(dir.file("alerts.jsonl")));
-}
-
-TEST_CASE("an acknowledgement is written at once", "[persistence]") {
-    const test::TempDir dir;
-    Node node(dir, Options());
-    REQUIRE(node.start());
-    node.core.onWallTimeUsable();
-    node.core.alerts.set(AlertType::kDeviceGone, mac(1), "", true);
-    CHECK_FALSE(exists(dir.file("alerts.jsonl")));
-    node.core.alerts.acknowledge(1);
-    CHECK(node.persistence.alertAcked().has_value());
-    CHECK(slurp(dir.file("alerts.jsonl")).find("\"acked\"") != std::string::npos);
 }
 
 TEST_CASE("a snapshot follows an important change after 15 minutes at most", "[persistence]") {

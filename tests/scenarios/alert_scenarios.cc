@@ -37,7 +37,6 @@ TEST_CASE("a condition that stays active folds into one alert and sends one mess
 TEST_CASE("a flap inside the window produces no notification", "[alerts]") {
     Scenario s;
     s.core->alerts.set(kCondition, mac(1), "", true);
-    s.core->alerts.acknowledge(1);
     s.core->alerts.set(kCondition, mac(1), "", false);
     s.advance(minutes{2});
     s.core->alerts.set(kCondition, mac(1), "", true);
@@ -47,7 +46,6 @@ TEST_CASE("a flap inside the window produces no notification", "[alerts]") {
     const Alert* alert = s.core->alerts.find(1);
     REQUIRE(alert != nullptr);
     CHECK(alert->count == 2);
-    CHECK_FALSE(alert->acked.has_value());
     CHECK(isOpen(*alert));
 }
 
@@ -67,10 +65,7 @@ TEST_CASE("a resolution on hold is sent after 5 minutes with the time it was put
     CHECK_FALSE(isOpen(test::storedAlert(s.core->alerts, 1)));
 }
 
-TEST_CASE(
-    "a one-off alert is counted inside its window and repeated after an acknowledgement or "
-    "the window",
-    "[alerts]") {
+TEST_CASE("a one-off alert is counted inside its window and repeated after it", "[alerts]") {
     Scenario s;
     s.core->alerts.fire(kOneOff, mac(1), "22", "", {});
     s.advance(minutes{10});
@@ -78,13 +73,9 @@ TEST_CASE(
     CHECK(s.notified.size() == 1);
     CHECK(test::storedAlert(s.core->alerts, 1).count == 2);
 
-    s.core->alerts.acknowledge(1);
-    s.core->alerts.fire(kOneOff, mac(1), "22", "", {});
-    CHECK(s.notified.size() == 2);
-
     s.advance(minutes{60});
     s.core->alerts.fire(kOneOff, mac(1), "22", "", {});
-    CHECK(s.notified.size() == 3);
+    CHECK(s.notified.size() == 2);
 }
 
 TEST_CASE("an ignore rule added while an alert is open closes it and hides later ones",

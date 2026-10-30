@@ -138,8 +138,7 @@ void AlertManager::openAlert(AlertType type, const Subject& subject, std::string
                                  .count = 1,
                                  .resolved = std::nullopt,
                                  .closure = Closure::kRecovered,
-                                 .resolving_since = std::nullopt,
-                                 .acked = std::nullopt});
+                                 .resolving_since = std::nullopt});
     notify_(*alert, AlertEvent::kOpened);
 }
 
@@ -153,11 +152,10 @@ void AlertManager::set(AlertType type, const Subject& subject, std::string_view 
     Alert* open = findOpen(type, subject, key);
     if (active) {
         if (open != nullptr) {
-            // A held resolution is cancelled silently, and the acknowledgement with it. That is a
-            // repeat of the condition, a report of one that stays active only moves the time.
+            // A held resolution is cancelled silently. That is a repeat of the condition, a report
+            // of one that stays active only moves the time.
             if (open->resolving_since) {
                 open->resolving_since.reset();
-                open->acked.reset();
                 ++open->count;
             }
             open->last = now;
@@ -189,10 +187,10 @@ void AlertManager::fire(AlertType type, const Subject& subject, std::string_view
     }
     checkIdentity(subject, key);
     const TimePoint now = clock_.monotonicNow();
-    // The newest unacknowledged alert of the same kind, if it is still inside the window.
+    // The newest alert of the same kind, if it is still inside the window.
     Alert* recent = nullptr;
     alerts_.forEach([&](uint64_t, Alert& alert) {
-        if (alert.type == type && alert.subject == subject && alert.key == key && !alert.acked &&
+        if (alert.type == type && alert.subject == subject && alert.key == key &&
             now - alert.first < info.window && (recent == nullptr || openedLater(alert, *recent))) {
             recent = &alert;
         }
@@ -278,15 +276,6 @@ bool AlertManager::removeIgnore(uint32_t id) {
     return std::erase_if(rules_, [id](const IgnoreRule& rule) { return rule.id == id; }) != 0;
 }
 
-bool AlertManager::acknowledge(uint64_t id) {
-    Alert* alert = alerts_.find(id);
-    if (alert == nullptr) {
-        return false;
-    }
-    alert->acked = clock_.monotonicNow();
-    return true;
-}
-
 bool AlertManager::restoreRule(IgnoreRule rule) {
     if (rules_.size() >= kMaxIgnoreRules) {
         return false;
@@ -322,7 +311,6 @@ void AlertManager::correctTimes(Duration correction) {
             alert.last -= correction;
         }
         shift(alert.resolved, limit, correction);
-        shift(alert.acked, limit, correction);
     });
 }
 

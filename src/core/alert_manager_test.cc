@@ -194,10 +194,9 @@ TEST_CASE("an inactive condition without an alert does nothing", "[alerts]") {
     CHECK(f.manager.alerts().size() == 0);
 }
 
-TEST_CASE("a flap inside the window sends no message and clears the acknowledgement", "[alerts]") {
+TEST_CASE("a flap inside the window sends no message", "[alerts]") {
     Fixture f;
     f.manager.set(AlertType::kDeviceGone, device(1), "", true);
-    REQUIRE(f.manager.acknowledge(1));
     f.clock.advance(minutes{1});
     f.manager.set(AlertType::kDeviceGone, device(1), "", false);
     CHECK(f.only().resolving_since == f.clock.monotonicNow());
@@ -208,7 +207,6 @@ TEST_CASE("a flap inside the window sends no message and clears the acknowledgem
     const Alert& alert = f.only();
     CHECK(alert.count == 2);
     CHECK_FALSE(alert.resolving_since.has_value());
-    CHECK_FALSE(alert.acked.has_value());
     CHECK_FALSE(alert.resolved.has_value());
 
     f.clock.advance(minutes{10});
@@ -361,16 +359,16 @@ TEST_CASE("a one-off alert repeats as a new alert after the window", "[alerts]")
     CHECK(f.manager.alerts().size() == 2);
 }
 
-TEST_CASE("a one-off alert repeats as a new alert after an acknowledgement", "[alerts]") {
+TEST_CASE("a one-off alert folds a repeat of its key inside the window, another key is another",
+          "[alerts]") {
     Fixture f;
     f.manager.fire(AlertType::kNewOpenPort, device(1), "22", "", {});
-    REQUIRE(f.manager.acknowledge(1));
     f.manager.fire(AlertType::kNewOpenPort, device(1), "22", "", {});
-    CHECK(f.notified.size() == 2);
+    CHECK(f.notified.size() == 1);
+    CHECK(f.only().count == 2);
 
-    // Another key is a different alert.
     f.manager.fire(AlertType::kNewOpenPort, device(1), "80", "", {});
-    CHECK(f.notified.size() == 3);
+    CHECK(f.notified.size() == 2);
 }
 
 TEST_CASE("an ignore rule stops matching alerts from opening", "[alerts]") {
@@ -537,17 +535,6 @@ TEST_CASE("resolving as untracked closes the alerts the predicate accepts and no
     CHECK(f.notified[0].closure == Closure::kUntracked);
     CHECK(isOpen(test::storedAlert(f.manager, 1)));
     CHECK_FALSE(isOpen(test::storedAlert(f.manager, 2)));
-}
-
-TEST_CASE("acknowledging works on any alert", "[alerts]") {
-    Fixture f;
-    f.manager.set(AlertType::kDeviceGone, device(1), "", true);
-    f.manager.fire(AlertType::kNewDevice, device(1), "", "", {});
-
-    CHECK(f.manager.acknowledge(2));
-    CHECK(test::storedAlert(f.manager, 2).acked.has_value());
-    CHECK_FALSE(f.manager.acknowledge(99));
-    CHECK(f.notified.size() == 2);
 }
 
 TEST_CASE("the history evicts the oldest closed alert and never an open one", "[alerts]") {
@@ -755,7 +742,6 @@ TEST_CASE("correcting times moves only times before the construction", "[alerts]
     old_alert.subject = device(1);
     old_alert.first = loaded;
     old_alert.last = loaded;
-    old_alert.acked = loaded;
     REQUIRE(f.manager.restore(old_alert));
     f.clock.advance(seconds{10});
     f.manager.set(AlertType::kDeviceGone, device(2), "", true);
@@ -766,7 +752,6 @@ TEST_CASE("correcting times moves only times before the construction", "[alerts]
     const Alert* corrected = f.manager.find(1);
     CHECK(corrected->first == loaded - seconds{100});
     CHECK(corrected->last == loaded - seconds{100});
-    CHECK(corrected->acked == loaded - seconds{100});
     CHECK(test::storedAlert(f.manager, 2).first == now);
 }
 

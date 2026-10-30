@@ -124,14 +124,9 @@ void setTraffic(const TrafficArguments& traffic, UserAnnotation& annotation) {
     }
 }
 
-/// Tells whether @p alert is in the state @p state of the call `alerts`: `unacked` are the alerts
-/// that need attention, the unacknowledged ones that are open or events, `open` the open ones and
-/// `resolved` all the others.
+/// Tells whether @p alert is in the state @p state of the call `alerts`: `open` are the open ones
+/// and `resolved` all the others.
 bool inState(const std::string& state, const Alert& alert) {
-    if (state == "unacked") {
-        return !alert.acked &&
-               (isOpen(alert) || alertTypeInfo(alert.type).kind == AlertKind::kOneOff);
-    }
     return (state == "open") == isOpen(alert);
 }
 
@@ -353,7 +348,7 @@ std::expected<std::unique_ptr<MarmotApi>, std::string> MarmotApi::create(UbusCon
 
 std::vector<UbusObject::Method> MarmotApi::methods() {
     using Handler = UbusStatus (MarmotApi::*)(const BlobView&, BlobBuilder&) const;
-    const std::array<std::pair<const char*, Handler>, 14> table = {{
+    const std::array<std::pair<const char*, Handler>, 13> table = {{
         {"status", &MarmotApi::status},
         {"devices", &MarmotApi::devices},
         {"device", &MarmotApi::device},
@@ -362,7 +357,6 @@ std::vector<UbusObject::Method> MarmotApi::methods() {
         {"metrics", &MarmotApi::metrics},
         {"reload", &MarmotApi::reload},
         {"device_set", &MarmotApi::deviceSet},
-        {"alert_ack", &MarmotApi::alertAck},
         {"ignore_list", &MarmotApi::ignoreList},
         {"ignore_add", &MarmotApi::ignoreAdd},
         {"ignore_del", &MarmotApi::ignoreDel},
@@ -468,10 +462,9 @@ UbusStatus MarmotApi::alerts(const BlobView& request, BlobBuilder& reply) const 
     const auto page = readPage(request);
     std::optional<std::string> state;
     if (!page || !readString(request, "state", state) ||
-        (state && *state != "open" && *state != "resolved" && *state != "unacked" &&
-         *state != "all")) {
+        (state && *state != "open" && *state != "resolved" && *state != "all")) {
         return fail(reply, UbusStatus::kInvalidArgument,
-                    "offset and limit must be counts, state open, resolved, unacked or all");
+                    "offset and limit must be counts, state open, resolved or all");
     }
     std::vector<const Alert*> matching;
     services_.core.alerts.alerts().forEach([&](uint64_t, const Alert& alert) {
@@ -631,24 +624,6 @@ UbusStatus MarmotApi::deviceSet(const BlobView& request, BlobBuilder& reply) con
     }
     services_.persistence.importantChange();
     if (const auto saved = services_.persistence.userChanged(); !saved) {
-        return notSaved(reply, saved.error());
-    }
-    reply.addBool("ok", true);
-    return UbusStatus::kOk;
-}
-
-UbusStatus MarmotApi::alertAck(const BlobView& request, BlobBuilder& reply) const {
-    std::optional<uint64_t> id;
-    if (!readCount(request, "id", id) || !id) {
-        return fail(reply, UbusStatus::kInvalidArgument, "id must be an alert id");
-    }
-    if (!services_.persistence.storageAvailable()) {
-        return storageUnavailable(reply);
-    }
-    if (!services_.core.alerts.acknowledge(*id)) {
-        return fail(reply, UbusStatus::kNotFound, "no such alert");
-    }
-    if (const auto saved = services_.persistence.alertAcked(); !saved) {
         return notSaved(reply, saved.error());
     }
     reply.addBool("ok", true);

@@ -68,7 +68,6 @@ struct Alert {
     std::optional<TimePoint> resolved;      ///< When a condition ended.
     Closure closure = Closure::kRecovered;  ///< How it ended, meaningful when @c resolved is set.
     std::optional<TimePoint> resolving_since;  ///< Resolution on hold since (RAM only).
-    std::optional<TimePoint> acked;            ///< When the user acknowledged it.
 };
 
 /// Tells whether @p alert is an unresolved condition.
@@ -95,7 +94,7 @@ using IdSource = std::move_only_function<uint64_t()>;
 
 /// Owns the lifecycle of alerts.
 ///
-/// Opens, folds, resolves, de-duplicates and acknowledges alerts and keeps a bounded history.
+/// Opens, folds, resolves and de-duplicates alerts and keeps a bounded history.
 /// It knows nothing about devices or ports: analyzers tell it what is wrong. Condition alerts
 /// are driven by set(), one-off alerts by fire().
 class AlertManager {
@@ -119,8 +118,8 @@ class AlertManager {
     /// Creates an empty manager.
     /// @param clock Source of the alert times.
     /// @param notify Hands alerts to the sinks: called when an alert opens and when it closes
-    /// (the event tells which) and when its severity changes, not for folds, holds,
-    /// acknowledgements and the resolution of a restored alert.
+    /// (the event tells which) and when its severity changes, not for folds, holds and the
+    /// resolution of a restored alert.
     /// @param max_alerts Size of the history, at least 1.
     /// @param ids Source of the alert ids. A number that is already in the history is not used,
     /// the next one is taken.
@@ -166,11 +165,11 @@ class AlertManager {
     /// Reports an event. The type must be a one-off type (aborts otherwise), the subject and the
     /// key must be within the bounds that set() states (aborts otherwise).
     ///
-    /// A repeat of an unacknowledged alert of the same type, subject and key within the type's
-    /// window only counts and keeps the summary and details of the alert. Otherwise a new alert
-    /// opens with @p summary and @p details, unless an ignore rule matches. The summary and the
-    /// values may include text from the network, they are cut to the limits above. The detail keys
-    /// are fixed, unique names of the producer, because the details are saved as a JSON object.
+    /// A repeat of an alert of the same type, subject and key within the type's window only
+    /// counts and keeps the summary and details of the alert. Otherwise a new alert opens with
+    /// @p summary and @p details, unless an ignore rule matches. The summary and the values may
+    /// include text from the network, they are cut to the limits above. The detail keys are
+    /// fixed, unique names of the producer, because the details are saved as a JSON object.
     void fire(AlertType type, const Subject& subject, std::string_view key, std::string summary,
               Details details);
 
@@ -195,10 +194,6 @@ class AlertManager {
     /// Removes a rule (alerts it suppressed are not recovered).
     /// @return Whether the rule existed.
     bool removeIgnore(uint32_t id);
-
-    /// Marks any alert as acknowledged.
-    /// @return False if there is no such alert.
-    bool acknowledge(uint64_t id);
 
     /// Loads a saved ignore rule, without notifying. Call it on a fresh manager, before restore().
     /// @return False if the rule was not kept because kMaxIgnoreRules rules are held.

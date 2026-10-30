@@ -49,7 +49,6 @@ extern "C" {
 #include "tests/support/manual_clock.h"
 #include "tests/support/private_ubusd.h"
 #include "tests/support/run_loop.h"
-#include "tests/support/stored_alert.h"
 #include "tests/support/temp_dir.h"
 
 namespace marmot {
@@ -584,36 +583,6 @@ TEST_CASE("alerts filters by state", "[api]") {
     CHECK(env->callWith("alerts", R"({"state":"other"})").status == UBUS_STATUS_INVALID_ARGUMENT);
 }
 
-TEST_CASE("alerts unacked lists the open conditions and events that are not acknowledged",
-          "[api]") {
-    const auto env = startEnv();
-    openAlerts(*env);
-    // The open condition (999) and the event (998), not the resolved condition (1000), newest
-    // first.
-    const Reply all = env->callWith("alerts", R"({"state":"unacked"})");
-    CHECK(numberAt(all.view(), {"total"}) == 2);
-    const auto items = itemsAt(all.view(), {"alerts"});
-    REQUIRE(items.size() == 2);
-    CHECK(numberAt(items[0], {"id"}) == 998);
-    CHECK(numberAt(items[1], {"id"}) == 999);
-
-    // An acknowledged alert leaves the list, also an open one, which stays open.
-    env->callWith("alert_ack", R"({"id":998})");
-    env->callWith("alert_ack", R"({"id":999})");
-    CHECK(numberAt(env->callWith("alerts", R"({"state":"unacked"})").view(), {"total"}) == 0);
-    CHECK(numberAt(env->callWith("alerts", R"({"state":"open"})").view(), {"total"}) == 1);
-}
-
-TEST_CASE("alerts unacked is paged like the other states", "[api]") {
-    const auto env = startEnv();
-    openAlerts(*env);
-    const Reply page = env->callWith("alerts", R"({"state":"unacked","offset":1,"limit":1})");
-    CHECK(numberAt(page.view(), {"total"}) == 2);
-    const auto items = itemsAt(page.view(), {"alerts"});
-    REQUIRE(items.size() == 1);
-    CHECK(numberAt(items[0], {"id"}) == 999);
-}
-
 TEST_CASE("device_set annotates a device and persists it at once", "[api]") {
     const auto env = startEnv();
     const Reply reply = env->callWith(
@@ -736,14 +705,6 @@ TEST_CASE("device_set counts bytes, not characters, and takes well-formed UTF-8"
     CHECK(env->core.inventory.displayName(mac(1)) == "caf\xC3\xA9");
 }
 
-TEST_CASE("alert_ack acknowledges an alert and persists it", "[api]") {
-    const auto env = startEnv();
-    env->core.onWallTimeUsable();
-    openAlerts(*env);
-    CHECK(env->callWith("alert_ack", R"({"id":998})").status == UBUS_STATUS_OK);
-    CHECK(slurp(env->dir.file("alerts.jsonl")).find("\"acked\"") != std::string::npos);
-}
-
 /// Makes the next write of the file @p name fail, by putting a directory where its temporary
 /// file goes.
 void breakWritesOf(const Env& env, const std::string& name) {
@@ -762,17 +723,6 @@ TEST_CASE("device_set that cannot write says the change is not saved", "[api]") 
     REQUIRE(rmdir(env->dir.file("user.jsonl.tmp").c_str()) == 0);
     env->persistence.flush();
     CHECK(slurp(env->dir.file("user.jsonl")).find("Laptop") != std::string::npos);
-}
-
-TEST_CASE("alert_ack that cannot write says the change is not saved", "[api]") {
-    const auto env = startEnv();
-    env->core.onWallTimeUsable();
-    openAlerts(*env);
-    breakWritesOf(*env, "alerts.jsonl");
-    const Reply reply = env->callWith("alert_ack", R"({"id":998})");
-    CHECK(reply.status == UBUS_STATUS_UNKNOWN_ERROR);
-    CHECK(stringAt(reply.view(), {"error"}).starts_with("changed in memory, not saved: "));
-    CHECK(test::storedAlert(env->core.alerts, 998).acked.has_value());
 }
 
 TEST_CASE("the ignore rule and forget calls say when the change is not saved", "[api]") {
@@ -831,17 +781,6 @@ TEST_CASE("a damaged user file blocks the calls that change user data", "[api]")
     CHECK(env->core.alerts.ignoreRules().empty());
     CHECK(env->core.inventory.device(mac(1)) != nullptr);
     CHECK(slurp(env->dir.file("user.jsonl")) == damaged);
-
-    // An acknowledgement goes to another file.
-    CHECK(env->callWith("alert_ack", R"({"id":998})").status == UBUS_STATUS_OK);
-    env->persistence.flush();
-    CHECK(slurp(env->dir.file("user.jsonl")) == damaged);
-}
-
-TEST_CASE("alert_ack refuses an unknown alert and a missing id", "[api]") {
-    const auto env = startEnv();
-    CHECK(env->callWith("alert_ack", R"({"id":999999})").status == UBUS_STATUS_NOT_FOUND);
-    CHECK(env->call("alert_ack").status == UBUS_STATUS_INVALID_ARGUMENT);
 }
 
 TEST_CASE("ignore_add makes a rule and ignore_del removes it", "[api]") {
@@ -1055,7 +994,6 @@ TEST_CASE("the other writes fail while the storage is unavailable too", "[api]")
     const auto env = startEnv();
     Persistence idle(env->core, env->clock, env->timers, storageIn(env->dir.path()));
     useIdlePersistence(*env, idle);
-    CHECK(env->callWith("alert_ack", R"({"id":1})").status == UBUS_STATUS_NOT_SUPPORTED);
     CHECK(env->callWith("ignore_add", R"({"alert_type":"scan"})").status ==
           UBUS_STATUS_NOT_SUPPORTED);
     CHECK(env->callWith("ignore_del", R"({"id":1})").status == UBUS_STATUS_NOT_SUPPORTED);

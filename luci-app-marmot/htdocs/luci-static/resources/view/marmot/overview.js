@@ -21,12 +21,12 @@ function alertCells(alert, withState) {
 }
 
 /* Returns the problems, which are the open alerts @p open and the events of the last 24 hours
- * that are not acknowledged among the newest alerts @p recent. */
+ * among the newest alerts @p recent. */
 function problemsOf(open, recent) {
     const since = Date.now() / 1000 - 86400;
 
     return open.concat(recent.filter(alert =>
-        !alert.open && !alert.resolved && !alert.acked && alert.last > since));
+        !alert.open && !alert.resolved && alert.last > since));
 }
 
 /* Returns the periods in which the up log @p log (oldest first) of an interface says that it was
@@ -179,8 +179,7 @@ return view.extend({
             ]));
 
         this.problem_note.replaceChildren(
-            _('%d open, %d unacknowledged.').format(open.total || 0,
-                problems.filter(alert => !alert.acked).length), ' ',
+            _('%d open.').format(open.total || 0), ' ',
             E('a', { 'href': L.url('admin/services/marmot/alerts') + '?state=open' },
                 [ _('Alerts') ]));
         common.fillTable(this.problem_table,

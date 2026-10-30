@@ -111,11 +111,10 @@ bool storageMounted(const std::string& storage, const std::vector<std::string>& 
 ///
 /// The last two carry times, so nothing is written before the Core says that the wall time is
 /// usable. They are written every few hours (the snapshot interval), after important changes
-/// sooner (the important interval), at once for an acknowledgement and by flush(). A write that
-/// cannot happen (no free space, an error) leaves the old files as they are and is counted in
-/// the health. A write needs free space for a new file as big as the current one (at least
-/// 64 KiB), plus a reserve of the same size, because some filesystems report free space only
-/// approximately.
+/// sooner (the important interval) and by flush(). A write that cannot happen (no free space, an
+/// error) leaves the old files as they are and is counted in the health. A write needs free space
+/// for a new file as big as the current one (at least 64 KiB), plus a reserve of the same size,
+/// because some filesystems report free space only approximately.
 ///
 /// The times of a file are those of the clock of the run that saved it, which may be behind the
 /// clock of this run until the sync. The newest save time in the headers bounds them: a later
@@ -184,14 +183,6 @@ class Persistence {
     /// @return Why the write failed, for the caller to tell the client.
     std::expected<void, std::string> userChanged();
 
-    /// Tells that an alert was acknowledged. Writes `alerts.jsonl` at once.
-    ///
-    /// The change stays in RAM if the write fails, and the next write or flush() tries again.
-    /// Before the wall time is usable nothing with times is written, which is not a failure, and
-    /// the next snapshot saves the acknowledgement.
-    /// @return Why the write failed, for the caller to tell the client.
-    std::expected<void, std::string> alertAcked();
-
     /// Tells that something important changed, such as a new device or an alert. The next
     /// snapshot comes after the important interval since the last one.
     void importantChange();
@@ -258,7 +249,6 @@ class Persistence {
     uint64_t alerts_budget_ = 0;     ///< Bytes of `alerts.jsonl` without its fixed records.
     uint64_t fs_total_bytes_ = 0;    ///< Size of the filesystem, which the default budgets follow.
     bool user_dirty_ = false;        ///< `user.jsonl` has to be written.
-    bool alerts_dirty_ = false;      ///< `alerts.jsonl` has to be written.
     bool snapshot_pending_ = false;  ///< An important change waits for a snapshot.
     std::move_only_function<void()> ready_;  ///< Called when the storage is decided.
     std::unique_ptr<Timer> poll_timer_;      ///< Polls the mount point.

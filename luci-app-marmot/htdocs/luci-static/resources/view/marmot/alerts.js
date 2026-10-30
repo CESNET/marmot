@@ -7,13 +7,6 @@
 
 const PAGE_SIZE = 25;
 
-const callAlertAck = rpc.declare({
-    object: 'marmot',
-    method: 'alert_ack',
-    params: [ 'id' ],
-    reject: true
-});
-
 const callIgnoreList = rpc.declare({
     object: 'marmot',
     method: 'ignore_list',
@@ -39,14 +32,14 @@ function detailsOf(alert) {
 }
 
 return view.extend({
-    state: 'unacked',
+    state: 'open',
     offset: 0,
 
     load() {
         /* A link can ask for a filter, such as ?state=open. */
         const wanted = new URLSearchParams(location.search).get('state');
 
-        if ([ 'unacked', 'open', 'resolved', 'all' ].includes(wanted))
+        if ([ 'open', 'resolved', 'all' ].includes(wanted))
             this.state = wanted;
 
         return this.read(this.state, 0);
@@ -55,8 +48,7 @@ return view.extend({
     render(data) {
         this.readonly = !L.hasViewPermission();
         this.table = common.makeTable([ _('Severity'), _('Type'), _('Subject'), _('Summary'),
-            _('Details'), _('First'), _('Last'), _('Count'), _('State'), _('Acknowledged'),
-            '' ]);
+            _('Details'), _('First'), _('Last'), _('Count'), _('State'), '' ]);
         this.rules_table = common.makeTable([ _('Type'), _('Subject'), '' ]);
         this.pager = E('div', { 'class': 'cbi-page-actions' });
 
@@ -64,7 +56,6 @@ return view.extend({
             'class': 'cbi-input-select',
             'change': ev => this.goTo(ev.target.value, 0)
         }, [
-            E('option', { 'value': 'unacked' }, [ _('Needs attention') ]),
             E('option', { 'value': 'open' }, [ _('Open') ]),
             E('option', { 'value': 'resolved' }, [ _('Past') ]),
             E('option', { 'value': 'all' }, [ _('All') ])
@@ -101,15 +92,10 @@ return view.extend({
     /* Shows the page @p list of alerts, the ignore rules @p rules and the buttons to move
      * between the pages. */
     update([ list, rules ]) {
-        /* The acknowledged alerts come after the others in the page, the order is kept
-         * otherwise. */
-        const alerts = (list.alerts || []).slice().sort((a, b) =>
-            (a.acked ? 1 : 0) - (b.acked ? 1 : 0));
-
         this.total = list.total || 0;
         this.offset = list.offset || 0;
 
-        common.fillTable(this.table, alerts.map(alert => ({ dim: !!alert.acked, cells: [
+        common.fillTable(this.table, (list.alerts || []).map(alert => [
             common.severityLabel(alert),
             common.typeLabel(alert.alert_type),
             common.subjectText(alert.subject),
@@ -119,21 +105,12 @@ return view.extend({
             common.formatTime(alert.last),
             String(alert.count || 1),
             common.stateText(alert),
-            alert.acked ? common.formatTime(alert.acked) : '-',
-            E('span', {}, [
-                E('button', {
-                    'class': 'cbi-button',
-                    'disabled': this.readonly || alert.acked ? true : null,
-                    'click': ui.createHandlerFn(this, 'handleAck', alert.id)
-                }, [ _('Acknowledge') ]),
-                ' ',
-                E('button', {
-                    'class': 'cbi-button',
-                    'disabled': this.readonly ? true : null,
-                    'click': () => this.showIgnore(alert)
-                }, [ _('Ignore') ])
-            ])
-        ] })), _('No alerts'));
+            E('button', {
+                'class': 'cbi-button',
+                'disabled': this.readonly ? true : null,
+                'click': () => this.showIgnore(alert)
+            }, [ _('Ignore') ])
+        ]), _('No alerts'));
 
         common.fillTable(this.rules_table, rules.map(rule => [
             rule.alert_type ? common.typeLabel(rule.alert_type) : _('any type'),
@@ -154,13 +131,6 @@ return view.extend({
         this.state = state;
 
         return this.read(state, offset).then(data => this.update(data));
-    },
-
-    /* Acknowledges the alert @p id. */
-    handleAck(id) {
-        return callAlertAck(id).then(() => this.goTo(this.state, this.offset)).catch(e =>
-            common.notify(_('The alert could not be acknowledged: %s').format(e.message || e),
-                'danger'));
     },
 
     /* Asks what the alert @p alert is to be ignored for. */

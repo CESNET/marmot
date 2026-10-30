@@ -117,7 +117,7 @@ status of the channel) and the CA certificates (`ca-bundle`, a dependency of the
 `luci-app-marmot` defines two ACL groups for logins other than root (for example made with
 `luci-app-acl`):
 - `luci-app-marmot`: the Overview tab. Read access shows it, write access also allows actions such
-  as acknowledging alerts. It never shows credentials.
+  as ignoring an alert. It never shows credentials.
 - `luci-app-marmot-config`: the Configuration tab, which reads and writes `/etc/config/marmot`,
   credentials included, and sends the test messages. The login needs `luci-base` as well, as for any
   LuCI page that saves a configuration.

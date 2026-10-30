@@ -467,9 +467,6 @@ void toBlob(const Alert& alert, const Clock& clock, BlobBuilder& out) {
         addTime(out, "resolved", clock, *alert.resolved);
         out.addString("closure", enumName(kClosures, alert.closure));
     }
-    if (alert.acked) {
-        addTime(out, "acked", clock, *alert.acked);
-    }
 }
 
 std::optional<Alert> alertFromBlob(const BlobView& in, const LoadTimes& times) {
@@ -511,7 +508,6 @@ std::optional<Alert> alertFromBlob(const BlobView& in, const LoadTimes& times) {
     alert.resolved = getOptionalTime(in, "resolved", times);
     alert.closure =
         enumFromName<Closure>(kClosures, getString(in, "closure")).value_or(Closure::kRecovered);
-    alert.acked = getOptionalTime(in, "acked", times);
     return alert;
 }
 

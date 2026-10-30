@@ -18,7 +18,6 @@
       "ubus": {
         "marmot": [
           "device_set",
-          "alert_ack",
           "ignore_add",
           "ignore_del",
           "forget_device"

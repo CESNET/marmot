@@ -38,7 +38,7 @@ struct StatusInput {
 };
 
 /// Adds the members of the status: version, time, storage, persistence, counters, modules,
-/// channels, configuration and the warnings.
+/// channels, the mute while it holds, configuration and the warnings.
 ///
 /// A channel reports whether it has a URL, never the URL, which is a credential.
 void toBlob(const StatusInput& input, const Clock& clock, BlobBuilder& out);

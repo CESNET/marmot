@@ -1,6 +1,7 @@
 #include "daemon/status.h"
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -12,6 +13,7 @@
 #include "core/address.h"
 #include "core/alert_manager.h"
 #include "core/alert_type.h"
+#include "core/clock.h"
 #include "core/core.h"
 #include "core/inventory.h"
 #include "core/inventory_types.h"
@@ -110,6 +112,22 @@ TEST_CASE("the status counts what the Core holds", "[status]") {
     CHECK(numberAt(status, {"counters", "alerts"}) == 1);
     CHECK(numberAt(status, {"counters", "open_alerts"}) == 1);
     CHECK(numberAt(status, {"counters", "ignore_rules"}) == 0);
+}
+
+TEST_CASE("the status shows a mute while it holds", "[status]") {
+    Fixture f;
+    CHECK_FALSE(f.build().view().find("mute").has_value());
+    f.core.mute = Mute{.until = std::nullopt};
+    const BlobBuilder forever = f.build();
+    CHECK(forever.view().find("mute").has_value());
+    CHECK_FALSE(forever.view().find("mute").and_then(
+        [](const BlobView& mute) { return mute.find("until"); }));
+
+    f.clock.setWallTime(Clock::WallTime{std::chrono::seconds{1'800'000'000}});
+    f.core.mute = Mute{.until = Clock::WallTime{std::chrono::seconds{1'800'000'900}}};
+    CHECK(numberAt(f.build().view(), {"mute", "until"}) == 1'800'000'900);
+    f.clock.setWallTime(Clock::WallTime{std::chrono::seconds{1'800'000'900}});
+    CHECK_FALSE(f.build().view().find("mute").has_value());
 }
 
 TEST_CASE("the status shows the time and the storage", "[status]") {

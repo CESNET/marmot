@@ -23,6 +23,7 @@
 #include <variant>
 #include <vector>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include "core/address.h"
@@ -1060,6 +1061,49 @@ TEST_CASE("an annotation with an invalid traffic threshold is skipped", "[persis
     REQUIRE(node.start());
     CHECK(node.core.inventory.annotations().size() == 1);
     CHECK(node.persistence.health().user.records_skipped == 1);
+}
+
+TEST_CASE("a mute is restored as it was saved, whatever the wall clock says", "[persistence]") {
+    const test::TempDir dir;
+    dir.write("user.jsonl",
+              "{\"type\":\"header\",\"version\":1}\n"
+              "{\"type\":\"mute\",\"until\":1800003600}\n");
+    Node node(dir, Options{.time_usable = false});
+    REQUIRE(node.start());
+    CHECK(node.core.mute == Mute{.until = Clock::WallTime{std::chrono::seconds{1'800'003'600}}});
+    CHECK(node.persistence.health().user.load == LoadState::kLoaded);
+
+    // A mute without an end, and one that ended, which is not written again.
+    node.core.mute = Mute{.until = std::nullopt};
+    REQUIRE(node.persistence.userChanged().has_value());
+    CHECK(slurp(dir.file("user.jsonl")).find(R"({"type":"mute"})") != std::string::npos);
+    node.core.mute = Mute{.until = node.clock.wallNow()};
+    REQUIRE(node.persistence.userChanged().has_value());
+    CHECK(slurp(dir.file("user.jsonl")).find("mute") == std::string::npos);
+}
+
+TEST_CASE("a mute without an end is restored", "[persistence]") {
+    const test::TempDir dir;
+    dir.write("user.jsonl",
+              "{\"type\":\"header\",\"version\":1}\n"
+              "{\"type\":\"mute\"}\n");
+    Node node(dir, Options{});
+    REQUIRE(node.start());
+    CHECK(node.core.mute == Mute{.until = std::nullopt});
+}
+
+TEST_CASE("a mute with an invalid end damages the user file", "[persistence]") {
+    for (const char* until : {R"("soon")", "-1", "9999999999999"}) {
+        CAPTURE(until);
+        const test::TempDir dir;
+        dir.write("user.jsonl", std::string(R"({"type":"header","version":1})") + "\n" +
+                                    R"({"type":"mute","until":)" + until + "}\n");
+        Node node(dir, Options{});
+        REQUIRE(node.start());
+        CHECK_FALSE(node.core.mute.has_value());
+        CHECK(node.persistence.health().user.load == LoadState::kCorrupt);
+        CHECK(node.persistence.health().user.detail == "a mute is not valid");
+    }
 }
 
 TEST_CASE("invalid and surplus ignore rules are skipped", "[persistence]") {

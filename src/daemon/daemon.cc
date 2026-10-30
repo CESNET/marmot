@@ -107,8 +107,10 @@ Daemon::Daemon(DaemonOptions options)
       config_(loadConfig(options_.uci_confdir)),
       limits_(limitsFor(config_)),
       router_(hostName()),
-      notifier_(clock_, timers_, http_,
-                [](int priority, const std::string& line) { logMessage(priority, line); }),
+      notifier_(
+          clock_, timers_, http_,
+          [](int priority, const std::string& line) { logMessage(priority, line); },
+          [this] { return core_.mute && core_.mute->holds(clock_.wallNow()); }),
       core_(
           clock_, timers_, limits_,
           [this](const Alert& alert, AlertEvent event) {
@@ -151,6 +153,7 @@ void Daemon::begin() {
                             return notifier_.test(channel,
                                                   makeTestNotification(core_, clock_, router_));
                         },
+                    .discard_notifications = [this] { notifier_.discard(); },
                     .module = [this](std::string_view name) { return modules_.running(name); }});
     if (!api) {
         fail(api.error());

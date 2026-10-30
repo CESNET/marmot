@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <functional>
 #include <memory>
@@ -22,6 +23,9 @@ namespace marmot {
 /// The most items that a list call returns at once, which keeps a reply far below 1 MiB.
 inline constexpr size_t kMaxListLimit = 100;
 
+/// The longest mute that `notifications_mute` sets with a time, a day.
+inline constexpr uint64_t kMaxMuteMinutes = 1440;
+
 /// The number of items that a list call returns when the request names no limit.
 inline constexpr size_t kDefaultListLimit = 50;
 
@@ -36,13 +40,15 @@ struct ApiServices {
     std::function<std::vector<std::string>()> reload;
     /// Starts a test message on the channel with the given name, and tells what happened.
     std::function<TestStart(const std::string&)> test_notification;
+    /// Drops the notifications that wait to be sent, when they are muted.
+    std::function<void()> discard_notifications;
     /// Returns the running module with the given name, or nullptr if there is none.
     std::function<const Module*(std::string_view)> module;
 };
 
 /// The `marmot` object on ubus: the read calls `status`, `devices`, `device`, `ports`, `alerts`,
 /// `ignore_list` and `metrics`, and the calls that change something: `reload`, `device_set`,
-/// `ignore_add`, `ignore_del`, `forget_device` and `test_notification`.
+/// `ignore_add`, `ignore_del`, `forget_device`, `test_notification` and `notifications_mute`.
 ///
 /// The handlers check their arguments and answer a bad one with `invalid argument` and an `error`
 /// member that says what is wrong. A failed call replies with that member and nothing else, so
@@ -53,7 +59,8 @@ struct ApiServices {
 /// persistence cannot write. If the change is made but the write fails, the call fails with
 /// `changed in memory, not saved: <reason>` (the next write or the shutdown tries again). While
 /// `user.jsonl` is kept because user data could not be completely restored, `device_set`,
-/// `ignore_add`, `ignore_del` and `forget_device` fail up front and change nothing. List calls take
+/// `ignore_add`, `ignore_del`, `forget_device` and `notifications_mute` fail up front and change
+/// nothing. List calls take
 /// `offset` and `limit` (at most kMaxListLimit) and answer with the `total`. `devices` lists a
 /// summary of each device (at most about 0.5 KB, so a page stays far below 1 MiB), with the `ssid`
 /// while it is associated, and its `attached` is the last known port. `device` has the whole
@@ -77,6 +84,11 @@ struct ApiServices {
 /// else, also the one-off events) or `all`, the default. `ignore_list` lists the ignore rules as
 /// `{"rules":[{"id","alert_type","subject"}]}`, where `alert_type` and `subject` are left out when
 /// the rule does not match on them. There are at most 1000 rules, so the list is not paged.
+///
+/// `notifications_mute` takes `mute`: true mutes the notification channels, for `minutes` (1 to
+/// 1440) or until it is called with false, and drops what waits to be sent. The system log, the
+/// alert history and the test messages go on. `status` shows a mute that holds as `mute`, with its
+/// end in epoch seconds as `until` if it has one.
 ///
 /// `metrics` reads the measurement series of a running module. `{"module":"system"}` lists them
 /// as `{"series":[{"id","last","time"}]}`, where `time` is when the last value was taken (a
@@ -120,6 +132,8 @@ class MarmotApi {
     UbusStatus reload(const BlobView& request, BlobBuilder& reply) const;
     /// Handles `test_notification`.
     UbusStatus testNotification(const BlobView& request, BlobBuilder& reply) const;
+    /// Handles `notifications_mute`.
+    UbusStatus notificationsMute(const BlobView& request, BlobBuilder& reply) const;
     /// Handles `device_set`.
     UbusStatus deviceSet(const BlobView& request, BlobBuilder& reply) const;
     /// Handles `ignore_list`.

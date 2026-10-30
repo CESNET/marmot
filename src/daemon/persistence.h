@@ -102,8 +102,9 @@ bool storageMounted(const std::string& storage, const std::vector<std::string>& 
 
 /// Keeps the state of the Core in three files and loads it back.
 ///
-/// - `user.jsonl`: annotations and ignore rules. Written at once when they change, as soon as
-///   the storage is ready.
+/// - `user.jsonl`: annotations, ignore rules and the mute of the notifications while it holds.
+///   Written at once when they change, as soon as the storage is ready. The end of a mute is kept
+///   as wall time and restored as it is, see Mute.
 /// - `inventory.jsonl`: interfaces, ports and devices, most important first, within a byte
 ///   budget. Its header says when the process started and when the file was saved.
 /// - `alerts.jsonl`: the open alerts, then the others newest first, within a budget. Its header
@@ -177,7 +178,7 @@ class Persistence {
     /// port that was not loaded. Call it after the modules are known and before they start.
     void resolveOrphans(const std::set<AlertType>& module_types);
 
-    /// Tells that an annotation or an ignore rule changed. Writes `user.jsonl` at once.
+    /// Tells that an annotation, an ignore rule or the mute changed. Writes `user.jsonl` at once.
     ///
     /// The change stays in RAM if the write fails, and the next write or flush() tries again.
     /// @return Why the write failed, for the caller to tell the client.

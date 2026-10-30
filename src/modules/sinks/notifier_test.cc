@@ -224,6 +224,44 @@ TEST_CASE("a minimal channel sends no addresses, and the level changes in place"
     CHECK(f.first().sent == 1);
 }
 
+TEST_CASE("discard drops what waits and what is on its way", "[notifier]") {
+    Fixture f;
+    f.discord();
+    f.notifier.send(message(Severity::kInfo, "one"));
+    f.notifier.send(message(Severity::kInfo, "two"));
+    REQUIRE(f.transport.calls.size() == 1);
+    f.notifier.discard();
+    CHECK(*f.transport.calls[0].cancelled);
+    CHECK(f.first().queued == 0);
+    CHECK(f.first().dropped == 0);
+}
+
+TEST_CASE("a mute keeps the log and the tests and stops the channels", "[notifier]") {
+    bool muted = true;
+    test::ManualClock clock;
+    test::ManualTimerFactory timers{clock};
+    FakeTransport transport;
+    int lines = 0;
+    Notifier notifier(
+        clock, timers, transport, [&](int, const std::string&) { ++lines; }, [&] { return muted; });
+    notifier.configure({ChannelConfig{.name = "chat",
+                                      .type = ChannelType::kDiscord,
+                                      .enabled = true,
+                                      .min_severity = Severity::kInfo,
+                                      .detail_level = DetailLevel::kFull,
+                                      .url = "https://hook/1"}});
+    notifier.send(message(Severity::kCritical, "muted"));
+    CHECK(lines == 1);
+    CHECK(transport.calls.empty());
+    CHECK(notifier.test("chat", message()) == TestStart::kStarted);
+    CHECK(transport.calls.size() == 1);
+
+    muted = false;
+    notifier.send(message(Severity::kInfo, "after"));
+    REQUIRE(transport.calls.size() == 2);
+    CHECK(transport.calls[1].body.find("after") != std::string::npos);
+}
+
 TEST_CASE("the URL of a channel must be https, or http for a self-hosted type", "[notifier]") {
     CHECK(validChannelUrl(ChannelType::kDiscord, "https://discord.com/api/webhooks/1/x"));
     CHECK_FALSE(validChannelUrl(ChannelType::kDiscord, "http://discord.com/api/webhooks/1/x"));

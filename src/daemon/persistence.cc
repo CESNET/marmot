@@ -187,6 +187,11 @@ FileHealth loadUser(const ReadJsonlFn& read, const std::string& dir, Core& core)
             } else if (!core.alerts.restoreRule(std::move(*rule))) {
                 skip("an ignore rule cannot be restored");
             }
+        } else if (type == "mute") {
+            core.mute = muteFromBlob(record);
+            if (!core.mute) {
+                skip("a mute is not valid");
+            }
         } else if (type != "header") {
             skip("a record has an unknown type");
         }
@@ -588,6 +593,14 @@ bool Persistence::saveUser() {
                 BlobBuilder record;
                 record.addString("type", "ignore");
                 toBlob(rule, record);
+                if (auto done = add(record); !done) {
+                    return done;
+                }
+            }
+            if (core_.mute && core_.mute->holds(clock_.wallNow())) {
+                BlobBuilder record;
+                record.addString("type", "mute");
+                toBlob(*core_.mute, record);
                 if (auto done = add(record); !done) {
                     return done;
                 }

@@ -8,6 +8,7 @@
 #include "core/address.h"
 #include "core/alert_manager.h"
 #include "core/clock.h"
+#include "core/core.h"
 #include "core/inventory.h"
 #include "core/inventory_types.h"
 #include "core/link_state.h"
@@ -82,6 +83,13 @@ void toBlob(const IgnoreRule& rule, BlobBuilder& out);
 
 /// Reads an ignore rule, or returns std::nullopt if its type or subject is not valid.
 std::optional<IgnoreRule> ignoreRuleFromBlob(const BlobView& in);
+
+/// Adds the members of @p mute: `until` in epoch seconds, if it has an end.
+void toBlob(const Mute& mute, BlobBuilder& out);
+
+/// Reads a mute, or returns std::nullopt if its `until` is not a number from 0 to
+/// kMaxEpochSeconds.
+std::optional<Mute> muteFromBlob(const BlobView& in);
 
 /// Adds the members of @p alert, without its RAM-only hold.
 void toBlob(const Alert& alert, const Clock& clock, BlobBuilder& out);

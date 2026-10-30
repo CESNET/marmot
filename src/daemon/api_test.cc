@@ -25,11 +25,13 @@ extern "C" {
 #include <utility>
 #include <vector>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include "core/address.h"
 #include "core/alert_manager.h"
 #include "core/alert_type.h"
+#include "core/clock.h"
 #include "core/core.h"
 #include "core/inventory.h"
 #include "core/inventory_types.h"
@@ -175,6 +177,7 @@ struct Env {
                     }
                     return channel == "chat" ? TestStart::kStarted : TestStart::kNoChannel;
                 },
+            .discard_notifications = [this] { ++discards; },
             .module = [this](std::string_view name) { return name == "fake" ? &fake : nullptr; }};
     }
 
@@ -227,6 +230,7 @@ struct Env {
     std::unique_ptr<MarmotApi> api;          ///< Under test.
     int reloads = 0;                         ///< How often reload was called.
     std::vector<std::string> tested;         ///< The channels that were tested.
+    int discards = 0;                        ///< How often the waiting messages were dropped.
     SeriesModule fake;                       ///< The module that `metrics` finds.
 };
 
@@ -575,6 +579,38 @@ TEST_CASE("test_notification asks the daemon to test a channel", "[api]") {
     CHECK(stringAt(busy.view(), {"error"}).find("still running") != std::string::npos);
 }
 
+TEST_CASE("notifications_mute mutes for a time or until it is lifted, and saves it", "[api]") {
+    const auto env = startEnv();
+    env->clock.setWallTime(Clock::WallTime{std::chrono::seconds{1'800'000'000}});
+    CHECK(env->callWith("notifications_mute", R"({"mute":true,"minutes":60})").status ==
+          UBUS_STATUS_OK);
+    CHECK(env->core.mute == Mute{.until = Clock::WallTime{std::chrono::seconds{1'800'003'600}}});
+    CHECK(env->discards == 1);
+    CHECK(slurp(env->dir.file("user.jsonl")).find(R"("type":"mute","until":1800003600)") !=
+          std::string::npos);
+
+    CHECK(env->callWith("notifications_mute", R"({"mute":true})").status == UBUS_STATUS_OK);
+    CHECK(env->core.mute == Mute{.until = std::nullopt});
+
+    // Lifting it drops nothing and leaves no record.
+    CHECK(env->callWith("notifications_mute", R"({"mute":false})").status == UBUS_STATUS_OK);
+    CHECK_FALSE(env->core.mute.has_value());
+    CHECK(env->discards == 2);
+    CHECK(slurp(env->dir.file("user.jsonl")).find("mute") == std::string::npos);
+}
+
+TEST_CASE("notifications_mute checks its arguments", "[api]") {
+    const auto env = startEnv();
+    for (const char* bad : {"{}", R"({"mute":"yes"})", R"({"mute":true,"minutes":0})",
+                            R"({"mute":true,"minutes":1441})", R"({"mute":true,"minutes":"5"})",
+                            R"({"mute":false,"minutes":5})"}) {
+        CAPTURE(bad);
+        CHECK(env->callWith("notifications_mute", bad).status == UBUS_STATUS_INVALID_ARGUMENT);
+    }
+    CHECK(env->core.mute == std::nullopt);
+    CHECK(env->discards == 0);
+}
+
 TEST_CASE("test_notification checks its argument", "[api]") {
     const auto env = startEnv();
     CHECK(env->call("test_notification").status == UBUS_STATUS_INVALID_ARGUMENT);
@@ -798,6 +834,9 @@ TEST_CASE("a damaged user file blocks the calls that change user data", "[api]")
     CHECK(env->callWith("ignore_del", R"({"id":1})").status == UBUS_STATUS_NOT_SUPPORTED);
     CHECK(env->callWith("forget_device", R"({"mac":"02:00:00:00:00:01"})").status ==
           UBUS_STATUS_NOT_SUPPORTED);
+    CHECK(env->callWith("notifications_mute", R"({"mute":true})").status ==
+          UBUS_STATUS_NOT_SUPPORTED);
+    CHECK_FALSE(env->core.mute.has_value());
     // Nothing changed, in memory or in the file.
     CHECK(env->core.inventory.annotations().empty());
     CHECK(env->core.alerts.ignoreRules().empty());
@@ -996,6 +1035,7 @@ void useIdlePersistence(Env& env, Persistence& idle) {
                     .status = [](BlobBuilder&) {},
                     .reload = [] { return std::vector<std::string>{}; },
                     .test_notification = [](const std::string&) { return TestStart::kNoChannel; },
+                    .discard_notifications = [] {},
                     .module = [](std::string_view) { return nullptr; }});
     REQUIRE(api.has_value());
     env.api = std::move(*api);
@@ -1021,6 +1061,9 @@ TEST_CASE("the other writes fail while the storage is unavailable too", "[api]")
     CHECK(env->callWith("ignore_del", R"({"id":1})").status == UBUS_STATUS_NOT_SUPPORTED);
     CHECK(env->callWith("forget_device", R"({"mac":"02:00:00:00:00:01"})").status ==
           UBUS_STATUS_NOT_SUPPORTED);
+    CHECK(env->callWith("notifications_mute", R"({"mute":true})").status ==
+          UBUS_STATUS_NOT_SUPPORTED);
+    CHECK_FALSE(env->core.mute.has_value());
 }
 
 }  // namespace

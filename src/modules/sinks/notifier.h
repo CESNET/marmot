@@ -87,15 +87,15 @@ struct ChannelStatus {
 
 /// Writes every alert to the system log and sends it to the configured channels.
 ///
-/// The log line is written whatever the channels are. A message passes a channel when the highest
-/// severity of its alert reaches the minimum of the channel, and the priority of the log line
-/// follows the current severity. A channel of the minimal detail level sends what minimalOf()
-/// leaves of the message. A channel keeps a queue of 100 messages and sends one at
-/// a time. A rate limit (429) waits for the time that the server gives, up to an hour, and tries
-/// again, and does not change the backoff of the errors. A server error or a network error is
-/// tried again after 30 seconds, doubled each time up to 15 minutes, with no limit of attempts.
-/// Any other answer means a wrong configuration: the message is dropped and the problem
-/// recorded. A full queue drops its oldest message.
+/// The log line is written whatever the channels are. While the notifications are muted, the
+/// channels get nothing. A message passes a channel when the highest severity of its alert
+/// reaches the minimum of the channel, and the priority of the log line follows the current
+/// severity. A channel of the minimal detail level sends what minimalOf() leaves of the message.
+/// A channel keeps a queue of 100 messages and sends one at a time. A rate limit (429) waits for
+/// the time that the server gives, up to an hour, and tries again, and does not change the backoff
+/// of the errors. A server error or a network error is tried again after 30 seconds, doubled each
+/// time up to 15 minutes, with no limit of attempts. Any other answer means a wrong configuration:
+/// the message is dropped and the problem recorded. A full queue drops its oldest message.
 ///
 /// A test message goes out at once, on its own request, whatever the queue and the waits of the
 /// channel are. It is tried once, and its outcome is kept apart from the alerts: it changes the
@@ -117,13 +117,17 @@ class Notifier {
 
     /// Writes a line to the system log with a priority.
     using SyslogWriter = std::function<void(int priority, const std::string& line)>;
+    /// Tells whether the notifications are muted now.
+    using MutedFn = std::function<bool()>;
 
     /// Creates a notifier without channels.
     /// @param clock Gives the times of the status.
     /// @param timers Creates the timers for the waits.
     /// @param http Sends the requests of the channels.
     /// @param syslog Writes the log line of every alert.
-    Notifier(const Clock& clock, TimerFactory& timers, HttpTransport& http, SyslogWriter syslog);
+    /// @param muted Tells whether the notifications are muted, never if empty.
+    Notifier(const Clock& clock, TimerFactory& timers, HttpTransport& http, SyslogWriter syslog,
+             MutedFn muted = {});
 
     Notifier(const Notifier&) = delete;
     Notifier& operator=(const Notifier&) = delete;
@@ -134,11 +138,16 @@ class Notifier {
     /// other channels start anew, and the ones that are gone have their request cancelled.
     void configure(std::vector<ChannelConfig> channels);
 
-    /// Writes @p notification to the system log and hands it to the channels that it passes.
+    /// Writes @p notification to the system log and, unless the notifications are muted, hands
+    /// it to the channels that it passes.
     void send(const Notification& notification);
 
+    /// Drops the messages that wait in every channel, cancels those on their way and ends the
+    /// waits after errors and rate limits, for a mute. The tests go on.
+    void discard();
+
     /// Sends @p notification at once on the channel @p name, whatever its minimum severity, the
-    /// queue and the waits, and tries it once. The outcome is in the status of the channel.
+    /// queue, the waits and a mute, and tries it once. The outcome is in the status of the channel.
     TestStart test(const std::string& name, const Notification& notification);
 
     /// Returns how the channels are doing, in the order of the configuration.
@@ -151,6 +160,7 @@ class Notifier {
     TimerFactory& timers_;                            ///< Creates the timers.
     HttpTransport& http_;                             ///< Sends the requests.
     SyslogWriter syslog_;                             ///< Writes the log lines.
+    MutedFn muted_;                                   ///< Tells whether to send nothing.
     std::vector<std::unique_ptr<Channel>> channels_;  ///< In the order of the configuration.
 };
 

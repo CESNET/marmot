@@ -17,6 +17,7 @@
 #include "core/alert_manager.h"
 #include "core/alert_type.h"
 #include "core/clock.h"
+#include "core/core.h"
 #include "core/history.h"
 #include "core/inventory.h"
 #include "core/inventory_types.h"
@@ -418,6 +419,26 @@ void toBlob(const IgnoreRule& rule, BlobBuilder& out) {
         const auto subject = out.openTable("subject");
         toBlob(*rule.subject, out);
     }
+}
+
+void toBlob(const Mute& mute, BlobBuilder& out) {
+    if (mute.until) {
+        out.addInt64(
+            "until",
+            std::chrono::floor<std::chrono::seconds>(*mute.until).time_since_epoch().count());
+    }
+}
+
+std::optional<Mute> muteFromBlob(const BlobView& in) {
+    const auto until = in.find("until");
+    if (!until) {
+        return Mute{.until = std::nullopt};
+    }
+    const auto seconds = until->asInt64();
+    if (!seconds || *seconds < 0 || *seconds > kMaxEpochSeconds) {
+        return std::nullopt;
+    }
+    return Mute{.until = Clock::WallTime{std::chrono::seconds{*seconds}}};
 }
 
 std::optional<IgnoreRule> ignoreRuleFromBlob(const BlobView& in) {

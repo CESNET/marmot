@@ -236,16 +236,22 @@ struct Notifier::Channel {
         }
     }
 
+    /// Cancels the message on its way and forgets those that wait, with the wait for an error
+    /// or a rate limit, so that the next message goes out at once.
+    void discard() {
+        request.reset();
+        timer.reset();
+        waiting = false;
+        queue.clear();
+    }
+
     /// Cancels what is on its way and forgets the queue and the test, for a channel that is
     /// switched off.
     void stop() {
         test_request.reset();
         test_state = TestState::kNone;
         test_error.clear();
-        request.reset();
-        timer.reset();
-        waiting = false;
-        queue.clear();
+        discard();
     }
 
     Notifier& owner;                            ///< The notifier that owns the channel.
@@ -266,8 +272,12 @@ struct Notifier::Channel {
 };
 
 Notifier::Notifier(const Clock& clock, TimerFactory& timers, HttpTransport& http,
-                   SyslogWriter syslog)
-    : clock_(clock), timers_(timers), http_(http), syslog_(std::move(syslog)) {}
+                   SyslogWriter syslog, MutedFn muted)
+    : clock_(clock),
+      timers_(timers),
+      http_(http),
+      syslog_(std::move(syslog)),
+      muted_(std::move(muted)) {}
 
 Notifier::~Notifier() = default;
 
@@ -296,10 +306,19 @@ void Notifier::configure(std::vector<ChannelConfig> channels) {
 
 void Notifier::send(const Notification& notification) {
     syslog_(syslogPriority(notification.severity), renderSyslogLine(notification));
+    if (muted_ && muted_()) {
+        return;
+    }
     for (const std::unique_ptr<Channel>& channel : channels_) {
         if (channel->config.enabled && notification.peak >= channel->config.min_severity) {
             channel->deliver(notification);
         }
+    }
+}
+
+void Notifier::discard() {
+    for (const std::unique_ptr<Channel>& channel : channels_) {
+        channel->discard();
     }
 }
 

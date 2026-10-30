@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <utility>
 
 #include "core/alert_manager.h"
@@ -14,6 +15,21 @@
 #include "core/timer.h"
 
 namespace marmot {
+
+/// The mute of the notifications that the user set. While it holds, the channels send nothing,
+/// and the system log and the alert history still get everything.
+struct Mute {
+    /// When it ends, or std::nullopt for a mute until the user lifts it.
+    ///
+    /// It is compared with the wall clock as it is, also before the time sync. The clock is then
+    /// usually behind, which only keeps the mute until the sync moves the clock on.
+    std::optional<Clock::WallTime> until;
+
+    /// Tells whether the mute still holds at @p now.
+    bool holds(Clock::WallTime now) const { return !until || now < *until; }
+
+    bool operator==(const Mute&) const = default;
+};
 
 /// Owns the event bus, the Inventory and the AlertManager and runs their housekeeping.
 ///
@@ -43,9 +59,10 @@ class Core {
     Core& operator=(const Core&) = delete;
     ~Core() = default;
 
-    EventBus bus;         ///< Delivers the domain events.
-    Inventory inventory;  ///< What is known about the network.
-    AlertManager alerts;  ///< The alert lifecycle.
+    EventBus bus;              ///< Delivers the domain events.
+    Inventory inventory;       ///< What is known about the network.
+    AlertManager alerts;       ///< The alert lifecycle.
+    std::optional<Mute> mute;  ///< The mute that the user set, if any.
 
     /// Returns the start that the times loaded before the wall time is usable must lie before.
     ///

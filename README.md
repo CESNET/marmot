@@ -113,6 +113,14 @@ the highest the alert reached, both `info`, `warning` or `critical`. `subject` i
 alert is about the whole router, `details` holds keys that depend on the alert type, and `time` is
 missing while the wall time of the router is not usable yet.
 
+The notifications can be muted on the Overview, for a time or until they are turned back on (`ubus
+call marmot notifications_mute '{"mute":true,"minutes":60}'`, `{"mute":false}` lifts it). A mute
+drops what waits to be sent and silences the channels, while the system log, the alert list and
+the test messages go on. An alert that opened during the mute is not sent later, but its change
+or resolution after the mute is. The mute survives a restart. Its end is wall time, compared with
+the clock as it is: after a boot without a real-time clock, a mute lasts until the time sync moves
+the clock past its end, and a mute set before the sync can end earlier or later than chosen.
+
 ## Setup
 
 <!-- TODO: update installation instructions later -->

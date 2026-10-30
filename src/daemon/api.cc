@@ -20,6 +20,7 @@
 #include "core/alert_manager.h"
 #include "core/alert_type.h"
 #include "core/clock.h"
+#include "core/core.h"
 #include "core/inventory.h"
 #include "core/inventory_types.h"
 #include "core/module.h"
@@ -356,7 +357,7 @@ std::expected<std::unique_ptr<MarmotApi>, std::string> MarmotApi::create(UbusCon
 
 std::vector<UbusObject::Method> MarmotApi::methods() {
     using Handler = UbusStatus (MarmotApi::*)(const BlobView&, BlobBuilder&) const;
-    const std::array<std::pair<const char*, Handler>, 13> table = {{
+    const std::array<std::pair<const char*, Handler>, 14> table = {{
         {"status", &MarmotApi::status},
         {"devices", &MarmotApi::devices},
         {"device", &MarmotApi::device},
@@ -370,6 +371,7 @@ std::vector<UbusObject::Method> MarmotApi::methods() {
         {"ignore_del", &MarmotApi::ignoreDel},
         {"forget_device", &MarmotApi::forgetDevice},
         {"test_notification", &MarmotApi::testNotification},
+        {"notifications_mute", &MarmotApi::notificationsMute},
     }};
     std::vector<UbusObject::Method> methods;
     methods.reserve(table.size());
@@ -573,6 +575,36 @@ UbusStatus MarmotApi::testNotification(const BlobView& request, BlobBuilder& rep
         case TestStart::kBusy:
             return fail(reply, UbusStatus::kNotSupported,
                         "a test of this channel is still running");
+    }
+    reply.addBool("ok", true);
+    return UbusStatus::kOk;
+}
+
+UbusStatus MarmotApi::notificationsMute(const BlobView& request, BlobBuilder& reply) const {
+    const auto member = request.find("mute");
+    const auto mute = member ? member->asBool() : std::nullopt;
+    std::optional<uint64_t> minutes;
+    if (!mute || !readCount(request, "minutes", minutes) ||
+        (minutes && (!*mute || *minutes < 1 || *minutes > kMaxMuteMinutes))) {
+        return fail(reply, UbusStatus::kInvalidArgument,
+                    "mute must be a boolean, minutes a count from 1 to 1440 with mute true");
+    }
+    if (!services_.persistence.storageAvailable()) {
+        return storageUnavailable(reply);
+    }
+    if (!services_.persistence.userWritable()) {
+        return userFileDamaged(reply);
+    }
+    if (*mute) {
+        services_.core.mute = Mute{.until = minutes.transform([&](uint64_t count) {
+            return services_.clock.wallNow() + std::chrono::minutes{count};
+        })};
+        services_.discard_notifications();
+    } else {
+        services_.core.mute.reset();
+    }
+    if (const auto saved = services_.persistence.userChanged(); !saved) {
+        return notSaved(reply, saved.error());
     }
     reply.addBool("ok", true);
     return UbusStatus::kOk;

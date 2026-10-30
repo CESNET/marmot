@@ -181,6 +181,18 @@ return baseclass.extend({
         }
     },
 
+    /* Returns the label of the severity of @p alert, with the highest one it reached if that is
+     * above the current one. */
+    severityLabel(alert) {
+        const order = [ 'info', 'warning', 'critical' ];
+        const higher = order.indexOf(alert.peak) > order.indexOf(alert.severity);
+
+        return E('span', {}, [
+            E('span', { 'class': 'label' }, [ this.orDash(alert.severity) ]),
+            higher ? ' ' + _('highest: %s').format(alert.peak) : ''
+        ]);
+    },
+
     /* Returns @p value, or '-' if it is missing. */
     orDash(value) {
         return value === undefined || value === null || value === '' ? '-' : value;

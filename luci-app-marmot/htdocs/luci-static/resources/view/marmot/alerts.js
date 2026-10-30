@@ -110,7 +110,7 @@ return view.extend({
         this.offset = list.offset || 0;
 
         common.fillTable(this.table, alerts.map(alert => ({ dim: !!alert.acked, cells: [
-            E('span', { 'class': 'label' }, [ common.orDash(alert.severity) ]),
+            common.severityLabel(alert),
             common.typeLabel(alert.alert_type),
             common.subjectText(alert.subject),
             common.orDash(alert.summary),

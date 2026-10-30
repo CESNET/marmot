@@ -59,9 +59,12 @@ Limitations:
 - `device_traffic` has three levels (info, warning, critical) with a threshold in Mbit/s for the
   download and the upload each, set globally in the section `load_rules`, without any it does
   nothing. A device can have its own thresholds in the LuCI device detail, which replace the global
-  ones one by one. Only the highest level that held is open. The rate of a device is all the
-  traffic that is routed for it (from conntrack), not only the part that goes through the WAN. An
-  ignore rule for the alert type and the device silences it.
+  ones one by one. A device has one alert, whose severity is the level that holds now, and which
+  remembers the highest one it reached. A change of the level sends a "changed" message, not a
+  new alert. A channel gets every message of an alert whose highest severity reaches its least
+  serious alert. The rate of a device is all the traffic that is routed for it (from conntrack),
+  not only the part that goes through the WAN. An ignore rule for the alert type and the device
+  silences it.
 - The load of a Wi-Fi channel needs the survey data of `rpcd-mod-iwinfo`.
 - A new device that is first seen in the last minute before a restart still gets its alert when
   the daemon stops, and it is saved and logged. The external channels may not deliver it, because

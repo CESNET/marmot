@@ -21,6 +21,7 @@ Notification newDevice() {
                         .title = "New device",
                         .summary = "New device 192.168.1.23 (android-1234)",
                         .severity = Severity::kInfo,
+                        .peak = Severity::kInfo,
                         .type = "new_device",
                         .subject = "android-1234 (00:11:22:33:44:55)",
                         .details = {{"ip", "192.168.1.23"}, {"interface", "br-lan"}},
@@ -55,6 +56,16 @@ TEST_CASE("a resolution and a test have their own look", "[render]") {
     Notification test = newDevice();
     test.kind = NotificationKind::kTest;
     CHECK(renderDiscord(test).find(R"("color":9807270)") != std::string::npos);
+}
+
+TEST_CASE("a change has a prefix and the colour of the severity", "[render]") {
+    Notification changed = newDevice();
+    changed.kind = NotificationKind::kChanged;
+    changed.severity = Severity::kCritical;
+    const std::string json = renderDiscord(changed);
+    CHECK(json.find(R"("title":"Changed: New device")") != std::string::npos);
+    CHECK(json.find(R"("color":15158332)") != std::string::npos);
+    CHECK(renderSyslogLine(changed).starts_with("changed new_device: "));
 }
 
 TEST_CASE("the colour follows the severity", "[render]") {

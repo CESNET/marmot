@@ -253,7 +253,7 @@ void Notifier::configure(std::vector<ChannelConfig> channels) {
 void Notifier::send(const Notification& notification) {
     syslog_(syslogPriority(notification.severity), renderSyslogLine(notification));
     for (const std::unique_ptr<Channel>& channel : channels_) {
-        if (channel->config.enabled && notification.severity >= channel->config.min_severity) {
+        if (channel->config.enabled && notification.peak >= channel->config.min_severity) {
             channel->deliver(notification);
         }
     }

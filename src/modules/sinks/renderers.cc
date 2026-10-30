@@ -89,6 +89,8 @@ std::string_view kindName(NotificationKind kind) {
             return "firing";
         case NotificationKind::kResolved:
             return "resolved";
+        case NotificationKind::kChanged:
+            return "changed";
         case NotificationKind::kTest:
             return "test";
     }
@@ -125,9 +127,12 @@ std::string escapeDiscord(std::string_view text) {
 }
 
 std::string renderDiscord(const Notification& notification) {
-    std::string title = notification.kind == NotificationKind::kResolved
-                            ? "Resolved: " + notification.title
-                            : notification.title;
+    std::string title = notification.title;
+    if (notification.kind == NotificationKind::kResolved) {
+        title = "Resolved: " + title;
+    } else if (notification.kind == NotificationKind::kChanged) {
+        title = "Changed: " + title;
+    }
     title = cutUtf8(validUtf8(title), kDiscordTitleMax);
     std::string description =
         cutEscaped(escapeDiscord(notification.summary), kDiscordDescriptionMax);

@@ -249,31 +249,28 @@ void LoadRules::reportDevice(const MacAddr& mac, const TrafficEntry& entry, doub
             return;
         }
     }
-    for (size_t level = 0; level < kLevels; ++level) {
-        const std::string key(severityName(kLevelSeverities[level]));
-        if (active != level) {
-            alerts.set(AlertType::kDeviceTraffic, mac, key, false);
-            continue;
-        }
-        // The direction that is over its threshold, the download if both are, and if neither is
-        // (the rate fell inside the hold) the one that has a threshold.
-        const uint64_t download = mbps[level];
-        const uint64_t upload = mbps[kLevels + level];
-        const bool down =
-            download > 0 && (rx >= static_cast<double>(download * kBytesPerMbit) || upload == 0 ||
-                             tx < static_cast<double>(upload * kBytesPerMbit));
-        const double rate = (down ? rx : tx) / static_cast<double>(kBytesPerMbit);
-        alerts.set(AlertType::kDeviceTraffic, mac, key, true,
-                   context_->core.inventory.displayName(mac) +
-                       (down ? " downloads at " : " uploads at ") + whole(rate) + " Mbit/s",
-                   {{"direction", down ? "download" : "upload"},
-                    {"rate", whole(rate)},
-                    {"threshold", std::to_string(down ? download : upload)}},
-                   kLevelSeverities[level]);
-        if (active != before) {
-            ++status_.counters["alerts"];
-            status_.last_data = context_->clock.monotonicNow();
-        }
+    if (!active) {
+        alerts.set(AlertType::kDeviceTraffic, mac, "", false);
+        return;
+    }
+    // The direction that is over its threshold, the download if both are, and if neither is
+    // (the rate fell inside the hold) the one that has a threshold.
+    const uint64_t download = mbps[*active];
+    const uint64_t upload = mbps[kLevels + *active];
+    const bool down =
+        download > 0 && (rx >= static_cast<double>(download * kBytesPerMbit) || upload == 0 ||
+                         tx < static_cast<double>(upload * kBytesPerMbit));
+    const double rate = (down ? rx : tx) / static_cast<double>(kBytesPerMbit);
+    alerts.set(AlertType::kDeviceTraffic, mac, "", true,
+               context_->core.inventory.displayName(mac) +
+                   (down ? " downloads at " : " uploads at ") + whole(rate) + " Mbit/s",
+               {{"direction", down ? "download" : "upload"},
+                {"rate", whole(rate)},
+                {"threshold", std::to_string(down ? download : upload)}},
+               kLevelSeverities[*active]);
+    if (active != before) {
+        ++status_.counters["alerts"];
+        status_.last_data = context_->clock.monotonicNow();
     }
 }
 

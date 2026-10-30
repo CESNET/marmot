@@ -238,15 +238,15 @@ Alert openTraffic(const Scenario& s) {
     return found;
 }
 
-/// Returns the open alerts of the device traffic rule, as the keys of the levels.
+/// Returns the open alerts of the device traffic rule, as the names of their severities.
 std::vector<std::string> openLevels(const Scenario& s) {
-    std::vector<std::string> keys;
+    std::vector<std::string> levels;
     s.core->alerts.alerts().forEach([&](uint64_t, const Alert& alert) {
         if (alert.type == AlertType::kDeviceTraffic && isOpen(alert)) {
-            keys.push_back(alert.key);
+            levels.emplace_back(severityName(alert.severity));
         }
     });
-    return keys;
+    return levels;
 }
 
 TEST_CASE("a device over a threshold alerts after the hold time with the severity of the level",
@@ -287,26 +287,72 @@ TEST_CASE("the upload has its own thresholds", "[load_rules]") {
     CHECK(alerts[0].summary.ends_with("uploads at 25 Mbit/s"));
 }
 
-TEST_CASE("only the highest settled level is open and a rise replaces the lower alert",
-          "[load_rules]") {
+/// The options of the three download levels at 10, 50 and 90 Mbit/s.
+ModuleConfig threeLevels() {
+    return ModuleConfig{.options = {{"device_download_info_mbps", {"10"}},
+                                    {"device_download_warning_mbps", {"50"}},
+                                    {"device_download_critical_mbps", {"90"}}}};
+}
+
+TEST_CASE("a rise through the levels changes one alert and never resolves it", "[load_rules]") {
     Scenario s;
     addDevices(s);
-    Rules rules(s, ModuleConfig{.options = {{"device_download_info_mbps", {"10"}},
-                                            {"device_download_warning_mbps", {"50"}},
-                                            {"device_download_critical_mbps", {"90"}}}});
+    Rules rules(s, threeLevels());
     traffic(s, DeviceLoad{.rx1 = 20, .tx1 = 0}, 16);
     REQUIRE(openLevels(s) == std::vector<std::string>{"info"});
     CHECK(sent(s, AlertType::kDeviceTraffic)[0].severity == Severity::kInfo);
 
     traffic(s, DeviceLoad{.rx1 = 60, .tx1 = 0}, 16);
-    s.advance(minutes{6});
-    REQUIRE(openLevels(s) == std::vector<std::string>{"warning"});
-    CHECK(openTraffic(s).severity == Severity::kWarning);
+    traffic(s, DeviceLoad{.rx1 = 95, .tx1 = 0}, 16);
 
-    // A fall to the lower level settles after the hold and brings the info alert back.
-    traffic(s, DeviceLoad{.rx1 = 20, .tx1 = 0}, 16);
-    s.advance(minutes{6});
-    CHECK(openLevels(s) == std::vector<std::string>{"info"});
+    REQUIRE(openLevels(s) == std::vector<std::string>{"critical"});
+    const Alert alert = openTraffic(s);
+    CHECK(alert.key.empty());
+    CHECK(alert.peak == Severity::kCritical);
+    CHECK(alert.summary.ends_with("downloads at 95 Mbit/s"));
+    CHECK(s.core->alerts.alerts().size() == 1);
+    // One opening and no resolution, the two rises are changes.
+    CHECK(sent(s, AlertType::kDeviceTraffic).size() == 1);
+    REQUIRE(s.changed.size() == 2);
+    CHECK(s.changed[0].severity == Severity::kWarning);
+    CHECK(s.changed[1].severity == Severity::kCritical);
+    CHECK(s.changed[1].peak == Severity::kCritical);
+}
+
+TEST_CASE("a fall to a lower level changes the alert and keeps the peak", "[load_rules]") {
+    Scenario s;
+    addDevices(s);
+    Rules rules(s, threeLevels());
+    traffic(s, DeviceLoad{.rx1 = 95, .tx1 = 0}, 16);
+    REQUIRE(openLevels(s) == std::vector<std::string>{"critical"});
+    s.changed.clear();
+
+    traffic(s, DeviceLoad{.rx1 = 60, .tx1 = 0}, 16);
+
+    REQUIRE(openLevels(s) == std::vector<std::string>{"warning"});
+    REQUIRE(s.changed.size() == 1);
+    CHECK(s.changed[0].severity == Severity::kWarning);
+    CHECK(s.changed[0].peak == Severity::kCritical);
+    CHECK(s.changed[0].summary.ends_with("downloads at 60 Mbit/s"));
+    CHECK(sent(s, AlertType::kDeviceTraffic).size() == 1);
+}
+
+TEST_CASE("a fall from the top below every level at once only resolves", "[load_rules]") {
+    Scenario s;
+    addDevices(s);
+    Rules rules(s, threeLevels());
+    traffic(s, DeviceLoad{.rx1 = 95, .tx1 = 0}, 16);
+    REQUIRE(openLevels(s) == std::vector<std::string>{"critical"});
+    s.notified.clear();
+
+    traffic(s, DeviceLoad{.rx1 = 1, .tx1 = 0}, 16);
+
+    CHECK(openLevels(s).empty());
+    CHECK(s.changed.empty());
+    REQUIRE(s.notified.size() == 1);
+    CHECK(s.notified[0].resolved.has_value());
+    CHECK(s.notified[0].closure == Closure::kRecovered);
+    CHECK(s.notified[0].peak == Severity::kCritical);
 }
 
 TEST_CASE("a device that is not in the sample had no traffic", "[load_rules]") {
@@ -432,6 +478,47 @@ TEST_CASE("after a restart a lower level that settles first does not resolve a h
     }
     CHECK(openLevels(s) == std::vector<std::string>{"warning"});
     CHECK(s.notified.empty());
+}
+
+TEST_CASE("after a restart a level that settled higher changes the loaded alert", "[load_rules]") {
+    Scenario s;
+    addDevices(s);
+    {
+        Rules rules(s, threeLevels());
+        traffic(s, DeviceLoad{.rx1 = 60}, 16);
+        REQUIRE(openLevels(s) == std::vector<std::string>{"warning"});
+    }
+
+    s.restart();
+    Rules rules(s, threeLevels());
+    traffic(s, DeviceLoad{.rx1 = 95}, 16);
+
+    CHECK(openLevels(s) == std::vector<std::string>{"critical"});
+    CHECK(s.core->alerts.alerts().size() == 1);
+    CHECK(s.notified.empty());
+    CHECK(s.changed.size() == 1);
+    CHECK(openTraffic(s).peak == Severity::kCritical);
+}
+
+TEST_CASE("after a restart a loaded critical alert changes to the warning level that settles",
+          "[load_rules]") {
+    Scenario s;
+    addDevices(s);
+    {
+        Rules rules(s, threeLevels());
+        traffic(s, DeviceLoad{.rx1 = 95}, 16);
+        REQUIRE(openLevels(s) == std::vector<std::string>{"critical"});
+    }
+
+    s.restart();
+    Rules rules(s, threeLevels());
+    traffic(s, DeviceLoad{.rx1 = 60}, 16);
+
+    CHECK(openLevels(s) == std::vector<std::string>{"warning"});
+    CHECK(s.notified.empty());
+    REQUIRE(s.changed.size() == 1);
+    CHECK(s.changed[0].severity == Severity::kWarning);
+    CHECK(s.changed[0].peak == Severity::kCritical);
 }
 
 TEST_CASE("at most 256 devices are followed and an entry is dropped once all levels are off",

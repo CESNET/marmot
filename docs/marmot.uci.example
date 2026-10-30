@@ -184,13 +184,14 @@
 	#option wan_percent '95'
 	#option wan_hold_min '30'  # Default: hold_min.
 	# A device downloads or uploads at or above a threshold in Mbit/s (from 1 to 100000, not set
-	# by default, a level and direction without one are off). There are three levels, and only
-	# the highest one that held is open, as an alert with the severity of the level (a rise
-	# replaces the lower alert). This is the rate of the device from conntrack, all the routed
-	# traffic of it, not only what goes through the WAN. There is no enable flag, with no
-	# threshold the rule does nothing. The same six values can be set for one device in the LuCI
-	# device detail (`device_set`), and then replace these for that device. To silence one
-	# device, add an ignore rule for the alert type `device_traffic` and the device.
+	# by default, a level and direction without one are off). There are three levels, and a
+	# device has one alert whose severity follows the level that holds (a rise or a fall changes
+	# it and sends a message, it does not open another alert). This is the rate of the device
+	# from conntrack, all the routed traffic of it, not only what goes through the WAN. There is
+	# no enable flag, with no threshold the rule does nothing. The same six values can be set for
+	# one device in the LuCI device detail (`device_set`), and then replace these for that
+	# device. To silence one device, add an ignore rule for the alert type `device_traffic` and
+	# the device.
 	#option device_download_info_mbps '50'
 	#option device_download_warning_mbps '100'
 	#option device_download_critical_mbps '300'

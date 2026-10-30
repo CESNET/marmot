@@ -97,6 +97,7 @@ class Scenario {
             [&](uint64_t, const Alert& alert) { alerts.push_back(alert); });
 
         notified.clear();
+        changed.clear();
         events.reset();
         core.reset();
         start();
@@ -125,6 +126,7 @@ class Scenario {
     ManualClock clock;                      ///< Starts unsynced, like a router after boot.
     ManualTimerFactory timers{clock};       ///< Runs the Core's housekeeping.
     std::vector<Alert> notified;            ///< What the sinks were handed, as it was then.
+    std::vector<Alert> changed;             ///< The alerts handed over for a change of severity.
     std::unique_ptr<Core> core;             ///< The system under test.
     std::unique_ptr<EventRecorder> events;  ///< Domain events since the last clear().
 
@@ -133,7 +135,10 @@ class Scenario {
     void start() {
         core = std::make_unique<Core>(
             clock, timers, Limits{.max_devices = max_devices_, .max_annotations = max_devices_ / 2},
-            [this](const Alert& alert, AlertEvent) { notified.push_back(alert); }, countingIds());
+            [this](const Alert& alert, AlertEvent event) {
+                (event == AlertEvent::kChanged ? changed : notified).push_back(alert);
+            },
+            countingIds());
         events = std::make_unique<EventRecorder>(core->bus);
     }
 

@@ -8,7 +8,7 @@ const PROBLEMS_SHOWN = 10;
 /* Returns the cells of an alert. The text comes from the network, so it is only set as text. */
 function alertCells(alert, withState) {
     const cells = [
-        E('span', { 'class': 'label' }, [ common.orDash(alert.severity) ]),
+        common.severityLabel(alert),
         common.typeLabel(alert.alert_type),
         common.orDash(alert.summary),
         common.formatTime(alert.first)

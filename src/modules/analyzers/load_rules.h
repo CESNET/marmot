@@ -44,9 +44,9 @@ namespace marmot {
 ///   annotation, each of which replaces the global one and falls back to it if not set. There is
 ///   no enable flag, with no threshold the rule does nothing, and an ignore rule on a device
 ///   silences it. Each level holds for `device_traffic_hold_min` (default: the hold time of the
-///   configuration). Only the highest level that has settled is open, as an alert with the key
-///   `info`, `warning` or `critical` and the severity of the level, so a rise resolves the lower
-///   alert and opens the higher one. A device that is not in a sample had no traffic.
+///   configuration). A device has one alert, whose severity is the highest level that has
+///   settled. A rise or a fall of the level changes the severity of the open alert, and the alert
+///   remembers the highest one it reached. A device that is not in a sample had no traffic.
 ///
 /// The Wi-Fi rule reads the RadioSample of the source `wifi`.
 /// - `wifi_channel_overloaded`: the channel of a radio is busy for `wifi_busy_percent` (default
@@ -119,8 +119,9 @@ class LoadRules final : public Module {
     void onTraffic(const TrafficSample& sample);
     /// Takes the rates @p rx and @p tx of the device @p mac for the traffic rule.
     void checkDevice(const MacAddr& mac, double rx, double tx);
-    /// Reports the highest settled level of @p entry as active and the others as not, on every
-    /// sample. Does nothing while a level above the active one is still unknown. @p before is the
+    /// Reports the alert of the device with the severity of the highest settled level of @p entry,
+    /// or as not active if there is none, on every sample. Does nothing while a level above the
+    /// active one is still unknown. @p before is the
     /// active level before this sample.
     void reportDevice(const MacAddr& mac, const TrafficEntry& entry, double rx, double tx,
                       const TrafficMbps& mbps, std::optional<size_t> before);

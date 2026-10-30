@@ -526,6 +526,23 @@ TEST_CASE("the times of an alert survive and its hold does not", "[serialize]") 
     CHECK_FALSE(restored.resolving_since.has_value());
 }
 
+TEST_CASE("the peak of an alert survives, and a missing one is the severity", "[serialize]") {
+    const Fixture f;
+    Alert alert;
+    alert.id = 1;
+    alert.subject = Subject{};
+    alert.severity = Severity::kWarning;
+    alert.peak = Severity::kCritical;
+    BlobBuilder out;
+    toBlob(alert, f.clock, out);
+    CHECK(out.toJson().find(R"("peak":"critical")") != std::string::npos);
+    CHECK(alertOf(out, f).peak == Severity::kCritical);
+
+    const BlobBuilder without = json(R"({"id":1,"alert_type":"scan","severity":"warning",)"
+                                     R"("subject":{"kind":"none"}})");
+    CHECK(alertOf(without, f).peak == Severity::kWarning);
+}
+
 TEST_CASE("an open alert has no resolution", "[serialize]") {
     const Fixture f;
     Alert alert;

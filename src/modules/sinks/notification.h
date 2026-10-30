@@ -16,6 +16,7 @@ namespace marmot {
 enum class NotificationKind : uint8_t {
     kFiring,    ///< An alert opened or a one-off alert happened.
     kResolved,  ///< The condition of an alert ended.
+    kChanged,   ///< The severity of an open alert changed.
     kTest,      ///< The user asked for a test message.
 };
 
@@ -25,11 +26,12 @@ struct Notification {
     std::string title;                                  ///< Short name of what happened.
     std::string summary;                                ///< One line for people.
     Severity severity = Severity::kInfo;                ///< How serious it is.
-    std::string type;                                   ///< The name of the alert type.
-    std::string subject;                                ///< What it is about, for people.
-    Details details;                                    ///< More lines for people, in order.
-    std::optional<Clock::WallTime> time;                ///< When, if the wall time is usable.
-    std::string router;                                 ///< The name of this router.
+    Severity peak = Severity::kInfo;  ///< How serious the alert got, what the channels filter by.
+    std::string type;                 ///< The name of the alert type.
+    std::string subject;              ///< What it is about, for people.
+    Details details;                  ///< More lines for people, in order.
+    std::optional<Clock::WallTime> time;  ///< When, if the wall time is usable.
+    std::string router;                   ///< The name of this router.
 };
 
 /// Returns the title of @p type: its name with spaces and a capital, such as `New device`.
@@ -41,9 +43,10 @@ std::string describeSubject(const Subject& subject, const Inventory& inventory);
 
 /// Builds the notification for @p alert and the @p event that is sent.
 ///
-/// A resolution has no details, and a summary that tells how the alert closed and how long it
-/// lasted, because the old summary describes the problem and no longer the state.
-/// The time is that of the alert, as wall time if @p core says that the wall time is usable.
+/// A change carries the new summary and details. A resolution has no details, and a summary that
+/// tells how the alert closed and how long it lasted, because the old summary describes the problem
+/// and no longer the state. The time is that of the alert, as wall time if @p core says that the
+/// wall time is usable.
 Notification makeNotification(const Alert& alert, AlertEvent event, const Core& core,
                               const Clock& clock, const std::string& router);
 

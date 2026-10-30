@@ -447,6 +447,7 @@ void toBlob(const Alert& alert, const Clock& clock, BlobBuilder& out) {
     out.addInt64("id", static_cast<int64_t>(alert.id));
     out.addString("alert_type", alertTypeInfo(alert.type).name);
     out.addString("severity", severityName(alert.severity));
+    out.addString("peak", severityName(alert.peak));
     {
         const auto subject = out.openTable("subject");
         toBlob(alert.subject, out);
@@ -485,6 +486,7 @@ std::optional<Alert> alertFromBlob(const BlobView& in, const LoadTimes& times) {
     alert.subject = *subject;
     alert.severity =
         severityFromName(getString(in, "severity")).value_or(alertTypeInfo(*type).severity);
+    alert.peak = severityFromName(getString(in, "peak")).value_or(alert.severity);
     alert.key = getString(in, "key");
     if (alert.key.size() > AlertManager::kMaxKeyBytes) {
         return std::nullopt;

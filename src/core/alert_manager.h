@@ -47,14 +47,17 @@ enum class Closure : uint8_t {
 enum class AlertEvent : uint8_t {
     kOpened,    ///< The alert opened, or a one-off alert happened.
     kResolved,  ///< The condition alert closed, @c closure tells how.
+    kChanged,   ///< The severity of an open condition alert changed.
 };
 
 /// A problem or an event worth the user's attention.
 struct Alert {
     uint64_t id = 0;  ///< Identifies the alert, random and unique in the history.
     AlertType type = AlertType::kNewDevice;  ///< What happened.
-    Severity severity = Severity::kInfo;     ///< From the type, or from set(), when it opens.
-    Subject subject;                         ///< What it is about, within subjectWithinBounds().
+    /// The current severity: from the type or set(), changed by a fold with another one.
+    Severity severity = Severity::kInfo;
+    Severity peak = Severity::kInfo;  ///< The highest severity that the alert reached.
+    Subject subject;                  ///< What it is about, within subjectWithinBounds().
     /// Tells apart several alerts of a subject, at most AlertManager::kMaxKeyBytes.
     std::string key;
     std::string summary;  ///< One line for people (may be empty).
@@ -116,8 +119,8 @@ class AlertManager {
     /// Creates an empty manager.
     /// @param clock Source of the alert times.
     /// @param notify Hands alerts to the sinks: called when an alert opens and when it closes
-    /// (the event tells which), not for folds, holds, acknowledgements and the resolution of a
-    /// restored alert.
+    /// (the event tells which) and when its severity changes, not for folds, holds,
+    /// acknowledgements and the resolution of a restored alert.
     /// @param max_alerts Size of the history, at least 1.
     /// @param ids Source of the alert ids. A number that is already in the history is not used,
     /// the next one is taken.
@@ -139,11 +142,15 @@ class AlertManager {
     /// window is zero or the type is sustained (AlertTypeInfo::sustained), else puts its resolution
     /// on hold, and expire() resolves it after the window.
     ///
-    /// The @p summary and @p details are used only when a new alert opens, a fold keeps the
-    /// content of the open alert, and they are ignored when inactive. Like for fire(), they may
+    /// The @p summary and @p details are used only when a new alert opens or the severity of an
+    /// open one changes, and they are ignored when inactive. Like for fire(), they may
     /// include text from the network and are cut to the limits above. A new alert gets the
-    /// severity @p severity if there is one, else the default severity of the type. A fold keeps
-    /// the severity of the open alert.
+    /// severity @p severity if there is one, else the default severity of the type.
+    ///
+    /// A fold with a @p severity other than the open alert's (higher or lower) changes the
+    /// severity, replaces the summary and the details (cut to the limits above), raises the peak
+    /// and notifies with AlertEvent::kChanged, so one alert follows a condition with levels. A
+    /// fold without a severity, or with the same one, keeps the content and sends nothing.
     void set(AlertType type, const Subject& subject, std::string_view key, bool active,
              std::string summary = {}, Details details = {},
              std::optional<Severity> severity = std::nullopt);

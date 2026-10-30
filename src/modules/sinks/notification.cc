@@ -60,6 +60,19 @@ std::string durationText(Duration duration) {
            (minutes == 0 ? "" : " " + std::to_string(minutes) + " min");
 }
 
+/// Returns when the @p event of @p alert happened.
+TimePoint eventTime(const Alert& alert, AlertEvent event) {
+    switch (event) {
+        case AlertEvent::kOpened:
+            return alert.first;
+        case AlertEvent::kResolved:
+            return alert.resolved.value_or(alert.first);
+        case AlertEvent::kChanged:
+            return alert.last;
+    }
+    std::unreachable();
+}
+
 /// Returns the summary of the resolution of @p alert.
 std::string resolutionSummary(const Alert& alert) {
     const std::string lasted = durationText(alert.resolved.value_or(alert.first) - alert.first);
@@ -97,14 +110,16 @@ Notification makeNotification(const Alert& alert, AlertEvent event, const Core& 
         notification.kind = NotificationKind::kResolved;
         notification.summary = resolutionSummary(alert);
     } else {
-        notification.kind = NotificationKind::kFiring;
+        notification.kind =
+            event == AlertEvent::kChanged ? NotificationKind::kChanged : NotificationKind::kFiring;
         notification.summary = alert.summary.empty() ? notification.title : alert.summary;
         notification.details = alert.details;
     }
     notification.severity = alert.severity;
+    notification.peak = alert.peak;
     notification.type = std::string(alertTypeInfo(alert.type).name);
     notification.subject = describeSubject(alert.subject, core.inventory);
-    notification.time = wallTimeOf(alert.resolved.value_or(alert.first), core, clock);
+    notification.time = wallTimeOf(eventTime(alert, event), core, clock);
     notification.router = router;
     return notification;
 }
@@ -115,6 +130,7 @@ Notification makeTestNotification(const Core& core, const Clock& clock, const st
     notification.title = "Test notification";
     notification.summary = "This is a test message from Marmot.";
     notification.severity = Severity::kInfo;
+    notification.peak = Severity::kInfo;
     notification.type = "test";
     notification.time = wallTimeOf(clock.monotonicNow(), core, clock);
     notification.router = router;

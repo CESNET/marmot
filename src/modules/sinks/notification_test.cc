@@ -132,6 +132,30 @@ TEST_CASE("the duration of a resolution is in whole minutes and hours", "[notifi
     CHECK(resolutionOf(f, seconds{20}, Closure::kRecovered).summary == "Resolved after 0 min");
 }
 
+TEST_CASE("a change carries the new text and the peak", "[notification]") {
+    Fixture f;
+    Alert alert;
+    alert.type = AlertType::kDeviceTraffic;
+    alert.severity = Severity::kWarning;
+    alert.peak = Severity::kCritical;
+    alert.summary = "phone downloads at 60 Mbit/s";
+    alert.details = {{"rate", "60"}};
+    alert.first = f.clock.monotonicNow();
+    f.clock.advance(seconds{30});
+    alert.last = f.clock.monotonicNow();
+    f.core.onWallTimeUsable();
+
+    const Notification changed =
+        makeNotification(alert, AlertEvent::kChanged, f.core, f.clock, "r");
+
+    CHECK(changed.kind == NotificationKind::kChanged);
+    CHECK(changed.summary == "phone downloads at 60 Mbit/s");
+    CHECK(changed.details.size() == 1);
+    CHECK(changed.severity == Severity::kWarning);
+    CHECK(changed.peak == Severity::kCritical);
+    CHECK(changed.time == f.clock.wallNow());
+}
+
 TEST_CASE("an alert without a summary is named by its title", "[notification]") {
     Fixture f;
     Alert alert;

@@ -249,6 +249,56 @@ TEST_CASE("a loaded error_rate alert is folded while the errors last and resolve
     CHECK(openCount(s, AlertType::kErrorRate) == 0);
 }
 
+TEST_CASE("an error_rate alert stays open while the counters are not refreshed", "[link_rules]") {
+    Scenario s;
+    Rules rules(s);
+    Tally total;
+    steps(s, 20, Tally{.errors = 20, .packets = 1000}, total);
+    REQUIRE(openCount(s, AlertType::kErrorRate) == 1);
+
+    // The source stops, the ticks go on for longer than the hold.
+    s.advance(minutes{40});
+    CHECK(openCount(s, AlertType::kErrorRate) == 1);
+
+    // The first fresh look only sets the baseline, then the full hold must pass.
+    steps(s, 16, Tally{.errors = 0, .packets = 1000}, total);
+    REQUIRE(s.core->alerts.find(1) != nullptr);
+    CHECK_FALSE(s.core->alerts.find(1)->resolving_since.has_value());
+    steps(s, 1, Tally{.errors = 0, .packets = 1000}, total);
+    CHECK(s.core->alerts.find(1)->resolving_since.has_value());
+    steps(s, 12, Tally{.errors = 0, .packets = 1000}, total);
+    CHECK(openCount(s, AlertType::kErrorRate) == 0);
+}
+
+TEST_CASE("a short gap between observations keeps the baseline, a long one drops it",
+          "[link_rules]") {
+    const ModuleConfig config{.options = {{"error_hold_min", {"1"}}}};
+    const Tally healthy{.errors = 0, .packets = 1000};
+    const Tally faulty{.errors = 20, .packets = 1000};
+    {
+        Scenario s;
+        Rules rules(s, config);
+        Tally total;
+        steps(s, 4, healthy, total);
+        // Two ticks without an observation, the third finds the errors of the whole gap.
+        s.advance(minutes{2});
+        steps(s, 2, faulty, total);
+        CHECK(openCount(s, AlertType::kErrorRate) == 1);
+    }
+    {
+        Scenario s;
+        Rules rules(s, config);
+        Tally total;
+        steps(s, 4, healthy, total);
+        // Four ticks without an observation, the first one after it only sets the baseline.
+        s.advance(minutes{3});
+        steps(s, 2, faulty, total);
+        CHECK(openCount(s, AlertType::kErrorRate) == 0);
+        steps(s, 1, faulty, total);
+        CHECK(openCount(s, AlertType::kErrorRate) == 1);
+    }
+}
+
 /// Reports the interface `wan` on the device `eth1`.
 void wan(Scenario& s, bool up) {
     s.core->inventory.interfaceState(InterfaceState{

@@ -259,9 +259,16 @@ void LinkRules::tick() {
     }
     ports.forEach([&](const PortRef& ref, const Port& port) {
         ErrorState& state = errors_.try_emplace(ref, error_hold_, kMaxTickGap).first->second;
-        const std::optional<Counters64> before = state.last;
+        // Counters that were not refreshed since the previous tick say nothing, the alert stays.
+        if (state.seen == port.last_seen) {
+            return;
+        }
+        // After a gap in the observations the baseline is dropped, as at the first look.
+        const bool gap = state.seen && port.last_seen - *state.seen > kMaxTickGap;
+        const std::optional<Counters64> before = gap ? std::nullopt : state.last;
         state.last = port.counters;
-        // The first look at a port, and a counter that went back, only set the baseline.
+        state.seen = port.last_seen;
+        // The first look at a port, a gap and a counter that went back only set the baseline.
         if (!before || errorsOf(port.counters) < errorsOf(*before) ||
             packetsOf(port.counters) < packetsOf(*before)) {
             return;

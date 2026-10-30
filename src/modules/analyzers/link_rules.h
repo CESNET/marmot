@@ -31,6 +31,9 @@ namespace marmot {
 /// - `error_rate`: a port counts errors on `error_percent` (default 1, from 1 to 100) of its
 ///   packets and at least 10 errors per minute, held for `error_hold_min` (default: the hold time
 ///   of the configuration).
+///   Only counters that were refreshed since the previous tick count. While the source is silent
+///   the alert stays as it is, and after a gap of more than three minutes the counters only set
+///   a new baseline.
 /// - `wan_down`: the WAN interface is down or its device has no carrier. It is the network of the
 ///   main option `wan_interface` (default `wan`), and the alert is about that network. When the
 ///   option changes, the alert of the old interface is resolved.
@@ -62,7 +65,8 @@ class LinkRules final : public Module {
         /// @p max_gap apart.
         explicit ErrorState(Duration hold, Duration max_gap) : sustained(hold, max_gap) {}
 
-        std::optional<Counters64> last;  ///< Counters at the previous tick.
+        std::optional<Counters64> last;  ///< Counters at the previous observation.
+        std::optional<TimePoint> seen;   ///< When the port was last seen at that observation.
         Sustained sustained;             ///< Holds the raw level of the rate.
     };
 

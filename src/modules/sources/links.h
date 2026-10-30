@@ -92,6 +92,13 @@ struct LinksPaths {
 /// say, and they are reported again when they change. A removed link is ignored: the Inventory
 /// ages its port out.
 ///
+/// It also publishes the WanSample for the L3 device of the interface that the option
+/// `wan_interface` names (netifd tells the device, which may be no router port, such as
+/// `pppoe-wan`): at the end of every complete dump, the rate since the previous complete dump.
+/// There is none if the device is unknown, was not in either dump, is another netdev than before
+/// (another name or index, as after a reconnect) or has counters that went back. The next dump then
+/// starts afresh. Only that one interface counts, there is no sum over several WANs.
+///
 /// For each router port it keeps the series `<netdev>/rx` and `<netdev>/tx`, the bytes per second
 /// between two dumps, for an hour at 10 s and for a day at 5 min. A port that leaves board.json
 /// loses its series.
@@ -133,6 +140,15 @@ class LinksSource final : public Module {
         uint64_t generation = 0;  ///< The dump that last reported it.
     };
 
+    /// The counters of the L3 device of the WAN as one dump reported them.
+    struct WanCounters {
+        uint32_t ifindex = 0;   ///< Index of the device.
+        std::string name;       ///< Name of the device.
+        TimePoint time;         ///< When the counters were read.
+        uint64_t rx_bytes = 0;  ///< Received bytes.
+        uint64_t tx_bytes = 0;  ///< Sent bytes.
+    };
+
     /// The traffic of a router port, as it was when the last dump reported it.
     struct Traffic {
         TimePoint time;         ///< When the counters were read.
@@ -166,6 +182,11 @@ class LinksSource final : public Module {
     void reportPort(const LinkObservation& link);
     /// Adds the bytes per second since the last dump to the series of the port @p netdev.
     void addRates(const std::string& netdev, const Counters64& counters);
+    /// Remembers the counters of @p link if it is the L3 device of the WAN, in a dump reply.
+    void noteWan(const LinkObservation& link);
+    /// Publishes the WanSample at the end of a dump, if the dump was @p complete and the last
+    /// complete one had the same device, and keeps the counters of this dump for the next.
+    void endWanDump(bool complete);
     /// Reports the interfaces again if the members of one changed.
     void refreshMembers();
     /// Returns the netdevs whose master is the netdev @p device, sorted.
@@ -187,6 +208,9 @@ class LinksSource final : public Module {
     uint64_t dump_damaged_ = 0;     ///< The damaged datagrams of the socket when the dump started.
     uint64_t generation_ = 0;       ///< Counts the dumps.
     std::map<uint32_t, Netdev> netdevs_;         ///< The netdevs by index, at most kMaxNetdevs.
+    std::string wan_interface_ = "wan";          ///< The network of the WAN, from the ModuleConfig.
+    std::optional<WanCounters> wan_now_;         ///< The WAN device in the running dump.
+    std::optional<WanCounters> wan_before_;      ///< The WAN device in the last complete dump.
     std::vector<std::string> ports_;             ///< The router ports of the last board.json.
     std::map<std::string, PortSeries> traffic_;  ///< The series of the router ports, by netdev.
     std::vector<InterfaceState> interfaces_;     ///< The networks of the last reply of netifd.

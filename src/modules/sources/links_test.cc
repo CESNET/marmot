@@ -27,6 +27,8 @@
 #include "core/address.h"
 #include "core/alert_manager.h"
 #include "core/core.h"
+#include "core/event_bus.h"
+#include "core/events.h"
 #include "core/inventory.h"
 #include "core/inventory_types.h"
 #include "core/link_state.h"
@@ -1148,6 +1150,112 @@ TEST_CASE("only the ports of the board have series, and a port that leaves loses
     CHECK(env.source.series("lan1/rx") == nullptr);
     env.source.stop();
     CHECK(env.source.seriesIds().empty());
+}
+
+/// Collects the WanSample events of a Core.
+struct WanSamples {
+    /// Subscribes to the bus of @p env.
+    explicit WanSamples(Env& env)
+        : subscription(env.core.bus.subscribe<WanSample>(
+              [this](const WanSample& sample) { samples.push_back(sample); })) {}
+
+    std::vector<WanSample> samples;  ///< What was published.
+    Subscription subscription;       ///< Keeps the subscription alive.
+};
+
+/// Runs a whole dump, ten seconds after the last, that reports the netdev @p link (and ends with
+/// the flags @p flags).
+void wanDump(Env& env, const Link& link, uint16_t flags = 0) {
+    env.timers.advance(LinksSource::kDumpInterval);
+    feedLink(env, link);
+    LinksSourceTest::feed(env.source, NLMSG_DONE, {}, flags);
+}
+
+/// Returns the netdev `eth1`, the device of the interface `wan` of kDump, with the counters.
+Link wanLink(uint64_t rx_bytes, uint64_t tx_bytes, int32_t ifindex = 21) {
+    return Link{.ifindex = ifindex, .name = "eth1", .rx_bytes = rx_bytes, .tx_bytes = tx_bytes};
+}
+
+TEST_CASE("the rate of the WAN device is published at the end of a complete dump", "[links]") {
+    Env env;
+    startWithLan(env);
+    const WanSamples wan(env);
+
+    // The first dump with the device has nothing to compare with.
+    wanDump(env, wanLink(1000, 2000));
+    CHECK(wan.samples.empty());
+    wanDump(env, wanLink(11000, 2500));
+    REQUIRE(wan.samples.size() == 1);
+    CHECK(wan.samples[0].rx_bytes_per_s == 1000);
+    CHECK(wan.samples[0].tx_bytes_per_s == 50);
+
+    // The device is no router port, and other netdevs make no sample.
+    CHECK(env.source.series("eth1/rx") == nullptr);
+    wanDump(env, Link{.ifindex = 22, .name = "lan1", .rx_bytes = 1});
+    CHECK(wan.samples.size() == 1);
+}
+
+TEST_CASE("an event of the kernel does not count for the WAN rate", "[links]") {
+    Env env;
+    startWithLan(env);
+    const WanSamples wan(env);
+    wanDump(env, wanLink(1000, 0));
+    env.timers.advance(LinksSource::kDumpInterval);
+    LinksSourceTest::feed(env.source, RTM_NEWLINK, linkPayload(wanLink(900000, 0)), 0, 0);
+    feedLink(env, wanLink(11000, 0));
+    LinksSourceTest::feed(env.source, NLMSG_DONE, {});
+    REQUIRE(wan.samples.size() == 1);
+    CHECK(wan.samples[0].rx_bytes_per_s == 1000);
+}
+
+TEST_CASE("a changed, missing or reset WAN device makes no sample and the next dump starts afresh",
+          "[links]") {
+    Env env;
+    startWithLan(env);
+    const WanSamples wan(env);
+    wanDump(env, wanLink(1000, 1000));
+
+    // Another index, as after a reconnect of PPPoE.
+    wanDump(env, wanLink(2000, 2000, 99));
+    CHECK(wan.samples.empty());
+    // Counters that went back.
+    wanDump(env, wanLink(100, 3000, 99));
+    CHECK(wan.samples.empty());
+    // A dump without the device.
+    wanDump(env, Link{.ifindex = 22, .name = "lan1"});
+    wanDump(env, wanLink(5000, 5000, 99));
+    CHECK(wan.samples.empty());
+    // An incomplete dump neither makes a sample nor serves as the reference.
+    wanDump(env, wanLink(6000, 6000, 99), NLM_F_DUMP_INTR);
+    wanDump(env, wanLink(7000, 7000, 99));
+    CHECK(wan.samples.empty());
+    wanDump(env, wanLink(17000, 7000, 99));
+    REQUIRE(wan.samples.size() == 1);
+    CHECK(wan.samples[0].rx_bytes_per_s == 1000);
+    // The minute of the dumps made the source ask netifd, which answers.
+    test::runFor(milliseconds{200});
+}
+
+TEST_CASE("the WAN device is that of the interface of the option", "[links]") {
+    Env env;
+    env.context.config.wan_interface = "lan";
+    startWithLan(env);
+    const WanSamples wan(env);
+    wanDump(env, wanLink(1000, 1000));
+    wanDump(env, wanLink(2000, 1000));
+    CHECK(wan.samples.empty());
+    wanDump(env, Link{.ifindex = 1001, .name = "br-lan", .rx_bytes = 100});
+    wanDump(env, Link{.ifindex = 1001, .name = "br-lan", .rx_bytes = 10100});
+    REQUIRE(wan.samples.size() == 1);
+    CHECK(wan.samples[0].rx_bytes_per_s == 1000);
+
+    // A reload to another interface starts afresh.
+    env.source.reload(ModuleConfig{.options = {}, .wan_interface = "wan"});
+    wanDump(env, wanLink(1000, 1000));
+    CHECK(wan.samples.size() == 1);
+    wanDump(env, wanLink(2000, 1000));
+    CHECK(wan.samples.size() == 2);
+    test::runFor(milliseconds{200});
 }
 
 }  // namespace

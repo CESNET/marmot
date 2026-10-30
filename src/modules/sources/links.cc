@@ -26,6 +26,8 @@
 #include "core/address.h"
 #include "core/clock.h"
 #include "core/core.h"
+#include "core/event_bus.h"
+#include "core/events.h"
 #include "core/inventory.h"
 #include "core/inventory_types.h"
 #include "core/link_state.h"
@@ -239,6 +241,7 @@ std::expected<void, std::string> LinksSource::start(Context& context) {
         return std::unexpected(socket.error());
     }
     context_ = &context;
+    wan_interface_ = context.config.wan_interface;
     socket_ = std::move(*socket);
     status_.state = ModuleState::kRunning;
     timer_ = context.timers.create([this] { poll(); });
@@ -248,7 +251,7 @@ std::expected<void, std::string> LinksSource::start(Context& context) {
     return {};
 }
 
-void LinksSource::reload(const ModuleConfig& /*config*/) {}
+void LinksSource::reload(const ModuleConfig& config) { wan_interface_ = config.wan_interface; }
 
 void LinksSource::stop() {
     dump_timer_.reset();
@@ -257,6 +260,8 @@ void LinksSource::stop() {
     socket_.reset();
     dumping_ = false;
     dump_again_ = false;
+    wan_now_.reset();
+    wan_before_.reset();
     netdevs_.clear();
     ports_.clear();
     traffic_.clear();
@@ -372,6 +377,7 @@ void LinksSource::dump() {
     netlink_message_.clear();
     dump_again_ = false;
     dump_incomplete_ = false;
+    wan_now_.reset();
     dump_damaged_ = socket_->damaged();
     ++status_.counters["dumps"];
     dump_started_ = now;
@@ -414,7 +420,10 @@ void LinksSource::onMessage(const NetlinkMessage& message) {
     if (message.type == NLMSG_DONE) {
         dumping_ = false;
         ++status_.counters["dumps_done"];
-        if (dump_incomplete_ || dumpError(message) < 0 || socket_->damaged() != dump_damaged_) {
+        const bool complete =
+            !dump_incomplete_ && dumpError(message) >= 0 && socket_->damaged() == dump_damaged_;
+        endWanDump(complete);
+        if (!complete) {
             // The dump is not the whole list, so nothing is gone yet. Another one follows soon.
             ++status_.counters["dumps_incomplete"];
             dump_timer_->start(kDumpRetry);
@@ -454,7 +463,38 @@ void LinksSource::onLink(const NetlinkMessage& message) {
             refreshMembers();
         }
     }
+    if (message.seq != 0) {
+        noteWan(*link);
+    }
     reportPort(*link);
+}
+
+void LinksSource::noteWan(const LinkObservation& link) {
+    // The device is what netifd reported last, an interface that is down has none.
+    const auto wan = std::ranges::find(interfaces_, wan_interface_, &InterfaceState::network);
+    if (wan == interfaces_.end() || wan->device != link.name) {
+        return;
+    }
+    wan_now_ = WanCounters{.ifindex = link.ifindex,
+                           .name = link.name,
+                           .time = context_->clock.monotonicNow(),
+                           .rx_bytes = link.counters.rx_bytes,
+                           .tx_bytes = link.counters.tx_bytes};
+}
+
+void LinksSource::endWanDump(bool complete) {
+    const std::optional<WanCounters> now = std::exchange(wan_now_, std::nullopt);
+    const std::optional<WanCounters> before =
+        std::exchange(wan_before_, complete ? now : std::nullopt);
+    if (!complete || !now || !before || before->ifindex != now->ifindex ||
+        before->name != now->name || now->time <= before->time ||
+        now->rx_bytes < before->rx_bytes || now->tx_bytes < before->tx_bytes) {
+        return;
+    }
+    const double seconds = std::chrono::duration<double>(now->time - before->time).count();
+    context_->core.bus.publish(WanSample{
+        .rx_bytes_per_s = static_cast<double>(now->rx_bytes - before->rx_bytes) / seconds,
+        .tx_bytes_per_s = static_cast<double>(now->tx_bytes - before->tx_bytes) / seconds});
 }
 
 void LinksSource::reportPort(const LinkObservation& link) {

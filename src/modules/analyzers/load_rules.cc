@@ -64,9 +64,6 @@ std::expected<void, std::string> LoadRules::start(Context& context) {
         }
     }
     radios_.clear();
-    for (const Alert& alert : openAlerts(context.core.alerts, AlertType::kWifiChannelOverloaded)) {
-        radios_.try_emplace(alert.key, Duration{});
-    }
     applyConfig(context.config);
     wan_ =
         context.core.bus.subscribe<WanSample>([this](const WanSample& sample) { onWan(sample); });
@@ -157,8 +154,9 @@ void LoadRules::onWan(const WanSample& sample) {
         }
         const double percent =
             percentOf(sample.*direction.rate, static_cast<double>(direction.bytes_per_s));
-        const std::optional<bool> level =
+        const std::optional<bool> changed =
             direction.sustained.update(percent >= static_cast<double>(wan_percent_), now);
+        const std::optional<bool> level = direction.sustained.level();
         if (!level) {
             continue;
         }
@@ -168,7 +166,7 @@ void LoadRules::onWan(const WanSample& sample) {
             "WAN " + std::string(direction.name) + " is at " + whole(percent) + " % of " + speed +
                 " Mbit/s",
             {{"direction", std::string(direction.name)}, {"percent", whole(percent)}});
-        if (*level) {
+        if (changed == true) {
             ++status_.counters["alerts"];
             status_.last_data = now;
         }
@@ -222,18 +220,12 @@ void LoadRules::checkDevice(const MacAddr& mac, double rx, double tx) {
     TrafficEntry& entry = found->second;
     const TimePoint now = context_->clock.monotonicNow();
     const std::optional<size_t> before = activeLevel(entry);
-    bool changed = false;
     for (size_t level = 0; level < kLevels; ++level) {
-        if (const std::optional<bool> settled = entry.levels[level].update(raw[level], now)) {
-            entry.settled[level] = settled;
-            changed = true;
-        }
+        entry.levels[level].update(raw[level], now);
     }
-    if (changed) {
-        reportDevice(mac, entry, rx, tx, mbps, before);
-    }
+    reportDevice(mac, entry, rx, tx, mbps, before);
     const bool all_off = std::ranges::all_of(
-        entry.settled, [](const std::optional<bool>& settled) { return settled == false; });
+        entry.levels, [](const Sustained& level) { return level.level() == false; });
     if (all_off && !any_raw) {
         devices_.erase(found);
     }
@@ -242,7 +234,7 @@ void LoadRules::checkDevice(const MacAddr& mac, double rx, double tx) {
 std::optional<size_t> LoadRules::activeLevel(const TrafficEntry& entry) {
     std::optional<size_t> active;
     for (size_t level = 0; level < kLevels; ++level) {
-        if (entry.settled[level] == true) {
+        if (entry.levels[level].level() == true) {
             active = level;
         }
     }
@@ -256,7 +248,7 @@ void LoadRules::reportDevice(const MacAddr& mac, const TrafficEntry& entry, doub
     // A level above the active one that is not known yet may be the one that an alert of the last
     // run is open for, so nothing is decided until it settles.
     for (size_t level = active ? *active + 1 : 0; level < kLevels; ++level) {
-        if (!entry.settled[level]) {
+        if (!entry.levels[level].level()) {
             return;
         }
     }
@@ -300,8 +292,9 @@ void LoadRules::onRadio(const RadioSample& sample) {
         entry = radios_.try_emplace(sample.phy, wifi_hold_).first;
     }
     const TimePoint now = context_->clock.monotonicNow();
-    const std::optional<bool> level =
+    const std::optional<bool> changed =
         entry->second.update(sample.busy_percent >= static_cast<double>(busy_percent_), now);
+    const std::optional<bool> level = entry->second.level();
     if (!level) {
         return;
     }
@@ -310,7 +303,7 @@ void LoadRules::onRadio(const RadioSample& sample) {
                               "The Wi-Fi channel of " + sample.phy + " is busy " +
                                   whole(sample.busy_percent) + " % of the time",
                               {{"phy", sample.phy}, {"busy", whole(sample.busy_percent)}});
-    if (*level) {
+    if (changed == true) {
         ++status_.counters["alerts"];
         status_.last_data = now;
     }

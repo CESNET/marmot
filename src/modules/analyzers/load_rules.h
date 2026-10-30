@@ -51,6 +51,8 @@ namespace marmot {
 /// - `wifi_channel_overloaded`: the channel of a radio is busy for `wifi_busy_percent` (default
 ///   90, from 1 to 100) of the time or more. The key of the alert is the radio.
 ///
+/// Each rule reports its settled level on every sample, and nothing while it is unknown.
+///
 /// The other rules have an enable flag in the module options (`wan_saturated_enabled`,
 /// `wifi_enabled`, default 1) and a hold time in minutes (`wan_hold_min`, `wifi_hold_min`, default:
 /// the hold time of the configuration). A disabled rule resolves what it reported.
@@ -96,8 +98,6 @@ class LoadRules final : public Module {
             : levels{Sustained(hold), Sustained(hold), Sustained(hold)} {}
 
         std::array<Sustained, kLevels> levels;  ///< Holds the raw level of each level.
-        /// The settled level of each level, unknown before the first settles.
-        std::array<std::optional<bool>, kLevels> settled;
     };
 
     /// Reads the options and resolves what the disabled rules reported.
@@ -108,9 +108,9 @@ class LoadRules final : public Module {
     void onTraffic(const TrafficSample& sample);
     /// Takes the rates @p rx and @p tx of the device @p mac for the traffic rule.
     void checkDevice(const MacAddr& mac, double rx, double tx);
-    /// Opens the alert of the highest settled level of @p entry and resolves the others.
-    /// Does nothing while a level above the active one is still unknown. @p before is the active
-    /// level before the change.
+    /// Reports the highest settled level of @p entry as active and the others as not, on every
+    /// sample. Does nothing while a level above the active one is still unknown. @p before is the
+    /// active level before this sample.
     void reportDevice(const MacAddr& mac, const TrafficEntry& entry, double rx, double tx,
                       const TrafficMbps& mbps, std::optional<size_t> before);
     /// Returns the highest level of @p entry that settled on, if any.

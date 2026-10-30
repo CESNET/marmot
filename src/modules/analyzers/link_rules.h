@@ -6,6 +6,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -34,6 +35,10 @@ namespace marmot {
 ///   main option `wan_interface` (default `wan`), and the alert is about that network. When the
 ///   option changes, the alert of the old interface is resolved.
 /// - `device_moved`: a device appeared on another wired port.
+///
+/// The conditions (`port_down`, `error_rate`, `wan_down`) are reported on every evaluation, the
+/// level that holds as active and the one that does not as cleared, and nothing while the level
+/// is unknown. The tick reports the ports that are down and the WAN again every minute.
 ///
 /// Each rule has an enable flag in the module options (`port_down_enabled`,
 /// `speed_changed_enabled`, `error_rate_enabled`, `wan_down_enabled`, `device_moved_enabled`,
@@ -68,9 +73,12 @@ class LinkRules final : public Module {
     void onInterfaceChanged(const InterfaceChanged& change);
     /// Handles the change of the port of a device.
     void onAttachmentChanged(const AttachmentChanged& change);
-    /// Reports the state of the WAN if it changed since the last report.
+    /// Reports the state of the WAN, if it is known.
     void checkWan();
-    /// Looks at the error counters once a minute, and arms the timer again.
+    /// Reports that the port @p port is down.
+    void reportPortDown(const PortRef& port);
+    /// Looks at the error counters once a minute, reports again what is down, and arms the timer
+    /// again.
     void tick();
     /// Counts an alert in the status.
     void countAlert();
@@ -91,8 +99,10 @@ class LinkRules final : public Module {
     std::map<PortRef, uint32_t> speeds_;
     /// The counters and the raw level of each port, pruned by the tick.
     std::map<PortRef, ErrorState> errors_;
+    /// The ports that lost their link and have not got it back, pruned by the tick.
+    std::set<PortRef> down_;
     std::string wan_;               ///< The WAN interface, from the ModuleConfig.
-    std::optional<bool> wan_down_;  ///< What was reported for the WAN, empty before the first.
+    std::optional<bool> wan_down_;  ///< What was last reported for the WAN, to count the changes.
     ModuleStatus status_;           ///< What status() returns, with the counter alerts.
 };
 

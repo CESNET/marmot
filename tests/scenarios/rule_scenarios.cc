@@ -1,4 +1,5 @@
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <string>
@@ -548,6 +549,67 @@ TEST_CASE("the lease rule can be disabled and its grace time set", "[rules]") {
 
     rules.analyzer.reload(ModuleConfig{.options = {{"ip_without_lease_enabled", {"0"}}}});
     keepOnline(s, 2, 7);
+    CHECK_FALSE(unleasedOpen(s));
+}
+
+TEST_CASE("device_gone is reported on every tick and follows the ignore rules", "[rules]") {
+    Scenario s;
+    Rules rules(s);
+    addImportant(s, 2);
+    s.advance(minutes{12});
+    REQUIRE(goneOpen(s, 2));
+    const uint64_t id = s.notified.back().id;
+    s.advance(minutes{5});
+    CHECK(s.core->alerts.find(id)->count == 1);
+    CHECK(s.core->alerts.find(id)->last == s.clock.monotonicNow());
+
+    const auto rule = s.core->alerts.addIgnore(AlertType::kDeviceGone, mac(2));
+    REQUIRE(rule.has_value());
+    CHECK_FALSE(goneOpen(s, 2));
+    s.advance(minutes{3});
+    CHECK_FALSE(goneOpen(s, 2));
+    // The deleted rule lets the next tick open the alert again.
+    s.core->alerts.removeIgnore(rule.value_or(0));
+    s.advance(minutes{1});
+    CHECK(goneOpen(s, 2));
+
+    // The device returns while a rule ignores the alert, so it does not come back.
+    const auto again = s.core->alerts.addIgnore(AlertType::kDeviceGone, mac(2));
+    REQUIRE(again.has_value());
+    s.core->inventory.neighborSeen(mac(2), ip("192.168.1.11"), "br-lan");
+    s.advance(minutes{2});
+    s.core->alerts.removeIgnore(again.value_or(0));
+    s.advance(minutes{3});
+    CHECK_FALSE(goneOpen(s, 2));
+}
+
+TEST_CASE("ip_without_lease is reported on every tick and follows the ignore rules", "[rules]") {
+    Scenario s;
+    Rules rules(s);
+    s.core->onWallTimeUsable();
+    s.core->inventory.neighborSeen(mac(2), ip("192.168.1.11"), "br-lan");
+    keepOnline(s, 2, 32);
+    REQUIRE(unleasedOpen(s));
+    const size_t alerts = s.core->alerts.alerts().size();
+    keepOnline(s, 2, 5);
+    CHECK(s.core->alerts.alerts().size() == alerts);
+
+    const auto rule = s.core->alerts.addIgnore(AlertType::kIpWithoutLease, mac(2));
+    REQUIRE(rule.has_value());
+    CHECK_FALSE(unleasedOpen(s));
+    keepOnline(s, 2, 3);
+    CHECK_FALSE(unleasedOpen(s));
+    s.core->alerts.removeIgnore(rule.value_or(0));
+    keepOnline(s, 2, 2);
+    CHECK(unleasedOpen(s));
+
+    // The device gets a lease while a rule ignores the alert, so it does not come back.
+    const auto again = s.core->alerts.addIgnore(AlertType::kIpWithoutLease, mac(2));
+    REQUIRE(again.has_value());
+    lease(s, 2, hours{2});
+    keepOnline(s, 2, 3);
+    s.core->alerts.removeIgnore(again.value_or(0));
+    keepOnline(s, 2, 3);
     CHECK_FALSE(unleasedOpen(s));
 }
 

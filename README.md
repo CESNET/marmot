@@ -28,7 +28,9 @@ that is down) is one alert that is resolved when it ends, a one-off event (a new
 once. Conditions that can flicker have to hold for `hold_min` minutes (15 by default) before they
 alert and before they resolve. Each rule can be turned off and tuned in the section of its module,
 see [docs/marmot.uci.example](docs/marmot.uci.example). The state survives a restart: an alert that
-is still open stays open and is not sent again.
+is still open stays open and is not sent again. A condition that holds is reported again on every
+sample or every minute, so an ignore rule that is added or deleted applies at the next report. The
+count of an alert grows only when a condition returns inside the hold time of its resolution.
 - `inventory_rules`: new device, important device gone, IP address without a DHCP lease, new open
   TCP port.
 - `link_rules`: port down, link speed changed, error rate on a port, WAN down, device moved to

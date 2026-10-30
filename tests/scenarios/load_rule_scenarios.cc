@@ -1,6 +1,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <utility>
 #include <variant>
@@ -552,6 +553,98 @@ TEST_CASE("disabled rules are silent, resolve on reload and bad options are repo
     CHECK(rules.analyzer.status().message == "ignored options: wifi_busy_percent");
     s.advance(minutes{6});
     CHECK(openCount(s, AlertType::kWanSaturated) == 0);
+}
+
+TEST_CASE("wan_saturated is reported on every dump and follows the ignore rules", "[load_rules]") {
+    Scenario s;
+    Rules rules(s);
+    dumps(s, Load{.rx = 96}, 16);
+    REQUIRE(openCount(s, AlertType::kWanSaturated) == 1);
+    dumps(s, Load{.rx = 96}, 5);
+    CHECK(s.core->alerts.find(1)->count == 1);
+    CHECK(rules.analyzer.status().counters["alerts"] == 1);
+
+    const Subject subject = NetworkName{.name = "wan"};
+    const auto rule = s.core->alerts.addIgnore(AlertType::kWanSaturated, subject);
+    REQUIRE(rule.has_value());
+    dumps(s, Load{.rx = 96}, 2);
+    CHECK(openCount(s, AlertType::kWanSaturated) == 0);
+    // The deleted rule lets the next dump open the alert again.
+    s.core->alerts.removeIgnore(rule.value_or(0));
+    dumps(s, Load{.rx = 96}, 1);
+    CHECK(openCount(s, AlertType::kWanSaturated) == 1);
+    CHECK(rules.analyzer.status().counters["alerts"] == 1);
+
+    // The load falls while a rule ignores the alert, so it does not return.
+    const auto again = s.core->alerts.addIgnore(AlertType::kWanSaturated, subject);
+    REQUIRE(again.has_value());
+    dumps(s, Load{.rx = 1}, 16);
+    s.core->alerts.removeIgnore(again.value_or(0));
+    dumps(s, Load{.rx = 1}, 2);
+    CHECK(openCount(s, AlertType::kWanSaturated) == 0);
+}
+
+TEST_CASE("device_traffic is reported on every sample and follows the ignore rules",
+          "[load_rules]") {
+    Scenario s;
+    addDevices(s);
+    Rules rules(s, downloadAt("50"));
+    traffic(s, DeviceLoad{.rx1 = 60}, 16);
+    REQUIRE(openLevels(s) == std::vector<std::string>{"warning"});
+    traffic(s, DeviceLoad{.rx1 = 60}, 5);
+    CHECK(openTraffic(s).count == 1);
+    CHECK(rules.analyzer.status().counters["alerts"] == 1);
+
+    const auto rule = s.core->alerts.addIgnore(AlertType::kDeviceTraffic, mac(1));
+    REQUIRE(rule.has_value());
+    traffic(s, DeviceLoad{.rx1 = 60}, 2);
+    CHECK(openLevels(s).empty());
+    // The deleted rule lets the next sample open the alert again.
+    s.core->alerts.removeIgnore(rule.value_or(0));
+    traffic(s, DeviceLoad{.rx1 = 60}, 1);
+    CHECK(openLevels(s) == std::vector<std::string>{"warning"});
+    CHECK(rules.analyzer.status().counters["alerts"] == 1);
+
+    // The load falls while a rule ignores the alert, so it does not return.
+    const auto again = s.core->alerts.addIgnore(AlertType::kDeviceTraffic, mac(1));
+    REQUIRE(again.has_value());
+    traffic(s, DeviceLoad{.rx1 = 1}, 16);
+    s.core->alerts.removeIgnore(again.value_or(0));
+    traffic(s, DeviceLoad{.rx1 = 1}, 2);
+    CHECK(openLevels(s).empty());
+}
+
+TEST_CASE("wifi_channel_overloaded is reported on every sample and follows the ignore rules",
+          "[load_rules]") {
+    Scenario s;
+    Rules rules(s, ModuleConfig{});
+    const auto busy = [&](double percent, int count) {
+        for (int i = 0; i < count * 6; ++i) {
+            s.core->bus.publish(RadioSample{.phy = "phy0", .busy_percent = percent});
+            s.advance(std::chrono::seconds{10});
+        }
+    };
+    busy(99, 16);
+    REQUIRE(openCount(s, AlertType::kWifiChannelOverloaded) == 1);
+    busy(99, 5);
+    CHECK(s.core->alerts.find(1)->count == 1);
+
+    const auto rule = s.core->alerts.addIgnore(AlertType::kWifiChannelOverloaded, std::nullopt);
+    REQUIRE(rule.has_value());
+    busy(99, 1);
+    CHECK(openCount(s, AlertType::kWifiChannelOverloaded) == 0);
+    // The deleted rule lets the next sample open the alert again.
+    s.core->alerts.removeIgnore(rule.value_or(0));
+    busy(99, 1);
+    CHECK(openCount(s, AlertType::kWifiChannelOverloaded) == 1);
+
+    // The load falls while a rule ignores the alert, so it does not return.
+    const auto again = s.core->alerts.addIgnore(AlertType::kWifiChannelOverloaded, std::nullopt);
+    REQUIRE(again.has_value());
+    busy(5, 16);
+    s.core->alerts.removeIgnore(again.value_or(0));
+    busy(5, 2);
+    CHECK(openCount(s, AlertType::kWifiChannelOverloaded) == 0);
 }
 
 }  // namespace

@@ -246,7 +246,7 @@ void InventoryRules::checkDevicesGone() {
     Core& core = context_->core;
     for (const auto& [mac, note] : core.inventory.annotations()) {
         const Device* device = core.inventory.device(mac);
-        if (!note.important || device == nullptr || gone_.contains(mac)) {
+        if (!note.important || device == nullptr) {
             continue;
         }
         // An unknown presence decides nothing.
@@ -254,9 +254,10 @@ void InventoryRules::checkDevicesGone() {
             const std::string device_name = core.inventory.displayName(mac);
             core.alerts.set(AlertType::kDeviceGone, mac, "", true, device_name + " is offline",
                             {{"mac", mac.toString()}});
-            gone_.insert(mac);
-            ++status_.counters["alerts"];
-            status_.last_data = context_->clock.monotonicNow();
+            if (gone_.insert(mac).second) {
+                ++status_.counters["alerts"];
+                status_.last_data = context_->clock.monotonicNow();
+            }
         }
     }
     // The device left the Inventory, is online, or is not important any more.
@@ -302,15 +303,17 @@ void InventoryRules::checkLeases() {
             }
             it = unleased_.erase(it);
         } else {
-            if (!state.active && now - state.since >= lease_grace_) {
+            if (state.active || now - state.since >= lease_grace_) {
                 const std::string ip_text = ip.toString();
                 core.alerts.set(
                     AlertType::kIpWithoutLease, mac, ip_text, true,
                     core.inventory.displayName(mac) + " uses " + ip_text + " without a DHCP lease",
                     {{"mac", mac.toString()}, {"ip", ip_text}});
-                state.active = true;
-                ++status_.counters["alerts"];
-                status_.last_data = now;
+                if (!state.active) {
+                    state.active = true;
+                    ++status_.counters["alerts"];
+                    status_.last_data = now;
+                }
             }
             ++it;
         }

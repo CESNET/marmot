@@ -40,7 +40,7 @@ std::expected<void, std::string> ResourceRules::start(Context& context) {
     context_ = &context;
     status_ = ModuleStatus{};
     status_.state = ModuleState::kRunning;
-    // A loaded open alert is folded or resolved by the first settled level of its rule.
+    // A loaded open alert is reported or resolved from the first settled level of its rule.
     cpu_ = Rule{AlertType::kCpuHigh};
     ram_ = Rule{AlertType::kRamHigh};
     temperature_ = Rule{AlertType::kTemperatureHigh};
@@ -88,13 +88,16 @@ void ResourceRules::applyConfig(const ModuleConfig& config) {
 
 void ResourceRules::evaluate(Rule& rule, bool raw, const std::string& summary,
                              const std::string& value) {
-    const std::optional<bool> level = rule.sustained.update(raw, context_->clock.monotonicNow());
+    const std::optional<bool> changed = rule.sustained.update(raw, context_->clock.monotonicNow());
+    const std::optional<bool> level = rule.sustained.level();
     if (!level) {
         return;
     }
+    // The settled level is reported on every sample, so that an ignore rule that is added or
+    // removed takes effect without waiting for the next change.
     context_->core.alerts.set(rule.type, std::monostate{}, "", *level, summary,
                               {{"value", value}, {"threshold", std::to_string(rule.threshold)}});
-    if (*level) {
+    if (changed == true) {
         ++status_.counters["alerts"];
         status_.last_data = context_->clock.monotonicNow();
     }

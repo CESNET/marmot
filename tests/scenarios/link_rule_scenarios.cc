@@ -417,5 +417,128 @@ TEST_CASE("disabling port_down and wan_down resolves what was reported", "[link_
     CHECK(openCount(s, AlertType::kWanDown) == 0);
 }
 
+TEST_CASE("port_down is reported on every tick and follows the ignore rules", "[link_rules]") {
+    Scenario s;
+    Rules rules(s);
+    report(s, "lan1", kUp1000);
+    report(s, "lan1", kDown);
+    REQUIRE(openCount(s, AlertType::kPortDown) == 1);
+    s.advance(minutes{5});
+    CHECK(s.core->alerts.find(1)->count == 1);
+    CHECK(s.core->alerts.find(1)->last == s.clock.monotonicNow());
+
+    const auto rule = s.core->alerts.addIgnore(AlertType::kPortDown, routerPort("lan1"));
+    REQUIRE(rule.has_value());
+    CHECK(openCount(s, AlertType::kPortDown) == 0);
+    s.advance(minutes{3});
+    CHECK(openCount(s, AlertType::kPortDown) == 0);
+    // The deleted rule lets the next tick open the alert again.
+    s.core->alerts.removeIgnore(rule.value_or(0));
+    s.advance(minutes{1});
+    CHECK(openCount(s, AlertType::kPortDown) == 1);
+
+    // The port comes back while a rule ignores the alert, so it does not return.
+    const auto again = s.core->alerts.addIgnore(AlertType::kPortDown, routerPort("lan1"));
+    REQUIRE(again.has_value());
+    report(s, "lan1", kUp1000);
+    s.core->alerts.removeIgnore(again.value_or(0));
+    s.advance(minutes{3});
+    CHECK(openCount(s, AlertType::kPortDown) == 0);
+}
+
+TEST_CASE("error_rate is reported on every tick and follows the ignore rules", "[link_rules]") {
+    Scenario s;
+    Rules rules(s);
+    Tally total;
+    steps(s, 3, Tally{.errors = 0, .packets = 1000}, total);
+    steps(s, 20, Tally{.errors = 20, .packets = 1000}, total);
+    REQUIRE(openCount(s, AlertType::kErrorRate) == 1);
+    CHECK(s.core->alerts.find(1)->count == 1);
+
+    const auto rule = s.core->alerts.addIgnore(AlertType::kErrorRate, routerPort("lan1"));
+    REQUIRE(rule.has_value());
+    steps(s, 3, Tally{.errors = 20, .packets = 1000}, total);
+    CHECK(openCount(s, AlertType::kErrorRate) == 0);
+    // The deleted rule lets the next tick open the alert again.
+    s.core->alerts.removeIgnore(rule.value_or(0));
+    steps(s, 2, Tally{.errors = 20, .packets = 1000}, total);
+    CHECK(openCount(s, AlertType::kErrorRate) == 1);
+
+    // The errors stop while a rule ignores the alert, so it does not return.
+    const auto again = s.core->alerts.addIgnore(AlertType::kErrorRate, routerPort("lan1"));
+    REQUIRE(again.has_value());
+    steps(s, 25, Tally{.errors = 0, .packets = 1000}, total);
+    s.core->alerts.removeIgnore(again.value_or(0));
+    steps(s, 3, Tally{.errors = 0, .packets = 1000}, total);
+    CHECK(openCount(s, AlertType::kErrorRate) == 0);
+}
+
+TEST_CASE("wan_down is reported on every tick and follows the ignore rules", "[link_rules]") {
+    Scenario s;
+    Rules rules(s);
+    wan(s, false);
+    REQUIRE(openCount(s, AlertType::kWanDown) == 1);
+    s.advance(minutes{5});
+    CHECK(s.core->alerts.find(1)->count == 1);
+    CHECK(rules.analyzer.status().counters["alerts"] == 1);
+
+    const Subject subject = NetworkName{.name = "wan"};
+    const auto rule = s.core->alerts.addIgnore(AlertType::kWanDown, subject);
+    REQUIRE(rule.has_value());
+    CHECK(openCount(s, AlertType::kWanDown) == 0);
+    s.advance(minutes{3});
+    CHECK(openCount(s, AlertType::kWanDown) == 0);
+    // The deleted rule lets the next tick open the alert again.
+    s.core->alerts.removeIgnore(rule.value_or(0));
+    s.advance(minutes{1});
+    CHECK(openCount(s, AlertType::kWanDown) == 1);
+    CHECK(rules.analyzer.status().counters["alerts"] == 1);
+
+    // The WAN comes back while a rule ignores the alert, so it does not return.
+    const auto again = s.core->alerts.addIgnore(AlertType::kWanDown, subject);
+    REQUIRE(again.has_value());
+    wan(s, true);
+    s.core->alerts.removeIgnore(again.value_or(0));
+    s.advance(minutes{3});
+    CHECK(openCount(s, AlertType::kWanDown) == 0);
+}
+
+TEST_CASE("a port that is still down after a restart is reported again", "[link_rules]") {
+    Scenario s;
+    {
+        Rules rules(s);
+        report(s, "lan1", kUp1000);
+        report(s, "lan1", kDown);
+        REQUIRE(openCount(s, AlertType::kPortDown) == 1);
+    }
+
+    s.restart();
+    report(s, "lan1", kDown);
+    Rules rules(s);
+    const auto rule = s.core->alerts.addIgnore(AlertType::kPortDown, routerPort("lan1"));
+    CHECK(openCount(s, AlertType::kPortDown) == 0);
+    // The rule is deleted after the restart, the tick opens the alert again.
+    s.core->alerts.removeIgnore(rule.value_or(0));
+    s.advance(minutes{1});
+    CHECK(openCount(s, AlertType::kPortDown) == 1);
+}
+
+TEST_CASE("a port that was down and becomes the WAN device is resolved by its link",
+          "[link_rules]") {
+    Scenario s;
+    Rules rules(s);
+    report(s, "eth1", kUp1000);
+    report(s, "eth1", kDown);
+    REQUIRE(openCount(s, AlertType::kPortDown) == 1);
+
+    wan(s, true);
+    report(s, "eth1", kUp1000);
+    s.advance(minutes{6});
+    CHECK(openCount(s, AlertType::kPortDown) == 0);
+    // It is not reported again by the tick.
+    s.advance(minutes{3});
+    CHECK(openCount(s, AlertType::kPortDown) == 0);
+}
+
 }  // namespace
 }  // namespace marmot::test

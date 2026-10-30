@@ -17,7 +17,8 @@ namespace marmot {
 /// The analyzer `resource_rules`: alerts about how loaded the router is.
 ///
 /// Each rule reads the SystemSample of the source `system` and alerts when its level stays
-/// crossed for the hold time. The alerts are about the router itself.
+/// crossed for the hold time, and reports the settled level on every sample. The alerts are about
+/// the router itself.
 /// - `cpu_high`: the CPU load is at `cpu_percent` (default 95, from 1 to 100) or more.
 /// - `ram_high`: the memory in use is at `ram_percent` (default 90, from 1 to 100) or more.
 /// - `temperature_high`: the highest temperature is at `temperature_c` (default 95, from 1 to
@@ -57,7 +58,7 @@ class ResourceRules final : public Module {
     void applyConfig(const ModuleConfig& config);
     /// Handles the readings of one poll.
     void onSample(const SystemSample& sample);
-    /// Takes the raw level of @p rule and raises or clears its alert once it settles.
+    /// Takes the raw level of @p rule and reports its settled level, if it has one.
     void evaluate(Rule& rule, bool raw, const std::string& summary, const std::string& value);
 
     Context* context_ = nullptr;                     ///< Set while running.

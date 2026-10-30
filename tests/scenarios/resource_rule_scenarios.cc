@@ -1,6 +1,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -203,6 +204,35 @@ TEST_CASE("a disabled rule is silent and a reload resolves what it reported", "[
     rules.analyzer.reload(ModuleConfig{});
     poll(s, cpu(99), 16);
     CHECK(openCount(s, AlertType::kCpuHigh) == 1);
+}
+
+TEST_CASE("a settled level is reported on every sample and follows the ignore rules",
+          "[resource_rules]") {
+    Scenario s;
+    Rules rules(s);
+    poll(s, cpu(99), 16);
+    REQUIRE(openCount(s, AlertType::kCpuHigh) == 1);
+    poll(s, cpu(99), 5);
+    CHECK(s.core->alerts.find(1)->count == 1);
+    CHECK(s.core->alerts.find(1)->last == s.clock.monotonicNow() - seconds{10});
+
+    const auto rule = s.core->alerts.addIgnore(AlertType::kCpuHigh, std::nullopt);
+    REQUIRE(rule.has_value());
+    CHECK(openCount(s, AlertType::kCpuHigh) == 0);
+    poll(s, cpu(99), 1);
+    CHECK(openCount(s, AlertType::kCpuHigh) == 0);
+    // The deleted rule lets the next sample open the alert again.
+    s.core->alerts.removeIgnore(rule.value_or(0));
+    poll(s, cpu(99), 1);
+    CHECK(openCount(s, AlertType::kCpuHigh) == 1);
+
+    // The load falls while a rule ignores the alert, so it does not come back.
+    const auto again = s.core->alerts.addIgnore(AlertType::kCpuHigh, std::nullopt);
+    REQUIRE(again.has_value());
+    poll(s, cpu(10), 16);
+    s.core->alerts.removeIgnore(again.value_or(0));
+    poll(s, cpu(10), 2);
+    CHECK(openCount(s, AlertType::kCpuHigh) == 0);
 }
 
 }  // namespace

@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <variant>
 
 #include "core/alert_manager.h"
 #include "core/alert_type.h"
@@ -60,6 +61,13 @@ std::expected<void, std::string> LinkRules::start(Context& context) {
     status_.state = ModuleState::kRunning;
     speeds_.clear();
     errors_.clear();
+    // The ports that were down at the last run are reported again, or resolved by the link.
+    down_.clear();
+    for (const Alert& alert : openAlerts(context.core.alerts, AlertType::kPortDown)) {
+        if (const auto* port = std::get_if<PortRef>(&alert.subject)) {
+            down_.insert(*port);
+        }
+    }
     wan_down_.reset();
     wan_.clear();
     applyConfig(context.config);
@@ -110,6 +118,7 @@ void LinkRules::applyConfig(const ModuleConfig& config) {
     }
     if (!port_down_enabled_) {
         resolveOpen(alerts, AlertType::kPortDown);
+        down_.clear();
     }
     if (!speed_changed_enabled_) {
         speeds_.clear();
@@ -140,13 +149,15 @@ void LinkRules::onLinkChanged(const LinkChanged& change) {
     // The loss of the carrier of the WAN device is the alert of the WAN.
     const Interface* wan = context_->core.inventory.interfaces().find(wan_);
     const bool wan_device = wan != nullptr && port.switch_id.empty() && port.name == wan->device;
-    if (port_down_enabled_ && !wan_device) {
+    if (port_down_enabled_) {
         if (change.after.carrier) {
+            // Also the WAN device, which may have been down before it became the WAN.
             alerts.set(AlertType::kPortDown, port, "", false);
-        } else if (change.before && change.before->carrier) {
+            down_.erase(port);
+        } else if (!wan_device && change.before && change.before->carrier) {
             // A port that was never connected, or whose state was unknown, does not alert.
-            alerts.set(AlertType::kPortDown, port, "", true, portText(port) + " lost its link",
-                       portDetails(port));
+            down_.insert(port);
+            reportPortDown(port);
             countAlert();
         }
     }
@@ -193,15 +204,17 @@ void LinkRules::checkWan() {
     }
     const bool down = !*up || (link && !link->carrier);
     const std::string reason = *up ? "no link on " + wan->device : "interface down";
-    if (wan_down_ == down) {
-        return;
-    }
-    wan_down_ = down;
     context_->core.alerts.set(AlertType::kWanDown, NetworkName{.name = wan_}, "", down,
                               "The WAN is down", {{"reason", reason}});
-    if (down) {
+    if (down && wan_down_ != true) {
         countAlert();
     }
+    wan_down_ = down;
+}
+
+void LinkRules::reportPortDown(const PortRef& port) {
+    context_->core.alerts.set(AlertType::kPortDown, port, "", true,
+                              portText(port) + " lost its link", portDetails(port));
 }
 
 void LinkRules::onAttachmentChanged(const AttachmentChanged& change) {
@@ -230,6 +243,14 @@ void LinkRules::tick() {
     const auto& ports = core.inventory.ports();
     std::erase_if(speeds_, [&](const auto& entry) { return ports.find(entry.first) == nullptr; });
     std::erase_if(errors_, [&](const auto& entry) { return ports.find(entry.first) == nullptr; });
+    std::erase_if(down_, [&](const PortRef& port) { return ports.find(port) == nullptr; });
+    // The conditions that hold are reported again, so that they follow the ignore rules.
+    for (const PortRef& port : down_) {
+        reportPortDown(port);
+    }
+    if (wan_down_enabled_) {
+        checkWan();
+    }
     if (!error_rate_enabled_) {
         return;
     }
@@ -245,8 +266,8 @@ void LinkRules::tick() {
         const uint64_t errors = errorsOf(port.counters) - errorsOf(*before);
         const uint64_t packets = packetsOf(port.counters) - packetsOf(*before);
         const bool raw = errors >= kMinErrors && errors * 100 >= error_percent_ * packets;
-        const std::optional<bool> level = state.sustained.update(raw, now);
-        if (level) {
+        const std::optional<bool> changed = state.sustained.update(raw, now);
+        if (const std::optional<bool> level = state.sustained.level()) {
             Details details = portDetails(ref);
             details.push_back({"errors", std::to_string(errors)});
             details.push_back({"packets", std::to_string(packets)});
@@ -254,7 +275,7 @@ void LinkRules::tick() {
                             "Errors on " + portText(ref) + ": " + std::to_string(errors) + " of " +
                                 std::to_string(packets) + " packets in a minute",
                             std::move(details));
-            if (*level) {
+            if (changed == true) {
                 countAlert();
             }
         }

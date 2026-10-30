@@ -24,6 +24,8 @@ namespace marmot {
 
 /// The analyzer `inventory_rules`: alerts about what the Inventory learns.
 ///
+/// The conditions (`device_gone`, `ip_without_lease`) are reported on every tick while they hold.
+///
 /// A device that is seen for the first time raises a `new_device` alert after about a minute,
 /// when its DHCP lease has brought the name and the client ID. A device with a randomized MAC
 /// address that has the DHCP client ID or hostname of another device is the same device that
@@ -81,10 +83,11 @@ class InventoryRules final : public Module {
     bool knownByDhcp(const Device& device) const;
     /// Runs the rules that look at the state once a minute, and arms the timer again.
     void tick();
-    /// Keeps `device_gone` for the important devices that are offline, reporting changes only.
+    /// Keeps `device_gone` for the important devices that are offline, reporting them on every
+    /// tick.
     void checkDevicesGone();
     /// Keeps `ip_without_lease` for the addresses that are used without a lease for the grace
-    /// time, reporting changes only. Does nothing until the wall time is usable, because the
+    /// time, reporting them on every tick. Does nothing until the wall time is usable, because the
     /// expiry of a lease is a wall time.
     void checkLeases();
     /// Tells whether the online device @p device uses the address @p ip, which it owns and has
@@ -104,7 +107,8 @@ class InventoryRules final : public Module {
     std::unique_ptr<Timer> timer_;  ///< The tick, empty while stopped.
     /// The new devices in order of arrival, at most kMaxPending.
     std::deque<PendingDevice> pending_;
-    /// The devices that `device_gone` was reported active for, from the open alerts at the start.
+    /// The devices that `device_gone` is reported for, from the open alerts at the start, so that
+    /// the ones that went online or left are resolved.
     std::set<MacAddr> gone_;
     /// The unleased addresses by device and address, from the open alerts at the start. Every tick
     /// drops the ones that no longer hold, so it is bounded by the addresses of the Inventory.

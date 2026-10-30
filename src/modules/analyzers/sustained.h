@@ -19,6 +19,9 @@ class Sustained {
     /// the time it started at.
     void setHold(Duration hold) { hold_ = hold; }
 
+    /// Returns the settled level, unknown before the first one settles.
+    std::optional<bool> level() const { return level_; }
+
     /// Takes the raw level at @p now.
     /// @return The new settled level if it changed, including the first settled level after the
     /// start, otherwise std::nullopt.

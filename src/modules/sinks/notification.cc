@@ -47,8 +47,14 @@ std::optional<Clock::WallTime> wallTimeOf(TimePoint time, const Core& core, cons
     return clock.toWall(time);
 }
 
-/// Returns @p duration in whole minutes as text, such as `14 min`, `2 h` or `2 h 5 min`.
+/// Returns @p duration as text, in whole seconds below a minute (`12 s`) and else in whole
+/// minutes, such as `14 min`, `2 h` or `2 h 5 min`.
 std::string durationText(Duration duration) {
+    if (duration < std::chrono::minutes{1}) {
+        const int64_t seconds = std::max<int64_t>(
+            0, std::chrono::duration_cast<std::chrono::seconds>(duration).count());
+        return std::to_string(seconds) + " s";
+    }
     const int64_t total =
         std::max<int64_t>(0, std::chrono::duration_cast<std::chrono::minutes>(duration).count());
     const int64_t hours = total / 60;

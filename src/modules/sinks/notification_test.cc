@@ -125,11 +125,14 @@ TEST_CASE("a resolution says how the alert closed and drops the old details", "[
           "No longer monitored, last state unknown");
 }
 
-TEST_CASE("the duration of a resolution is in whole minutes and hours", "[notification]") {
+TEST_CASE("the duration of a resolution is in seconds below a minute, else in minutes and hours",
+          "[notification]") {
     Fixture f;
     CHECK(resolutionOf(f, minutes{75}, Closure::kRecovered).summary == "Resolved after 1 h 15 min");
     CHECK(resolutionOf(f, minutes{120}, Closure::kRecovered).summary == "Resolved after 2 h");
-    CHECK(resolutionOf(f, seconds{20}, Closure::kRecovered).summary == "Resolved after 0 min");
+    CHECK(resolutionOf(f, seconds{20}, Closure::kRecovered).summary == "Resolved after 20 s");
+    CHECK(resolutionOf(f, seconds{0}, Closure::kRecovered).summary == "Resolved after 0 s");
+    CHECK(resolutionOf(f, seconds{60}, Closure::kRecovered).summary == "Resolved after 1 min");
 }
 
 TEST_CASE("a change carries the new text and the peak", "[notification]") {

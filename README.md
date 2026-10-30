@@ -34,14 +34,14 @@ is still open stays open and is not sent again.
 - `link_rules`: port down, link speed changed, error rate on a port, WAN down, device moved to
   another port.
 - `resource_rules`: high CPU load, high memory use, high temperature, low flash space.
-- `load_rules`: WAN saturated, one device dominating the WAN, overloaded Wi-Fi channel.
+- `load_rules`: WAN saturated, overloaded Wi-Fi channel.
 
 Limitations:
 - On a network without DHCP every device raises `ip_without_lease`, disable the rule there
   (`ip_without_lease_enabled '0'` in the section `inventory_rules`).
 - Traffic is counted from conntrack, so routed traffic between two monitored networks counts as WAN
   traffic.
-- `wan_saturated` and `device_dominating` need the speed of the WAN in `wan_download_mbps` and
+- `wan_saturated` needs the speed of the WAN in `wan_download_mbps` and
   `wan_upload_mbps` of the section `load_rules`, without them they never alert.
 - The load of a Wi-Fi channel needs the survey data of `rpcd-mod-iwinfo`.
 - A new device that is first seen in the last minute before a restart gets no alert.

@@ -1,7 +1,6 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <string>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -149,76 +148,6 @@ TEST_CASE("without a speed nothing is evaluated", "[load_rules]") {
     CHECK(openCount(s, AlertType::kWanSaturated) == 0);
 }
 
-TEST_CASE("a device with most of a saturated direction dominates", "[load_rules]") {
-    Scenario s;
-    addDevices(s);
-    Rules rules(s);
-    // 96 Mbit/s of which the device 1 has 95 %.
-    dumps(s, Load{.rx1 = 92, .rx2 = 4}, 16);
-    REQUIRE(openCount(s, AlertType::kDeviceDominating) == 1);
-    const std::vector<Alert> alerts = sent(s, AlertType::kDeviceDominating);
-    REQUIRE(alerts.size() == 1);
-    CHECK(alerts[0].subject == Subject{mac(1)});
-    CHECK(alerts[0].summary.ends_with("uses 96 % of the WAN download"));
-
-    // The same load shared evenly does not dominate any more.
-    dumps(s, Load{.rx1 = 48, .rx2 = 48}, 16);
-    s.advance(minutes{6});
-    CHECK(openCount(s, AlertType::kDeviceDominating) == 0);
-}
-
-TEST_CASE("a big share of a light load or a small share of a heavy one does not dominate",
-          "[load_rules]") {
-    Scenario s;
-    addDevices(s);
-    Rules rules(s);
-    dumps(s, Load{.rx1 = 20, .rx2 = 1}, 30);
-    dumps(s, Load{.rx1 = 50, .rx2 = 46}, 30);
-    CHECK(openCount(s, AlertType::kDeviceDominating) == 0);
-}
-
-TEST_CASE("a loaded dominating alert is folded and then resolved", "[load_rules]") {
-    Scenario s;
-    addDevices(s);
-    {
-        Rules rules(s);
-        dumps(s, Load{.rx1 = 92, .rx2 = 4}, 16);
-        REQUIRE(openCount(s, AlertType::kDeviceDominating) == 1);
-    }
-
-    s.restart();
-    s.notified.clear();
-    Rules rules(s);
-    dumps(s, Load{.rx1 = 92, .rx2 = 4}, 16);
-    CHECK(openCount(s, AlertType::kDeviceDominating) == 1);
-    CHECK(sent(s, AlertType::kDeviceDominating).empty());
-    dumps(s, Load{.rx1 = 1}, 16);
-    s.advance(minutes{6});
-    CHECK(openCount(s, AlertType::kDeviceDominating) == 0);
-}
-
-TEST_CASE("a loaded dominating alert of a device that is not in the samples is resolved",
-          "[load_rules]") {
-    Scenario s;
-    addDevices(s);
-    {
-        Rules rules(s);
-        dumps(s, Load{.rx1 = 92, .rx2 = 4}, 16);
-        REQUIRE(openCount(s, AlertType::kDeviceDominating) == 1);
-    }
-
-    s.restart();
-    Rules rules(s);
-    for (int i = 0; i < 16; ++i) {
-        s.core->bus.publish(TrafficSample{
-            .devices = {DeviceRate{.mac = mac(2), .rx_bytes_per_s = kMbit, .tx_bytes_per_s = 0}},
-            .seconds = 60});
-        s.advance(minutes{1});
-    }
-    s.advance(minutes{6});
-    CHECK(openCount(s, AlertType::kDeviceDominating) == 0);
-}
-
 TEST_CASE("a loaded saturation alert is resolved by the first quiet level", "[load_rules]") {
     Scenario s;
     addDevices(s);
@@ -290,11 +219,9 @@ TEST_CASE("the thresholds and the holds are options", "[load_rules]") {
     addDevices(s);
     Rules rules(s, ModuleConfig{.options = {{"wan_download_mbps", {"100"}},
                                             {"wan_percent", {"50"}},
-                                            {"wan_hold_min", {"2"}},
-                                            {"device_dominating_enabled", {"0"}}}});
+                                            {"wan_hold_min", {"2"}}}});
     dumps(s, Load{.rx1 = 30, .rx2 = 30}, 3);
     CHECK(openCount(s, AlertType::kWanSaturated) == 1);
-    CHECK(openCount(s, AlertType::kDeviceDominating) == 0);
 }
 
 TEST_CASE("disabled rules are silent, resolve on reload and bad options are reported",
@@ -304,16 +231,13 @@ TEST_CASE("disabled rules are silent, resolve on reload and bad options are repo
     Rules rules(s);
     dumps(s, Load{.rx1 = 92, .rx2 = 4}, 16);
     REQUIRE(openCount(s, AlertType::kWanSaturated) == 1);
-    REQUIRE(openCount(s, AlertType::kDeviceDominating) == 1);
 
     rules.analyzer.reload(ModuleConfig{.options = {{"wan_download_mbps", {"100"}},
                                                    {"wan_saturated_enabled", {"0"}},
-                                                   {"device_dominating_enabled", {"0"}},
                                                    {"wifi_busy_percent", {"101"}}}});
     CHECK(rules.analyzer.status().message == "ignored options: wifi_busy_percent");
     s.advance(minutes{6});
     CHECK(openCount(s, AlertType::kWanSaturated) == 0);
-    CHECK(openCount(s, AlertType::kDeviceDominating) == 0);
 }
 
 }  // namespace

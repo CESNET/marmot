@@ -7,11 +7,9 @@
 #include <expected>
 #include <map>
 #include <optional>
-#include <set>
 #include <string>
 #include <variant>
 
-#include "core/address.h"
 #include "core/alert_manager.h"
 #include "core/alert_type.h"
 #include "core/clock.h"
@@ -47,12 +45,6 @@ std::expected<void, std::string> LoadRules::start(Context& context) {
         direction.sustained = Sustained(Duration{});
     }
     // What the last run reported is carried on, so that the first settled level resolves it.
-    devices_.clear();
-    for (const Alert& alert : openAlerts(context.core.alerts, AlertType::kDeviceDominating)) {
-        if (const auto* mac = std::get_if<MacAddr>(&alert.subject)) {
-            devices_.try_emplace(*mac, Duration{});
-        }
-    }
     radios_.clear();
     for (const Alert& alert : openAlerts(context.core.alerts, AlertType::kWifiChannelOverloaded)) {
         radios_.try_emplace(alert.key, Duration{});
@@ -80,21 +72,16 @@ void LoadRules::applyConfig(const ModuleConfig& config) {
     AlertManager& alerts = context_->core.alerts;
     OptionReader options(config);
     saturated_enabled_ = options.flag("wan_saturated_enabled", true);
-    dominating_enabled_ = options.flag("device_dominating_enabled", true);
     wifi_enabled_ = options.flag("wifi_enabled", true);
     wan_percent_ = options.number("wan_percent", 1, 100, 95);
-    share_percent_ = options.number("device_share_percent", 1, 100, 90);
     busy_percent_ = options.number("wifi_busy_percent", 1, 100, 90);
     const Duration wan_hold = options.hold("wan_hold_min");
-    device_hold_ = options.hold("device_hold_min");
     wifi_hold_ = options.hold("wifi_hold_min");
     directions_[0].bytes_per_s = options.number("wan_download_mbps", 1, 100000, 0) * kBytesPerMbit;
     directions_[1].bytes_per_s = options.number("wan_upload_mbps", 1, 100000, 0) * kBytesPerMbit;
     status_.message = options.message();
 
-    bool any_speed = false;
     for (Direction& direction : directions_) {
-        any_speed = any_speed || direction.bytes_per_s > 0;
         direction.sustained.setHold(wan_hold);
         // A direction that is not evaluated any more resolves what it reported.
         if (!saturated_enabled_ || direction.bytes_per_s == 0) {
@@ -105,13 +92,6 @@ void LoadRules::applyConfig(const ModuleConfig& config) {
             }
             direction.sustained = Sustained(wan_hold);
         }
-    }
-    if (!dominating_enabled_ || !any_speed) {
-        resolveOpen(alerts, AlertType::kDeviceDominating);
-        devices_.clear();
-    }
-    for (auto& [mac, sustained] : devices_) {
-        sustained.setHold(device_hold_);
     }
     if (!wifi_enabled_) {
         resolveOpen(alerts, AlertType::kWifiChannelOverloaded);
@@ -131,10 +111,6 @@ void LoadRules::onTraffic(const TrafficSample& sample) {
     }
     if (saturated_enabled_) {
         checkSaturation(totals);
-    }
-    if (dominating_enabled_) {
-        checkDominance(sample, totals);
-        settleAbsent(sample);
     }
 }
 
@@ -160,76 +136,6 @@ void LoadRules::checkSaturation(const std::array<double, 2>& totals) {
         if (*level) {
             ++status_.counters["alerts"];
             status_.last_data = now;
-        }
-    }
-}
-
-void LoadRules::checkDominance(const TrafficSample& sample, const std::array<double, 2>& totals) {
-    Core& core = context_->core;
-    const TimePoint now = context_->clock.monotonicNow();
-    // The direction that is at the threshold, if any.
-    std::array<bool, 2> hot = {false, false};
-    for (size_t i = 0; i < directions_.size(); ++i) {
-        const auto speed = static_cast<double>(directions_[i].bytes_per_s);
-        hot[i] = speed > 0 && percentOf(totals[i], speed) >= static_cast<double>(wan_percent_);
-    }
-    std::erase_if(devices_,
-                  [&](const auto& entry) { return core.inventory.device(entry.first) == nullptr; });
-    for (const DeviceRate& device : sample.devices) {
-        std::optional<size_t> dominated;
-        for (size_t i = 0; i < directions_.size(); ++i) {
-            if (hot[i] && percentOf(device.*directions_[i].rate, totals[i]) >=
-                              static_cast<double>(share_percent_)) {
-                dominated = i;
-                break;
-            }
-        }
-        auto entry = devices_.find(device.mac);
-        if (entry == devices_.end()) {
-            // A device that does not dominate has nothing to hold.
-            if (!dominated || devices_.size() >= kMaxFollowed) {
-                continue;
-            }
-            entry = devices_.try_emplace(device.mac, device_hold_).first;
-        }
-        const std::optional<bool> level = entry->second.update(dominated.has_value(), now);
-        if (!level) {
-            continue;
-        }
-        if (!*level) {
-            core.alerts.set(AlertType::kDeviceDominating, device.mac, "", false);
-            devices_.erase(entry);
-        } else if (dominated) {
-            const std::string_view direction = directions_[*dominated].name;
-            const double share =
-                percentOf(device.*directions_[*dominated].rate, totals[*dominated]);
-            core.alerts.set(AlertType::kDeviceDominating, device.mac, "", true,
-                            core.inventory.displayName(device.mac) + " uses " + whole(share) +
-                                " % of the WAN " + std::string(direction),
-                            {{"mac", device.mac.toString()},
-                             {"direction", std::string(direction)},
-                             {"share", whole(share)}});
-            ++status_.counters["alerts"];
-            status_.last_data = now;
-        }
-    }
-}
-
-void LoadRules::settleAbsent(const TrafficSample& sample) {
-    const TimePoint now = context_->clock.monotonicNow();
-    // A TrafficSample covers all the traffic, so a device that is not in it had none.
-    std::set<MacAddr> listed;
-    for (const DeviceRate& device : sample.devices) {
-        listed.insert(device.mac);
-    }
-    for (auto entry = devices_.begin(); entry != devices_.end();) {
-        const std::optional<bool> level =
-            listed.contains(entry->first) ? std::nullopt : entry->second.update(false, now);
-        if (level) {
-            context_->core.alerts.set(AlertType::kDeviceDominating, entry->first, "", false);
-            entry = devices_.erase(entry);
-        } else {
-            ++entry;
         }
     }
 }

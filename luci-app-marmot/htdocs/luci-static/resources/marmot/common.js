@@ -141,7 +141,6 @@ return baseclass.extend({
             temperature_high: _('High temperature'),
             storage_low: _('Low storage'),
             wan_saturated: _('WAN saturated'),
-            device_dominating: _('Device dominating the WAN'),
             wifi_channel_overloaded: _('Wi-Fi channel overloaded'),
             scan: _('Scan'),
             ioc_hit: _('Known bad address'),

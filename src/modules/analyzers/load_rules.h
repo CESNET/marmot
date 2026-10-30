@@ -28,17 +28,14 @@ namespace marmot {
 /// without a speed is not evaluated, so without any speed both rules stay silent.
 /// - `wan_saturated`: a direction carries `wan_percent` (default 95, from 1 to 100) of its speed
 ///   or more. The key of the alert is `download` or `upload`.
-/// - `device_dominating`: a direction is at `wan_percent` of its speed and one device has
-///   `device_share_percent` (default 90, from 1 to 100) of the traffic of that direction or more.
 ///
 /// The Wi-Fi rule reads the RadioSample of the source `wifi`.
 /// - `wifi_channel_overloaded`: the channel of a radio is busy for `wifi_busy_percent` (default
 ///   90, from 1 to 100) of the time or more. The key of the alert is the radio.
 ///
-/// Each rule has an enable flag in the module options (`wan_saturated_enabled`,
-/// `device_dominating_enabled`, `wifi_enabled`, default 1) and a hold time in minutes
-/// (`wan_hold_min`, `device_hold_min`, `wifi_hold_min`, default: the hold time of the
-/// configuration). A disabled rule resolves what it reported.
+/// Each rule has an enable flag in the module options (`wan_saturated_enabled`, `wifi_enabled`,
+/// default 1) and a hold time in minutes (`wan_hold_min`, `wifi_hold_min`, default: the hold time
+/// of the configuration). A disabled rule resolves what it reported.
 class LoadRules final : public Module {
   public:
     std::string_view name() const override { return "load_rules"; }
@@ -47,12 +44,11 @@ class LoadRules final : public Module {
     void stop() override;
     ModuleStatus status() const override;
     std::vector<AlertType> alertTypes() const override {
-        return {AlertType::kWanSaturated, AlertType::kDeviceDominating,
-                AlertType::kWifiChannelOverloaded};
+        return {AlertType::kWanSaturated, AlertType::kWifiChannelOverloaded};
     }
 
   private:
-    /// The most devices and radios that are followed.
+    /// The most radios that are followed.
     static constexpr size_t kMaxFollowed = 256;
 
     /// One direction of the WAN.
@@ -75,30 +71,18 @@ class LoadRules final : public Module {
     void onRadio(const RadioSample& sample);
     /// Takes the total rates @p totals (download, upload) for wan_saturated.
     void checkSaturation(const std::array<double, 2>& totals);
-    /// Takes the shares of the devices of @p sample in the total rates @p totals for
-    /// device_dominating.
-    void checkDominance(const TrafficSample& sample, const std::array<double, 2>& totals);
 
-    /// Settles the devices that are followed and not in @p sample as not dominating.
-    void settleAbsent(const TrafficSample& sample);
-
-    Context* context_ = nullptr;      ///< Set while running.
-    Subscription traffic_;            ///< The subscription to TrafficSample.
-    Subscription radio_;              ///< The subscription to RadioSample.
-    bool saturated_enabled_ = true;   ///< Option `wan_saturated_enabled`.
-    bool dominating_enabled_ = true;  ///< Option `device_dominating_enabled`.
-    bool wifi_enabled_ = true;        ///< Option `wifi_enabled`.
-    uint64_t wan_percent_ = 95;       ///< Option `wan_percent`.
-    uint64_t share_percent_ = 90;     ///< Option `device_share_percent`.
-    uint64_t busy_percent_ = 90;      ///< Option `wifi_busy_percent`.
-    Duration device_hold_{};          ///< Option `device_hold_min`.
-    Duration wifi_hold_{};            ///< Option `wifi_hold_min`.
+    Context* context_ = nullptr;     ///< Set while running.
+    Subscription traffic_;           ///< The subscription to TrafficSample.
+    Subscription radio_;             ///< The subscription to RadioSample.
+    bool saturated_enabled_ = true;  ///< Option `wan_saturated_enabled`.
+    bool wifi_enabled_ = true;       ///< Option `wifi_enabled`.
+    uint64_t wan_percent_ = 95;      ///< Option `wan_percent`.
+    uint64_t busy_percent_ = 90;     ///< Option `wifi_busy_percent`.
+    Duration wifi_hold_{};           ///< Option `wifi_hold_min`.
     /// The download and the upload.
     std::array<Direction, 2> directions_{Direction("download", &DeviceRate::rx_bytes_per_s),
                                          Direction("upload", &DeviceRate::tx_bytes_per_s)};
-    /// The devices that may dominate, at most kMaxFollowed. An entry is dropped when it settles
-    /// as not dominating or when its device is gone.
-    std::map<MacAddr, Sustained> devices_;
     /// The radios, at most kMaxFollowed.
     std::map<std::string, Sustained> radios_;
     ModuleStatus status_;  ///< What status() returns, with the counter alerts.

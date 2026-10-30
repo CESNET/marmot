@@ -148,11 +148,6 @@ function addAnalyzers(s, holdMin) {
     addModuleNumber(s, 'load_rules', 'wan_percent', _('WAN use from'),
         _('Percent of the speed of the WAN.'), 1, 100, 95);
     hold('load_rules', 'wan_hold_min', _('WAN hold'));
-    addModuleFlag(s, 'load_rules', 'device_dominating_enabled', _('Device dominating'),
-        _('Alert when one device has most of a saturated WAN. Needs the General tab speeds.'));
-    addModuleNumber(s, 'load_rules', 'device_share_percent', _('Device share from'),
-        _('Percent of the traffic of the WAN.'), 1, 100, 90);
-    hold('load_rules', 'device_hold_min', _('Device hold'));
     addModuleFlag(s, 'load_rules', 'wifi_enabled', _('Wi-Fi channel'),
         _('Alert when the channel of a radio is busy most of the time.'));
     addModuleNumber(s, 'load_rules', 'wifi_busy_percent', _('Channel busy from'),

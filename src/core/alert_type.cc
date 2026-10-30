@@ -38,7 +38,6 @@ constexpr AlertTypeInfo kRamHigh = condition("ram_high", Severity::kWarning);
 constexpr AlertTypeInfo kTemperatureHigh = condition("temperature_high", Severity::kWarning);
 constexpr AlertTypeInfo kStorageLow = condition("storage_low", Severity::kWarning);
 constexpr AlertTypeInfo kWanSaturated = condition("wan_saturated", Severity::kWarning);
-constexpr AlertTypeInfo kDeviceDominating = condition("device_dominating", Severity::kWarning);
 constexpr AlertTypeInfo kWifiChannelOverloaded =
     condition("wifi_channel_overloaded", Severity::kWarning);
 constexpr AlertTypeInfo kScan = oneOff("scan", Severity::kWarning);
@@ -78,8 +77,6 @@ const AlertTypeInfo& alertTypeInfo(AlertType type) {
             return kStorageLow;
         case AlertType::kWanSaturated:
             return kWanSaturated;
-        case AlertType::kDeviceDominating:
-            return kDeviceDominating;
         case AlertType::kWifiChannelOverloaded:
             return kWifiChannelOverloaded;
         case AlertType::kScan:

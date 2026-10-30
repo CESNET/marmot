@@ -27,7 +27,6 @@ enum class AlertType : uint8_t {
     kTemperatureHigh,        ///< Condition: a sensor reports a high temperature.
     kStorageLow,             ///< Condition: little free storage.
     kWanSaturated,           ///< Condition: WAN traffic is close to the link speed.
-    kDeviceDominating,       ///< Condition: one device uses most of the WAN traffic.
     kWifiChannelOverloaded,  ///< Condition: a Wi-Fi channel is busy.
     kScan,                   ///< One-off: a device scans the network.
     kIocHit,                 ///< One-off: traffic matches an indicator of compromise.

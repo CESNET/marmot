@@ -178,11 +178,6 @@
 	#option wan_saturated_enabled '1'
 	#option wan_percent '95'
 	#option wan_hold_min '30'  # Default: hold_min.
-	# While the WAN is at `wan_percent`, one device has `device_share_percent` or more of the
-	# traffic of that direction (default 90, from 1 to 100).
-	#option device_dominating_enabled '1'
-	#option device_share_percent '90'
-	#option device_hold_min '30'  # Default: hold_min.
 	# The channel of a radio is busy for `wifi_busy_percent` of the time or more (default 90,
 	# from 1 to 100). Needs the survey data of rpcd-mod-iwinfo.
 	#option wifi_enabled '1'

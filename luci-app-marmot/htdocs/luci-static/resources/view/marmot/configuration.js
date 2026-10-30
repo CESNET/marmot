@@ -101,7 +101,7 @@ function addAnalyzers(s, holdMin) {
     addModuleFlag(s, 'inventory_rules', 'new_open_port_enabled', _('New open port'),
         _('Alert when a device opens a port that was not seen before.'));
     addModuleNumber(s, 'inventory_rules', 'service_learning_h', _('Service learning'),
-        _('Hours after a device is first seen in which its ports are learned without an alert.'),
+        _('Hours after a device\'s first known open port during which new ports are learned without an alert.'),
         1, 720, 24);
 
     addHeading(s, 'link_rules', _('Link rules'));

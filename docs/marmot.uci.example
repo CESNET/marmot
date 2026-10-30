@@ -126,7 +126,8 @@
 	#option ip_without_lease_enabled '1'
 	#option lease_grace_min '30'
 	# A device opened a TCP port that was not seen before, not within the first
-	# `service_learning_h` hours (default 24, from 1 to 720) after the device was first seen.
+	# `service_learning_h` hours (default 24, from 1 to 720) after the first open port that is
+	# known on the device.
 	#option new_open_port_enabled '1'
 	#option service_learning_h '24'
 

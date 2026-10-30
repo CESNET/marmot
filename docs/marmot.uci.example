@@ -92,7 +92,8 @@
 	# 1 (the default) sends, 0 stops the channel.
 	#option enabled '1'
 	# The least serious alert that is sent: `info` (the default, so that a new device is sent),
-	# `warning` or `critical`. The resolution of an alert is sent when the alert was.
+	# `warning` or `critical`. Every message about an alert (opening, change of severity,
+	# resolution) is sent when the highest severity the alert reached is at least this.
 	#option min_severity 'info'
 	# The webhook of a `discord` channel, required, starting with https://. It contains the token,
 	# which is a credential: it stays in this file (mode 0600) and is never returned by a call.
@@ -111,9 +112,10 @@
 	#option lease_file '/tmp/dhcp.leases'
 
 # The built-in analyzers are modules too. Each rule has an enable flag (1, the default, runs it,
-# 0 stops it and resolves what it reported on reload), thresholds and, for the rules that wait for
-# a condition to hold, a hold in minutes (from 1 to 1440, default: hold_min of the main section).
-# A value that is not a number or is out of bounds is skipped and named in the status of the module.
+# 0 stops it and closes what it reported as no longer monitored on reload), thresholds and, for
+# the rules that wait for a condition to hold, a hold in minutes (from 1 to 1440, default:
+# hold_min of the main section). A value that is not a number or is out of bounds is skipped
+# and named in the status of the module.
 
 # Alerts about devices and their services.
 #config module 'inventory_rules'

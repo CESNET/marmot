@@ -24,13 +24,22 @@ section that uses them. The file is root-only (mode 0600) because it holds crede
 ## Alerts
 
 The analyzers raise an alert when something needs attention. A problem that lasts (CPU load, a link
-that is down) is one alert that is resolved when it ends, a one-off event (a new device) is sent
-once. Conditions that can flicker have to hold for `hold_min` minutes (15 by default) before they
-alert and before they resolve. Each rule can be turned off and tuned in the section of its module,
-see [docs/marmot.uci.example](docs/marmot.uci.example). The state survives a restart: an alert that
-is still open stays open and is not sent again. A condition that holds is reported again on every
+that is down) is one alert that is sent when it opens and when it closes, a one-off event (a new
+device) is sent once, and a repeat of it inside an hour only counts. Measured problems (CPU, memory,
+temperature, storage, WAN and device traffic, port errors, Wi-Fi channel) have to last `hold_min`
+minutes (15 by default) before they alert and be gone as long before they clear. The other
+conditions (WAN or port down, offline device, switch, DHCP lease) clear only after the problem has
+been gone for `flap_window_min` minutes (5 by default), so a short flap sends no messages. Each rule
+can be turned off and tuned in the section of its module, see
+[docs/marmot.uci.example](docs/marmot.uci.example). The state survives a restart: an alert that is
+still open stays open and is not sent again. A condition that holds is reported again on every
 sample or every minute, so an ignore rule that is added or deleted applies at the next report. The
-count of an alert grows only when a condition returns inside the hold time of its resolution.
+count of a condition grows only when it returns inside the flap window.
+
+The closing message says how the alert closed: it recovered, an ignore rule closed it, or it is no
+longer monitored (its device or port is gone, or its rule or module was turned off) and its last
+state is unknown. Every closing is sent, except that of a saved alert that an ignore rule already
+matches when the daemon starts. The alert list shows the same reason.
 - `inventory_rules`: new device, important device gone, IP address without a DHCP lease, new open
   TCP port.
 - `link_rules`: port down, link speed changed, error rate on a port, WAN down, device moved to

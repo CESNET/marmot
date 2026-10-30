@@ -1,34 +1,50 @@
 'use strict';
 'require view';
-'require rpc';
 'require poll';
 'require marmot.common as common';
 
-const callAlerts = rpc.declare({
-    object: 'marmot',
-    method: 'alerts',
-    params: [ 'state', 'limit' ],
-    expect: { alerts: [] }
-});
-
-/* Returns the alert type as words, such as "new device". */
-function typeName(type) {
-    return String(type || '').replace(/_/g, ' ');
-}
+const PROBLEMS_SHOWN = 10;
 
 /* Returns the cells of an alert. The text comes from the network, so it is only set as text. */
 function alertCells(alert, withState) {
     const cells = [
         E('span', { 'class': 'label' }, [ common.orDash(alert.severity) ]),
-        typeName(alert.alert_type),
+        common.typeLabel(alert.alert_type),
         common.orDash(alert.summary),
         common.formatTime(alert.first)
     ];
 
     if (withState)
-        cells.push(alert.open ? _('open') : (alert.resolved ? _('resolved') : _('event')));
+        cells.push(common.stateText(alert));
 
     return cells;
+}
+
+/* Returns the problems, which are the open alerts @p open and the events of the last 24 hours
+ * that are not acknowledged among the newest alerts @p recent. */
+function problemsOf(open, recent) {
+    const since = Date.now() / 1000 - 86400;
+
+    return open.concat(recent.filter(alert =>
+        !alert.open && !alert.resolved && !alert.acked && alert.last > since));
+}
+
+/* Returns the periods in which the up log @p log (oldest first) of an interface says that it was
+ * down, newest first, as { start, seconds }. The last period lasts until now if it is not over,
+ * and then has no seconds. */
+function outagesOf(log) {
+    const outages = [];
+
+    log.forEach((entry, i) => {
+        if (entry.up)
+            return;
+
+        const next = log[i + 1];
+
+        outages.push({ start: entry.since, seconds: next ? next.since - entry.since : null });
+    });
+
+    return outages.reverse();
 }
 
 /* Tells whether the module @p name is running. */
@@ -91,20 +107,26 @@ return view.extend({
     /* Reads what the daemon reports. Without the daemon the lists are empty. */
     loadLists() {
         return common.callStatus().then(status => status.version
-            ? Promise.all([ status, callAlerts('open', 50), callAlerts('all', 10) ])
-            : [ status, [], [] ]);
+            ? Promise.all([ status, common.callAlerts('open', 0, 100),
+                common.callAlerts('all', 0, 100), common.callPorts(0, 1) ])
+            : [ status, {}, {}, {} ]);
     },
 
     load() {
-        return this.loadLists().then(([ status, open, recent ]) =>
-            this.loadTiles(status).then(tiles => [ status, open, recent, tiles ]));
+        return this.loadLists().then(([ status, open, recent, ports ]) =>
+            this.loadTiles(status).then(tiles => [ status, open, recent, ports, tiles ]));
     },
 
-    render([ status, open, recent, tiles ]) {
+    render([ status, open, recent, ports, tiles ]) {
         this.notices = E('div');
         this.tiles = E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:1em' });
         this.summary = E('table', { 'class': 'table' });
-        this.open_table = common.makeTable([ _('Severity'), _('Type'), _('Summary'), _('Since') ]);
+        this.problem_table = common.makeTable([ _('Severity'), _('Type'), _('Summary'),
+            _('Since') ]);
+        this.problem_note = E('p');
+        this.outage_table = common.makeTable([ _('Down since'), _('Duration') ]);
+        this.outages = E('div', { 'class': 'cbi-section' }, [ E('h3', {}, [ _('WAN outages') ]),
+            this.outage_table ]);
         this.recent_table = common.makeTable([ _('Severity'), _('Type'), _('Summary'), _('Since'),
             _('State') ]);
         this.module_table = common.makeTable([ _('Module'), _('State'), _('Message') ]);
@@ -114,18 +136,19 @@ return view.extend({
             this.notices,
             this.tiles,
             E('div', { 'class': 'cbi-section' }, [ E('h3', {}, [ _('Network') ]), this.summary ]),
-            E('div', { 'class': 'cbi-section' }, [ E('h3', {}, [ _('Open alerts') ]),
-                this.open_table ]),
+            E('div', { 'class': 'cbi-section' }, [ E('h3', {}, [ _('Open problems') ]),
+                this.problem_note, this.problem_table ]),
+            this.outages,
             E('div', { 'class': 'cbi-section' }, [ E('h3', {}, [ _('Recent alerts') ]),
                 this.recent_table ]),
             E('div', { 'class': 'cbi-section' }, [ E('h3', {}, [ _('Modules') ]),
                 this.module_table ])
         ]);
 
-        this.update(status, open, recent);
+        this.update(status, open, recent, ports);
         this.updateTiles(tiles);
 
-        poll.add(() => this.loadLists().then(([ s, o, r ]) => this.update(s, o, r)), 10);
+        poll.add(() => this.loadLists().then(([ s, o, r, p ]) => this.update(s, o, r, p)), 10);
         // The series change once a minute.
         poll.add(() => this.loadTiles(this.status).then(t => this.updateTiles(t)), 60);
 
@@ -133,7 +156,10 @@ return view.extend({
     },
 
     /* Shows what the daemon reports, in the parts that change. */
-    update(status, open, recent) {
+    update(status, open, recent, ports) {
+        const all = recent.alerts || [];
+        const problems = problemsOf(open.alerts || [], all);
+
         this.status = status;
         this.updateNotices(status);
 
@@ -152,10 +178,27 @@ return view.extend({
                 E('td', { 'class': 'td left' }, [ value ])
             ]));
 
-        common.fillTable(this.open_table, open.map(alert => alertCells(alert, false)),
-            _('No open alerts'));
-        common.fillTable(this.recent_table, recent.map(alert => alertCells(alert, true)),
+        this.problem_note.replaceChildren(
+            _('%d open, %d unacknowledged.').format(open.total || 0,
+                problems.filter(alert => !alert.acked).length), ' ',
+            E('a', { 'href': L.url('admin/services/marmot/alerts') }, [ _('All alerts') ]));
+        common.fillTable(this.problem_table,
+            problems.slice(0, PROBLEMS_SHOWN).map(alert => ({
+                cells: alertCells(alert, false),
+                onclick: () => location.assign(L.url('admin/services/marmot/alerts'))
+            })), _('No open problems'));
+        common.fillTable(this.recent_table, all.slice(0, 10).map(alert => alertCells(alert, true)),
             _('No alerts yet'));
+
+        const wan = (ports.interfaces || []).find(item => item.network === 'wan');
+
+        this.outages.style.display = wan ? '' : 'none';
+        if (wan)
+            common.fillTable(this.outage_table,
+                outagesOf(wan.up || []).slice(0, 10).map(outage => [
+                    common.formatTime(outage.start),
+                    outage.seconds === null ? _('still down') : '%t'.format(outage.seconds)
+                ]), _('No outages'));
         common.fillTable(this.module_table, (status.modules || []).map(module => [
             common.orDash(module.name),
             module.enabled ? common.orDash(module.state) : _('disabled'),

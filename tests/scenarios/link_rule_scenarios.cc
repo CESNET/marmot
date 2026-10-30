@@ -271,6 +271,34 @@ TEST_CASE("a WAN that is down alerts, also at the start, and an up WAN resolves"
     CHECK(openCount(s, AlertType::kWanDown) == 0);
 }
 
+TEST_CASE("the WAN is the interface of the option, and a change resolves the old alert",
+          "[link_rules]") {
+    Scenario s;
+    Rules rules(s, ModuleConfig{.options = {}, .wan_interface = "wan2"});
+    wan(s, false);
+    CHECK(openCount(s, AlertType::kWanDown) == 0);
+    s.core->inventory.interfaceState(InterfaceState{
+        .network = "wan2", .device = "eth2", .up = false, .prefixes = {}, .members = {}});
+    REQUIRE(openCount(s, AlertType::kWanDown) == 1);
+    CHECK(sent(s, AlertType::kWanDown)[0].subject == Subject{NetworkName{.name = "wan2"}});
+
+    // The port of the WAN is left to wan_down.
+    report(s, "eth2", kUp1000);
+    report(s, "eth2", kDown);
+    CHECK(openCount(s, AlertType::kPortDown) == 0);
+
+    rules.analyzer.reload(ModuleConfig{.options = {}, .wan_interface = "wan"});
+    s.advance(minutes{6});
+    // The alert of wan2 is resolved and wan, which is down, has its own.
+    std::vector<Subject> open;
+    s.core->alerts.alerts().forEach([&](uint64_t, const Alert& alert) {
+        if (alert.type == AlertType::kWanDown && isOpen(alert)) {
+            open.push_back(alert.subject);
+        }
+    });
+    CHECK(open == std::vector<Subject>{Subject{NetworkName{.name = "wan"}}});
+}
+
 TEST_CASE("a WAN whose device has no carrier is down while the interface is up", "[link_rules]") {
     Scenario s;
     Rules rules(s);

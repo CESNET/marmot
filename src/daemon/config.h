@@ -38,6 +38,8 @@ struct Config {
     std::vector<std::string> networks = {"lan"};  ///< Monitored networks.
     /// Default time that a condition must hold or clear in the analyzers.
     Duration hold = ModuleConfig{}.default_hold;
+    /// The logical network that is the WAN.
+    std::string wan_interface = ModuleConfig{}.wan_interface;
     std::optional<uint64_t> max_devices;        ///< Override of the device limit.
     std::optional<uint64_t> inventory_max_kib;  ///< Override of the inventory file budget.
     std::optional<uint64_t> alerts_max_kib;     ///< Override of the alerts file budget.

@@ -265,6 +265,7 @@ void toBlob(const StatusInput& input, const Clock& clock, BlobBuilder& out) {
     {
         const auto table = out.openTable("config");
         addStrings(out, "networks", input.config.networks);
+        out.addString("wan_interface", input.config.wan_interface);
     }
     addStrings(out, "warnings", collectWarnings(input));
 }

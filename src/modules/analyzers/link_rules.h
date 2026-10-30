@@ -25,12 +25,14 @@ namespace marmot {
 /// The analyzer `link_rules`: alerts about ports, the WAN and where devices are.
 ///
 /// - `port_down`: a port lost its carrier (a port that was never connected does not alert, and
-///   the device of the `wan` interface is left to `wan_down`).
+///   the device of the WAN interface is left to `wan_down`).
 /// - `speed_changed`: a link came up with another speed than the last time.
 /// - `error_rate`: a port counts errors on `error_percent` (default 1, from 1 to 100) of its
 ///   packets and at least 10 errors per minute, held for `error_hold_min` (default: the hold time
 ///   of the configuration).
-/// - `wan_down`: the interface `wan` is down or its device has no carrier.
+/// - `wan_down`: the WAN interface is down or its device has no carrier. It is the network of the
+///   main option `wan_interface` (default `wan`), and the alert is about that network. When the
+///   option changes, the alert of the old interface is resolved.
 /// - `device_moved`: a device appeared on another wired port.
 ///
 /// Each rule has an enable flag in the module options (`port_down_enabled`,
@@ -88,6 +90,7 @@ class LinkRules final : public Module {
     std::map<PortRef, uint32_t> speeds_;
     /// The counters and the raw level of each port, pruned by the tick.
     std::map<PortRef, ErrorState> errors_;
+    std::string wan_;               ///< The WAN interface, from the ModuleConfig.
     std::optional<bool> wan_down_;  ///< What was reported for the WAN, empty before the first.
     ModuleStatus status_;           ///< What status() returns, with the counter alerts.
 };

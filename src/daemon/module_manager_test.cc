@@ -118,6 +118,14 @@ TEST_CASE("the default hold reaches the modules at the start and at a reload", "
     CHECK(f.alpha->config.default_hold == std::chrono::minutes{40});
 }
 
+TEST_CASE("the WAN interface reaches the modules at the start and at a reload", "[modules]") {
+    Fixture f;
+    f.manager.apply({});
+    CHECK(f.alpha->config.wan_interface == "wan");
+    f.manager.apply({}, std::chrono::minutes{15}, "wan2");
+    CHECK(f.alpha->config.wan_interface == "wan2");
+}
+
 TEST_CASE("a section disables a module and hands its options to the others", "[modules]") {
     Fixture f;
     ModuleSetting alpha = setting("alpha", true);

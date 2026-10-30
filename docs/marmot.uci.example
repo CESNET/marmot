@@ -17,6 +17,11 @@
 	#list network 'lan'
 	#list network 'guest'
 
+	# The network (section of /etc/config/network) that is the WAN, for the rules about the WAN
+	# (wan_down in link_rules, wan_saturated in load_rules). Default: wan. Letters, digits and
+	# `_`, at most 64 bytes. Applies on reload.
+	#option wan_interface 'wan'
+
 	# Minutes that a condition must hold before the analyzers alert, and must clear before
 	# they resolve it. Default: 15, from 1 to 1440. Rules may override it in their module
 	# section. Applies on reload.
@@ -136,7 +141,7 @@
 	#option error_rate_enabled '1'
 	#option error_percent '1'
 	#option error_hold_min '30'  # Default: hold_min.
-	# The interface `wan` is down or its device has no carrier.
+	# The WAN interface is down or its device has no carrier.
 	#option wan_down_enabled '1'
 	# A device appeared on another wired port.
 	#option device_moved_enabled '1'

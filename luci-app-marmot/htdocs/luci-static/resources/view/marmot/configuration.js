@@ -116,7 +116,7 @@ function addAnalyzers(s, holdMin) {
         100, 1);
     hold('link_rules', 'error_hold_min', _('Error hold'));
     addModuleFlag(s, 'link_rules', 'wan_down_enabled', _('WAN down'),
-        _('Alert when the interface wan is down or its port has no carrier.'));
+        _('Alert when the WAN interface is down or its port has no carrier.'));
     addModuleFlag(s, 'link_rules', 'device_moved_enabled', _('Device moved'),
         _('Alert when a device appears on another wired port.'));
 
@@ -187,6 +187,14 @@ return view.extend({
         o.nocreate = true;
         o.novirtual = true;
         o.default = 'lan';
+        o.optional = true;
+
+        o = s.taboption('general', widgets.NetworkSelect, 'wan_interface',
+            _('WAN interface'),
+            _('The network that is the WAN. Its outages and its load are watched.'));
+        o.nocreate = true;
+        o.novirtual = true;
+        o.default = 'wan';
         o.optional = true;
 
         o = s.taboption('general', form.Value, 'storage', _('Storage directory'),

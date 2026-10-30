@@ -61,6 +61,7 @@ std::expected<void, std::string> LinkRules::start(Context& context) {
     speeds_.clear();
     errors_.clear();
     wan_down_.reset();
+    wan_.clear();
     applyConfig(context.config);
     link_changed_ = context.core.bus.subscribe<LinkChanged>(
         [this](const LinkChanged& change) { onLinkChanged(change); });
@@ -97,6 +98,16 @@ void LinkRules::applyConfig(const ModuleConfig& config) {
     error_percent_ = options.number("error_percent", 1, 100, 1);
     error_hold_ = options.hold("error_hold_min");
     status_.message = options.message();
+    // The alerts of another interface than the WAN are over, also those loaded at the start.
+    for (const Alert& alert : openAlerts(alerts, AlertType::kWanDown)) {
+        if (alert.subject != Subject{NetworkName{.name = config.wan_interface}}) {
+            alerts.set(AlertType::kWanDown, alert.subject, alert.key, false);
+        }
+    }
+    if (wan_ != config.wan_interface) {
+        wan_ = config.wan_interface;
+        wan_down_.reset();
+    }
     if (!port_down_enabled_) {
         resolveOpen(alerts, AlertType::kPortDown);
     }
@@ -127,7 +138,7 @@ void LinkRules::onLinkChanged(const LinkChanged& change) {
     AlertManager& alerts = context_->core.alerts;
     const PortRef& port = change.port;
     // The loss of the carrier of the WAN device is the alert of the WAN.
-    const Interface* wan = context_->core.inventory.interfaces().find("wan");
+    const Interface* wan = context_->core.inventory.interfaces().find(wan_);
     const bool wan_device = wan != nullptr && port.switch_id.empty() && port.name == wan->device;
     if (port_down_enabled_ && !wan_device) {
         if (change.after.carrier) {
@@ -162,14 +173,14 @@ void LinkRules::onLinkChanged(const LinkChanged& change) {
 }
 
 void LinkRules::onInterfaceChanged(const InterfaceChanged& change) {
-    if (wan_down_enabled_ && change.network.name == "wan") {
+    if (wan_down_enabled_ && change.network.name == wan_) {
         checkWan();
     }
 }
 
 void LinkRules::checkWan() {
     const Inventory& inventory = context_->core.inventory;
-    const Interface* wan = inventory.interfaces().find("wan");
+    const Interface* wan = inventory.interfaces().find(wan_);
     const std::optional<bool> up = wan == nullptr ? std::nullopt : wan->up.current();
     if (!up) {
         return;
@@ -186,7 +197,7 @@ void LinkRules::checkWan() {
         return;
     }
     wan_down_ = down;
-    context_->core.alerts.set(AlertType::kWanDown, NetworkName{.name = "wan"}, "", down,
+    context_->core.alerts.set(AlertType::kWanDown, NetworkName{.name = wan_}, "", down,
                               "The WAN is down", {{"reason", reason}});
     if (down) {
         countAlert();

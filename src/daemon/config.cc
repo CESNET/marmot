@@ -176,6 +176,16 @@ void readMain(const UciSection& section, Config& config) {
             }
         }
     }
+    if (const auto wan = section.option("wan_interface")) {
+        if (wan->size() > kMaxTextBytes) {
+            config.warnings.emplace_back("option wan_interface longer than " +
+                                         std::to_string(kMaxTextBytes) + " bytes, ignored");
+        } else if (isPlainName(*wan, "_")) {
+            config.wan_interface = *wan;
+        } else {
+            config.warnings.emplace_back("option wan_interface must be a network name, ignored");
+        }
+    }
     readDuration(section, "hold_min", 1, 1440, std::chrono::minutes{1}, config.hold, config);
     readNumber(section, "max_devices", 2, kNoMaximum, config.max_devices, config);
     readNumber(section, "inventory_max_kib", 64, kMaxKib, config.inventory_max_kib, config);

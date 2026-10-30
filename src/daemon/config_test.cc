@@ -264,6 +264,24 @@ TEST_CASE("an anonymous module section and a bad flag are reported", "[config]")
     CHECK(config.warnings.size() == 2);
 }
 
+TEST_CASE("the WAN interface is a plain network name", "[config]") {
+    const test::TempDir dir;
+    CHECK(loadConfig(dir.path()).wan_interface == "wan");
+
+    dir.write("marmot", "config main 'main'\n\toption wan_interface 'wan_fiber2'\n");
+    Config config = loadConfig(dir.path());
+    CHECK(config.wan_interface == "wan_fiber2");
+    CHECK(config.warnings.empty());
+
+    const std::string too_long(65, 'a');
+    for (const std::string& bad : {std::string("wan-1"), std::string("a b"), too_long}) {
+        dir.write("marmot", "config main 'main'\n\toption wan_interface '" + bad + "'\n");
+        config = loadConfig(dir.path());
+        CHECK(config.wan_interface == "wan");
+        CHECK(config.warnings.size() == 1);
+    }
+}
+
 TEST_CASE("a second main section is ignored", "[config]") {
     const test::TempDir dir;
     dir.write("marmot",

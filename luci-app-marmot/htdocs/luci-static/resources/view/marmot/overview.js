@@ -190,7 +190,8 @@ return view.extend({
         common.fillTable(this.recent_table, all.slice(0, 10).map(alert => alertCells(alert, true)),
             _('No alerts yet'));
 
-        const wan = (ports.interfaces || []).find(item => item.network === 'wan');
+        const wan_name = ((status.config || {}).wan_interface) || 'wan';
+        const wan = (ports.interfaces || []).find(item => item.network === wan_name);
 
         this.outages.style.display = wan ? '' : 'none';
         if (wan)

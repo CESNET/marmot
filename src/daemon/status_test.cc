@@ -92,6 +92,13 @@ TEST_CASE("the status names the version, the API and the size of the process", "
     CHECK(numberAt(status.view(), {"rss_bytes"}) == 4096);
 }
 
+TEST_CASE("the status names the WAN interface", "[status]") {
+    Fixture f;
+    f.config.wan_interface = "wan2";
+    const BlobBuilder status = f.build();
+    CHECK(stringAt(status.view(), {"config", "wan_interface"}) == "wan2");
+}
+
 TEST_CASE("the status counts what the Core holds", "[status]") {
     const Fixture f;
     const BlobBuilder built = f.build();

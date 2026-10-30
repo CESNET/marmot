@@ -23,6 +23,8 @@ struct ModuleConfig {
     std::map<std::string, std::vector<std::string>> options;
     /// How long an analyzer lets a condition hold or clear unless an option says otherwise.
     Duration default_hold = std::chrono::minutes{15};
+    /// The logical network that is the WAN, the option `wan_interface` of the configuration.
+    std::string wan_interface = "wan";
 };
 
 /// What a module may use while it runs. It outlives the module's running time.

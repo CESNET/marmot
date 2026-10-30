@@ -67,9 +67,10 @@ class ModuleManager {
     /// stops the ones that it disables.
     ///
     /// The first call starts, later calls are the reload. Every module gets the default hold
-    /// @p hold in its ModuleConfig.
+    /// @p hold and the WAN @p wan_interface in its ModuleConfig.
     void apply(const std::vector<ModuleSetting>& settings,
-               Duration hold = ModuleConfig{}.default_hold);
+               Duration hold = ModuleConfig{}.default_hold,
+               const std::string& wan_interface = ModuleConfig{}.wan_interface);
 
     /// Stops all running modules.
     void stop();

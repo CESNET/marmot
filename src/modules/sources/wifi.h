@@ -84,9 +84,9 @@ std::optional<double> busyPercent(const WifiChannelTime& before, const WifiChann
 /// on one radio are one, found by the `phy` of their status), for how busy the channel is that the
 /// status named. The share of the time that it was busy between two polls is the series
 /// `<phy>/busy` in percent, for an hour at 10 s and for a day at 5 min. A channel change or a
-/// counter that went back starts it again. A radio has its series from its first survey on, and
-/// loses it when its last access point goes. A router without rpcd iwinfo has no such series and
-/// says so in the message.
+/// counter that went back starts it again. Each share is also published as a RadioSample. A radio
+/// has its series from its first survey on, and loses it when its last access point goes. A router
+/// without rpcd iwinfo has no such series and says so in the message.
 class WifiSource final : public Module {
   public:
     /// How often the access points are polled.

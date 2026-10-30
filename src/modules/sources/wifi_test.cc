@@ -17,6 +17,8 @@
 #include "core/alert_manager.h"
 #include "core/clock.h"
 #include "core/core.h"
+#include "core/event_bus.h"
+#include "core/events.h"
 #include "core/inventory.h"
 #include "core/inventory_types.h"
 #include "core/module.h"
@@ -213,6 +215,8 @@ struct Env {
                            .up = true,
                            .prefixes = {IpPrefix::parse("192.168.1.1/24").value_or(IpPrefix{})},
                            .members = {"phy0-ap0", "phy1-ap0"}});
+        radio_sub = core.bus.subscribe<RadioSample>(
+            [this](const RadioSample& sample) { radio_samples.push_back(sample); });
     }
 
     /// Adds the object `hostapd.<netdev>` on the radio @p phy.
@@ -315,6 +319,8 @@ struct Env {
     std::string survey_json;                             ///< The reply of survey.
     UbusStatus survey_status = UbusStatus::kOk;          ///< How survey ends.
     int survey_calls = 0;                                ///< How often survey was called.
+    std::vector<RadioSample> radio_samples;              ///< What the source published.
+    Subscription radio_sub;                              ///< Collects the samples.
 };
 
 TEST_CASE("an authorized station is reported with the name, signal and rate", "[wifi]") {
@@ -596,6 +602,10 @@ TEST_CASE("the channel load is the busy share between two polls", "[wifi]") {
     env.survey(2412, 11000, 2600);
     env.pollSurvey(2);
     CHECK(latest(env.source, "phy0/busy") == 25.0);
+    // Only the reading that has something to compare with is published.
+    REQUIRE(env.radio_samples.size() == 1);
+    CHECK(env.radio_samples[0].phy == "phy0");
+    CHECK(env.radio_samples[0].busy_percent == 25.0);
     CHECK(env.source.status().message.empty());
     CHECK(env.counter("call_failures") == 0);
     CHECK(env.source.series("phy0/other") == nullptr);

@@ -25,6 +25,7 @@
 #include "core/alert_manager.h"
 #include "core/core.h"
 #include "core/event_bus.h"
+#include "core/events.h"
 #include "core/inventory.h"
 #include "core/module.h"
 #include "core/series.h"
@@ -641,6 +642,48 @@ TEST_CASE("the next dump gives the rates of the bytes per second", "[traffic]") 
     const auto day = series->query(env.clock.monotonicNow() - std::chrono::hours{24},
                                    env.clock.monotonicNow(), 1000);
     CHECK(day.step == std::chrono::minutes{5});
+}
+
+TEST_CASE("the first dump publishes nothing and the next one the rates", "[traffic]") {
+    Env env;
+    std::vector<TrafficSample> samples;
+    const Subscription sub = env.core.bus.subscribe<TrafficSample>(
+        [&](const TrafficSample& sample) { samples.push_back(sample); });
+    TrafficSource source;
+    REQUIRE(TrafficSourceTest::start(source, env.context).has_value());
+    Env::dumped(source, 1, 1000, 5000);
+    Env::done(source);
+    CHECK(samples.empty());
+
+    env.timers.advance(TrafficSource::kDumpInterval);
+    Env::dumped(source, 1, 7000, 11000);
+    Env::done(source);
+    REQUIRE(samples.size() == 1);
+    CHECK(samples[0].seconds == 60);
+    const std::vector<DeviceRate>& devices = samples[0].devices;
+    REQUIRE(devices.size() == 1);
+    CHECK((devices[0].mac == TableFixture::mac(1) && devices[0].tx_bytes_per_s == 100 &&
+           devices[0].rx_bytes_per_s == 100));
+}
+
+TEST_CASE("a quiet device is in the sample with a 0", "[traffic]") {
+    Env env;
+    std::vector<TrafficSample> samples;
+    const Subscription sub = env.core.bus.subscribe<TrafficSample>(
+        [&](const TrafficSample& sample) { samples.push_back(sample); });
+    TrafficSource source;
+    REQUIRE(TrafficSourceTest::start(source, env.context).has_value());
+    Env::dumped(source, 1, 1000, 5000);
+    Env::done(source);
+    env.timers.advance(TrafficSource::kDumpInterval);
+    Env::dumped(source, 1, 7000, 11000);
+    Env::done(source);
+    env.timers.advance(TrafficSource::kDumpInterval);
+    Env::dumped(source, 1, 7000, 11000);
+    Env::done(source);
+    REQUIRE(samples.size() == 2);
+    REQUIRE(samples[1].devices.size() == 1);
+    CHECK(samples[1].devices[0].tx_bytes_per_s == 0);
 }
 
 TEST_CASE("a quiet minute is a 0 and not a gap", "[traffic]") {

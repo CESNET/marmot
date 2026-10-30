@@ -2,6 +2,8 @@
 
 #include <cstdint>
 #include <optional>
+#include <string>
+#include <vector>
 
 #include "core/address.h"
 #include "core/link_state.h"
@@ -76,6 +78,28 @@ struct SystemSample {
     std::optional<double> temperature_c = std::nullopt;
     /// The flash, only on the polls that read it.
     std::optional<StorageSample> flash = std::nullopt;
+};
+
+/// The traffic of one device in a sample.
+struct DeviceRate {
+    MacAddr mac;                  ///< The device.
+    double rx_bytes_per_s = 0.0;  ///< What it received.
+    double tx_bytes_per_s = 0.0;  ///< What it sent.
+};
+
+/// The rates of the devices over the time between two dumps of the source `traffic`.
+///
+/// Published at the end of every dump that gives rates. A device that had no traffic is in it
+/// with 0 once it had any.
+struct TrafficSample {
+    std::vector<DeviceRate> devices;  ///< The devices that have rates.
+    double seconds = 0.0;             ///< The time that the rates cover.
+};
+
+/// How busy the channel of a radio was, as the source `wifi` read it.
+struct RadioSample {
+    std::string phy;            ///< The radio.
+    double busy_percent = 0.0;  ///< Share of the time that the channel was busy.
 };
 
 }  // namespace marmot

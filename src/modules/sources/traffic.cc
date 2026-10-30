@@ -25,6 +25,8 @@
 #include "core/address.h"
 #include "core/clock.h"
 #include "core/core.h"
+#include "core/event_bus.h"
+#include "core/events.h"
 #include "core/inventory.h"
 #include "core/module.h"
 #include "core/series.h"
@@ -366,12 +368,19 @@ void TrafficSource::endDump() {
     for (const auto& traffic : bytes) {
         devices_.try_emplace(traffic.first);
     }
+    TrafficSample sample{.devices = {}, .seconds = seconds};
+    sample.devices.reserve(devices_.size());
     for (auto& [mac, device] : devices_) {
         const auto found = bytes.find(mac);
         const DeviceBytes traffic = found == bytes.end() ? DeviceBytes{} : found->second;
-        device.rx.add(now, static_cast<double>(traffic.rx) / seconds);
-        device.tx.add(now, static_cast<double>(traffic.tx) / seconds);
+        const double rx = static_cast<double>(traffic.rx) / seconds;
+        const double tx = static_cast<double>(traffic.tx) / seconds;
+        device.rx.add(now, rx);
+        device.tx.add(now, tx);
+        sample.devices.push_back(
+            DeviceRate{.mac = mac, .rx_bytes_per_s = rx, .tx_bytes_per_s = tx});
     }
+    context_->core.bus.publish(sample);
 }
 
 }  // namespace marmot

@@ -141,7 +141,8 @@ class ConnectionTable {
 /// series `<mac>/rx` and `<mac>/tx` of the devices, for a day at 5 min. A device has its series
 /// from the first dump in which it had traffic, then gets 0 when it has none so that it shows as
 /// quiet and not as a gap. It loses them when it leaves the Inventory. The first dump only reads
-/// the counters that the connections have by then, so it gives no rates.
+/// the counters that the connections have by then, so it gives no rates. Every later dump also
+/// publishes the rates of all the devices as a TrafficSample.
 ///
 /// There is one dump at a time. A tick that finds the last one unanswered says so in the status
 /// and asks again, for the same dump. The start cannot tell that the kernel refuses a dump (for

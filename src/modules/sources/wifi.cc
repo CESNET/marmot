@@ -13,6 +13,8 @@
 
 #include "core/address.h"
 #include "core/core.h"
+#include "core/event_bus.h"
+#include "core/events.h"
 #include "core/inventory.h"
 #include "core/inventory_types.h"
 #include "core/module.h"
@@ -340,6 +342,7 @@ void WifiSource::onSurvey(const std::string& phy, uint32_t freq_mhz, UbusStatus 
     const auto percent = reading && before ? busyPercent(*before, *reading) : std::nullopt;
     if (percent) {
         radio.busy->add(context_->clock.monotonicNow(), *percent);
+        context_->core.bus.publish(RadioSample{.phy = phy, .busy_percent = *percent});
     }
 }
 

@@ -27,12 +27,18 @@
 
 namespace marmot {
 
-/// Reads the logical networks from the reply of `network.interface dump`.
+/// Reads one logical network from @p entry, an entry of the dump or the data of a notification
+/// of netifd, which have the same fields.
 ///
-/// Returns nullopt if the dump is malformed: `interface` is not a list, or an entry is not a table,
-/// has no name or has no boolean `up`. An empty list is a valid, empty snapshot. An interface
+/// Returns nullopt if it is not a table, has no name or has no boolean `up`. An interface
 /// without a device, such as a protocol that is down, has an empty device. The prefixes are the
 /// IPv4 and IPv6 addresses and the assigned IPv6 prefixes, one that is not valid is skipped.
+std::optional<InterfaceState> parseInterface(const BlobView& entry);
+
+/// Reads the logical networks from the reply of `network.interface dump`.
+///
+/// Returns nullopt if the dump is malformed: `interface` is not a list, or an entry is not valid
+/// for parseInterface(), which reads the entries. An empty list is a valid, empty snapshot.
 std::optional<std::vector<InterfaceState>> parseInterfaceDump(const BlobView& reply);
 
 /// What an RTM_NEWLINK message says about a network device.
@@ -83,10 +89,13 @@ struct LinksPaths {
 /// The source `links`: the logical networks, the router ports and which netdevs are bridge
 /// members.
 ///
-/// Asks netifd at the start and every minute for the logical networks. Dumps the links of the
-/// kernel at the start and every 10 seconds, and listens for changes in between. For the netdevs
-/// that /etc/board.json lists, which is read again with every dump, it reports the state of the
-/// link and the counters to the Inventory. The Inventory keeps the observations of a network
+/// Asks netifd at the start and every minute for the logical networks, and follows its
+/// notifications `interface.update` and `interface.down` in between, so that an outage shorter than
+/// a minute is seen. A notification sets one network, only the dump removes networks that left the
+/// configuration. Replies and notifications are applied in the order they arrive. Dumps the links
+/// of the kernel at the start and every 10 seconds, and listens for changes in between. For the
+/// netdevs that /etc/board.json lists, which is read again with every dump, it reports the state of
+/// the link and the counters to the Inventory. The Inventory keeps the observations of a network
 /// only when it knows its device or one of its members, so the source of the neighbours depends
 /// on this one. The members of a network are the netdevs whose master is its device, as the links
 /// say, and they are reported again when they change. A removed link is ignored: the Inventory
@@ -171,6 +180,11 @@ class LinksSource final : public Module {
     void poll();
     /// Handles the end of the question.
     void onReply(UbusStatus status, const BlobView& reply);
+    /// Handles a notification of netifd, which has the state of one network in @p data.
+    void onNotify(std::string_view type, const BlobView& data);
+    /// Gives @p state its members and reports it to the Inventory. Returns false if the
+    /// Inventory refused the name.
+    bool applyInterface(InterfaceState& state);
     /// Reads the router ports again and starts the dump of the links. A dump that is running
     /// is not disturbed, another one follows it.
     void dump();
@@ -197,16 +211,17 @@ class LinksSource final : public Module {
     /// Returns the netdevs whose master is the netdev @p device, sorted.
     std::vector<std::string> membersOf(const std::string& device) const;
 
-    UbusConnection& connection_;             ///< Where netifd is asked.
-    LinksPaths paths_;                       ///< Where the board and the sysfs are.
-    Duration call_timeout_;                  ///< How long netifd has to answer.
-    Context* context_ = nullptr;             ///< Set while running.
-    std::unique_ptr<Timer> timer_;           ///< Runs poll() every kPollInterval.
-    std::unique_ptr<UbusCall> call_;         ///< The open question, if any.
-    std::unique_ptr<Timer> dump_timer_;      ///< Runs dump() every kDumpInterval.
-    std::unique_ptr<NetlinkSocket> socket_;  ///< Dumps and events of the kernel.
-    bool dumping_ = false;                   ///< A dump is running, from the request to the end.
-    TimePoint dump_started_;                 ///< When the running dump started.
+    UbusConnection& connection_;                  ///< Where netifd is asked.
+    LinksPaths paths_;                            ///< Where the board and the sysfs are.
+    Duration call_timeout_;                       ///< How long netifd has to answer.
+    Context* context_ = nullptr;                  ///< Set while running.
+    std::unique_ptr<Timer> timer_;                ///< Runs poll() every kPollInterval.
+    std::unique_ptr<UbusCall> call_;              ///< The open question, if any.
+    std::unique_ptr<UbusSubscriber> subscriber_;  ///< Follows the notifications of netifd.
+    std::unique_ptr<Timer> dump_timer_;           ///< Runs dump() every kDumpInterval.
+    std::unique_ptr<NetlinkSocket> socket_;       ///< Dumps and events of the kernel.
+    bool dumping_ = false;          ///< A dump is running, from the request to the end.
+    TimePoint dump_started_;        ///< When the running dump started.
     bool dump_again_ = false;       ///< A dump was requested while one ran, it starts at its end.
     bool dump_incomplete_ = false;  ///< The running dump lost or may have lost entries.
     uint32_t dump_seq_ = 0;         ///< Sequence number of the request of the running dump.
@@ -223,9 +238,10 @@ class LinksSource final : public Module {
     std::string netlink_message_;  ///< What is wrong with the link dump, empty if nothing.
     std::string board_message_;    ///< What is wrong with board.json, empty if nothing.
     ModuleStatus status_;          ///< What status() returns, with the counters polls,
-                           ///< failures, interfaces and rejected (the last two of the last dump),
-                           ///< ports, dumps, dumps_done, dumps_incomplete, events (which counts the
-                           ///< replies of a dump too), malformed and kernel_errors.
+                           ///< failures (which counts a malformed notification too), interfaces,
+                           ///< rejected (of the last dump), ports, notifications (of the types it
+                           ///< follows), dumps, dumps_done, dumps_incomplete, events (which counts
+                           ///< the replies of a dump too), malformed and kernel_errors.
 };
 
 }  // namespace marmot

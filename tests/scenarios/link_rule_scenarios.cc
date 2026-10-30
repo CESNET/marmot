@@ -9,6 +9,7 @@
 
 #include "core/alert_manager.h"
 #include "core/alert_type.h"
+#include "core/clock.h"
 #include "core/core.h"
 #include "core/inventory.h"
 #include "core/inventory_types.h"
@@ -320,6 +321,41 @@ TEST_CASE("a WAN that is down alerts, also at the start, and an up WAN resolves"
     wan(s, true);
     s.advance(minutes{6});
     CHECK(openCount(s, AlertType::kWanDown) == 0);
+}
+
+TEST_CASE("a short WAN outage alerts at once and resolves after the flap window", "[link_rules]") {
+    Scenario s;
+    Rules rules(s);
+    wan(s, true);
+    s.advance(minutes{1});
+    wan(s, false);
+    REQUIRE(openCount(s, AlertType::kWanDown) == 1);
+    CHECK(sent(s, AlertType::kWanDown).size() == 1);
+
+    // The outage lasts 20 s, shorter than a poll of netifd.
+    s.advance(std::chrono::seconds{20});
+    wan(s, true);
+    const TimePoint up = s.clock.monotonicNow();
+    s.advance(minutes{4});
+    CHECK(openCount(s, AlertType::kWanDown) == 1);
+    s.advance(minutes{2});
+    REQUIRE(openCount(s, AlertType::kWanDown) == 0);
+    const std::vector<Alert> alerts = sent(s, AlertType::kWanDown);
+    REQUIRE(alerts.size() == 2);
+    CHECK(alerts[1].resolved == up);
+}
+
+TEST_CASE("a WAN that drops again inside the flap window cancels the resolution", "[link_rules]") {
+    Scenario s;
+    Rules rules(s);
+    wan(s, false);
+    s.advance(minutes{1});
+    wan(s, true);
+    s.advance(minutes{2});
+    wan(s, false);
+    s.advance(minutes{10});
+    CHECK(openCount(s, AlertType::kWanDown) == 1);
+    CHECK(sent(s, AlertType::kWanDown).size() == 1);
 }
 
 TEST_CASE("the WAN is the interface of the option, and a change resolves the old alert",

@@ -116,6 +116,8 @@ TEST_CASE("the neighbours are dumped again when the delayed dump of netifd bring
         test::runUntil([&] { return statusOf(manager, "neighbors").counters["dumps_done"] == 2; }));
     CHECK(statusOf(manager, "links").counters["interfaces"] == 1);
     CHECK(statusOf(manager, "neighbors").counters["dumps"] == 2);
+    manager.stop();
+    test::settleUbus();
 }
 
 TEST_CASE("every device that the sources find during the start raises a new-device alert",

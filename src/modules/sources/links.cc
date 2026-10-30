@@ -53,6 +53,12 @@ constexpr Duration kDumpRetry = std::chrono::seconds{1};
 /// How much of a refused network name the message shows.
 constexpr size_t kMessageNameBytes = 24;
 
+/// Returns the message about the network @p network, which the Inventory refused.
+std::string refusedMessage(const std::string& network) {
+    return "network name longer than " + std::to_string(kMaxTextBytes) +
+           " bytes: " + cutUtf8(network, kMessageNameBytes) + "...";
+}
+
 /// Returns the string member @p key of @p table, empty if there is none.
 std::string stringOf(const BlobView& table, std::string_view key) {
     const auto member = table.find(key);
@@ -206,6 +212,25 @@ std::expected<LinkObservation, LinkError> parseLink(std::span<const std::byte> p
     return link;
 }
 
+std::optional<InterfaceState> parseInterface(const BlobView& entry) {
+    InterfaceState state;
+    state.network = stringOf(entry, "interface");
+    const auto up = entry.find("up");
+    const auto flag = up ? up->asBool() : std::nullopt;
+    if (state.network.empty() || !flag) {
+        return std::nullopt;
+    }
+    state.up = *flag;
+    state.device = stringOf(entry, "l3_device");
+    if (state.device.empty()) {
+        state.device = stringOf(entry, "device");
+    }
+    addPrefixes(entry, "ipv4-address", state.prefixes);
+    addPrefixes(entry, "ipv6-address", state.prefixes);
+    addPrefixes(entry, "ipv6-prefix-assignment", state.prefixes);
+    return state;
+}
+
 std::optional<std::vector<InterfaceState>> parseInterfaceDump(const BlobView& reply) {
     const auto list = reply.find("interface");
     if (!list || !list->isArray()) {
@@ -213,22 +238,11 @@ std::optional<std::vector<InterfaceState>> parseInterfaceDump(const BlobView& re
     }
     std::vector<InterfaceState> states;
     for (const auto& [name, entry] : list->children()) {
-        InterfaceState state;
-        state.network = stringOf(entry, "interface");
-        const auto up = entry.find("up");
-        const auto flag = up ? up->asBool() : std::nullopt;
-        if (state.network.empty() || !flag) {
+        auto state = parseInterface(entry);
+        if (!state) {
             return std::nullopt;
         }
-        state.up = *flag;
-        state.device = stringOf(entry, "l3_device");
-        if (state.device.empty()) {
-            state.device = stringOf(entry, "device");
-        }
-        addPrefixes(entry, "ipv4-address", state.prefixes);
-        addPrefixes(entry, "ipv6-address", state.prefixes);
-        addPrefixes(entry, "ipv6-prefix-assignment", state.prefixes);
-        states.push_back(std::move(state));
+        states.push_back(std::move(*state));
     }
     return states;
 }
@@ -240,6 +254,14 @@ std::expected<void, std::string> LinksSource::start(Context& context) {
     if (!socket) {
         return std::unexpected(socket.error());
     }
+    auto subscriber =
+        UbusSubscriber::create(connection_, "network.interface",
+                               [this](const std::string& /*object*/, std::string_view type,
+                                      const BlobView& data) { onNotify(type, data); });
+    if (!subscriber) {
+        return std::unexpected(subscriber.error());
+    }
+    subscriber_ = std::move(*subscriber);
     context_ = &context;
     wan_interface_ = context.config.wan_interface;
     socket_ = std::move(*socket);
@@ -257,6 +279,7 @@ void LinksSource::stop() {
     dump_timer_.reset();
     timer_.reset();
     call_.reset();
+    subscriber_.reset();
     socket_.reset();
     dumping_ = false;
     dump_again_ = false;
@@ -327,8 +350,7 @@ void LinksSource::onReply(UbusStatus status, const BlobView& reply) {
     std::string refused;
     size_t rejected = 0;
     for (InterfaceState& state : interfaces_) {
-        state.members = membersOf(state.device);
-        if (!context_->core.inventory.interfaceState(state)) {
+        if (!applyInterface(state)) {
             ++rejected;
             refused = state.network;
         }
@@ -347,9 +369,36 @@ void LinksSource::onReply(UbusStatus status, const BlobView& reply) {
     status_.last_data = context_->clock.monotonicNow();
     netifd_message_.clear();
     if (!refused.empty()) {
-        netifd_message_ = "network name longer than " + std::to_string(kMaxTextBytes) +
-                          " bytes: " + cutUtf8(refused, kMessageNameBytes) + "...";
+        netifd_message_ = refusedMessage(refused);
     }
+}
+
+void LinksSource::onNotify(std::string_view type, const BlobView& data) {
+    if (type != "interface.update" && type != "interface.down") {
+        return;
+    }
+    ++status_.counters["notifications"];
+    auto state = parseInterface(data);
+    if (!state) {
+        ++status_.counters["failures"];
+        return;
+    }
+    if (!applyInterface(*state)) {
+        netifd_message_ = refusedMessage(state->network);
+    }
+    status_.last_data = context_->clock.monotonicNow();
+    const auto known = std::ranges::find(interfaces_, state->network, &InterfaceState::network);
+    if (known == interfaces_.end()) {
+        interfaces_.push_back(std::move(*state));
+    } else {
+        *known = std::move(*state);
+    }
+    status_.counters["interfaces"] = interfaces_.size();
+}
+
+bool LinksSource::applyInterface(InterfaceState& state) {
+    state.members = membersOf(state.device);
+    return context_->core.inventory.interfaceState(state);
 }
 
 void LinksSource::dump() {

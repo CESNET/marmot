@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
@@ -45,6 +46,7 @@
 #include "tests/support/manual_clock.h"
 #include "tests/support/manual_timer.h"
 #include "tests/support/netlink_socket_test.h"
+#include "tests/support/notifying_ubus_object.h"
 #include "tests/support/private_ubusd.h"
 #include "tests/support/run_loop.h"
 #include "tests/support/temp_dir.h"
@@ -427,38 +429,61 @@ struct Env {
         dir.write("board.json", R"({"network":{"lan":{"ports":["lan1"]}}})");
     }
 
+    /// Stops the source and removes the fake netifd, then lets the loop deliver what that queued.
+    ~Env() {
+        source.stop();
+        object.reset();
+        silent.reset();
+        test::settleUbus();
+    }
+    Env(const Env&) = delete;
+    Env& operator=(const Env&) = delete;
+
     /// Serves `network.interface dump` with @p json, and counts the calls.
     ///
-    /// The reply can be changed later through dump_json.
+    /// The reply can be changed later through dump_json. A notification in before_reply is sent
+    /// just before the reply, as netifd does when an interface changes while it is asked.
     void serve(const std::string& json) {
         dump_json = json;
-        object = UbusObject::add(
-                     *server, "network.interface",
-                     [&] {
-                         std::vector<UbusObject::Method> methods;
-                         methods.push_back({"dump", [this](const BlobView&, BlobBuilder& reply) {
-                                                ++calls;
-                                                auto built = BlobBuilder::fromJson(dump_json);
-                                                reply = std::move(built).value_or(BlobBuilder());
-                                                return UbusStatus::kOk;
-                                            }});
-                         return methods;
-                     }())
-                     .value_or(nullptr);
+        object =
+            test::NotifyingUbusObject::add(
+                *server, "network.interface",
+                [&] {
+                    std::vector<UbusObject::Method> methods;
+                    methods.push_back({"dump", [this](const BlobView&, BlobBuilder& reply) {
+                                           ++calls;
+                                           if (before_reply) {
+                                               notify(before_reply->first, before_reply->second);
+                                           }
+                                           auto built = BlobBuilder::fromJson(dump_json);
+                                           reply = std::move(built).value_or(BlobBuilder());
+                                           return UbusStatus::kOk;
+                                       }});
+                    return methods;
+                }())
+                .value_or(nullptr);
         REQUIRE(object != nullptr);
     }
 
-    std::unique_ptr<Uloop> loop;                       ///< Lives longest.
-    std::unique_ptr<test::PrivateUbusd> ubusd;         ///< The bus.
-    std::unique_ptr<UbusConnection> server;            ///< Serves netifd.
-    std::unique_ptr<UbusConnection> client;            ///< Asks.
-    test::TempDir dir;                                 ///< The board and the sysfs of the source.
-    test::ManualClock clock;                           ///< Time of the Core and the source.
-    test::ManualTimerFactory timers{clock};            ///< Timers of the Core and the source.
-    Core core;                                         ///< Receives the observations.
-    Context context;                                   ///< What the source runs with.
-    LinksSource source;                                ///< Under test.
-    std::unique_ptr<UbusObject> object;                ///< The fake netifd.
+    /// Sends the notification @p type with the payload @p json from the fake netifd.
+    void notify(const std::string& type, const std::string& json) const {
+        auto built = BlobBuilder::fromJson(json);
+        REQUIRE(built.has_value());
+        object->notify(type, *built);
+    }
+
+    std::unique_ptr<Uloop> loop;                        ///< Lives longest.
+    std::unique_ptr<test::PrivateUbusd> ubusd;          ///< The bus.
+    std::unique_ptr<UbusConnection> server;             ///< Serves netifd.
+    std::unique_ptr<UbusConnection> client;             ///< Asks.
+    test::TempDir dir;                                  ///< The board and the sysfs of the source.
+    test::ManualClock clock;                            ///< Time of the Core and the source.
+    test::ManualTimerFactory timers{clock};             ///< Timers of the Core and the source.
+    Core core;                                          ///< Receives the observations.
+    Context context;                                    ///< What the source runs with.
+    LinksSource source;                                 ///< Under test.
+    std::unique_ptr<test::NotifyingUbusObject> object;  ///< The fake netifd.
+    std::optional<std::pair<std::string, std::string>> before_reply;  ///< See serve().
     std::unique_ptr<test::DeferredUbusObject> silent;  ///< A fake netifd that never answers.
     std::string dump_json;                             ///< The reply of the fake netifd.
     int calls = 0;                                     ///< How often the dump was asked for.
@@ -521,7 +546,6 @@ TEST_CASE("an interface that goes down without a device is reported down", "[lin
     pollNetifd(env);
     CHECK(lan->up.current() == false);
     CHECK(lan->device.empty());
-    env.source.stop();
 }
 
 TEST_CASE("an interface that left the dump is down and matches nothing", "[links]") {
@@ -554,7 +578,6 @@ TEST_CASE("an interface that left the dump is down and matches nothing", "[links
     CHECK(lan->device == "br-lan");
     env.core.inventory.neighborSeen(mac, ip, "br-lan");
     CHECK(env.core.inventory.device(mac) != nullptr);
-    env.source.stop();
 }
 
 TEST_CASE("a reply without the list of interfaces changes nothing", "[links]") {
@@ -584,7 +607,6 @@ TEST_CASE("a reply without the list of interfaces changes nothing", "[links]") {
     pollNetifd(env);
     CHECK(lan->up.current() == true);
     CHECK(env.source.status().message.empty());
-    env.source.stop();
 }
 
 /// Makes netifd reply @p json and checks that the network `lan` stays as it is.
@@ -615,7 +637,6 @@ TEST_CASE("a dump with an invalid entry changes nothing", "[links]") {
     env.dump_json = kDump;
     pollNetifd(env);
     CHECK(env.source.status().message.empty());
-    env.source.stop();
 }
 
 TEST_CASE("an empty snapshot marks the networks down and a later one recovers", "[links]") {
@@ -637,7 +658,113 @@ TEST_CASE("an empty snapshot marks the networks down and a later one recovers", 
     pollNetifd(env);
     CHECK(lan->up.current() == true);
     CHECK(env.source.status().counters["interfaces"] == 2);
-    env.source.stop();
+}
+
+/// The notification payload that says the network `lan` is @p up, as netifd sends it.
+std::string lanNotification(bool up) {
+    return std::string(R"({"interface":"lan","up":)") + (up ? "true" : "false") +
+           R"(,"pending":false,"available":true,"proto":"static","device":"br-lan"})";
+}
+
+/// Starts the source on the dump kDump and waits until it follows the notifications of netifd.
+const Interface* startFollowing(Env& env) {
+    env.core.inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
+    env.serve(kDump);
+    REQUIRE(env.source.start(env.context).has_value());
+    test::runFor(milliseconds{200});
+    REQUIRE(test::runUntil([&] { return env.object->hasSubscribers(); }));
+    const Interface* lan = env.core.inventory.interfaces().find("lan");
+    REQUIRE(lan != nullptr);
+    return lan;
+}
+
+TEST_CASE("a notification that comes before the dump reply is applied and the dump agrees",
+          "[links]") {
+    Env env;
+    const Interface* lan = startFollowing(env);
+    env.before_reply = {"interface.down", lanNotification(false)};
+    env.dump_json = R"({"interface":[{"interface":"lan","up":false,"device":"br-new"}]})";
+    pollNetifd(env);
+    CHECK(lan->up.current() == false);
+    // The dump was applied after the notification, which said br-lan.
+    CHECK(lan->device == "br-new");
+    CHECK(lan->up.size() == 2);
+    CHECK(env.source.status().counters["notifications"] == 1);
+}
+
+TEST_CASE("a down notification after the dump takes the network down", "[links]") {
+    Env env;
+    const Interface* lan = startFollowing(env);
+    CHECK(lan->up.current() == true);
+    env.notify("interface.down", lanNotification(false));
+    test::runFor(milliseconds{100});
+    CHECK(lan->up.current() == false);
+    CHECK(env.source.status().counters["notifications"] == 1);
+    CHECK(env.source.status().counters["interfaces"] == 2);
+}
+
+TEST_CASE("an outage between two polls is recorded", "[links]") {
+    Env env;
+    const Interface* lan = startFollowing(env);
+    env.clock.advance(seconds{10});
+    env.notify("interface.down", lanNotification(false));
+    test::runFor(milliseconds{100});
+    env.clock.advance(seconds{20});
+    // An update says by its flag whether the network is up.
+    env.notify("interface.update", lanNotification(true));
+    test::runFor(milliseconds{100});
+    CHECK(lan->up.current() == true);
+    REQUIRE(lan->up.size() == 3);
+    std::vector<bool> values;
+    for (const auto& entry : lan->up) {
+        values.push_back(entry.value);
+    }
+    CHECK(values == std::vector<bool>{true, false, true});
+    CHECK(lan->up.newest()->since - std::next(lan->up.begin())->since == seconds{20});
+}
+
+TEST_CASE("a notification is applied after netifd restarted", "[links]") {
+    Env env;
+    const Interface* lan = startFollowing(env);
+    env.object.reset();
+    test::runFor(milliseconds{100});
+    env.serve(kDump);
+    REQUIRE(test::runUntil([&] { return env.object->hasSubscribers(); }));
+    env.notify("interface.down", lanNotification(false));
+    test::runFor(milliseconds{100});
+    CHECK(lan->up.current() == false);
+}
+
+TEST_CASE("another notification and a malformed one change nothing", "[links]") {
+    Env env;
+    const Interface* lan = startFollowing(env);
+    env.notify("interface.remove", lanNotification(false));
+    test::runFor(milliseconds{100});
+    CHECK(lan->up.current() == true);
+    CHECK(env.source.status().counters["notifications"] == 0);
+
+    env.notify("interface.update", R"({"interface":"lan"})");
+    env.notify("interface.down", R"({"up":false})");
+    test::runFor(milliseconds{100});
+    CHECK(lan->up.current() == true);
+    CHECK(env.source.status().counters["notifications"] == 2);
+    CHECK(env.source.status().counters["failures"] == 2);
+}
+
+TEST_CASE("a notification adds a network that the dump did not have", "[links]") {
+    Env env;
+    const Interface* lan = startFollowing(env);
+    env.notify("interface.update",
+               R"({"interface":"wwan","up":true,"l3_device":"wwan0","device":"wwan0"})");
+    test::runFor(milliseconds{100});
+    const Interface* wwan = env.core.inventory.interfaces().find("wwan");
+    REQUIRE(wwan != nullptr);
+    CHECK(wwan->up.current() == true);
+    CHECK(lan->up.current() == true);
+    CHECK(env.source.status().counters["interfaces"] == 3);
+    // The next dump is the truth, and a network that it lacks is down.
+    pollNetifd(env);
+    CHECK(wwan->up.current() == false);
 }
 
 TEST_CASE("an interface with a name that is too long is refused and reported", "[links]") {
@@ -676,7 +803,6 @@ TEST_CASE("the source says so when netifd is not there and recovers", "[links]")
     CHECK(env.source.status().last_data.has_value());
     CHECK(env.source.alertTypes().empty());
     env.source.reload(ModuleConfig{});
-    env.source.stop();
 }
 
 TEST_CASE("a stopped source has no message", "[links]") {

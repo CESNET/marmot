@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <iterator>
 #include <string>
 #include <utility>
 #include <variant>
@@ -170,6 +171,31 @@ void InventoryRules::decideNewDevice(const MacAddr& mac) {
     raiseNewDevice(mac);
 }
 
+namespace {
+
+/// Returns the address of @p device that names it best, which must have one.
+///
+/// This is the most recently seen IPv4 address, else the most recently seen one that is not IPv6
+/// link-local, else the most recent one.
+IpAddr bestAddr(const Device& device) {
+    const IpAddr* v4 = nullptr;
+    const IpAddr* routable = nullptr;
+    // The history runs from the least to the most recently seen.
+    for (const auto& entry : device.addrs) {
+        if (!entry.value.v6) {
+            v4 = &entry.value;
+        } else if (!entry.value.isLinkLocalV6()) {
+            routable = &entry.value;
+        }
+    }
+    if (v4 != nullptr) {
+        return *v4;
+    }
+    return routable != nullptr ? *routable : std::prev(device.addrs.end())->value;
+}
+
+}  // namespace
+
 void InventoryRules::raiseNewDevice(const MacAddr& mac) {
     Core& core = context_->core;
     const std::string mac_text = mac.toString();
@@ -178,7 +204,7 @@ void InventoryRules::raiseNewDevice(const MacAddr& mac) {
     std::string subject = display;
     const Device* device = core.inventory.device(mac);
     if (device != nullptr && !device->addrs.empty()) {
-        const std::string ip = device->addrs.begin()->value.toString();
+        const std::string ip = bestAddr(*device).toString();
         details.push_back({"ip", ip});
         // Without a name the address says more than the MAC.
         if (display == mac_text) {

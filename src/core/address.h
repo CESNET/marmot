@@ -38,6 +38,9 @@ struct IpAddr {
     /// Formats the address in its canonical text form.
     std::string toString() const;
 
+    /// Tells whether this is an IPv6 link-local address (fe80::/10).
+    bool isLinkLocalV6() const { return v6 && bytes[0] == 0xfe && (bytes[1] & 0xc0) == 0x80; }
+
     /// Orders by the bytes, then the family flag.
     auto operator<=>(const IpAddr&) const = default;
 };

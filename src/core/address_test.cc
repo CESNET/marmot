@@ -148,5 +148,14 @@ TEST_CASE("IpPrefix::contains is false across families", "[address]") {
     CHECK_FALSE(prefix("fd00:1::/32").contains(ip("fd00:2::9")));
 }
 
+TEST_CASE("IpAddr detects IPv6 link-local addresses", "[address]") {
+    const auto addr = [](std::string_view text) { return IpAddr::parse(text).value_or(IpAddr{}); };
+    CHECK(addr("fe80::1").isLinkLocalV6());
+    CHECK(addr("febf::1").isLinkLocalV6());
+    CHECK_FALSE(addr("fec0::1").isLinkLocalV6());
+    CHECK_FALSE(addr("fd00::1").isLinkLocalV6());
+    CHECK_FALSE(addr("254.128.0.1").isLinkLocalV6());
+}
+
 }  // namespace
 }  // namespace marmot

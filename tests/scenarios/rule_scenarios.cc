@@ -1,5 +1,6 @@
 #include <chrono>
 #include <cstdint>
+#include <map>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -63,6 +64,29 @@ TEST_CASE("a new device raises an alert with its address", "[rules]") {
     CHECK(detail(alert, "ip") == "192.168.1.11");
     CHECK(detail(alert, "name").empty());
     CHECK(rules.analyzer.status().counters["alerts"] == 1);
+}
+
+TEST_CASE("the alert names the IPv4 address before an IPv6 one", "[rules]") {
+    Scenario s;
+    Rules rules(s);
+    s.core->inventory.neighborSeen(mac(2), ip("fe80::aa:ff:fe00:502"), "br-lan");
+    s.core->inventory.neighborSeen(mac(2), ip("192.168.1.10"), "br-lan");
+    s.core->inventory.neighborSeen(mac(2), ip("192.168.1.11"), "br-lan");
+    s.core->inventory.neighborSeen(mac(3), ip("fe80::3"), "br-lan");
+    s.core->inventory.neighborSeen(mac(3), ip("fd00::3"), "br-lan");
+    s.core->inventory.neighborSeen(mac(3), ip("fe80::4"), "br-lan");
+    s.core->inventory.neighborSeen(mac(4), ip("fe80::5"), "br-lan");
+    s.core->inventory.neighborSeen(mac(4), ip("fe80::6"), "br-lan");
+    s.advance(minutes{2});
+
+    REQUIRE(s.notified.size() == 3);
+    std::map<Subject, std::string> summaries;
+    for (const Alert& alert : s.notified) {
+        summaries[alert.subject] = alert.summary;
+    }
+    CHECK(summaries[Subject{mac(2)}] == "New device 192.168.1.11");
+    CHECK(summaries[Subject{mac(3)}] == "New device fd00::3");
+    CHECK(summaries[Subject{mac(4)}] == "New device fe80::6");
 }
 
 TEST_CASE("the alert names the device when it has a name", "[rules]") {

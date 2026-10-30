@@ -14,6 +14,9 @@
 #include <vector>
 
 #include "core/clock.h"
+#include "core/core.h"
+#include "core/event_bus.h"
+#include "core/events.h"
 #include "core/module.h"
 #include "core/series.h"
 #include "openwrt/file.h"
@@ -134,28 +137,31 @@ void SystemSource::poll() {
     timer_->start(kPollInterval);
     const TimePoint now = context_->clock.monotonicNow();
     // Every value is read, whatever the others did.
-    bool got = pollCpu(now);
-    got = pollMemory(now) || got;
-    got = pollLoad(now) || got;
-    got = pollTemperature(now) || got;
+    SystemSample sample;
+    sample.cpu_percent = pollCpu(now);
+    sample.mem_percent = pollMemory(now);
+    sample.temperature_c = pollTemperature(now);
+    bool got = pollLoad(now);
+    got = got || sample.cpu_percent || sample.mem_percent || sample.temperature_c;
     if (polls_ % kStoragePolls == 0) {
-        pollStorage();
+        sample.flash = pollStorage();
     }
     ++polls_;
     ++status_.counters["polls"];
     if (got) {
         status_.last_data = now;
     }
+    context_->core.bus.publish(sample);
 }
 
-bool SystemSource::pollCpu(TimePoint now) {
+std::optional<double> SystemSource::pollCpu(TimePoint now) {
     const auto text = readFile(paths_.proc + "/stat", kMaxSmallFileBytes);
     const auto line = text ? lineWith(*text, "cpu ") : std::nullopt;
     // user nice system idle iowait irq softirq steal, the guest time is part of user and nice.
     std::vector<std::string_view> parts = line ? fields(*line) : std::vector<std::string_view>{};
     if (parts.size() < 4) {
         readError();
-        return false;
+        return std::nullopt;
     }
     parts.resize(std::min<size_t>(parts.size(), 8));
     CpuTimes current;
@@ -164,7 +170,7 @@ bool SystemSource::pollCpu(TimePoint now) {
         const auto value = parseNumber<uint64_t>(parts[i]);
         if (!value) {
             readError();
-            return false;
+            return std::nullopt;
         }
         current.total += *value;
         if (i == 3 || i == 4) {
@@ -175,26 +181,28 @@ bool SystemSource::pollCpu(TimePoint now) {
     const std::optional<CpuTimes> before = std::exchange(previous_, current);
     // Counters that stand still or go back give no load for this poll.
     if (!before || current.total <= before->total || current.busy < before->busy) {
-        return false;
+        return std::nullopt;
     }
     // Idle time that goes back (iowait does) can make the busy time grow faster than the total.
-    cpu_.add(now, std::clamp(100.0 * static_cast<double>(current.busy - before->busy) /
-                                 static_cast<double>(current.total - before->total),
-                             0.0, 100.0));
-    return true;
+    const double percent = std::clamp(100.0 * static_cast<double>(current.busy - before->busy) /
+                                          static_cast<double>(current.total - before->total),
+                                      0.0, 100.0);
+    cpu_.add(now, percent);
+    return percent;
 }
 
-bool SystemSource::pollMemory(TimePoint now) {
+std::optional<double> SystemSource::pollMemory(TimePoint now) {
     const auto text = readFile(paths_.proc + "/meminfo", kMaxSmallFileBytes);
     const auto total = text ? memoryKiB(*text, "MemTotal:") : std::nullopt;
     const auto available = text ? memoryKiB(*text, "MemAvailable:") : std::nullopt;
     if (!total || !available || *total == 0) {
         readError();
-        return false;
+        return std::nullopt;
     }
-    mem_.add(now, 100.0 * static_cast<double>(*total - std::min(*available, *total)) /
-                      static_cast<double>(*total));
-    return true;
+    const double percent = 100.0 * static_cast<double>(*total - std::min(*available, *total)) /
+                           static_cast<double>(*total);
+    mem_.add(now, percent);
+    return percent;
 }
 
 bool SystemSource::pollLoad(TimePoint now) {
@@ -209,7 +217,7 @@ bool SystemSource::pollLoad(TimePoint now) {
     return true;
 }
 
-bool SystemSource::pollTemperature(TimePoint now) {
+std::optional<double> SystemSource::pollTemperature(TimePoint now) {
     // No such directory means a router without thermal zones, which is no error.
     const auto entries = listDirectory(paths_.sys + "/class/thermal", kMaxEntries);
     std::optional<int64_t> highest;
@@ -229,14 +237,17 @@ bool SystemSource::pollTemperature(TimePoint now) {
         highest = std::max(highest.value_or(*milli), *milli);
     }
     if (!highest) {
-        return false;
+        return std::nullopt;
     }
-    temp_.add(now, static_cast<double>(*highest) / 1000.0);
-    return true;
+    const double celsius = static_cast<double>(*highest) / 1000.0;
+    temp_.add(now, celsius);
+    return celsius;
 }
 
-void SystemSource::pollStorage() {
+std::optional<StorageSample> SystemSource::pollStorage() {
+    std::optional<StorageSample> sample;
     if (const auto flash = paths_.fs_stat(paths_.flash)) {
+        sample = StorageSample{.total_bytes = flash->total_bytes, .free_bytes = flash->free_bytes};
         status_.counters["flash_total_kib"] = flash->total_bytes / 1024;
         status_.counters["flash_free_kib"] = flash->free_bytes / 1024;
         status_.message.clear();
@@ -253,6 +264,7 @@ void SystemSource::pollStorage() {
     } else {
         readError();
     }
+    return sample;
 }
 
 }  // namespace marmot

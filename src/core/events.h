@@ -58,4 +58,24 @@ struct ServiceOpened {
     uint16_t tcp_port = 0;  ///< The port number.
 };
 
+/// The free space of a filesystem.
+struct StorageSample {
+    uint64_t total_bytes = 0;  ///< Size.
+    uint64_t free_bytes = 0;   ///< Free space.
+};
+
+/// What the source `system` read in one poll. A value that could not be read is empty.
+///
+/// Unlike the domain events, a sample is a reading of the router and not a change.
+struct SystemSample {
+    /// Share of the time busy since the last poll.
+    std::optional<double> cpu_percent = std::nullopt;
+    /// Share of the memory in use.
+    std::optional<double> mem_percent = std::nullopt;
+    /// Highest temperature, empty without sensors.
+    std::optional<double> temperature_c = std::nullopt;
+    /// The flash, only on the polls that read it.
+    std::optional<StorageSample> flash = std::nullopt;
+};
+
 }  // namespace marmot

@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "core/alert_type.h"
+#include "core/events.h"
 #include "core/module.h"
 #include "core/series.h"
 #include "core/timer.h"
@@ -33,7 +34,8 @@ struct SystemPaths {
 /// memory in use, the load average and the highest temperature of the thermal zones, and keeps
 /// each as a series for an hour at 10 s and for a day at 5 min. The series are `cpu` and `mem`
 /// (percent), `load` (the load average of one minute) and `temp` (degrees Celsius, only on a
-/// router that has thermal zones). Every minute it reads the size and the free space of the flash
+/// router that has thermal zones). Every poll it also publishes the readings as a SystemSample.
+/// Every minute it reads the size and the free space of the flash
 /// and of `/tmp` into counters. A value that cannot be read or parsed is left out and counted as
 /// `read_errors`. The message `flash almost full` is shown while less than 10 % of the flash is
 /// free.
@@ -65,16 +67,17 @@ class SystemSource final : public Module {
 
     /// Reads everything, and arms the timer for the next poll.
     void poll();
-    /// Adds the CPU load of the time since the last poll. Returns whether it added one.
-    bool pollCpu(TimePoint now);
-    /// Adds the share of the memory in use. Returns whether it added one.
-    bool pollMemory(TimePoint now);
+    /// Adds the CPU load of the time since the last poll and returns it, if there is one.
+    std::optional<double> pollCpu(TimePoint now);
+    /// Adds the share of the memory in use and returns it, if it was read.
+    std::optional<double> pollMemory(TimePoint now);
     /// Adds the load average. Returns whether it added one.
     bool pollLoad(TimePoint now);
-    /// Adds the highest temperature. Returns whether it added one.
-    bool pollTemperature(TimePoint now);
-    /// Reads the size and the free space of the flash and of /tmp.
-    void pollStorage();
+    /// Adds the highest temperature and returns it, if there is one.
+    std::optional<double> pollTemperature(TimePoint now);
+    /// Reads the size and the free space of the flash and of /tmp, and returns the flash if it
+    /// was read.
+    std::optional<StorageSample> pollStorage();
     /// Counts a value that could not be read.
     void readError() { ++status_.counters["read_errors"]; }
 

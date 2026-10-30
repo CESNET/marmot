@@ -19,6 +19,8 @@
 #include "core/alert_manager.h"
 #include "core/clock.h"
 #include "core/core.h"
+#include "core/event_bus.h"
+#include "core/events.h"
 #include "core/inventory.h"
 #include "core/module.h"
 #include "core/series.h"
@@ -60,6 +62,8 @@ struct Fixture {
         dir.write("proc/stat", statFile(100, 900));
         dir.write("proc/meminfo", kMeminfo);
         dir.write("proc/loadavg", "0.52 0.40 0.30 1/100 1234\n");
+        sub = core.bus.subscribe<SystemSample>(
+            [this](const SystemSample& sample) { samples.push_back(sample); });
     }
 
     /// Returns the paths of the source, with the filesystems from fs.
@@ -119,6 +123,8 @@ struct Fixture {
     FsStats tmp{.total_bytes = 200 * kKiB, .free_bytes = 100 * kKiB};
     bool fs_fails = false;
     std::unique_ptr<SystemSource> source;
+    std::vector<SystemSample> samples;  ///< What the source published.
+    Subscription sub;                   ///< Collects the samples.
 };
 
 TEST_CASE("the first poll stores the CPU baseline and reads the rest", "[system]") {
@@ -133,6 +139,32 @@ TEST_CASE("the first poll stores the CPU baseline and reads the rest", "[system]
     CHECK(f.values("load")[0] == Approx(0.52));
     CHECK(f.counter("polls") == 1);
     CHECK(f.counter("read_errors") == 0);
+}
+
+TEST_CASE("every poll publishes what it read, the flash only when it read it", "[system]") {
+    Fixture f;
+    f.zone("thermal_zone0", "45000\n");
+    f.start();
+    REQUIRE(f.samples.size() == 1);
+    CHECK_FALSE(f.samples[0].cpu_percent.has_value());
+    CHECK(f.samples[0].mem_percent.value_or(-1) == Approx(75));
+    CHECK(f.samples[0].temperature_c.value_or(-1) == Approx(45));
+    const StorageSample flash = f.samples[0].flash.value_or(StorageSample{});
+    CHECK(flash.total_bytes == 1000 * kKiB);
+    CHECK(flash.free_bytes == 500 * kKiB);
+
+    f.dir.write("proc/stat", statFile(130, 970));
+    f.dir.write("proc/meminfo", "garbage");
+    f.timers.advance(seconds{10});
+    REQUIRE(f.samples.size() == 2);
+    CHECK(f.samples[1].cpu_percent.value_or(-1) == Approx(30));
+    CHECK_FALSE(f.samples[1].mem_percent.has_value());
+    CHECK_FALSE(f.samples[1].flash.has_value());
+
+    f.fs_fails = true;
+    f.timers.advance(seconds{50});
+    REQUIRE(f.samples.size() == 7);
+    CHECK_FALSE(f.samples[6].flash.has_value());
 }
 
 TEST_CASE("the CPU load is the busy share of the time since the last poll", "[system]") {

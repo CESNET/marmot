@@ -19,9 +19,22 @@
       ]
     }
   },
+  "admin/services/marmot/alerts": {
+    "title": "Alerts",
+    "order": 2,
+    "action": {
+      "type": "view",
+      "path": "marmot/alerts"
+    },
+    "depends": {
+      "acl": [
+        "luci-app-marmot"
+      ]
+    }
+  },
   "admin/services/marmot/configuration": {
     "title": "Configuration",
-    "order": 4,
+    "order": 5,
     "action": {
       "type": "view",
       "path": "marmot/configuration"
@@ -34,7 +47,7 @@
   },
   "admin/services/marmot/devices": {
     "title": "Devices",
-    "order": 2,
+    "order": 3,
     "action": {
       "type": "view",
       "path": "marmot/devices"
@@ -47,7 +60,7 @@
   },
   "admin/services/marmot/ports": {
     "title": "Ports",
-    "order": 3,
+    "order": 4,
     "action": {
       "type": "view",
       "path": "marmot/ports"

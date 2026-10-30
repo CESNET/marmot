@@ -1,6 +1,7 @@
 'use strict';
 'require baseclass';
 'require rpc';
+'require ui';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -29,6 +30,20 @@ const callDevice = rpc.declare({
     object: 'marmot',
     method: 'device',
     params: [ 'mac' ],
+    expect: { '': {} }
+});
+
+const callIgnoreAdd = rpc.declare({
+    object: 'marmot',
+    method: 'ignore_add',
+    params: [ 'alert_type', 'subject' ],
+    reject: true
+});
+
+const callAlerts = rpc.declare({
+    object: 'marmot',
+    method: 'alerts',
+    params: [ 'state', 'offset', 'limit' ],
     expect: { '': {} }
 });
 
@@ -63,6 +78,88 @@ return baseclass.extend({
     callStatus,
     callDevices,
     callDevice,
+    callAlerts,
+    callIgnoreAdd,
+
+    /* Shows @p text as a notification of the kind @p type, which is info, warning or danger. */
+    notify(text, type) {
+        ui.addNotification(null, E('p', {}, [ text ]), type);
+    },
+
+    /* Returns the state of @p alert as text. */
+    stateText(alert) {
+        if (alert.open)
+            return alert.resolution_pending ? _('open, resolution pending') : _('open');
+
+        return alert.resolved ? _('resolved') : _('event');
+    },
+
+    /* Fills the element @p el with the buttons to move between the pages of @p size items, for
+     * the page that starts at @p offset of @p total items. @p goTo is called with the offset of
+     * the page to show. */
+    fillPager(el, offset, total, size, goTo) {
+        const last = Math.min(offset + size, total);
+
+        el.replaceChildren(
+            E('button', {
+                'class': 'cbi-button',
+                'disabled': offset > 0 ? null : true,
+                'click': () => goTo(Math.max(0, offset - size))
+            }, [ _('Previous') ]),
+            ' ',
+            total ? _('%d to %d of %d').format(offset + 1, last, total) : '',
+            ' ',
+            E('button', {
+                'class': 'cbi-button',
+                'disabled': last < total ? null : true,
+                'click': () => goTo(offset + size)
+            }, [ _('Next') ]));
+    },
+
+    /* Returns the alert type @p type as words, such as "New device". */
+    typeLabel(type) {
+        const labels = {
+            new_device: _('New device'),
+            device_gone: _('Device gone'),
+            ip_without_lease: _('IP address without lease'),
+            new_open_port: _('New open port'),
+            port_down: _('Port down'),
+            speed_changed: _('Speed changed'),
+            error_rate: _('High error rate'),
+            wan_down: _('WAN down'),
+            device_moved: _('Device moved'),
+            cpu_high: _('High CPU load'),
+            ram_high: _('High memory use'),
+            temperature_high: _('High temperature'),
+            storage_low: _('Low storage'),
+            wan_saturated: _('WAN saturated'),
+            device_dominating: _('Device dominating the WAN'),
+            wifi_channel_overloaded: _('Wi-Fi channel overloaded'),
+            scan: _('Scan'),
+            ioc_hit: _('Known bad address'),
+            switch_unreachable: _('Switch unreachable')
+        };
+
+        return labels[type] || String(type || '').replace(/_/g, ' ');
+    },
+
+    /* Returns the subject @p subject of an alert as text. */
+    subjectText(subject) {
+        switch (subject ? subject.kind : 'none') {
+        case 'mac':
+            return subject.mac;
+        case 'ip':
+            return subject.ip;
+        case 'port':
+            return subject.switch ? '%s / %s'.format(subject.switch, subject.port) : subject.port;
+        case 'switch':
+            return _('switch %s').format(subject.switch);
+        case 'network':
+            return _('network %s').format(subject.network);
+        default:
+            return _('router');
+        }
+    },
 
     /* Returns @p value, or '-' if it is missing. */
     orDash(value) {

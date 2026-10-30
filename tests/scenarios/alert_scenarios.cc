@@ -31,7 +31,7 @@ TEST_CASE("a condition that stays active folds into one alert and sends one mess
 
     CHECK(s.notified.size() == 1);
     CHECK(s.core->alerts.alerts().size() == 1);
-    CHECK(test::storedAlert(s.core->alerts, 1).count == 4);
+    CHECK(test::storedAlert(s.core->alerts, 1).count == 1);
 }
 
 TEST_CASE("a flap inside the window produces no notification", "[alerts]") {

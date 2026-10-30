@@ -44,11 +44,11 @@ struct Alert {
     Subject subject;                         ///< What it is about, within subjectWithinBounds().
     /// Tells apart several alerts of a subject, at most AlertManager::kMaxKeyBytes.
     std::string key;
-    std::string summary;                       ///< One line for people (may be empty).
-    Details details;                           ///< More lines for people (may be empty).
-    TimePoint first;                           ///< When it opened.
-    TimePoint last;                            ///< Latest repeat or fold.
-    uint32_t count = 1;                        ///< Opening plus repeats folded into it.
+    std::string summary;  ///< One line for people (may be empty).
+    Details details;      ///< More lines for people (may be empty).
+    TimePoint first;      ///< When it opened.
+    TimePoint last;       ///< Latest repeat or fold.
+    uint32_t count = 1;   ///< Opening plus repeats (of a condition, the cancelled holds).
     std::optional<TimePoint> resolved;         ///< When a condition ended.
     std::optional<TimePoint> resolving_since;  ///< Resolution on hold since (RAM only).
     std::optional<TimePoint> acked;            ///< When the user acknowledged it.
@@ -118,10 +118,11 @@ class AlertManager {
     /// subject must be within subjectWithinBounds() and the key at most kMaxKeyBytes (aborts
     /// otherwise), because the Inventory has cut the subjects and the keys are fixed names.
     ///
-    /// Active: folds into the open alert of the same type, subject and key, cancelling a held
-    /// resolution silently, or else opens an alert unless an ignore rule matches. Inactive:
-    /// puts the open alert's resolution on hold, and expire() resolves it after the flap window
-    /// (at once if that is zero).
+    /// Active: folds into the open alert of the same type, subject and key, or else opens an
+    /// alert unless an ignore rule matches. A fold moves `last` and counts only if it cancels a
+    /// held resolution, which it does silently, so a condition that is reported on every
+    /// evaluation does not grow its count. Inactive: puts the open alert's resolution on hold, and
+    /// expire() resolves it after the flap window (at once if that is zero).
     ///
     /// The @p summary and @p details are used only when a new alert opens, a fold keeps the
     /// content of the open alert, and they are ignored when inactive. Like for fire(), they may

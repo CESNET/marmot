@@ -73,7 +73,7 @@ TEST_CASE("an opening condition keeps its summary and details through folds", "[
     CHECK(alert.summary == "first");
     REQUIRE(alert.details.size() == 1);
     CHECK(alert.details[0].key == "a");
-    CHECK(alert.count == 2);
+    CHECK(alert.count == 1);
 }
 
 TEST_CASE("a condition opens with the severity it is given and a fold keeps it", "[alerts]") {
@@ -106,7 +106,7 @@ TEST_CASE("a repeated active condition folds into the open alert without a messa
 
     CHECK(f.notified.size() == 1);
     const Alert& alert = f.only();
-    CHECK(alert.count == 2);
+    CHECK(alert.count == 1);
     CHECK(alert.last == f.clock.monotonicNow());
 }
 
@@ -563,7 +563,7 @@ TEST_CASE("after a restore the same condition folds into the loaded alert", "[al
 
     CHECK(f.notified.empty());
     CHECK(f.manager.alerts().size() == 1);
-    CHECK(test::storedAlert(f.manager, 7).count == 2);
+    CHECK(test::storedAlert(f.manager, 7).count == 1);
 }
 
 TEST_CASE("a subject is within bounds up to 64 bytes in each string", "[alerts]") {

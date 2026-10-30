@@ -150,12 +150,13 @@ void AlertManager::set(AlertType type, const Subject& subject, std::string_view 
     Alert* open = findOpen(type, subject, key);
     if (active) {
         if (open != nullptr) {
-            // A held resolution is cancelled silently, and the acknowledgement with it.
+            // A held resolution is cancelled silently, and the acknowledgement with it. That is a
+            // repeat of the condition, a report of one that stays active only moves the time.
             if (open->resolving_since) {
                 open->resolving_since.reset();
                 open->acked.reset();
+                ++open->count;
             }
-            ++open->count;
             open->last = now;
         } else if (!ignored(type, subject)) {
             openAlert(type, subject, key, std::move(summary), std::move(details), severity);

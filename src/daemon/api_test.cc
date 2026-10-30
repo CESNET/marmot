@@ -579,7 +579,38 @@ TEST_CASE("alerts filters by state", "[api]") {
     openAlerts(*env);
     CHECK(numberAt(env->callWith("alerts", R"({"state":"open"})").view(), {"total"}) == 1);
     CHECK(numberAt(env->callWith("alerts", R"({"state":"resolved"})").view(), {"total"}) == 2);
+    CHECK(numberAt(env->callWith("alerts", R"({"state":"all"})").view(), {"total"}) == 3);
     CHECK(env->callWith("alerts", R"({"state":"other"})").status == UBUS_STATUS_INVALID_ARGUMENT);
+}
+
+TEST_CASE("alerts unacked lists the open conditions and events that are not acknowledged",
+          "[api]") {
+    const auto env = startEnv();
+    openAlerts(*env);
+    // The open condition (999) and the event (998), not the resolved condition (1000), newest
+    // first.
+    const Reply all = env->callWith("alerts", R"({"state":"unacked"})");
+    CHECK(numberAt(all.view(), {"total"}) == 2);
+    const auto items = itemsAt(all.view(), {"alerts"});
+    REQUIRE(items.size() == 2);
+    CHECK(numberAt(items[0], {"id"}) == 998);
+    CHECK(numberAt(items[1], {"id"}) == 999);
+
+    // An acknowledged alert leaves the list, also an open one, which stays open.
+    env->callWith("alert_ack", R"({"id":998})");
+    env->callWith("alert_ack", R"({"id":999})");
+    CHECK(numberAt(env->callWith("alerts", R"({"state":"unacked"})").view(), {"total"}) == 0);
+    CHECK(numberAt(env->callWith("alerts", R"({"state":"open"})").view(), {"total"}) == 1);
+}
+
+TEST_CASE("alerts unacked is paged like the other states", "[api]") {
+    const auto env = startEnv();
+    openAlerts(*env);
+    const Reply page = env->callWith("alerts", R"({"state":"unacked","offset":1,"limit":1})");
+    CHECK(numberAt(page.view(), {"total"}) == 2);
+    const auto items = itemsAt(page.view(), {"alerts"});
+    REQUIRE(items.size() == 1);
+    CHECK(numberAt(items[0], {"id"}) == 999);
 }
 
 TEST_CASE("device_set annotates a device and persists it at once", "[api]") {

@@ -124,6 +124,17 @@ void setTraffic(const TrafficArguments& traffic, UserAnnotation& annotation) {
     }
 }
 
+/// Tells whether @p alert is in the state @p state of the call `alerts`: `unacked` are the alerts
+/// that need attention, the unacknowledged ones that are open or events, `open` the open ones and
+/// `resolved` all the others.
+bool inState(const std::string& state, const Alert& alert) {
+    if (state == "unacked") {
+        return !alert.acked &&
+               (isOpen(alert) || alertTypeInfo(alert.type).kind == AlertKind::kOneOff);
+    }
+    return (state == "open") == isOpen(alert);
+}
+
 /// Reads the required argument `mac`.
 std::optional<MacAddr> readMac(const BlobView& request) {
     const auto member = request.find("mac");
@@ -457,13 +468,14 @@ UbusStatus MarmotApi::alerts(const BlobView& request, BlobBuilder& reply) const 
     const auto page = readPage(request);
     std::optional<std::string> state;
     if (!page || !readString(request, "state", state) ||
-        (state && *state != "open" && *state != "resolved" && *state != "all")) {
+        (state && *state != "open" && *state != "resolved" && *state != "unacked" &&
+         *state != "all")) {
         return fail(reply, UbusStatus::kInvalidArgument,
-                    "offset and limit must be counts, state open, resolved or all");
+                    "offset and limit must be counts, state open, resolved, unacked or all");
     }
     std::vector<const Alert*> matching;
     services_.core.alerts.alerts().forEach([&](uint64_t, const Alert& alert) {
-        if (!state || *state == "all" || (*state == "open") == isOpen(alert)) {
+        if (!state || *state == "all" || inState(*state, alert)) {
             matching.push_back(&alert);
         }
     });

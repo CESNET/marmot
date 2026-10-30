@@ -17,7 +17,7 @@ namespace {
 
 using std::chrono::hours;
 
-/// The `inventory-rules` analyzer running on the Core of a scenario.
+/// The `inventory_rules` analyzer running on the Core of a scenario.
 struct Rules {
     /// Starts the analyzer on the current Core of @p scenario.
     explicit Rules(Scenario& scenario)

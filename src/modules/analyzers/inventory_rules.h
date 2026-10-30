@@ -12,12 +12,12 @@
 
 namespace marmot {
 
-/// The analyzer `inventory-rules`: alerts about what the Inventory learns.
+/// The analyzer `inventory_rules`: alerts about what the Inventory learns.
 ///
 /// For now one rule: a device that is seen for the first time raises a `new_device` alert.
 class InventoryRules final : public Module {
   public:
-    std::string_view name() const override { return "inventory-rules"; }
+    std::string_view name() const override { return "inventory_rules"; }
     std::expected<void, std::string> start(Context& context) override;
     void reload(const ModuleConfig& config) override;
     void stop() override;

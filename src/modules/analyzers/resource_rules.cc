@@ -41,10 +41,10 @@ std::expected<void, std::string> ResourceRules::start(Context& context) {
     status_ = ModuleStatus{};
     status_.state = ModuleState::kRunning;
     // A loaded open alert is reported or resolved from the first settled level of its rule.
-    cpu_ = Rule{AlertType::kCpuHigh};
-    ram_ = Rule{AlertType::kRamHigh};
-    temperature_ = Rule{AlertType::kTemperatureHigh};
-    storage_ = Rule{AlertType::kStorageLow};
+    cpu_ = Rule{AlertType::kCpuHigh, kMaxSampleGap};
+    ram_ = Rule{AlertType::kRamHigh, kMaxSampleGap};
+    temperature_ = Rule{AlertType::kTemperatureHigh, kMaxSampleGap};
+    storage_ = Rule{AlertType::kStorageLow, kMaxFlashGap};
     applyConfig(context.config);
     sample_ = context.core.bus.subscribe<SystemSample>(
         [this](const SystemSample& sample) { onSample(sample); });
@@ -71,7 +71,7 @@ void ResourceRules::applyConfig(const ModuleConfig& config) {
         rule.sustained.setHold(hold);
         if (!rule.enabled) {
             resolveOpen(context_->core.alerts, rule.type);
-            rule.sustained = Sustained(hold);
+            rule.sustained = Sustained(hold, rule.max_gap);
         }
     };
     read(cpu_, Spec{.prefix = "cpu", .threshold = "cpu_percent", .maximum = 100, .fallback = 95});

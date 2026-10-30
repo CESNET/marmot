@@ -132,15 +132,26 @@ TEST_CASE("the flash alerts under the free share and only on samples that carry 
           "[resource_rules]") {
     Scenario s;
     Rules rules(s);
-    poll(s, flash(50), 16);
+    // The source reads the flash with every sixth poll, the samples in between carry none.
+    const auto minutes_pass = [&](const SystemSample& with_flash, int count) {
+        for (int i = 0; i < count; ++i) {
+            s.core->bus.publish(with_flash);
+            s.advance(seconds{10});
+            for (int j = 0; j < 5; ++j) {
+                s.core->bus.publish(cpu(1));
+                s.advance(seconds{10});
+            }
+        }
+    };
+    minutes_pass(flash(50), 16);
     CHECK(openCount(s, AlertType::kStorageLow) == 0);
-    poll(s, flash(49), 16);
+    minutes_pass(flash(49), 16);
     REQUIRE(openCount(s, AlertType::kStorageLow) == 1);
     CHECK(sent(s, AlertType::kStorageLow)[0].summary == "The flash has 5 % free");
     // Samples without the flash change nothing, however long they last.
     poll(s, cpu(1), 30);
     CHECK(openCount(s, AlertType::kStorageLow) == 1);
-    poll(s, flash(500), 16);
+    minutes_pass(flash(500), 16);
     s.advance(minutes{6});
     CHECK(openCount(s, AlertType::kStorageLow) == 0);
 }
@@ -232,6 +243,28 @@ TEST_CASE("a settled level is reported on every sample and follows the ignore ru
     poll(s, cpu(10), 16);
     s.core->alerts.removeIgnore(again.value_or(0));
     poll(s, cpu(10), 2);
+    CHECK(openCount(s, AlertType::kCpuHigh) == 0);
+}
+
+TEST_CASE("samples that stop in between do not add up to the hold time", "[resource_rules]") {
+    Scenario s;
+    Rules rules(s);
+    poll(s, cpu(99), 10);
+    // The source failed for 5 minutes.
+    s.advance(minutes{5});
+    poll(s, cpu(99), 10);
+    CHECK(openCount(s, AlertType::kCpuHigh) == 0);
+    poll(s, cpu(99), 6);
+    REQUIRE(openCount(s, AlertType::kCpuHigh) == 1);
+
+    // The recovery counts from the samples after the failure too, the alert stays meanwhile.
+    poll(s, cpu(10), 10);
+    s.advance(minutes{5});
+    poll(s, cpu(10), 10);
+    CHECK(openCount(s, AlertType::kCpuHigh) == 1);
+    CHECK_FALSE(s.core->alerts.find(1)->resolving_since.has_value());
+    poll(s, cpu(10), 6);
+    s.advance(minutes{6});
     CHECK(openCount(s, AlertType::kCpuHigh) == 0);
 }
 

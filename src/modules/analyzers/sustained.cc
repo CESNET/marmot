@@ -7,6 +7,11 @@
 namespace marmot {
 
 std::optional<bool> Sustained::update(bool raw, TimePoint now) {
+    // A level after a gap starts the count again, as if nothing was known in between.
+    if (last_ && now - *last_ > max_gap_) {
+        pending_.reset();
+    }
+    last_ = now;
     if (level_ == raw) {
         pending_.reset();
         return std::nullopt;

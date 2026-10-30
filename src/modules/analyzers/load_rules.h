@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -72,11 +73,20 @@ class LoadRules final : public Module {
     /// The most devices and radios that are followed.
     static constexpr size_t kMaxFollowed = 256;
 
+    /// The longest time between two samples of a rule, three times the interval of its source
+    /// (the analyzers do not see the constants of the sources). The WanSample comes with the dump
+    /// of the source `links`, every 10 seconds.
+    static constexpr Duration kMaxWanGap = 3 * std::chrono::seconds{10};
+    /// The TrafficSample comes with the dump of the source `traffic`, every 60 seconds.
+    static constexpr Duration kMaxTrafficGap = 3 * std::chrono::seconds{60};
+    /// The RadioSample comes with the poll of the source `wifi`, every 10 seconds.
+    static constexpr Duration kMaxRadioGap = 3 * std::chrono::seconds{10};
+
     /// One direction of the WAN.
     struct Direction {
         /// Creates a direction that is called @p direction_name and reads @p direction_rate.
         Direction(std::string_view direction_name, double WanSample::* direction_rate)
-            : name(direction_name), rate(direction_rate), sustained(Duration{}) {}
+            : name(direction_name), rate(direction_rate), sustained(Duration{}, kMaxWanGap) {}
 
         std::string_view name;     ///< The key of its alert.
         double WanSample::* rate;  ///< The rate of the WAN in this direction.
@@ -95,7 +105,8 @@ class LoadRules final : public Module {
     struct TrafficEntry {
         /// Creates an entry whose levels hold for @p hold.
         explicit TrafficEntry(Duration hold)
-            : levels{Sustained(hold), Sustained(hold), Sustained(hold)} {}
+            : levels{Sustained(hold, kMaxTrafficGap), Sustained(hold, kMaxTrafficGap),
+                     Sustained(hold, kMaxTrafficGap)} {}
 
         std::array<Sustained, kLevels> levels;  ///< Holds the raw level of each level.
     };

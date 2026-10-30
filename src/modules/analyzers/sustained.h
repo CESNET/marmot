@@ -10,10 +10,16 @@ namespace marmot {
 ///
 /// The hold applies in both directions, so a condition that flickers inside it changes nothing.
 /// The settled level is unknown until the first level has stayed for the hold time.
+///
+/// The raw levels must come at the pace of their source. A level that follows the previous one
+/// after more than the maximum gap (the source failed or skipped samples) does not count as a
+/// continuation: the change that waits to settle starts again from it, and the settled level stays.
 class Sustained {
   public:
-    /// Creates the helper with the hold time @p hold.
-    explicit Sustained(Duration hold) : hold_(hold) {}
+    /// Creates the helper with the hold time @p hold and the longest time @p max_gap between two
+    /// levels that still belong together.
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+    Sustained(Duration hold, Duration max_gap) : hold_(hold), max_gap_(max_gap) {}
 
     /// Changes the hold time, for a reload of the configuration. A change that is pending keeps
     /// the time it started at.
@@ -35,6 +41,8 @@ class Sustained {
     };
 
     Duration hold_;                   ///< How long a level must last to settle.
+    Duration max_gap_;                ///< The longest time between two levels of a change.
+    std::optional<TimePoint> last_;   ///< When the previous level came.
     std::optional<bool> level_;       ///< The settled level.
     std::optional<Pending> pending_;  ///< The change that waits to settle.
 };

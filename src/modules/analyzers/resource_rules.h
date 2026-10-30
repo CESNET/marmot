@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <expected>
 #include <string>
@@ -43,12 +44,21 @@ class ResourceRules final : public Module {
     }
 
   private:
+    /// The longest time between two samples of a rule except the flash, three polls of the source
+    /// `system` (every 10 seconds).
+    static constexpr Duration kMaxSampleGap = 3 * std::chrono::seconds{10};
+    /// The same for the flash, which the source `system` reads with every sixth poll (every 60
+    /// seconds).
+    static constexpr Duration kMaxFlashGap = 3 * std::chrono::seconds{60};
+
     /// One rule.
     struct Rule {
-        /// Creates the rule that raises @p alert_type.
-        explicit Rule(AlertType alert_type) : type(alert_type), sustained(Duration{}) {}
+        /// Creates the rule that raises @p alert_type from samples at most @p gap apart.
+        Rule(AlertType alert_type, Duration gap)
+            : type(alert_type), max_gap(gap), sustained(Duration{}, gap) {}
 
         AlertType type;          ///< The alert it raises.
+        Duration max_gap;        ///< The longest time between two samples.
         bool enabled = true;     ///< The enable flag.
         uint64_t threshold = 0;  ///< The level, in the unit of the rule.
         Sustained sustained;     ///< Holds the raw level.
@@ -61,13 +71,13 @@ class ResourceRules final : public Module {
     /// Takes the raw level of @p rule and reports its settled level, if it has one.
     void evaluate(Rule& rule, bool raw, const std::string& summary, const std::string& value);
 
-    Context* context_ = nullptr;                     ///< Set while running.
-    Subscription sample_;                            ///< The subscription to SystemSample.
-    Rule cpu_{AlertType::kCpuHigh};                  ///< Rule `cpu_high`.
-    Rule ram_{AlertType::kRamHigh};                  ///< Rule `ram_high`.
-    Rule temperature_{AlertType::kTemperatureHigh};  ///< Rule `temperature_high`.
-    Rule storage_{AlertType::kStorageLow};           ///< Rule `storage_low`.
-    ModuleStatus status_;                            ///< What status() returns.
+    Context* context_ = nullptr;                    ///< Set while running.
+    Subscription sample_;                           ///< The subscription to SystemSample.
+    Rule cpu_{AlertType::kCpuHigh, kMaxSampleGap};  ///< Rule `cpu_high`.
+    Rule ram_{AlertType::kRamHigh, kMaxSampleGap};  ///< Rule `ram_high`.
+    Rule temperature_{AlertType::kTemperatureHigh, kMaxSampleGap};  ///< Rule `temperature_high`.
+    Rule storage_{AlertType::kStorageLow, kMaxFlashGap};            ///< Rule `storage_low`.
+    ModuleStatus status_;                                           ///< What status() returns.
 };
 
 }  // namespace marmot

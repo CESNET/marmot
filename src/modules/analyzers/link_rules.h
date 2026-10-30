@@ -58,8 +58,9 @@ class LinkRules final : public Module {
   private:
     /// What the tick knows about the counters of a port.
     struct ErrorState {
-        /// Creates the state of a port whose rate holds for @p hold.
-        explicit ErrorState(Duration hold) : sustained(hold) {}
+        /// Creates the state of a port whose rate holds for @p hold, with ticks that are at most
+        /// @p max_gap apart.
+        explicit ErrorState(Duration hold, Duration max_gap) : sustained(hold, max_gap) {}
 
         std::optional<Counters64> last;  ///< Counters at the previous tick.
         Sustained sustained;             ///< Holds the raw level of the rate.

@@ -30,6 +30,9 @@ namespace {
 /// How often the counters of the ports are looked at.
 constexpr Duration kTickInterval = std::chrono::minutes{1};
 
+/// The longest time between two ticks that make a rate, three ticks.
+constexpr Duration kMaxTickGap = 3 * kTickInterval;
+
 /// The fewest errors in a tick that make an error rate.
 constexpr uint64_t kMinErrors = 10;
 
@@ -255,7 +258,7 @@ void LinkRules::tick() {
         return;
     }
     ports.forEach([&](const PortRef& ref, const Port& port) {
-        ErrorState& state = errors_.try_emplace(ref, error_hold_).first->second;
+        ErrorState& state = errors_.try_emplace(ref, error_hold_, kMaxTickGap).first->second;
         const std::optional<Counters64> before = state.last;
         state.last = port.counters;
         // The first look at a port, and a counter that went back, only set the baseline.

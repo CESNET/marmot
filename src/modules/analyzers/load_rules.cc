@@ -53,7 +53,7 @@ std::expected<void, std::string> LoadRules::start(Context& context) {
     status_ = ModuleStatus{};
     status_.state = ModuleState::kRunning;
     for (Direction& direction : directions_) {
-        direction.sustained = Sustained(Duration{});
+        direction.sustained = Sustained(Duration{}, kMaxWanGap);
     }
     wan_interface_.clear();
     // What the last run reported is carried on, so that the first settled level resolves it.
@@ -116,7 +116,7 @@ void LoadRules::applyConfig(const ModuleConfig& config) {
     for (Direction& direction : directions_) {
         direction.sustained.setHold(wan_hold);
         if (renamed) {
-            direction.sustained = Sustained(wan_hold);
+            direction.sustained = Sustained(wan_hold, kMaxWanGap);
         }
         // A direction that is not evaluated any more resolves what it reported.
         if (!saturated_enabled_ || direction.bytes_per_s == 0) {
@@ -125,7 +125,7 @@ void LoadRules::applyConfig(const ModuleConfig& config) {
                     alerts.set(AlertType::kWanSaturated, alert.subject, alert.key, false);
                 }
             }
-            direction.sustained = Sustained(wan_hold);
+            direction.sustained = Sustained(wan_hold, kMaxWanGap);
         }
     }
     // A level without a threshold settles as off, which resolves its alert.
@@ -289,7 +289,7 @@ void LoadRules::onRadio(const RadioSample& sample) {
         if (radios_.size() >= kMaxFollowed) {
             return;
         }
-        entry = radios_.try_emplace(sample.phy, wifi_hold_).first;
+        entry = radios_.try_emplace(sample.phy, wifi_hold_, kMaxRadioGap).first;
     }
     const TimePoint now = context_->clock.monotonicNow();
     const std::optional<bool> changed =

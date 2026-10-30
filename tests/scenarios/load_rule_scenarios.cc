@@ -86,12 +86,13 @@ struct Load {
     double tx = 0;  ///< The upload.
 };
 
-/// Publishes a WanSample of @p load every minute for @p minutes_count minutes.
+/// Publishes a WanSample of @p load every 10 seconds, as the dump of the links comes, for
+/// @p minutes_count minutes.
 void dumps(Scenario& s, const Load& load, int minutes_count) {
-    for (int i = 0; i < minutes_count; ++i) {
+    for (int i = 0; i < minutes_count * 6; ++i) {
         s.core->bus.publish(
             WanSample{.rx_bytes_per_s = load.rx * kMbit, .tx_bytes_per_s = load.tx * kMbit});
-        s.advance(minutes{1});
+        s.advance(std::chrono::seconds{10});
     }
 }
 
@@ -426,7 +427,6 @@ TEST_CASE("after a restart a lower level that settles first does not resolve a h
         traffic(s, DeviceLoad{.rx1 = 60}, 1);
         traffic(s, DeviceLoad{.rx1 = 20}, 1);
     }
-    s.advance(minutes{6});
     CHECK(openLevels(s) == std::vector<std::string>{"warning"});
     CHECK(s.notified.empty());
 }
@@ -644,6 +644,73 @@ TEST_CASE("wifi_channel_overloaded is reported on every sample and follows the i
     busy(5, 16);
     s.core->alerts.removeIgnore(again.value_or(0));
     busy(5, 2);
+    CHECK(openCount(s, AlertType::kWifiChannelOverloaded) == 0);
+}
+
+TEST_CASE("wan samples that stop in between do not add up to the hold time", "[load_rules]") {
+    Scenario s;
+    Rules rules(s);
+    dumps(s, Load{.rx = 96}, 10);
+    s.advance(minutes{5});
+    dumps(s, Load{.rx = 96}, 10);
+    CHECK(openCount(s, AlertType::kWanSaturated) == 0);
+    dumps(s, Load{.rx = 96}, 6);
+    REQUIRE(openCount(s, AlertType::kWanSaturated) == 1);
+
+    dumps(s, Load{.rx = 1}, 10);
+    s.advance(minutes{5});
+    dumps(s, Load{.rx = 1}, 10);
+    CHECK(openCount(s, AlertType::kWanSaturated) == 1);
+    CHECK_FALSE(s.core->alerts.find(1)->resolving_since.has_value());
+    dumps(s, Load{.rx = 1}, 6);
+    s.advance(minutes{6});
+    CHECK(openCount(s, AlertType::kWanSaturated) == 0);
+}
+
+TEST_CASE("traffic samples that stop in between do not add up to the hold time", "[load_rules]") {
+    Scenario s;
+    addDevices(s);
+    Rules rules(s, downloadAt("50"));
+    traffic(s, DeviceLoad{.rx1 = 60}, 10);
+    s.advance(minutes{5});
+    traffic(s, DeviceLoad{.rx1 = 60}, 10);
+    CHECK(openLevels(s).empty());
+    traffic(s, DeviceLoad{.rx1 = 60}, 6);
+    REQUIRE(openLevels(s) == std::vector<std::string>{"warning"});
+
+    traffic(s, DeviceLoad{.rx1 = 1}, 10);
+    s.advance(minutes{5});
+    traffic(s, DeviceLoad{.rx1 = 1}, 10);
+    CHECK(openLevels(s) == std::vector<std::string>{"warning"});
+    CHECK_FALSE(s.core->alerts.find(1)->resolving_since.has_value());
+    traffic(s, DeviceLoad{.rx1 = 1}, 6);
+    s.advance(minutes{6});
+    CHECK(openLevels(s).empty());
+}
+
+TEST_CASE("radio samples that stop in between do not add up to the hold time", "[load_rules]") {
+    Scenario s;
+    Rules rules(s, ModuleConfig{});
+    const auto busy = [&](double percent, int count) {
+        for (int i = 0; i < count * 6; ++i) {
+            s.core->bus.publish(RadioSample{.phy = "phy0", .busy_percent = percent});
+            s.advance(std::chrono::seconds{10});
+        }
+    };
+    busy(99, 10);
+    s.advance(minutes{5});
+    busy(99, 10);
+    CHECK(openCount(s, AlertType::kWifiChannelOverloaded) == 0);
+    busy(99, 6);
+    REQUIRE(openCount(s, AlertType::kWifiChannelOverloaded) == 1);
+
+    busy(5, 10);
+    s.advance(minutes{5});
+    busy(5, 10);
+    CHECK(openCount(s, AlertType::kWifiChannelOverloaded) == 1);
+    CHECK_FALSE(s.core->alerts.find(1)->resolving_since.has_value());
+    busy(5, 6);
+    s.advance(minutes{6});
     CHECK(openCount(s, AlertType::kWifiChannelOverloaded) == 0);
 }
 

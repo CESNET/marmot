@@ -29,6 +29,9 @@ std::string_view channelTypeName(ChannelType type);
 /// Returns the type named @p name, or std::nullopt if there is none.
 std::optional<ChannelType> channelTypeFromName(std::string_view name);
 
+/// Returns whether a channel of @p type may send to @p url: an https:// address with a host.
+bool validChannelUrl(ChannelType type, std::string_view url);
+
 /// The settings of one channel.
 struct ChannelConfig {
     std::string name;                          ///< Identifies the channel.

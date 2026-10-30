@@ -1,6 +1,7 @@
 #include "modules/sinks/notifier.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -60,6 +61,23 @@ Duration rateLimitWait(const HttpResponse& response) {
     return std::clamp(wait, Duration{std::chrono::milliseconds{100}}, Notifier::kMaxRateLimitWait);
 }
 
+/// Every channel type.
+constexpr std::array kChannelTypes{ChannelType::kDiscord};
+
+/// Renders @p notification as the body of a request of a channel of @p type.
+std::string render(ChannelType type, const Notification& notification) {
+    switch (type) {
+        case ChannelType::kDiscord:
+            return renderDiscord(notification);
+    }
+    std::unreachable();
+}
+
+/// Returns whether @p url starts with @p scheme and has something after it.
+bool hasScheme(std::string_view url, std::string_view scheme) {
+    return url.starts_with(scheme) && url.size() > scheme.size();
+}
+
 }  // namespace
 
 std::string_view channelTypeName(ChannelType type) {
@@ -71,12 +89,15 @@ std::string_view channelTypeName(ChannelType type) {
 }
 
 std::optional<ChannelType> channelTypeFromName(std::string_view name) {
-    for (const ChannelType type : {ChannelType::kDiscord}) {
-        if (channelTypeName(type) == name) {
-            return type;
-        }
+    const auto* const found = std::ranges::find(kChannelTypes, name, channelTypeName);
+    if (found == kChannelTypes.end()) {
+        return std::nullopt;
     }
-    return std::nullopt;
+    return *found;
+}
+
+bool validChannelUrl(ChannelType /*type*/, std::string_view url) {
+    return hasScheme(url, "https://");
 }
 
 /// One channel with its queue and its health.
@@ -116,7 +137,7 @@ struct Notifier::Channel {
             queue.erase(queue.begin() + (request ? 1 : 0));
             ++dropped;
         }
-        queue.push_back(renderDiscord(notification));
+        queue.push_back(render(config.type, notification));
         pump();
     }
 
@@ -171,7 +192,7 @@ struct Notifier::Channel {
         test_state = TestState::kSending;
         test_error.clear();
         test_request = owner.http_.post(
-            config.url, {{"Content-Type", "application/json"}}, renderDiscord(notification),
+            config.url, {{"Content-Type", "application/json"}}, render(config.type, notification),
             [this](HttpResult result) { onTestResult(std::move(result)); });
     }
 

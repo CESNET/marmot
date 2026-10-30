@@ -252,17 +252,14 @@ void readNotifier(const UciSection& section, Config& config) {
                                       "ignored");
         }
     }
-    if (*type == ChannelType::kDiscord) {
-        // The warning must not repeat the URL, which holds the token.
-        const auto url = section.option("url");
-        if (!url || !url->starts_with("https://") ||
-            url->size() <= std::string_view("https://").size()) {
-            config.warnings.push_back(prefix +
-                                      "option url must be an https:// address, channel ignored");
-            return;
-        }
-        channel.url = *url;
+    // The warning must not repeat the URL, which holds the token.
+    const auto url = section.option("url");
+    if (!url || !validChannelUrl(*type, *url)) {
+        config.warnings.push_back(prefix +
+                                  "option url must be an https:// address, channel ignored");
+        return;
     }
+    channel.url = *url;
     config.notifiers.push_back(std::move(channel));
 }
 

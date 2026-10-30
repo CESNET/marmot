@@ -65,6 +65,13 @@ struct ApiServices {
 /// the prefixes in `addrs`. Filtering and sorting of the lists are not implemented yet. Every
 /// credential stays out of the replies, nothing here reads one.
 ///
+/// `device_set` takes the `mac` and any of `name`, `description` and `important` (an empty string
+/// or false clears), and the six thresholds of the rule `device_traffic` of this device in Mbit/s:
+/// `download_info_mbps`, `download_warning_mbps`, `download_critical_mbps` and the same three for
+/// `upload`. Each is a whole number from 1 to 100000, and 0 clears it, so that the global value of
+/// the module `load_rules` applies again. What is not given stays as it is, and an annotation with
+/// nothing left in it is removed. The `annotation` of `device` returns the thresholds that are set.
+///
 /// `alerts` lists the newest alerts first, by when they opened. `ignore_list` lists the ignore
 /// rules as `{"rules":[{"id","alert_type","subject"}]}`, where `alert_type` and `subject` are left
 /// out when the rule does not match on them. There are at most 1000 rules, so the list is not

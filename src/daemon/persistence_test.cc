@@ -1057,6 +1057,18 @@ TEST_CASE("lowered limits keep the loaded annotations and refuse new ones", "[pe
         node.core.inventory.annotate(mac(4), {.name = "D", .important = false, .description = ""}));
 }
 
+TEST_CASE("an annotation with an invalid traffic threshold is skipped", "[persistence]") {
+    const test::TempDir dir;
+    dir.write("user.jsonl",
+              "{\"type\":\"header\",\"version\":1}\n"
+              "{\"type\":\"annotation\",\"mac\":\"02:00:00:00:00:01\",\"download_info_mbps\":5}\n"
+              "{\"type\":\"annotation\",\"mac\":\"02:00:00:00:00:02\",\"download_info_mbps\":0}\n");
+    Node node(dir, Options{});
+    REQUIRE(node.start());
+    CHECK(node.core.inventory.annotations().size() == 1);
+    CHECK(node.persistence.health().user.records_skipped == 1);
+}
+
 TEST_CASE("invalid and surplus ignore rules are skipped", "[persistence]") {
     const test::TempDir dir;
     std::string text = R"({"type":"header","version":1})"

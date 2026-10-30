@@ -624,6 +624,44 @@ TEST_CASE("device_set removes the annotation when nothing is left in it", "[api]
     CHECK(env->core.inventory.annotations().empty());
 }
 
+TEST_CASE("device_set sets, replaces and clears the traffic thresholds", "[api]") {
+    const auto env = startEnv();
+    const Reply set = env->callWith(
+        "device_set",
+        R"({"mac":"02:00:00:00:00:01","download_warning_mbps":50,"upload_info_mbps":100000})");
+    CHECK(set.status == UBUS_STATUS_OK);
+    auto found = env->core.inventory.annotations().find(mac(1));
+    REQUIRE(found != env->core.inventory.annotations().end());
+    CHECK(found->second.download_warning_mbps == 50);
+    CHECK(found->second.upload_info_mbps == 100000);
+    CHECK_FALSE(found->second.download_info_mbps.has_value());
+    CHECK(slurp(env->dir.file("user.jsonl")).find("download_warning_mbps") != std::string::npos);
+
+    const Reply detail = env->callWith("device", R"({"mac":"02:00:00:00:00:01"})");
+    CHECK(numberAt(detail.view(), {"annotation", "download_warning_mbps"}) == 50);
+    CHECK(numberAt(detail.view(), {"annotation", "upload_info_mbps"}) == 100000);
+
+    // Another field leaves them alone, 0 clears one, and an empty annotation is removed.
+    env->callWith("device_set", R"({"mac":"02:00:00:00:00:01","name":"Camera"})");
+    env->callWith("device_set", R"({"mac":"02:00:00:00:00:01","download_warning_mbps":0})");
+    found = env->core.inventory.annotations().find(mac(1));
+    REQUIRE(found != env->core.inventory.annotations().end());
+    CHECK_FALSE(found->second.download_warning_mbps.has_value());
+    CHECK(found->second.upload_info_mbps == 100000);
+    env->callWith("device_set", R"({"mac":"02:00:00:00:00:01","name":"","upload_info_mbps":0})");
+    CHECK(env->core.inventory.annotations().empty());
+}
+
+TEST_CASE("device_set refuses a traffic threshold out of range", "[api]") {
+    const auto env = startEnv();
+    for (const char* bad : {R"({"mac":"02:00:00:00:00:01","upload_info_mbps":100001})",
+                            R"({"mac":"02:00:00:00:00:01","upload_info_mbps":-1})",
+                            R"({"mac":"02:00:00:00:00:01","upload_info_mbps":"5"})"}) {
+        CHECK(env->callWith("device_set", bad).status == UBUS_STATUS_INVALID_ARGUMENT);
+    }
+    CHECK(env->core.inventory.annotations().empty());
+}
+
 TEST_CASE("device_set refuses control characters", "[api]") {
     const auto env = startEnv();
     const Reply reply =

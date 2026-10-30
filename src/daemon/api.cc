@@ -88,6 +88,42 @@ bool readCount(const BlobView& request, std::string_view key, std::optional<uint
     return true;
 }
 
+/// The thresholds of the traffic rule in a `device_set` request, in the order of kTrafficFields.
+/// One that is not given is empty, 0 clears.
+using TrafficArguments = std::array<std::optional<uint32_t>, kTrafficFields.size()>;
+
+/// Reads the thresholds of the traffic rule from @p request into @p out, each 0 or from 1 to
+/// kMaxTrafficMbps. Returns what is wrong, or std::nullopt.
+std::optional<std::string> readTraffic(const BlobView& request, TrafficArguments& out) {
+    for (size_t i = 0; i < kTrafficFields.size(); ++i) {
+        std::optional<uint64_t> value;
+        if (!readCount(request, kTrafficFields[i].name, value) ||
+            value.value_or(0) > kMaxTrafficMbps) {
+            return std::string(kTrafficFields[i].name) + " must be from 1 to " +
+                   std::to_string(kMaxTrafficMbps) + ", or 0 to clear it";
+        }
+        if (value) {
+            out[i] = static_cast<uint32_t>(*value);
+        }
+    }
+    return std::nullopt;
+}
+
+/// Tells whether @p traffic has a threshold that is given.
+bool anyTraffic(const TrafficArguments& traffic) {
+    return std::ranges::any_of(traffic, [](const auto& given) { return given.has_value(); });
+}
+
+/// Sets the thresholds of @p traffic that are given in @p annotation, and clears the ones that are
+/// 0.
+void setTraffic(const TrafficArguments& traffic, UserAnnotation& annotation) {
+    for (size_t i = 0; i < kTrafficFields.size(); ++i) {
+        if (const auto given = traffic[i]) {
+            annotation.*kTrafficFields[i].field = *given == 0 ? std::nullopt : given;
+        }
+    }
+}
+
 /// Reads the required argument `mac`.
 std::optional<MacAddr> readMac(const BlobView& request) {
     const auto member = request.find("mac");
@@ -184,6 +220,11 @@ void addAnnotation(BlobBuilder& out, const Inventory& inventory, const MacAddr& 
     out.addString("name", found->second.name);
     out.addBool("important", found->second.important);
     out.addString("description", found->second.description);
+    for (const TrafficField& item : kTrafficFields) {
+        if (const auto value = found->second.*item.field) {
+            out.addInt64(item.name, *value);
+        }
+    }
 }
 
 /// Adds the state of a device that is only in RAM: the lease and the Wi-Fi association.
@@ -539,7 +580,11 @@ UbusStatus MarmotApi::deviceSet(const BlobView& request, BlobBuilder& reply) con
             return fail(reply, UbusStatus::kInvalidArgument, "important must be a boolean");
         }
     }
-    if (!name && !description && !important) {
+    TrafficArguments traffic;
+    if (const auto bad = readTraffic(request, traffic)) {
+        return fail(reply, UbusStatus::kInvalidArgument, *bad);
+    }
+    if (!name && !description && !important && !anyTraffic(traffic)) {
         return fail(reply, UbusStatus::kInvalidArgument, "nothing to set");
     }
     const auto problem =
@@ -565,7 +610,8 @@ UbusStatus MarmotApi::deviceSet(const BlobView& request, BlobBuilder& reply) con
     annotation.name = name.value_or(annotation.name);
     annotation.description = description.value_or(annotation.description);
     annotation.important = important.value_or(annotation.important);
-    if (annotation.name.empty() && annotation.description.empty() && !annotation.important) {
+    setTraffic(traffic, annotation);
+    if (annotation.empty()) {
         // Nothing is left to keep.
         inventory.removeAnnotation(*mac);
     } else if (!inventory.annotate(*mac, std::move(annotation))) {

@@ -1,9 +1,12 @@
 #pragma once
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -140,11 +143,50 @@ struct Interface {
     std::vector<std::string> members;    ///< Bridge member netdevs (RAM only).
 };
 
+/// The largest threshold of the traffic rule in Mbit/s, the smallest is 1.
+inline constexpr uint32_t kMaxTrafficMbps = 100000;
+
 /// What the user entered about a device.
 struct UserAnnotation {
     std::string name;         ///< Display name, empty if the user set none.
     bool important = false;   ///< Whether absence of the device is alerted.
     std::string description;  ///< Free text.
+    /// The thresholds of the rule `device_traffic` of this device in Mbit/s, each from 1 to
+    /// kMaxTrafficMbps. One that is set replaces the global one of the module `load_rules`, one
+    /// that is not set falls back to it.
+    std::optional<uint32_t> download_info_mbps = std::nullopt;      ///< Download, info level.
+    std::optional<uint32_t> download_warning_mbps = std::nullopt;   ///< Download, warning level.
+    std::optional<uint32_t> download_critical_mbps = std::nullopt;  ///< Download, critical level.
+    std::optional<uint32_t> upload_info_mbps = std::nullopt;        ///< Upload, info level.
+    std::optional<uint32_t> upload_warning_mbps = std::nullopt;     ///< Upload, warning level.
+    std::optional<uint32_t> upload_critical_mbps = std::nullopt;    ///< Upload, critical level.
+
+    /// Tells whether nothing is set, so that there is nothing to keep.
+    bool empty() const;
 };
+
+/// A threshold of the traffic rule in a UserAnnotation: its name in the API and in `user.jsonl`,
+/// and the member.
+struct TrafficField {
+    std::string_view name;                            ///< The name.
+    std::optional<uint32_t> UserAnnotation::* field;  ///< The member.
+};
+
+/// The six thresholds of the traffic rule: download then upload, each info, warning, critical.
+inline constexpr std::array<TrafficField, 6> kTrafficFields = {{
+    {.name = "download_info_mbps", .field = &UserAnnotation::download_info_mbps},
+    {.name = "download_warning_mbps", .field = &UserAnnotation::download_warning_mbps},
+    {.name = "download_critical_mbps", .field = &UserAnnotation::download_critical_mbps},
+    {.name = "upload_info_mbps", .field = &UserAnnotation::upload_info_mbps},
+    {.name = "upload_warning_mbps", .field = &UserAnnotation::upload_warning_mbps},
+    {.name = "upload_critical_mbps", .field = &UserAnnotation::upload_critical_mbps},
+}};
+
+inline bool UserAnnotation::empty() const {
+    return name.empty() && description.empty() && !important &&
+           std::ranges::none_of(kTrafficFields, [&](const TrafficField& item) {
+               return (this->*item.field).has_value();
+           });
+}
 
 }  // namespace marmot

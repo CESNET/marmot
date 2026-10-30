@@ -380,6 +380,11 @@ void toBlob(const MacAddr& mac, const UserAnnotation& annotation, BlobBuilder& o
     out.addString("name", annotation.name);
     out.addBool("important", annotation.important);
     out.addString("description", annotation.description);
+    for (const TrafficField& item : kTrafficFields) {
+        if (const auto value = annotation.*item.field) {
+            out.addInt64(item.name, *value);
+        }
+    }
 }
 
 std::optional<std::pair<MacAddr, UserAnnotation>> annotationFromBlob(const BlobView& in) {
@@ -390,6 +395,16 @@ std::optional<std::pair<MacAddr, UserAnnotation>> annotationFromBlob(const BlobV
     UserAnnotation annotation{.name = getString(in, "name"),
                               .important = getBool(in, "important"),
                               .description = getString(in, "description")};
+    // A threshold that is not a whole number in range makes the record invalid.
+    for (const TrafficField& item : kTrafficFields) {
+        if (const auto member = in.find(item.name)) {
+            const auto value = member->asInt64();
+            if (!value || *value < 1 || std::cmp_greater(*value, kMaxTrafficMbps)) {
+                return std::nullopt;
+            }
+            annotation.*item.field = static_cast<uint32_t>(*value);
+        }
+    }
     return std::pair{*mac, std::move(annotation)};
 }
 

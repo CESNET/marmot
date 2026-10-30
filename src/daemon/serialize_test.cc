@@ -364,6 +364,32 @@ TEST_CASE("an annotation survives the blob and the JSON line", "[serialize]") {
     CHECK(restored_annotation.description == "hall");
 }
 
+TEST_CASE("the traffic thresholds of an annotation survive and unset ones stay out",
+          "[serialize]") {
+    UserAnnotation annotation{.name = "Camera", .important = false, .description = ""};
+    annotation.download_warning_mbps = 50;
+    annotation.upload_critical_mbps = 100000;
+    const BlobBuilder line = roundTrip([&](BlobBuilder& out) { toBlob(mac(9), annotation, out); });
+    const auto restored = annotationFromBlob(line.view());
+    REQUIRE(restored.has_value());
+    const UserAnnotation note = restored.value_or(std::pair{MacAddr{}, UserAnnotation{}}).second;
+    CHECK(note.download_warning_mbps == 50);
+    CHECK(note.upload_critical_mbps == 100000);
+    CHECK_FALSE(note.download_info_mbps.has_value());
+    CHECK_FALSE(note.download_critical_mbps.has_value());
+    CHECK_FALSE(note.upload_info_mbps.has_value());
+    CHECK_FALSE(note.upload_warning_mbps.has_value());
+}
+
+TEST_CASE("an annotation with a threshold out of range or not a number is invalid", "[serialize]") {
+    for (const char* bad : {R"({"mac":"02:00:00:00:00:09","upload_info_mbps":0})",
+                            R"({"mac":"02:00:00:00:00:09","upload_info_mbps":100001})",
+                            R"({"mac":"02:00:00:00:00:09","download_info_mbps":-5})",
+                            R"({"mac":"02:00:00:00:00:09","download_critical_mbps":"9"})"}) {
+        CHECK_FALSE(annotationFromBlob(json(bad).view()).has_value());
+    }
+}
+
 TEST_CASE("an annotation without a MAC address is rejected", "[serialize]") {
     const BlobBuilder bad = json(R"({"name":"x"})");
     CHECK_FALSE(annotationFromBlob(bad.view()).has_value());

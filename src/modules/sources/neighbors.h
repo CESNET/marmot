@@ -60,22 +60,19 @@ struct FdbObservation {
 /// is ignored. The link-layer address must be a unicast, non-zero MAC.
 std::expected<FdbObservation, NeighborReject> parseFdb(std::span<const std::byte> payload);
 
-/// How long an important device may stay unseen before it is probed.
-inline constexpr Duration kProbeAfter = std::chrono::minutes{5};
-
-/// The most devices that are probed at once, far above what a user marks as important.
-inline constexpr size_t kMaxProbes = 32;
-
 /// An address to probe, and the network device that it is reached through.
 struct ProbeTarget {
     IpAddr ip;           ///< The address of the device.
     std::string netdev;  ///< The layer 3 device of its interface, such as `br-lan`.
 };
 
-/// Returns what to probe at @p now, at most kMaxProbes targets.
+/// Returns what to probe at @p now, a target for every device that qualifies. Their number is
+/// bounded by the limit of the annotations.
 ///
 /// A device is probed if it exists, the user marked it as important and it was last seen more
-/// than kProbeAfter ago, counted from the later of the last observation and the process start.
+/// than half of the offline time less one dump interval ago (Tuning::offline_after, 4 minutes by
+/// default, at least 0), counted from the later of the last observation and the process start, so
+/// that the probe comes at least one dump before the device is gone.
 /// Its address is the newest one that it owns and that is in a prefix of a monitored interface,
 /// so a link-local IPv6 address is not probed. A device without such an address is not probed.
 std::vector<ProbeTarget> probeTargets(const Inventory& inventory, TimePoint now);

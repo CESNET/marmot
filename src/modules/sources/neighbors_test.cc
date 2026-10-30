@@ -23,12 +23,14 @@
 
 #include "core/address.h"
 #include "core/alert_manager.h"
+#include "core/clock.h"
 #include "core/core.h"
 #include "core/event_bus.h"
 #include "core/inventory.h"
 #include "core/inventory_types.h"
 #include "core/module.h"
 #include "core/subject.h"
+#include "core/tuning.h"
 #include "openwrt/netlink.h"
 #include "openwrt/uloop.h"
 #include "tests/support/counting_ids.h"
@@ -71,6 +73,10 @@ void attr(std::vector<std::byte>& out, uint16_t type, size_t size, uint8_t fill)
 
 /// The address family of the entries that the bridge announces (AF_BRIDGE of Linux).
 constexpr uint8_t kAfBridge = 7;
+
+/// Half of the default offline time of the Inventory less one dump interval, from when a device
+/// is probed.
+constexpr Duration kDefaultProbeAfter = std::chrono::minutes{4};
 
 /// What a test varies in an entry.
 struct Entry {
@@ -324,7 +330,7 @@ TEST_CASE("an important device that was not seen for a while is probed", "[neigh
     ProbeFixture f;
     f.see(1, "192.168.1.20");
     CHECK(f.targets().empty());
-    f.clock.advance(kProbeAfter);
+    f.clock.advance(kDefaultProbeAfter);
     CHECK(f.targets().empty());
     f.clock.advance(std::chrono::seconds{1});
     const auto targets = f.targets();
@@ -408,17 +414,39 @@ TEST_CASE("the time of a loaded device counts from the process start", "[neighbo
     inventory.annotate(ProbeFixture::mac(1),
                        UserAnnotation{.name = "", .important = true, .description = ""});
     CHECK(probeTargets(inventory, clock.monotonicNow()).empty());
-    clock.advance(kProbeAfter + std::chrono::seconds{1});
+    clock.advance(kDefaultProbeAfter + std::chrono::seconds{1});
     CHECK(probeTargets(inventory, clock.monotonicNow()).size() == 1);
 }
 
-TEST_CASE("at most kMaxProbes devices are probed at once", "[neighbors]") {
+TEST_CASE("every important device that was not seen is probed, however many", "[neighbors]") {
     ProbeFixture f;
-    for (uint8_t i = 1; i <= kMaxProbes + 8; ++i) {
+    for (uint8_t i = 1; i <= 33; ++i) {
         f.see(i, "192.168.1." + std::to_string(i));
     }
     f.clock.advance(std::chrono::hours{1});
-    CHECK(f.targets().size() == kMaxProbes);
+    const auto targets = f.targets();
+    REQUIRE(targets.size() == 33);
+    // The device that comes last in the annotations is not starved by the ones before it.
+    CHECK(targets.back().ip.toString() == "192.168.1.33");
+}
+
+TEST_CASE("the probe comes at least one dump before the offline time", "[neighbors]") {
+    ProbeFixture f;
+    f.inventory.setTuning(Tuning{.offline_after = std::chrono::minutes{2}});
+    f.see(1, "192.168.1.20");
+    CHECK(f.targets().empty());
+    // Probed at once, so a dump of 60 seconds still fits before the 2 minutes.
+    f.clock.advance(std::chrono::seconds{1});
+    CHECK(f.targets().size() == 1);
+
+    f.inventory.setTuning(Tuning{.offline_after = std::chrono::minutes{10}});
+    f.seen(2, "192.168.1.21");
+    f.inventory.annotate(ProbeFixture::mac(2),
+                         UserAnnotation{.name = "", .important = true, .description = ""});
+    f.clock.advance(std::chrono::minutes{4});
+    CHECK(f.targets().size() == 1);
+    f.clock.advance(std::chrono::seconds{1});
+    CHECK(f.targets().size() == 2);
 }
 
 /// Returns the attributes in the body @p body of a probe, which follow the header.

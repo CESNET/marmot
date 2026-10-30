@@ -115,13 +115,13 @@ std::expected<NeighborObservation, NeighborReject> parseNeighbor(
 
 std::vector<ProbeTarget> probeTargets(const Inventory& inventory, TimePoint now) {
     std::vector<ProbeTarget> targets;
+    // Half of the offline time less one dump, so that a dump comes before the deadline.
+    const Duration probe_after =
+        std::max(inventory.tuning().offline_after / 2 - NeighborsSource::kDumpInterval, Duration{});
     for (const auto& [mac, annotation] : inventory.annotations()) {
-        if (targets.size() >= kMaxProbes) {
-            break;
-        }
         const Device* dev = inventory.device(mac);
         if (!annotation.important || dev == nullptr ||
-            now - std::max(dev->last_seen, inventory.started()) <= kProbeAfter) {
+            now - std::max(dev->last_seen, inventory.started()) <= probe_after) {
             continue;
         }
         for (const auto& entry : dev->addrs | std::views::reverse) {

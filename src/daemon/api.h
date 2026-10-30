@@ -40,9 +40,9 @@ struct ApiServices {
     std::function<const Module*(std::string_view)> module;
 };
 
-/// The `marmot` object on ubus: the read calls `status`, `devices`, `device`, `ports`, `alerts`
-/// and `metrics`, and the calls that change something: `reload`, `device_set`, `alert_ack`,
-/// `ignore_add`, `ignore_del`, `forget_device` and `test_notification`.
+/// The `marmot` object on ubus: the read calls `status`, `devices`, `device`, `ports`, `alerts`,
+/// `ignore_list` and `metrics`, and the calls that change something: `reload`, `device_set`,
+/// `alert_ack`, `ignore_add`, `ignore_del`, `forget_device` and `test_notification`.
 ///
 /// The handlers check their arguments and answer a bad one with `invalid argument` and an `error`
 /// member that says what is wrong. A failed call replies with that member and nothing else, so
@@ -60,10 +60,15 @@ struct ApiServices {
 /// record, where an entry of `addrs` has `"owner": true` if the device owns the address.
 /// `ports` lists the ports with the current link (`link_now`, with `duplex`) and the counters, and
 /// the `devices` (`mac` and `name`) whose current attachment is the port and that are online now.
-/// Filtering and sorting of the lists are not implemented yet. Every credential stays out of the
-/// replies, nothing here reads one.
+/// `ports` also lists the logical `interfaces` (not paged): the `network`, `up_now` while the state
+/// is known, whether it is `monitored`, the change log `up` (`up` and `since` of each entry) and
+/// the prefixes in `addrs`. Filtering and sorting of the lists are not implemented yet. Every
+/// credential stays out of the replies, nothing here reads one.
 ///
-/// `alerts` lists the newest alerts first, by when they opened.
+/// `alerts` lists the newest alerts first, by when they opened. `ignore_list` lists the ignore
+/// rules as `{"rules":[{"id","alert_type","subject"}]}`, where `alert_type` and `subject` are left
+/// out when the rule does not match on them. There are at most 1000 rules, so the list is not
+/// paged.
 ///
 /// `metrics` reads the measurement series of a running module. `{"module":"system"}` lists them
 /// as `{"series":[{"id","last","time"}]}`, where `time` is when the last value was taken (a
@@ -111,6 +116,8 @@ class MarmotApi {
     UbusStatus deviceSet(const BlobView& request, BlobBuilder& reply) const;
     /// Handles `alert_ack`.
     UbusStatus alertAck(const BlobView& request, BlobBuilder& reply) const;
+    /// Handles `ignore_list`.
+    UbusStatus ignoreList(const BlobView& request, BlobBuilder& reply) const;
     /// Handles `ignore_add`.
     UbusStatus ignoreAdd(const BlobView& request, BlobBuilder& reply) const;
     /// Handles `ignore_del`.

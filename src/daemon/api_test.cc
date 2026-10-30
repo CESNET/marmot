@@ -489,6 +489,30 @@ TEST_CASE("ports lists the online devices that are attached now", "[api]") {
     CHECK(itemsAt(items[1], {"devices"}).size() == 1);
 }
 
+TEST_CASE("ports lists the interfaces with their state and change log", "[api]") {
+    const auto env = startEnv();
+    Inventory& inventory = env->core.inventory;
+    inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
+    inventory.interfaceState(InterfaceState{
+        .network = "lan", .device = "br-lan", .up = true, .prefixes = {}, .members = {}});
+    inventory.interfaceState(InterfaceState{
+        .network = "wan", .device = "eth1", .up = true, .prefixes = {}, .members = {}});
+    env->clock.advance(std::chrono::minutes{1});
+    inventory.interfaceState(InterfaceState{
+        .network = "wan", .device = "eth1", .up = false, .prefixes = {}, .members = {}});
+    const Reply reply = env->call("ports");
+    const auto items = itemsAt(reply.view(), {"interfaces"});
+    REQUIRE(items.size() == 2);
+    CHECK(stringAt(items[0], {"network"}) == "lan");
+    CHECK(flagAt(items[0], {"monitored"}));
+    CHECK(flagAt(items[0], {"up_now"}));
+    CHECK(itemsAt(items[0], {"up"}).size() == 1);
+    CHECK(stringAt(items[1], {"network"}) == "wan");
+    CHECK_FALSE(flagAt(items[1], {"monitored"}));
+    CHECK_FALSE(flagAt(items[1], {"up_now"}));
+    CHECK(itemsAt(items[1], {"up"}).size() == 2);
+}
+
 /// Opens an alert for device 1 (id 1000) and resolves it, opens one for device 2 (id 999) and fires
 /// a one-off one (id 998), a second apart. The ids fall, so the order by age is not the id order.
 void openAlerts(Env& env) {
@@ -769,6 +793,25 @@ TEST_CASE("ignore_add takes a subject", "[api]") {
         env->callWith("ignore_add", R"({"subject":{"kind":"mac","mac":"02:00:00:00:00:05"}})");
     CHECK(reply.status == UBUS_STATUS_OK);
     CHECK(env->core.alerts.ignoreRules().size() == 1);
+}
+
+TEST_CASE("ignore_list lists the rules with the type and the subject they match on", "[api]") {
+    const auto env = startEnv();
+    CHECK(itemsAt(env->call("ignore_list").view(), {"rules"}).empty());
+    REQUIRE(env->callWith("ignore_add", R"({"alert_type":"scan"})").status == UBUS_STATUS_OK);
+    REQUIRE(
+        env->callWith(
+               "ignore_add",
+               R"({"alert_type":"new_device","subject":{"kind":"mac","mac":"02:00:00:00:00:05"}})")
+            .status == UBUS_STATUS_OK);
+    const Reply reply = env->call("ignore_list");
+    CHECK(reply.status == UBUS_STATUS_OK);
+    const auto rules = itemsAt(reply.view(), {"rules"});
+    REQUIRE(rules.size() == 2);
+    CHECK(stringAt(rules[0], {"alert_type"}) == "scan");
+    CHECK_FALSE(hasAt(rules[0], {"subject"}));
+    CHECK(stringAt(rules[1], {"alert_type"}) == "new_device");
+    CHECK(stringAt(rules[1], {"subject", "mac"}) == "02:00:00:00:00:05");
 }
 
 /// Calls ignore_add with a port subject whose switch and name are the given bytes, which JSON

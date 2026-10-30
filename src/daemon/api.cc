@@ -301,7 +301,7 @@ std::expected<std::unique_ptr<MarmotApi>, std::string> MarmotApi::create(UbusCon
 
 std::vector<UbusObject::Method> MarmotApi::methods() {
     using Handler = UbusStatus (MarmotApi::*)(const BlobView&, BlobBuilder&) const;
-    const std::array<std::pair<const char*, Handler>, 13> table = {{
+    const std::array<std::pair<const char*, Handler>, 14> table = {{
         {"status", &MarmotApi::status},
         {"devices", &MarmotApi::devices},
         {"device", &MarmotApi::device},
@@ -311,6 +311,7 @@ std::vector<UbusObject::Method> MarmotApi::methods() {
         {"reload", &MarmotApi::reload},
         {"device_set", &MarmotApi::deviceSet},
         {"alert_ack", &MarmotApi::alertAck},
+        {"ignore_list", &MarmotApi::ignoreList},
         {"ignore_add", &MarmotApi::ignoreAdd},
         {"ignore_del", &MarmotApi::ignoreDel},
         {"forget_device", &MarmotApi::forgetDevice},
@@ -386,14 +387,28 @@ UbusStatus MarmotApi::ports(const BlobView& request, BlobBuilder& reply) const {
     std::vector<const Port*> all;
     inventory.ports().forEach([&](const PortRef&, const Port& item) { all.push_back(&item); });
     addPage(reply, *page, all.size());
-    const auto list = reply.openArray("ports");
-    for (const Port* item : slice(all, *page)) {
-        const auto entry = reply.openTable("");
-        toBlob(*item, services_.clock, reply);
-        const auto found = attached.find(item->ref);
-        addPortState(reply, inventory, *item,
-                     found == attached.end() ? std::vector<const Device*>{} : found->second);
+    {
+        const auto list = reply.openArray("ports");
+        for (const Port* item : slice(all, *page)) {
+            const auto entry = reply.openTable("");
+            toBlob(*item, services_.clock, reply);
+            const auto found = attached.find(item->ref);
+            addPortState(reply, inventory, *item,
+                         found == attached.end() ? std::vector<const Device*>{} : found->second);
+        }
     }
+    const auto interfaces = reply.openArray("interfaces");
+    inventory.interfaces().forEach([&](const std::string&, const Interface& item) {
+        const auto entry = reply.openTable("");
+        toBlob(item, services_.clock, reply);
+        if (const auto up = item.up.current()) {
+            reply.addBool("up_now", *up);
+        }
+        reply.addBool("monitored", std::ranges::any_of(inventory.monitoredNetworks(),
+                                                       [&](const NetworkName& network) {
+                                                           return network.name == item.network;
+                                                       }));
+    });
     return UbusStatus::kOk;
 }
 
@@ -579,6 +594,15 @@ UbusStatus MarmotApi::alertAck(const BlobView& request, BlobBuilder& reply) cons
         return notSaved(reply, saved.error());
     }
     reply.addBool("ok", true);
+    return UbusStatus::kOk;
+}
+
+UbusStatus MarmotApi::ignoreList(const BlobView& /*request*/, BlobBuilder& reply) const {
+    const auto list = reply.openArray("rules");
+    for (const IgnoreRule& rule : services_.core.alerts.ignoreRules()) {
+        const auto entry = reply.openTable("");
+        toBlob(rule, reply);
+    }
     return UbusStatus::kOk;
 }
 

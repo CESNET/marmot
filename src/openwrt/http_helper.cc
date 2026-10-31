@@ -162,8 +162,9 @@ class HelperRequest final : public HttpRequest {
     };
 
     /// Starts the helper with @p socket as its standard input and output. Returns its pid, or
-    /// -1. The descriptors of this process are not closed in the helper: those of marmot
-    /// and of libubox are close-on-exec.
+    /// -1. The descriptors of this process are not closed in the helper: those of marmotd
+    /// and of libubox are close-on-exec, others (such as the sockets of libtrap) may be inherited
+    /// by the short-lived helper.
     // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
     static pid_t spawn(const std::string& program, const std::string& timeout_ms, int socket) {
         posix_spawn_file_actions_t actions;

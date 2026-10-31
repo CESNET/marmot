@@ -1,5 +1,9 @@
 #include "flows/flows_module.h"
 
+extern "C" {
+#include <unirec/unirec.h>
+}
+
 #include <chrono>
 #include <cstddef>
 #include <filesystem>  // NOLINT(build/c++17): makes the script executable.
@@ -176,6 +180,33 @@ TEST_CASE("the module can be stopped and started again", "[module]") {
         // The second run reads the file again.
         CHECK(module.status().counters.empty());
     }
+}
+
+/// Tells whether libunirec is back to its static field table.
+bool tableIsStatic() {
+    return ur_field_specs.ur_last_id == ur_field_specs.ur_last_statically_defined_id;
+}
+
+TEST_CASE("the field table of libunirec is released when the module stops or fails to start",
+          "[module]") {
+    Env env;
+    const ScopedDir dir;
+    REQUIRE(produce("f:" + dir.file("flows.trap") + ":w", sshSamples(1)));
+    FlowsModule module("f:" + dir.file("flows.trap"), env.helper());
+    Context context = env.context();
+    // The producer left its fields in the table, and the module defines more.
+    for (int round = 0; round < 2; ++round) {
+        REQUIRE(module.start(context).has_value());
+        REQUIRE(runUntil([&] { return module.status().counters["records"] == 1; }));
+        CHECK_FALSE(tableIsStatic());
+        module.stop();
+        CHECK(tableIsStatic());
+    }
+
+    // A start that fails after the check of the table releases it too.
+    FlowsModule missing("f:" + dir.file("missing.trap"), env.helper());
+    REQUIRE_FALSE(missing.start(context).has_value());
+    CHECK(tableIsStatic());
 }
 
 TEST_CASE("an input that cannot be opened is an error state", "[module]") {

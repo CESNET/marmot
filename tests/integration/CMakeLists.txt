@@ -10,4 +10,9 @@ target_compile_definitions(marmot_integration_test PRIVATE
 target_link_libraries(marmot_integration_test PRIVATE
     marmot_openwrt marmot_test_support marmot_warnings Catch2::Catch2WithMain)
 add_dependencies(marmot_integration_test marmotd marmot-mock-ubus)
+# The test of the flows plugin loaded into the daemon runs only when the plugin is built.
+if(TARGET flows)
+    target_compile_definitions(marmot_integration_test PRIVATE MARMOT_FLOWS_SO="$<TARGET_FILE:flows>")
+    add_dependencies(marmot_integration_test flows)
+endif()
 catch_discover_tests(marmot_integration_test DISCOVERY_MODE PRE_TEST)

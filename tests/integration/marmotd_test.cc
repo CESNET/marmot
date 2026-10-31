@@ -3,7 +3,8 @@
 
 #include <signal.h>  // NOLINT(modernize-deprecated-headers): kill() is not in <csignal>.
 #include <spawn.h>
-#include <stdio.h>  // NOLINT(modernize-deprecated-headers): popen() is not in <cstdio>.
+#include <stdio.h>   // NOLINT(modernize-deprecated-headers): popen() is not in <cstdio>.
+#include <stdlib.h>  // NOLINT(modernize-deprecated-headers): setenv() is not in <cstdlib>.
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -11,6 +12,7 @@
 #include <array>
 #include <chrono>
 #include <cstddef>
+#include <filesystem>  // NOLINT(build/c++17): copies the plugin.
 #include <fstream>
 #include <functional>
 #include <ios>
@@ -591,6 +593,59 @@ TEST_CASE("marmotd serves the object while it waits for the storage", "[marmotd]
     CHECK(failed.find("storage unavailable") != std::string::npos);
     CHECK(daemon.stop() == 0);
 }
+
+#ifdef MARMOT_FLOWS_SO
+/// Sets the environment variable @p name until the end of the scope, and restores it then.
+class ScopedEnv {
+  public:
+    /// Sets @p name to @p value.
+    ScopedEnv(const char* name, const std::string& value) : name_(name) {
+        const char* old = getenv(name);
+        if (old != nullptr) {
+            old_ = old;
+        }
+        setenv(name, value.c_str(), 1);
+    }
+
+    ScopedEnv(const ScopedEnv&) = delete;
+    ScopedEnv& operator=(const ScopedEnv&) = delete;
+
+    /// Restores the variable.
+    ~ScopedEnv() {
+        if (old_) {
+            setenv(name_, old_->c_str(), 1);
+        } else {
+            unsetenv(name_);
+        }
+    }
+
+  private:
+    const char* name_;                ///< The variable.
+    std::optional<std::string> old_;  ///< Its value before, none if it was not set.
+};
+
+TEST_CASE("marmotd runs the flows plugin and frees what it allocated at shutdown", "[marmotd]") {
+    const auto bus = startBus();
+    Marmotd daemon(*bus, kConfig);
+    std::filesystem::create_directories(daemon.file("plugins"));
+    std::filesystem::copy_file(MARMOT_FLOWS_SO, daemon.file("plugins/flows.so"));
+    // libtrap leaks on its own, see plugins/flows/test_lsan.cc, and nothing else is suppressed.
+    daemon.write("lsan.supp", "leak:accept_clients_thread\nleak:trap_check_global_vars\n");
+    const ScopedEnv suppressions("LSAN_OPTIONS", "suppressions=" + daemon.file("lsan.supp"));
+    // The input waits for a producer in a directory of the test.
+    const ScopedEnv sockets("TRAP_SOCKET_DIR", daemon.file("run"));
+    REQUIRE(daemon.start());
+    REQUIRE(pollUntil(
+        [&] { return itemNamed(daemon.call("status").view(), "modules", "flows").has_value(); }));
+    // The module started, so the table of the check of libunirec was made.
+    const BlobBuilder status = daemon.call("status");
+    const auto flows = itemNamed(status.view(), "modules", "flows");
+    const bool running = flows && stringAt(*flows, {"state"}) == "running";
+    CHECK(running);
+    // LeakSanitizer makes the exit code non-zero when something leaked.
+    CHECK(daemon.stop() == 0);
+}
+#endif
 
 TEST_CASE("marmotd refuses a bad command line and prints its usage", "[marmotd]") {
     const Output bad = run(std::string(kMarmotd) + " --bogus");

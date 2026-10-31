@@ -156,4 +156,11 @@ class TrapReader {
 /// this code reads, while libunirec fills its own. The check defines a field and looks it up.
 std::expected<void, std::string> checkUnirecTable();
 
+/// Frees the field table that checkUnirecTable() and UnirecLayout::create() make libunirec build.
+///
+/// It calls ur_finalize(), which frees the names, sizes and types of the fields and goes back to
+/// the static table. Defining fields again rebuilds it. The caller makes sure that no thread uses
+/// libunirec, and that no template built before is used after.
+void releaseUnirecTable();
+
 }  // namespace marmot::flows

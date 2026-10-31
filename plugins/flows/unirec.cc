@@ -215,4 +215,6 @@ std::expected<void, std::string> checkUnirecTable() {
     return {};
 }
 
+void releaseUnirecTable() { ur_finalize(); }
+
 }  // namespace marmot::flows

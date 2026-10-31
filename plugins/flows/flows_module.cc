@@ -37,6 +37,7 @@ std::expected<void, std::string> FlowsModule::start(Context& context) {
     }
     auto reader = FlowReader::create(ifc_spec_);
     if (!reader) {
+        releaseUnirecTable();
         state_ = ModuleState::kError;
         start_error_ = reader.error();
         return std::unexpected(start_error_);
@@ -49,6 +50,7 @@ std::expected<void, std::string> FlowsModule::start(Context& context) {
                                  });
     if (!pump) {
         reader_.reset();
+        releaseUnirecTable();
         state_ = ModuleState::kError;
         start_error_ = pump.error();
         return std::unexpected(start_error_);
@@ -87,6 +89,8 @@ void FlowsModule::stop() {
     // The pump goes first, it uses the descriptor of the reader.
     pump_.reset();
     reader_.reset();
+    // The thread of the reader is gone, nothing uses libunirec now.
+    releaseUnirecTable();
     state_ = ModuleState::kStopped;
 }
 

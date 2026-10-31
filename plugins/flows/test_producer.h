@@ -26,12 +26,13 @@ extern "C" {
 
 namespace marmot::flows::test {
 
-/// The format of the producer: the basic fields of ipfixprobe, the payload fields and two that
-/// the plugin does not use.
+/// The format of the producer: the basic fields of ipfixprobe, TCP_SYN_SIZE, the payload fields
+/// and some that the plugin does not use.
 inline constexpr const char* kProducerFormat =
     "uint64 BYTES,time TIME_FIRST,ipaddr SRC_IP,ipaddr DST_IP,macaddr SRC_MAC,macaddr DST_MAC,"
-    "uint16 SRC_PORT,uint16 DST_PORT,uint8 PROTOCOL,uint8 TCP_FLAGS,uint8 TCP_FLAGS_REV,"
-    "string DNSSD_QUERIES,string DNSSD_RESPONSES,bytes IDP_CONTENT,bytes IDP_CONTENT_REV";
+    "uint16 SRC_PORT,uint16 DST_PORT,uint8 PROTOCOL,uint8 TCP_FLAGS_REV,"
+    "uint16 TCP_SYN_SIZE,string DNSSD_QUERIES,string DNSSD_RESPONSES,bytes IDP_CONTENT,bytes "
+    "IDP_CONTENT_REV";
 
 /// A temporary directory that is removed with its content.
 class ScopedDir {
@@ -82,8 +83,8 @@ struct Sample {
     uint16_t src_port = 0;                        ///< SRC_PORT.
     uint16_t dst_port = 0;                        ///< DST_PORT.
     uint8_t protocol = 6;                         ///< PROTOCOL.
-    uint8_t flags = 0;                            ///< TCP_FLAGS.
     uint8_t flags_rev = 0;                        ///< TCP_FLAGS_REV.
+    uint16_t syn_size = 0;                        ///< TCP_SYN_SIZE.
     std::string queries;                          ///< DNSSD_QUERIES.
     std::string responses;                        ///< DNSSD_RESPONSES.
     std::string idp;                              ///< IDP_CONTENT.
@@ -134,8 +135,8 @@ class RecordWriter {
         put("SRC_PORT", &sample.src_port, sizeof sample.src_port);
         put("DST_PORT", &sample.dst_port, sizeof sample.dst_port);
         put("PROTOCOL", &sample.protocol, 1);
-        put("TCP_FLAGS", &sample.flags, 1);
         put("TCP_FLAGS_REV", &sample.flags_rev, 1);
+        put("TCP_SYN_SIZE", &sample.syn_size, sizeof sample.syn_size);
         putVar("DNSSD_QUERIES", sample.queries);
         putVar("DNSSD_RESPONSES", sample.responses);
         putVar("IDP_CONTENT", sample.idp);
@@ -202,10 +203,10 @@ inline bool produce(const std::string& ifc_spec, const std::vector<Sample>& samp
 /// The format of a producer without the payload fields.
 inline constexpr const char* kPlainFormat =
     "ipaddr SRC_IP,ipaddr DST_IP,macaddr SRC_MAC,macaddr DST_MAC,uint16 SRC_PORT,"
-    "uint16 DST_PORT,uint8 PROTOCOL,uint8 TCP_FLAGS,uint8 TCP_FLAGS_REV";
+    "uint16 DST_PORT,uint8 PROTOCOL,uint8 TCP_FLAGS_REV";
 
 /// Size of the static part of kPlainFormat.
-inline constexpr size_t kPlainBytes = 16 + 16 + 6 + 6 + 2 + 2 + 1 + 1 + 1;
+inline constexpr size_t kPlainBytes = 16 + 16 + 6 + 6 + 2 + 2 + 1 + 1;
 
 /// Writes @p count records of @p size zero bytes each in @p format.
 ///

@@ -145,13 +145,10 @@ std::vector<std::string> mdnsNames(std::string_view responses) {
 
 }  // namespace
 
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the doc names the two directions.
-bool serverIsDestination(uint8_t flags, uint8_t flags_rev) {
-    // The flags are the OR of the packets of a side, so both sides show SYN once the handshake
-    // is through, and the ACK of the answer shows on the destination side. The SYN came first,
-    // which makes the source the client.
-    const bool handshake = (flags & kTcpSyn) != 0 && (flags_rev & kTcpSyn) != 0;
-    return handshake && (flags_rev & kTcpAck) != 0;
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the doc names the two fields.
+bool serverIsDestination(uint16_t syn_size, uint8_t flags_rev) {
+    // See the doc for why TCP_SYN_SIZE tells the client, and for the ECN limitation.
+    return syn_size > 0 && (flags_rev & kTcpSyn) != 0 && (flags_rev & kTcpAck) != 0;
 }
 
 std::expected<FlowLayout, std::string> FlowLayout::create(std::string_view format) {
@@ -167,8 +164,8 @@ std::expected<FlowLayout, std::string> FlowLayout::create(std::string_view forma
                     .src_port = {},
                     .dst_port = {},
                     .protocol = {},
-                    .tcp_flags = {},
                     .tcp_flags_rev = {},
+                    .syn_size = std::nullopt,
                     .dnssd = std::nullopt,
                     .idp_rev = std::nullopt};
     // Each required field is looked up and the first error wins.
@@ -187,7 +184,6 @@ std::expected<FlowLayout, std::string> FlowLayout::create(std::string_view forma
     flow.src_port = need("SRC_PORT", UrType::kUint16);
     flow.dst_port = need("DST_PORT", UrType::kUint16);
     flow.protocol = need("PROTOCOL", UrType::kUint8);
-    flow.tcp_flags = need("TCP_FLAGS", UrType::kUint8);
     flow.tcp_flags_rev = need("TCP_FLAGS_REV", UrType::kUint8);
     const auto want = [&](std::string_view name, UrType type) {
         auto field = flow.layout.find(name, type);
@@ -196,6 +192,7 @@ std::expected<FlowLayout, std::string> FlowLayout::create(std::string_view forma
         }
         return field.value_or(std::nullopt);
     };
+    flow.syn_size = want("TCP_SYN_SIZE", UrType::kUint16);
     flow.dnssd = want("DNSSD_RESPONSES", UrType::kString);
     flow.idp_rev = want("IDP_CONTENT_REV", UrType::kBytes);
     if (!error.empty()) {
@@ -206,6 +203,9 @@ std::expected<FlowLayout, std::string> FlowLayout::create(std::string_view forma
 
 std::vector<std::string_view> FlowLayout::missingOptional() const {
     std::vector<std::string_view> missing;
+    if (!syn_size) {
+        missing.emplace_back("TCP_SYN_SIZE");
+    }
     if (!dnssd) {
         missing.emplace_back("DNSSD_RESPONSES");
     }
@@ -228,10 +228,12 @@ std::expected<FlowRecord, std::string_view> decodeFlow(const FlowLayout& layout,
     const auto src_port = view.number<uint16_t>(layout.src_port);
     const auto dst_port = view.number<uint16_t>(layout.dst_port);
     const auto protocol = view.number<uint8_t>(layout.protocol);
-    const auto flags = view.number<uint8_t>(layout.tcp_flags);
+    // Without the field no flow starts with a SYN, so no server is found.
+    const auto syn_size =
+        layout.syn_size ? view.number<uint16_t>(*layout.syn_size) : std::optional<uint16_t>(0);
     const auto flags_rev = view.number<uint8_t>(layout.tcp_flags_rev);
     if (!src_ip || !dst_ip || !src_mac || !dst_mac || !src_port || !dst_port || !protocol ||
-        !flags || !flags_rev) {
+        !syn_size || !flags_rev) {
         return std::unexpected("a basic field is outside the record");
     }
     FlowRecord flow{.src_ip = *src_ip,
@@ -241,12 +243,12 @@ std::expected<FlowRecord, std::string_view> decodeFlow(const FlowLayout& layout,
                     .src_port = *src_port,
                     .dst_port = *dst_port,
                     .protocol = *protocol,
-                    .tcp_flags = *flags,
+                    .tcp_syn_size = *syn_size,
                     .tcp_flags_rev = *flags_rev,
                     .server_banner = "",
                     .mdns_names = {}};
 
-    if (layout.idp_rev && serverIsDestination(flow.tcp_flags, flow.tcp_flags_rev)) {
+    if (layout.idp_rev && serverIsDestination(flow.tcp_syn_size, flow.tcp_flags_rev)) {
         const auto bytes = view.variable(*layout.idp_rev);
         if (!bytes) {
             return std::unexpected("the payload is outside the record");

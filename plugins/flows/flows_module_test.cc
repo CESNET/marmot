@@ -43,7 +43,7 @@ std::vector<Sample> sshSamples(size_t count) {
         sample.dst = {192, 168, 1, 11};
         sample.src_port = 40000;
         sample.dst_port = 22;
-        sample.flags = 0x02;
+        sample.syn_size = 60;
         sample.flags_rev = 0x12;
         sample.idp_rev = "SSH-2.0-test\r\n";
     }
@@ -214,6 +214,7 @@ TEST_CASE("missing optional fields are a message and the module runs", "[module]
     REQUIRE(runUntil([&] { return module.status().counters["records"] == 2; }));
     const ModuleStatus status = module.status();
     CHECK(status.state == ModuleState::kRunning);
+    CHECK(status.message.find("TCP_SYN_SIZE") != std::string::npos);
     CHECK(status.message.find("DNSSD_RESPONSES") != std::string::npos);
     module.stop();
 }

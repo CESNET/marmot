@@ -6,6 +6,9 @@ only. Every file starts one second after the previous one, the checksums are cor
 
   ssh.pcap               an SSH connection with both banners, the capture sees the handshake
   ssh-server-first.pcap  an SSH connection whose SYN is missing, which gives no service
+  ssh-syn-retransmitted.pcap
+                         an SSH connection that is seen from the answer of the server on, with
+                         a retransmitted SYN of the client, which gives no service
   http.pcap              an open port 80 and a refused port
   mdns.pcap              mDNS responses to the group over IPv4 and IPv6 and a unicast exchange
 """
@@ -18,6 +21,8 @@ CLIENT = ("02:00:00:00:00:10", "192.168.1.10")
 SSH_SERVER = ("02:00:00:00:00:20", "192.168.1.20")
 SSH_SERVER2 = ("02:00:00:00:00:21", "192.168.1.21")
 CLIENT2 = ("02:00:00:00:00:11", "192.168.1.11")
+CLIENT3 = ("02:00:00:00:00:12", "192.168.1.12")
+SSH_SERVER3 = ("02:00:00:00:00:22", "192.168.1.22")
 WEB_SERVER = ("02:00:00:00:00:40", "192.168.1.40")
 REFUSING = ("02:00:00:00:00:41", "192.168.1.41")
 PRINTER = ("02:00:00:00:00:30", "192.168.1.30")
@@ -171,6 +176,23 @@ def make_ssh_server_first():
     capture.write("ssh-server-first.pcap")
 
 
+def make_ssh_syn_retransmitted():
+    # The capture misses the SYN of the client and starts with the SYN+ACK of the server, then the
+    # client repeats its SYN, as a client that got no answer in time does. Both sides then show
+    # SYN and ACK, but the flow starts with the server, so the client port must not be a service.
+    capture = Capture(4)
+    connection = Connection(capture, CLIENT3, SSH_SERVER3, 51000, 22)
+    connection.seq["c"] = 1001
+    connection.send("s", SYN | ACK)
+    connection.seq["c"] = 1000
+    connection.send("c", SYN)
+    connection.seq["s"] = 5000
+    connection.send("s", SYN | ACK)
+    connection.send("c", ACK)
+    ssh_banners(connection)
+    capture.write("ssh-syn-retransmitted.pcap")
+
+
 def make_http():
     capture = Capture(2)
     web = Connection(capture, CLIENT, WEB_SERVER, 53000, 80)
@@ -252,5 +274,6 @@ def make_mdns():
 if __name__ == "__main__":
     make_ssh()
     make_ssh_server_first()
+    make_ssh_syn_retransmitted()
     make_http()
     make_mdns()

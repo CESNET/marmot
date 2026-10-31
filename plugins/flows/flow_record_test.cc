@@ -23,8 +23,10 @@ using test::TestRecord;
 
 constexpr std::string_view kBasic =
     "ipaddr SRC_IP,ipaddr DST_IP,macaddr SRC_MAC,macaddr DST_MAC,uint16 SRC_PORT,uint16 "
-    "DST_PORT,uint8 PROTOCOL,uint8 TCP_FLAGS,uint8 TCP_FLAGS_REV";
-constexpr std::string_view kPayloads = ",string DNSSD_RESPONSES,bytes IDP_CONTENT_REV";
+    "DST_PORT,uint8 PROTOCOL,uint8 TCP_FLAGS_REV";
+constexpr std::string_view kOptional =
+    ",uint16 TCP_SYN_SIZE,string DNSSD_RESPONSES,bytes IDP_CONTENT_REV";
+constexpr uint16_t kSynSize = 60;  ///< TCP_SYN_SIZE of a flow that starts with a SYN.
 constexpr uint8_t kSynAck = kTcpSyn | kTcpAck;
 constexpr uint8_t kTcp = 6;
 constexpr uint8_t kUdp = 17;
@@ -44,7 +46,7 @@ struct Flow {
     uint16_t src_port = 40000;                            ///< SRC_PORT.
     uint16_t dst_port = 22;                               ///< DST_PORT.
     uint8_t protocol = kTcp;                              ///< PROTOCOL.
-    uint8_t flags = 0;                                    ///< TCP_FLAGS.
+    uint16_t syn_size = 0;                                ///< TCP_SYN_SIZE.
     uint8_t flags_rev = 0;                                ///< TCP_FLAGS_REV.
     std::string dnssd;                                    ///< DNSSD_RESPONSES.
     std::string idp_rev;                                  ///< IDP_CONTENT_REV.
@@ -69,8 +71,10 @@ TestRecord recordOf(const FlowLayout& layout, const Flow& flow) {
     record.setNumber<uint16_t>(layout.src_port, flow.src_port);
     record.setNumber<uint16_t>(layout.dst_port, flow.dst_port);
     record.setNumber<uint8_t>(layout.protocol, flow.protocol);
-    record.setNumber<uint8_t>(layout.tcp_flags, flow.flags);
     record.setNumber<uint8_t>(layout.tcp_flags_rev, flow.flags_rev);
+    if (layout.syn_size) {
+        record.setNumber<uint16_t>(*layout.syn_size, flow.syn_size);
+    }
     if (layout.dnssd) {
         record.setVariable(layout.dnssd.value_or(Field{}), flow.dnssd);
     }
@@ -93,30 +97,28 @@ std::string entry(std::string_view target) {
     return "inst._x._tcp.local;80;" + std::string(target) + ";;;";
 }
 
-TEST_CASE("the destination is the server after a handshake seen from the start", "[flow]") {
+TEST_CASE("the destination is the server of a flow that starts with a SYN", "[flow]") {
     constexpr uint8_t kFin = 0x01;
     constexpr uint8_t kPsh = 0x08;
-    // The SYN of the client came first.
-    CHECK(serverIsDestination(kTcpSyn, kSynAck));
-    // A whole connection shows SYN and ACK on both sides, the source is still the client.
-    CHECK(serverIsDestination(kSynAck | kPsh | kFin, kSynAck | kPsh | kFin));
-    CHECK(serverIsDestination(kSynAck, kSynAck));
-    // A flow that starts with the SYN and ACK, or with no SYN at all, has no server.
-    CHECK_FALSE(serverIsDestination(kSynAck, kTcpAck));
-    CHECK_FALSE(serverIsDestination(kSynAck | kPsh | kFin, kTcpAck | kPsh | kFin));
-    CHECK_FALSE(serverIsDestination(kTcpAck, kSynAck | kFin));
+    // The SYN of the client came first and the server answered with SYN and ACK.
+    CHECK(serverIsDestination(kSynSize, kSynAck));
+    CHECK(serverIsDestination(kSynSize, kSynAck | kPsh | kFin));
+    // A flow that starts with something else has no server, even if both sides show SYN and ACK
+    // later (the SYN+ACK of the server first, then a retransmitted SYN of the client).
+    CHECK_FALSE(serverIsDestination(0, kSynAck));
+    CHECK_FALSE(serverIsDestination(0, kSynAck | kPsh | kFin));
     // No answer, a refusal and no handshake at all.
-    CHECK_FALSE(serverIsDestination(kTcpSyn, kTcpAck));
-    CHECK_FALSE(serverIsDestination(kTcpSyn, kTcpAck | 0x04));
-    CHECK_FALSE(serverIsDestination(kTcpSyn, 0));
-    CHECK_FALSE(serverIsDestination(kTcpAck, kTcpAck));
+    CHECK_FALSE(serverIsDestination(kSynSize, kTcpSyn));
+    CHECK_FALSE(serverIsDestination(kSynSize, kTcpAck));
+    CHECK_FALSE(serverIsDestination(kSynSize, kTcpAck | 0x04));
+    CHECK_FALSE(serverIsDestination(kSynSize, 0));
     CHECK_FALSE(serverIsDestination(0, 0));
 }
 
 TEST_CASE("the basic fields are decoded, for IPv4 and IPv6", "[flow]") {
-    const FlowLayout layout = layoutOf(std::string(kBasic) + std::string(kPayloads));
+    const FlowLayout layout = layoutOf(std::string(kBasic) + std::string(kOptional));
     Flow flow;
-    flow.flags = kTcpSyn;
+    flow.syn_size = kSynSize;
     flow.flags_rev = kSynAck;
     FlowRecord record = decoded(layout, flow);
     CHECK(record.src_ip == IpAddr::parse("192.168.1.10"));
@@ -126,7 +128,7 @@ TEST_CASE("the basic fields are decoded, for IPv4 and IPv6", "[flow]") {
     CHECK(record.src_port == 40000);
     CHECK(record.dst_port == 22);
     CHECK(record.protocol == kTcp);
-    CHECK(record.tcp_flags == kTcpSyn);
+    CHECK(record.tcp_syn_size == kSynSize);
     CHECK(record.tcp_flags_rev == kSynAck);
     CHECK(record.server_banner.empty());
     CHECK(record.mdns_names.empty());
@@ -143,15 +145,14 @@ TEST_CASE("the basic fields are decoded, for IPv4 and IPv6", "[flow]") {
 }
 
 TEST_CASE("an SSH banner is taken from the server side only", "[flow]") {
-    const FlowLayout layout = layoutOf(std::string(kBasic) + std::string(kPayloads));
+    const FlowLayout layout = layoutOf(std::string(kBasic) + std::string(kOptional));
     Flow flow;
     flow.idp_rev = "SSH-2.0-dst\n";
 
-    // The source is never taken for the server, even if it sent SYN and ACK.
-    flow.flags = kSynAck;
-    CHECK(decoded(layout, flow).server_banner.empty());
-    flow.flags = kTcpSyn;
+    // The source is never taken for the server, even if both sides show SYN and ACK.
     flow.flags_rev = kSynAck;
+    CHECK(decoded(layout, flow).server_banner.empty());
+    flow.syn_size = kSynSize;
     CHECK(decoded(layout, flow).server_banner == "SSH-2.0-dst");
     flow.flags_rev = kTcpAck;
     CHECK(decoded(layout, flow).server_banner.empty());
@@ -163,9 +164,9 @@ TEST_CASE("an SSH banner is taken from the server side only", "[flow]") {
 }
 
 TEST_CASE("a banner is cut at the line end", "[flow]") {
-    const FlowLayout layout = layoutOf(std::string(kBasic) + std::string(kPayloads));
+    const FlowLayout layout = layoutOf(std::string(kBasic) + std::string(kOptional));
     Flow flow;
-    flow.flags = kTcpSyn;
+    flow.syn_size = kSynSize;
     flow.flags_rev = kSynAck;
     flow.idp_rev = "SSH-";
     CHECK(decoded(layout, flow).server_banner == "SSH-");
@@ -181,7 +182,7 @@ TEST_CASE("a banner is cut at the line end", "[flow]") {
 }
 
 TEST_CASE("names are read from mDNS announcements to the group only", "[flow]") {
-    const FlowLayout layout = layoutOf(std::string(kBasic) + std::string(kPayloads));
+    const FlowLayout layout = layoutOf(std::string(kBasic) + std::string(kOptional));
     Flow flow;
     flow.protocol = kUdp;
     flow.src_port = 5353;
@@ -206,7 +207,7 @@ TEST_CASE("names are read from mDNS announcements to the group only", "[flow]") 
 }
 
 TEST_CASE("several entries give deduplicated, bounded and trimmed names", "[flow]") {
-    const FlowLayout layout = layoutOf(std::string(kBasic) + std::string(kPayloads));
+    const FlowLayout layout = layoutOf(std::string(kBasic) + std::string(kOptional));
     Flow flow;
     flow.protocol = kUdp;
     flow.src_port = 5353;
@@ -222,9 +223,9 @@ TEST_CASE("several entries give deduplicated, bounded and trimmed names", "[flow
 }
 
 TEST_CASE("the texts are cut before they are kept", "[flow]") {
-    const FlowLayout layout = layoutOf(std::string(kBasic) + std::string(kPayloads));
+    const FlowLayout layout = layoutOf(std::string(kBasic) + std::string(kOptional));
     Flow flow;
-    flow.flags = kTcpSyn;
+    flow.syn_size = kSynSize;
     flow.flags_rev = kSynAck;
     flow.idp_rev = "SSH-2.0-" + std::string(60000, 'a');
     CHECK(decoded(layout, flow).server_banner == flow.idp_rev.substr(0, kMaxBannerBytes));
@@ -251,7 +252,7 @@ TEST_CASE("the texts are cut before they are kept", "[flow]") {
 }
 
 TEST_CASE("a separator inside a text shifts the fields and the entry is not a name", "[flow]") {
-    const FlowLayout layout = layoutOf(std::string(kBasic) + std::string(kPayloads));
+    const FlowLayout layout = layoutOf(std::string(kBasic) + std::string(kOptional));
     Flow flow;
     flow.protocol = kUdp;
     flow.src_port = 5353;
@@ -262,7 +263,7 @@ TEST_CASE("a separator inside a text shifts the fields and the entry is not a na
 }
 
 TEST_CASE("malformed DNS-SD text gives no name or only the complete entries", "[flow]") {
-    const FlowLayout layout = layoutOf(std::string(kBasic) + std::string(kPayloads));
+    const FlowLayout layout = layoutOf(std::string(kBasic) + std::string(kOptional));
     Flow flow;
     flow.protocol = kUdp;
     flow.src_port = 5353;
@@ -279,12 +280,12 @@ TEST_CASE("malformed DNS-SD text gives no name or only the complete entries", "[
     CHECK(decoded(layout, flow).mdns_names == std::vector<std::string>{"ok"});
 }
 
-TEST_CASE("a format without the payload fields still decodes", "[flow]") {
+TEST_CASE("a format without the optional fields still decodes", "[flow]") {
     const FlowLayout layout = layoutOf(kBasic);
     CHECK(layout.missingOptional() ==
-          std::vector<std::string_view>{"DNSSD_RESPONSES", "IDP_CONTENT_REV"});
+          std::vector<std::string_view>{"TCP_SYN_SIZE", "DNSSD_RESPONSES", "IDP_CONTENT_REV"});
     Flow flow;
-    flow.flags = kSynAck;
+    flow.flags_rev = kSynAck;
     flow.protocol = kUdp;
     flow.src_port = 5353;
     flow.dst = v4({224, 0, 0, 251});
@@ -294,16 +295,28 @@ TEST_CASE("a format without the payload fields still decodes", "[flow]") {
     CHECK(record.mdns_names.empty());
 }
 
+TEST_CASE("a format without TCP_SYN_SIZE learns no server", "[flow]") {
+    const FlowLayout layout =
+        layoutOf(std::string(kBasic) + ",string DNSSD_RESPONSES,bytes IDP_CONTENT_REV");
+    CHECK(layout.missingOptional() == std::vector<std::string_view>{"TCP_SYN_SIZE"});
+    Flow flow;
+    flow.flags_rev = kSynAck;
+    flow.idp_rev = "SSH-2.0-x";
+    const FlowRecord record = decoded(layout, flow);
+    CHECK(record.tcp_syn_size == 0);
+    CHECK(record.server_banner.empty());
+}
+
 TEST_CASE("extra fields and the full ipfixprobe format are accepted", "[flow]") {
     const FlowLayout layout = layoutOf(
         "uint64 BYTES,uint64 BYTES_REV,uint64 LINK_BIT_FIELD,time TIME_FIRST,time TIME_LAST,"
         "uint32 PACKETS,uint32 PACKETS_REV,ipaddr DST_IP,ipaddr SRC_IP,macaddr DST_MAC,macaddr "
         "SRC_MAC,uint16 DST_PORT,uint16 SRC_PORT,uint8 DIR_BIT_FIELD,uint8 PROTOCOL,uint8 "
-        "TCP_FLAGS,uint8 TCP_FLAGS_REV,string DNSSD_QUERIES,string DNSSD_RESPONSES,bytes "
-        "IDP_CONTENT,bytes IDP_CONTENT_REV");
+        "TCP_FLAGS,uint8 TCP_FLAGS_REV,uint16 TCP_SYN_SIZE,string DNSSD_QUERIES,string "
+        "DNSSD_RESPONSES,bytes IDP_CONTENT,bytes IDP_CONTENT_REV");
     CHECK(layout.missingOptional().empty());
     Flow flow;
-    flow.flags = kTcpSyn;
+    flow.syn_size = kSynSize;
     flow.flags_rev = kSynAck;
     flow.idp_rev = "SSH-2.0-x";
     TestRecord record = recordOf(layout, flow);
@@ -333,9 +346,9 @@ TEST_CASE("a format without a required field or with a wrong type is refused", "
 }
 
 TEST_CASE("a truncated or inconsistent record is malformed", "[flow]") {
-    const FlowLayout layout = layoutOf(std::string(kBasic) + std::string(kPayloads));
+    const FlowLayout layout = layoutOf(std::string(kBasic) + std::string(kOptional));
     Flow flow;
-    flow.flags = kTcpSyn;
+    flow.syn_size = kSynSize;
     flow.flags_rev = kSynAck;
     flow.idp_rev = "SSH-2.0-x";
     const TestRecord good = recordOf(layout, flow);

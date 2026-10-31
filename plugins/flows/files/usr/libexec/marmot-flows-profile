@@ -45,7 +45,7 @@ wanted="ipfixprobe.$profile=profile
 ipfixprobe.$profile.enabled='1'
 ipfixprobe.$profile.output='unirec'
 ipfixprobe.$profile.unirec_ifc='u:marmot-flows'
-ipfixprobe.$profile.plugins='dnssd' 'idpcontent'
+ipfixprobe.$profile.plugins='basicplus' 'dnssd' 'idpcontent'
 ipfixprobe.$profile.interfaces="
 separator=
 for netdev in "$@"; do
@@ -65,6 +65,7 @@ set_all() {
         uci_run set "ipfixprobe.$profile.output=unirec" &&
         uci_run set "ipfixprobe.$profile.unirec_ifc=u:marmot-flows" &&
         { uci_run -q delete "ipfixprobe.$profile.plugins" || true; } &&
+        uci_run add_list "ipfixprobe.$profile.plugins=basicplus" &&
         uci_run add_list "ipfixprobe.$profile.plugins=dnssd" &&
         uci_run add_list "ipfixprobe.$profile.plugins=idpcontent" &&
         { uci_run -q delete "ipfixprobe.$profile.interfaces" || true; } &&

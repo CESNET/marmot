@@ -50,7 +50,7 @@ std::vector<Sample> serverSamples(size_t count) {
     for (Sample& sample : samples) {
         sample.src_port = 40000;
         sample.dst_port = 22;
-        sample.flags = 0x02;
+        sample.syn_size = 60;
         sample.flags_rev = 0x12;
     }
     return samples;

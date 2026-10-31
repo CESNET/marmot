@@ -42,11 +42,13 @@ bool runIpfixprobe(const std::string& pcap, const std::string& out) {
         "-i",
         "pcap;file=" + pcap,
         "-p",
+        "basicplus",
+        "-p",
         "dnssd",
         "-p",
         "idpcontent",
         "-o",
-        "unirec;i=f:" + out + ":w:buffer=off:timeout=WAIT;p=(dnssd,idpcontent)",
+        "unirec;i=f:" + out + ":w:buffer=off:timeout=WAIT;p=(basicplus,dnssd,idpcontent)",
         "-s",
         "cache"};
     std::vector<char*> argv(arguments.size() + 1, nullptr);
@@ -102,8 +104,10 @@ struct Devices {
         for (const auto& [last, address] :
              std::vector<std::pair<uint8_t, std::string>>{{0x10, "192.168.1.10"},
                                                           {0x11, "192.168.1.11"},
+                                                          {0x12, "192.168.1.12"},
                                                           {0x20, "192.168.1.20"},
                                                           {0x21, "192.168.1.21"},
+                                                          {0x22, "192.168.1.22"},
                                                           {0x30, "192.168.1.30"},
                                                           {0x40, "192.168.1.40"},
                                                           {0x41, "192.168.1.41"},
@@ -155,6 +159,23 @@ TEST_CASE("a connection that is seen from the answer on gives no service", "[rep
     env.enrich(flows);
     CHECK(env.device(0x21).services.size() == 0);
     CHECK(env.device(0x11).services.size() == 0);
+}
+
+TEST_CASE("a retransmitted SYN of the client does not turn its port into a service", "[replay]") {
+    const auto flows = replay("ssh-syn-retransmitted.pcap");
+    REQUIRE(flows.size() == 1);
+    // The flow starts with the SYN+ACK of the server, so the server is the source.
+    CHECK(flows[0].src_mac == deviceMac(0x22));
+    CHECK(flows[0].src_port == 22);
+    CHECK(flows[0].dst_port == 51000);
+    CHECK(flows[0].tcp_syn_size == 0);
+    // Both sides show SYN and ACK, the client sent a banner, but no service is learned.
+    CHECK(flows[0].server_banner.empty());
+
+    Devices env;
+    env.enrich(flows);
+    CHECK(env.device(0x12).services.size() == 0);
+    CHECK(env.device(0x22).services.size() == 0);
 }
 
 TEST_CASE("an open web port is a service and a refused port is not", "[replay]") {

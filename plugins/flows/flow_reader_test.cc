@@ -48,7 +48,7 @@ std::vector<Sample> serverSamples(size_t count) {
     for (Sample& sample : samples) {
         sample.src_port = 40000;
         sample.dst_port = 22;
-        sample.flags = 0x02;
+        sample.syn_size = 60;
         sample.flags_rev = 0x12;
         sample.idp_rev = "SSH-2.0-test\r\n";
     }
@@ -191,6 +191,7 @@ TEST_CASE("missing optional fields are a note and the records still count", "[re
     REQUIRE(reader.has_value());
     REQUIRE(waitFor([&] { return (*reader)->records() == 2; }));
     CHECK((*reader)->error().empty());
+    CHECK((*reader)->note().find("TCP_SYN_SIZE") != std::string::npos);
     CHECK((*reader)->note().find("DNSSD_RESPONSES") != std::string::npos);
     CHECK((*reader)->note().find("IDP_CONTENT") != std::string::npos);
 }

@@ -35,9 +35,10 @@ struct TwoDevices {
     Scenario scenario;  ///< The Core under test.
 };
 
-/// Returns a TCP flow from mac 12 (port 40000) to mac 11 (port 22) with the given flags.
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the two directions of a flow.
-FlowRecord tcpFlow(uint8_t flags, uint8_t flags_rev) {
+/// Returns a TCP flow from mac 12 (port 40000) to mac 11 (port 22), with the given TCP_SYN_SIZE
+/// and flags of the reverse direction.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the two fields of a flow.
+FlowRecord tcpFlow(uint16_t syn_size, uint8_t flags_rev) {
     FlowRecord flow;
     flow.src_ip = ip("192.168.1.12");
     flow.dst_ip = ip("192.168.1.11");
@@ -46,18 +47,19 @@ FlowRecord tcpFlow(uint8_t flags, uint8_t flags_rev) {
     flow.src_port = 40000;
     flow.dst_port = 22;
     flow.protocol = 6;
-    flow.tcp_flags = flags;
+    flow.tcp_syn_size = syn_size;
     flow.tcp_flags_rev = flags_rev;
     return flow;
 }
 
 constexpr uint8_t kSynAck = kTcpSyn | kTcpAck;
+constexpr uint16_t kSynSize = 60;  ///< TCP_SYN_SIZE of a flow that starts with a SYN.
 
 TEST_CASE("the server of a handshake seen from the start has the port open with its banner",
           "[enrichment]") {
     TwoDevices env;
     // The destination answered, as in a flow that starts with the SYN of the client.
-    FlowRecord flow = tcpFlow(kTcpSyn, kSynAck);
+    FlowRecord flow = tcpFlow(kSynSize, kSynAck);
     flow.server_banner = "SSH-2.0-OpenSSH_9.6";
     enrichInventory(env.scenario.core->inventory, std::vector{flow});
 
@@ -69,7 +71,7 @@ TEST_CASE("the server of a handshake seen from the start has the port open with 
 
 TEST_CASE("a flow that starts with the answer opens no port", "[enrichment]") {
     TwoDevices env;
-    FlowRecord flow = tcpFlow(kSynAck, kTcpAck);
+    FlowRecord flow = tcpFlow(0, kSynAck);
     // The source is the server now, but the missing SYN could be a missed answer too.
     flow.src_ip = ip("192.168.1.11");
     flow.dst_ip = ip("192.168.1.12");
@@ -85,17 +87,17 @@ TEST_CASE("a flow that starts with the answer opens no port", "[enrichment]") {
 
 TEST_CASE("a flow without SYN and ACK, or not TCP, opens no port", "[enrichment]") {
     TwoDevices env;
-    FlowRecord udp = tcpFlow(kSynAck, kSynAck);
+    FlowRecord udp = tcpFlow(kSynSize, kSynAck);
     udp.protocol = 17;
     enrichInventory(env.scenario.core->inventory,
-                    std::vector{tcpFlow(kTcpSyn, kTcpAck), tcpFlow(0, 0), udp});
+                    std::vector{tcpFlow(kSynSize, kTcpAck), tcpFlow(0, 0), udp});
     CHECK(env.device(11).services.size() == 0);
     CHECK(env.device(12).services.size() == 0);
 }
 
 TEST_CASE("a server that is not in the Inventory is ignored", "[enrichment]") {
     TwoDevices env;
-    FlowRecord flow = tcpFlow(kTcpSyn, kSynAck);
+    FlowRecord flow = tcpFlow(kSynSize, kSynAck);
     flow.dst_mac = mac(99);
     enrichInventory(env.scenario.core->inventory, std::vector{flow});
     CHECK(env.scenario.core->inventory.device(mac(99)) == nullptr);
@@ -106,7 +108,7 @@ TEST_CASE("a server that is not in the Inventory is ignored", "[enrichment]") {
 TEST_CASE("a routed connection gives no service to the next hop", "[enrichment]") {
     TwoDevices env;
     // The destination MAC is the router (mac 11), the destination address a remote server.
-    FlowRecord flow = tcpFlow(kTcpSyn, kSynAck);
+    FlowRecord flow = tcpFlow(kSynSize, kSynAck);
     flow.dst_ip = ip("93.184.216.34");
     enrichInventory(env.scenario.core->inventory, std::vector{flow});
     CHECK(env.device(11).services.size() == 0);
@@ -142,7 +144,7 @@ TEST_CASE("flows do not make a device present", "[enrichment]") {
     TwoDevices env;
     const auto before = env.device(12).last_seen;
     env.scenario.advance(std::chrono::minutes{10});
-    enrichInventory(env.scenario.core->inventory, std::vector{tcpFlow(kTcpSyn, kSynAck)});
+    enrichInventory(env.scenario.core->inventory, std::vector{tcpFlow(kSynSize, kSynAck)});
     CHECK(env.device(12).last_seen == before);
 }
 

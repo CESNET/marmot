@@ -29,8 +29,8 @@ std::vector<Sample> threeSamples() {
                   .src_port = 40001,
                   .dst_port = 22,
                   .protocol = 6,
-                  .flags = 0x02,
                   .flags_rev = 0x12,
+                  .syn_size = 60,
                   .queries = "",
                   .responses = "",
                   .idp = "x",
@@ -40,8 +40,8 @@ std::vector<Sample> threeSamples() {
                   .src_port = 5353,
                   .dst_port = 5353,
                   .protocol = 17,
-                  .flags = 0,
                   .flags_rev = 0,
+                  .syn_size = 0,
                   .queries = "q",
                   .responses = "a._x._tcp.local;80;host-one.local;;;b;-1;;;;",
                   .idp = "",
@@ -51,8 +51,8 @@ std::vector<Sample> threeSamples() {
                   .src_port = 50000,
                   .dst_port = 22,
                   .protocol = 6,
-                  .flags = 0x02,
                   .flags_rev = 0x12,
+                  .syn_size = 60,
                   .queries = "abc",
                   .responses = "z",
                   .idp = "12345",
@@ -105,7 +105,7 @@ TEST_CASE("records written by libtrap are read and decoded", "[trap]") {
     CHECK(flows[0].src_port == 40001);
     CHECK(flows[0].dst_port == 22);
     CHECK(flows[0].protocol == 6);
-    CHECK(flows[0].tcp_flags == 0x02);
+    CHECK(flows[0].tcp_syn_size == 60);
     CHECK(flows[0].tcp_flags_rev == 0x12);
     CHECK(flows[0].server_banner == "SSH-2.0-OpenSSH_9.6");
     CHECK(flows[0].mdns_names.empty());

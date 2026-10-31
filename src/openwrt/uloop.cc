@@ -109,7 +109,9 @@ std::expected<std::unique_ptr<UloopFd>, std::string> UloopFd::add(
     impl->fd = fd;
     impl->cb = &Impl::onEvent;
     impl->callback = std::move(on_readable);
-    if (uloop_fd_add(impl.get(), ULOOP_READ) != 0) {
+    // Without ULOOP_ERROR_CB uloop drops the descriptor at its first error, such as a netlink
+    // overrun, and nothing is read again.
+    if (uloop_fd_add(impl.get(), ULOOP_READ | ULOOP_ERROR_CB) != 0) {
         return std::unexpected("uloop_fd_add failed");
     }
     return std::unique_ptr<UloopFd>(new UloopFd(std::move(impl)));

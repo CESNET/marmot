@@ -1,8 +1,13 @@
 #include "openwrt/uloop.h"
 
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/types.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
+#include <cerrno>
 #include <chrono>
 #include <climits>
 #include <memory>
@@ -148,6 +153,73 @@ TEST_CASE("UloopFd calls back while the descriptor is readable", "[uloop]") {
     CHECK(f.fired == 1);
     close(pipe_fds[0]);
     close(pipe_fds[1]);
+}
+
+/// Returns a UDP socket on the loopback, bound to @p address, which a port of 0 makes free and
+/// which then holds the port, or -1.
+int openUdp(sockaddr_in& address) {
+    const int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    socklen_t length = sizeof(address);
+    if (fd >= 0 && (bind(fd, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0 ||
+                    getsockname(fd, reinterpret_cast<sockaddr*>(&address), &length) != 0)) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+/// What a UDP socket received.
+struct Received {
+    int datagrams = 0;  ///< The datagrams.
+    int refused = 0;    ///< The sends that the peer refused.
+};
+
+/// Reads @p fd until it is empty, into @p received.
+void drain(int fd, Received& received) {
+    std::array<char, 8> buffer{};
+    while (true) {
+        const ssize_t bytes = recv(fd, buffer.data(), buffer.size(), MSG_DONTWAIT);
+        if (bytes < 0 && errno == ECONNREFUSED) {
+            ++received.refused;
+        } else if (bytes > 0) {
+            ++received.datagrams;
+        } else {
+            return;
+        }
+    }
+}
+
+TEST_CASE("UloopFd keeps watching after a socket error", "[uloop]") {
+    Fixture f;
+    sockaddr_in peer_address{};
+    sockaddr_in own_address{};
+    int peer = openUdp(peer_address);
+    const int own = openUdp(own_address);
+    REQUIRE(std::min(peer, own) >= 0);
+    const auto* peer_sockaddr = reinterpret_cast<const sockaddr*>(&peer_address);
+    REQUIRE(connect(own, peer_sockaddr, sizeof(peer_address)) == 0);
+    Received received;
+    auto watch = UloopFd::add(own, [&] { drain(own, received); });
+    REQUIRE(watch.has_value());
+
+    // The port unreachable of a send to a closed port is a pending error, like an overrun.
+    close(peer);
+    CHECK(send(own, "x", 1, 0) == 1);
+    test::runFor(milliseconds{50});
+    CHECK(received.refused == 1);
+
+    // The same port opens again and its data still arrives.
+    peer = openUdp(peer_address);
+    REQUIRE(peer >= 0);
+    CHECK(sendto(peer, "x", 1, 0, reinterpret_cast<const sockaddr*>(&own_address),
+                 sizeof(own_address)) == 1);
+    test::runFor(milliseconds{50});
+    CHECK(received.datagrams == 1);
+    watch->reset();
+    close(own);
+    close(peer);
 }
 
 }  // namespace

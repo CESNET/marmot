@@ -55,7 +55,9 @@ class Uloop {
 /// It does not own the descriptor: the caller keeps it open while this object exists and closes
 /// it afterwards. The registration makes the descriptor non-blocking. The descriptor is
 /// watched level-triggered, so the callback runs again while data remains, and it should read
-/// what it can. It must not destroy this object. The Uloop must exist while this object does.
+/// what it can. A pending error of the socket, such as an overrun, calls it too, and the read
+/// that reports the error clears it. It must not destroy this object. The Uloop must exist
+/// while this object does.
 class UloopFd {
   public:
     /// Registers @p fd on the loop, or returns why that failed.

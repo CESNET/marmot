@@ -1,0 +1,47 @@
+name: Feed access
+description: >-
+  Lets git reach the private CESNET/feed-the-marmots repository with a deploy key, through
+  GIT_SSH_COMMAND, and outputs the commit of its HEAD.
+
+inputs:
+  deploy-key:
+    description: SSH key with read access to the private CESNET/feed-the-marmots repository.
+    required: true
+
+outputs:
+  commit:
+    description: The commit of the HEAD of the feed.
+    value: ${{ steps.feed.outputs.commit }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install the tools to reach the feed
+      shell: bash
+      run: |
+        apt-get update
+        apt-get install -y --no-install-recommends openssh-client git ca-certificates
+
+    - name: Find the feed commit
+      id: feed
+      shell: bash
+      env:
+        DEPLOY_KEY: ${{ inputs.deploy-key }}
+      run: |
+        # ssh takes ~ from the passwd entry, not from $HOME, which container jobs set elsewhere,
+        # so the key and the host keys are passed by path.
+        dir="$RUNNER_TEMP/ssh"
+        install -d -m 700 "$dir"
+        printf '%s\n' "$DEPLOY_KEY" > "$dir/feed_key"
+        chmod 600 "$dir/feed_key"
+        # The host keys of GitHub, from https://api.github.com/meta.
+        cat > "$dir/known_hosts" <<'KEYS'
+        github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+        github.com ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg=
+        github.com ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCj7ndNxQowgcQnjshcLrqPEiiphnt+VTTvDP6mHBL9j1aNUkY4Ue1gvwnGLVlOhGeYrnZaMgRK6+PKCUXaDbC7qtbW8gIkhL7aGCsOr/C56SJMy/BCZfxd1nWzAOxSDPgVsmerOBYfNqltV9/hWCqBywINIR+5dIg6JTJ72pcEpEjcYgXkE2YEFXV1JHnsKgbLWNlhScqb2UmyRkQyytRLtL+38TGxkxCflmO+5Z8CSSNY7GidjMIZ7Q4zMjA2n1nGrlTDkzwDCsw+wqFPGQA179cnfGWOWRVruj16z6XyvxvjJwbz0wQZ75XK5tKSb7FNyeIEs4TT4jk+S4dhPeAUC5y+bDYirYgM4GC7uEnztnZyaVWQ7B381AK4Qdrwt51ZqExKbQpTUNn+EjqoTwvqNj4kqx5QUCI0ThS/YkOxJCXmPUWZbhjpCg56i+2aB6CmK2JGhn57K5mj0MNdBXA4/WnwH6XoPWJzK5Nyu2zB3nAZp+S5hpQs+p1vN1/wsjk=
+        KEYS
+        export GIT_SSH_COMMAND="ssh -i $dir/feed_key -o IdentitiesOnly=yes \
+          -o UserKnownHostsFile=$dir/known_hosts -o StrictHostKeyChecking=yes"
+        echo "GIT_SSH_COMMAND=$GIT_SSH_COMMAND" >> "$GITHUB_ENV"
+        commit=$(git ls-remote git@github.com:CESNET/feed-the-marmots.git HEAD | cut -f1)
+        echo "commit=$commit" >> "$GITHUB_OUTPUT"

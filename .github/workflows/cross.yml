@@ -1,0 +1,87 @@
+name: cross
+on:
+  push:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DEBIAN_FRONTEND: noninteractive
+  OPENWRT_VERSION: 25.12.5
+
+jobs:
+  # Builds libtrap and libunirec in the official SDK of a target and runs the flows tests that are
+  # free of OpenWrt libraries under qemu-user, which finds unaligned reads and byte order bugs.
+  flows:
+    name: flows (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    container: ubuntu:26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        # ramips/mt7621 is little endian MIPS, ath79/generic is big endian MIPS.
+        target: [ramips/mt7621, ath79/generic]
+    env:
+      # The SDK is built as root in the container.
+      FORCE: 1
+      FORCE_UNSAFE_CONFIGURE: 1
+    steps:
+      - name: Install tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build git ca-certificates curl zstd qemu-user \
+            gawk unzip python3 python3-setuptools rsync perl file wget libncurses-dev
+
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/feed-access
+        with:
+          deploy-key: ${{ secrets.FEED_DEPLOY_KEY }}
+
+      - name: Find the SDK
+        id: sdk
+        run: |
+          base="https://downloads.openwrt.org/releases/$OPENWRT_VERSION/targets/${{ matrix.target }}"
+          curl -fsSL -o "$RUNNER_TEMP/sha256sums" "$base/sha256sums"
+          file=$(sed -n 's/^[0-9a-f]* \*\(openwrt-sdk-.*\.tar\.zst\)$/\1/p' "$RUNNER_TEMP/sha256sums")
+          echo "file=$file" >> "$GITHUB_OUTPUT"
+          echo "url=$base/$file" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v6
+        id: archive
+        with:
+          path: ~/sdk/${{ steps.sdk.outputs.file }}
+          key: openwrt-sdk-${{ steps.sdk.outputs.file }}
+
+      - name: Download the SDK
+        if: steps.archive.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/sdk
+          curl -fsSL -o ~/sdk/${{ steps.sdk.outputs.file }} ${{ steps.sdk.outputs.url }}
+
+      - name: Unpack the SDK
+        run: |
+          cd ~/sdk
+          grep " \*${{ steps.sdk.outputs.file }}\$" "$RUNNER_TEMP/sha256sums" | sha256sum -c -
+          mkdir unpacked
+          tar -C unpacked --strip-components=1 -xf ${{ steps.sdk.outputs.file }}
+
+      - name: Build libtrap and libunirec
+        run: |
+          cd ~/sdk/unpacked
+          cp feeds.conf.default feeds.conf
+          echo "src-git marmot git@github.com:CESNET/feed-the-marmots.git" >> feeds.conf
+          ./scripts/feeds update -a
+          ./scripts/feeds install nemea-framework
+          printf 'CONFIG_PACKAGE_libtrap=m\nCONFIG_PACKAGE_libunirec=m\n' > .config
+          make defconfig
+          make package/nemea-framework/compile -j"$(nproc)"
+
+      - name: Test
+        run: scripts/cross-test.sh ~/sdk/unpacked

@@ -28,6 +28,7 @@ struct Mute {
     /// Tells whether the mute still holds at @p now.
     bool holds(Clock::WallTime now) const { return !until || now < *until; }
 
+    /// Compares all fields.
     bool operator==(const Mute&) const = default;
 };
 

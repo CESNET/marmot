@@ -166,7 +166,7 @@ Received TrapReader::recv() {
         return result;
     }
     if (code == TRAP_E_TERMINATED) {
-        result.status = Received::Status::kEnd;
+        result.status = Received::Status::kTerminated;
         return result;
     }
     if (code != TRAP_E_OK && code != TRAP_E_FORMAT_CHANGED) {

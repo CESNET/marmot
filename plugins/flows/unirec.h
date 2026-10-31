@@ -114,10 +114,11 @@ class UnirecLayout {
 struct Received {
     /// The outcome.
     enum class Status : uint8_t {
-        kRecord,   ///< A record, in @c record.
-        kTimeout,  ///< Nothing arrived in time.
-        kEnd,      ///< The sender ended the stream.
-        kError,    ///< A failure, described by @c error.
+        kRecord,      ///< A record, in @c record.
+        kTimeout,     ///< Nothing arrived in time.
+        kEnd,         ///< The sender ended the stream, another one may follow.
+        kTerminated,  ///< libtrap was terminated, nothing more comes.
+        kError,       ///< A failure, described by @c error.
     };
     Status status = Status::kTimeout;   ///< The outcome.
     std::span<const std::byte> record;  ///< Valid until the next recv().

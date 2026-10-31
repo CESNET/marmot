@@ -12,12 +12,15 @@ inputs:
 runs:
   using: composite
   steps:
-    # json-c is needed by every job that builds or runs marmotd, the rest only to build the prefix.
-    - name: Install json-c
+    # A cached prefix still needs the system libraries of ipfixprobe and its plugins. The
+    # build-only dependencies below are needed only when the prefix has to be rebuilt.
+    - name: Install host runtime dependencies
       shell: bash
       run: |
         apt-get update
-        apt-get install -y --no-install-recommends libjson-c-dev
+        apt-get install -y --no-install-recommends \
+          libjson-c-dev libunwind-dev liblz4-dev libssl-dev libfuse3-dev \
+          libatomic1 libpcap-dev
 
     - uses: ./.github/actions/feed-access
       id: feed

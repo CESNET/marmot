@@ -334,7 +334,10 @@ void Inventory::serviceSeen(const MacAddr& mac, uint16_t tcp_port, std::string_v
     std::string text = cutUtf8(banner, kMaxBannerBytes);
     if (ServiceInfo* service = dev->services.find(tcp_port)) {
         service->last_seen = now;
-        service->banner = std::move(text);
+        // A flow without a payload must not erase a banner that was seen before.
+        if (!text.empty()) {
+            service->banner = std::move(text);
+        }
         return;
     }
     if (dev->services.full()) {

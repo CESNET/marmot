@@ -426,6 +426,18 @@ TEST_CASE("names and services never create devices", "[inventory]") {
     CHECK(f.events.service.empty());
 }
 
+TEST_CASE("an empty banner keeps the known one", "[inventory]") {
+    Fixture f;
+    f.inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");
+    f.inventory.serviceSeen(mac(1), 22, "SSH-2.0-a");
+    f.inventory.serviceSeen(mac(1), 22, "");
+    const Device* dev = f.inventory.device(mac(1));
+    REQUIRE(dev != nullptr);
+    const ServiceInfo* service = dev->services.find(22);
+    REQUIRE(service != nullptr);
+    CHECK(service->banner == "SSH-2.0-a");
+}
+
 TEST_CASE("a service is published once per newly opened port", "[inventory]") {
     Fixture f;
     f.inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");

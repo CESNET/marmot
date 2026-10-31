@@ -171,6 +171,8 @@ TEST_CASE("the newest entries and the services of a device are kept", "[serializ
     CHECK((attached != nullptr && attached->value.name == "lan2"));
     const auto* service = restored.services.find(631);
     CHECK((service != nullptr && service->banner == "CUPS"));
+    // The learning period of the service rules counts from this time, so it must survive.
+    CHECK((service != nullptr && service->first_seen == f.at(-900)));
     CHECK_FALSE(restored.online.current().has_value());
 }
 

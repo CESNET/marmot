@@ -323,6 +323,32 @@ TEST_CASE("the learning time and the rule are options", "[rules]") {
     CHECK(openPortAlerts(s).size() == 1);
 }
 
+TEST_CASE("a restart does not restart the learning or repeat an alert", "[rules]") {
+    Scenario s;
+    {
+        Rules rules(s, ModuleConfig{.options = {{"service_learning_h", {"1"}}}});
+        s.core->inventory.neighborSeen(mac(2), ip("192.168.1.11"), "br-lan");
+        s.core->inventory.serviceSeen(mac(2), 22, "");
+        s.advance(minutes{90});
+        s.core->inventory.serviceSeen(mac(2), 80, "");
+        REQUIRE(openPortAlerts(s).size() == 1);
+    }
+
+    // The services come back with their first_seen, so the device is not new to the analyzer.
+    s.restart();
+    Rules rules(s, ModuleConfig{.options = {{"service_learning_h", {"1"}}}});
+    const Device* device = s.core->inventory.device(mac(2));
+    REQUIRE(device != nullptr);
+    REQUIRE(device->services.size() == 2);
+    s.core->inventory.serviceSeen(mac(2), 22, "");
+    s.core->inventory.serviceSeen(mac(2), 80, "");
+    CHECK(openPortAlerts(s).empty());
+
+    // A port that is new after the restart alerts, the learning period is over.
+    s.core->inventory.serviceSeen(mac(2), 8080, "");
+    CHECK(openPortAlerts(s).size() == 1);
+}
+
 /// Adds an important device that was just seen online.
 void addImportant(Scenario& s, uint8_t last) {
     s.core->inventory.neighborSeen(mac(last), ip("192.168.1.11"), "br-lan");

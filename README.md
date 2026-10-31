@@ -146,11 +146,22 @@ make -j"$(nproc)"   # builds the selected packages into bin/packages/
 Copy the built `.apk` files to the router and install them:
 
 ```sh
-apk add --allow-untrusted ./marmotd-*.apk ./luci-app-marmot-*.apk
+apk add --allow-untrusted ./marmotd-*.apk ./luci-app-marmot-*.apk ./marmot-mod-flows-*.apk
 ```
 
 `marmotd` alone (with `luci-app-marmot`) fits devices with 16 MB of flash. A plugin is enabled just
 by installing its package, for example `marmot-mod-snmp` for managed switches.
+
+`marmot-mod-flows` pulls `ipfixprobe` with its UniRec output (`ipfixprobe-output-unirec`, `libtrap`,
+`libunirec`). The module creates and maintains the profile `marmot` in `/etc/config/ipfixprobe`: it
+captures on the network devices of the monitored networks that are up, with the plugins `dnssd` and
+`idpcontent`, and sends the flows to the UniRec interface `u:marmot-flows`. Other profiles and the
+cache size are left alone. The module sets `enabled '1'` in its profile each time it runs, so to
+stop the capture set `enabled '0'` in the section `module 'flows'` of `/etc/config/marmot` and
+`enabled '0'` in the profile, or remove the package, which deletes the profile. Flow offloading
+hides most traffic from the capture, the status of the module warns about it. From the flows
+Marmot learns the open TCP ports (with the SSH banner) and the mDNS names of devices, and the
+`new_open_port` alert needs them.
 
 `marmotd` cannot be installed together with `nlbwmon` (or `luci-app-nlbwmon`, which pulls it in):
 nlbwmon resets the conntrack byte counters that Marmot's per-device traffic is computed from. Remove

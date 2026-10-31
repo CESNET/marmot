@@ -109,6 +109,7 @@
 # One section per module, named after the module. A module that is installed but has no
 # section runs with its defaults. A section of a module that is not installed is ignored.
 #config module 'flows'
+	# Keeps the profile `marmot` of ipfixprobe (/etc/config/ipfixprobe) set up for the capture.
 	# 0 stops the module, 1 (the default) runs it.
 	#option enabled '1'
 	# Any other option or list is handed to the module itself.

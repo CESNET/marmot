@@ -42,14 +42,15 @@ bool enabledBy(const std::vector<ModuleSetting>& settings, std::string_view name
 }
 
 /// Returns the options of the module in the settings, none without a section, with the default
-/// hold @p hold and the WAN @p wan_interface.
+/// hold @p hold, the WAN @p wan_interface and the UCI directory @p confdir.
 ModuleConfig configOf(const std::vector<ModuleSetting>& settings, std::string_view name,
-                      Duration hold, const std::string& wan_interface) {
+                      Duration hold, const std::string& wan_interface, const std::string& confdir) {
     const ModuleSetting* setting = settingOf(settings, name);
     return ModuleConfig{
         .options = setting == nullptr ? decltype(ModuleConfig::options){} : setting->options,
         .default_hold = hold,
-        .wan_interface = wan_interface};
+        .wan_interface = wan_interface,
+        .confdir = confdir};
 }
 
 /// Returns the message about the plugin @p file, with the reason @p why.
@@ -159,11 +160,11 @@ std::set<AlertType> ModuleManager::alertTypes(const std::vector<ModuleSetting>& 
 }
 
 void ModuleManager::apply(const std::vector<ModuleSetting>& settings, Duration hold,
-                          const std::string& wan_interface) {
+                          const std::string& wan_interface, const std::string& confdir) {
     for (const auto& entry : entries_) {
         const std::string name(entry->module->name());
         entry->enabled = enabledBy(settings, name);
-        entry->context.config = configOf(settings, name, hold, wan_interface);
+        entry->context.config = configOf(settings, name, hold, wan_interface, confdir);
         if (!entry->enabled) {
             if (entry->running) {
                 entry->module->stop();

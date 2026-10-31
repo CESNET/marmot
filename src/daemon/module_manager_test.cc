@@ -127,6 +127,14 @@ TEST_CASE("the WAN interface reaches the modules at the start and at a reload", 
     CHECK(f.alpha->config.wan_interface == "wan2");
 }
 
+TEST_CASE("the UCI directory reaches the modules", "[modules]") {
+    Fixture f;
+    f.manager.apply({});
+    CHECK(f.alpha->config.confdir == "/etc/config");
+    f.manager.apply({}, std::chrono::minutes{15}, "wan", "/tmp/conf");
+    CHECK(f.alpha->config.confdir == "/tmp/conf");
+}
+
 TEST_CASE("a section disables a module and hands its options to the others", "[modules]") {
     Fixture f;
     ModuleSetting alpha = setting("alpha", true);

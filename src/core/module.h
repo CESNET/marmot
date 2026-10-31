@@ -25,6 +25,8 @@ struct ModuleConfig {
     Duration default_hold = std::chrono::minutes{15};
     /// The logical network that is the WAN, the option `wan_interface` of the configuration.
     std::string wan_interface = "wan";
+    /// The directory of the UCI packages, for a module that reads or writes another package.
+    std::string confdir = "/etc/config";
 };
 
 /// What a module may use while it runs. It outlives the module's running time.

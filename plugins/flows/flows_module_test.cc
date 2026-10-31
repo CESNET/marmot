@@ -267,8 +267,9 @@ TEST_CASE("a network that is down is not given to the script", "[profile]") {
 
 TEST_CASE("an interface that goes up is applied without waiting for the timer", "[profile]") {
     ProfileEnv env("exit 0");
-    Context context = env.context();
     // Nothing is known about the interfaces yet, as when the daemon has just started.
+    env.scenario.restart(false);
+    Context context = env.context();
     env.scenario.core->inventory.setMonitoredNetworks({NetworkName{.name = "iot"}});
     REQUIRE(env.module.start(context).has_value());
     runFor(milliseconds{100});
@@ -281,18 +282,75 @@ TEST_CASE("an interface that goes up is applied without waiting for the timer", 
     env.module.stop();
 }
 
-TEST_CASE("the module runs the script on reload and does not run it without netdevs", "[profile]") {
+TEST_CASE("the profile is not touched while netifd has not reported", "[profile]") {
     ProfileEnv env("exit 0");
+    // The interface comes back from the saved state, with an unknown state and no netdev.
+    env.scenario.restart(false);
+    REQUIRE(env.scenario.core->inventory.interfaces().find("lan") != nullptr);
     Context context = env.context();
-    // Nothing is monitored yet.
-    env.scenario.core->inventory.setMonitoredNetworks({});
+    env.scenario.core->inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
     REQUIRE(env.module.start(context).has_value());
+    env.module.reload(context.config);
+    env.scenario.timers.advance(seconds{60});
     runFor(milliseconds{100});
     CHECK(env.runs().empty());
 
+    // The first report says that it is down, so the profile is disabled.
+    env.scenario.core->inventory.interfaceState(InterfaceState{
+        .network = "lan", .device = "br-lan", .up = false, .prefixes = {}, .members = {}});
+    REQUIRE(env.waitForRuns(1));
+    CHECK(env.runs()[0] == "-c " + context.config.confdir + " --");
+    env.module.stop();
+}
+
+TEST_CASE("the interfaces of one netifd dump give one run, not one for each", "[profile]") {
+    ProfileEnv env("exit 0");
+    env.scenario.restart(false);
+    Context context = env.context();
+    env.scenario.core->inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
+    REQUIRE(env.module.start(context).has_value());
+
+    // The dump reports a network that is not monitored first, then the monitored one.
+    Inventory& inventory = env.scenario.core->inventory;
+    inventory.interfaceState(InterfaceState{
+        .network = "guest", .device = "br-guest", .up = true, .prefixes = {}, .members = {}});
+    inventory.interfaceState(InterfaceState{
+        .network = "lan", .device = "br-lan", .up = true, .prefixes = {}, .members = {}});
+    REQUIRE(env.waitForRuns(1));
+    runFor(milliseconds{200});
+    CHECK(env.runs() == std::vector<std::string>{"-c " + context.config.confdir + " -- br-lan"});
+    env.module.stop();
+}
+
+TEST_CASE("the script runs without netdevs when the last network goes down", "[profile]") {
+    ProfileEnv env("exit 0");
+    Context context = env.context();
+    REQUIRE(env.module.start(context).has_value());
+    REQUIRE(env.waitForRuns(1));
+    CHECK(env.runs()[0] == "-c " + context.config.confdir + " -- br-lan");
+    runFor(milliseconds{100});
+
+    env.scenario.core->inventory.interfaceState(InterfaceState{
+        .network = "lan", .device = "br-lan", .up = false, .prefixes = {}, .members = {}});
+    REQUIRE(env.waitForRuns(2));
+    CHECK(env.runs()[1] == "-c " + context.config.confdir + " --");
+    env.module.stop();
+}
+
+TEST_CASE("the script runs on reload, with no netdevs if nothing is monitored", "[profile]") {
+    ProfileEnv env("exit 0");
+    Context context = env.context();
+    // Nothing is monitored yet, but netifd reported, so the profile is disabled.
+    env.scenario.core->inventory.setMonitoredNetworks({});
+    REQUIRE(env.module.start(context).has_value());
+    REQUIRE(env.waitForRuns(1));
+    CHECK(env.runs()[0] == "-c " + context.config.confdir + " --");
+    runFor(milliseconds{100});
+
     env.addInterface("lan", "br-lan", true);
     env.module.reload(context.config);
-    REQUIRE(env.waitForRuns(1));
+    REQUIRE(env.waitForRuns(2));
+    CHECK(env.runs()[1] == "-c " + context.config.confdir + " -- br-lan");
     env.module.stop();
 }
 

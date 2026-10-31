@@ -57,8 +57,10 @@ std::expected<void, std::string> FlowsModule::start(Context& context) {
     context_ = &context;
     confdir_ = context.config.confdir;
     helper_error_.clear();
+    // The dump of netifd is applied interface by interface, so the check waits for the loop to be
+    // idle again, when the whole dump is in.
     interface_changed_ = context.core.bus.subscribe<InterfaceChanged>(
-        [this](const InterfaceChanged&) { syncProfile(); });
+        [this](const InterfaceChanged&) { timer_->start(std::chrono::seconds{0}); });
     timer_ = context.timers.create([this] { onTick(); });
     onTick();
     state_ = ModuleState::kRunning;
@@ -104,15 +106,22 @@ std::vector<std::string> FlowsModule::monitoredDevices() const {
     return devices;
 }
 
+bool FlowsModule::netifdReported() const {
+    bool reported = false;
+    context_->core.inventory.interfaces().forEach(
+        [&reported](const std::string&, const Interface& interface) {
+            reported = reported || interface.up.current().has_value();
+        });
+    return reported;
+}
+
 void FlowsModule::syncProfile() {
-    // A change during a run is seen when the run ends.
-    if (running_) {
+    // A change during a run is seen when the run ends. Before netifd reports, as after a restart
+    // with the saved state, the netdevs are unknown, and no netdevs would disable the profile.
+    if (running_ || !netifdReported()) {
         return;
     }
-    std::vector<std::string> devices = monitoredDevices();
-    if (devices.empty()) {
-        return;
-    }
+    const std::vector<std::string> devices = monitoredDevices();
     std::vector<std::string> argv{helper_, "-c", confdir_, "--"};
     argv.insert(argv.end(), devices.begin(), devices.end());
     auto child =

@@ -23,14 +23,16 @@ namespace marmot::flows {
 /// Learns open ports, SSH banners and mDNS names from the flows that ipfixprobe exports.
 ///
 /// It also keeps the ipfixprobe profile that produces the flows in step with the networks that
-/// Marmot monitors. It runs a helper script for that, one run at a time, at start, on reload, when
-/// an interface goes up or down and every kSyncInterval. The helper changes nothing when the
-/// profile is as wanted, so the module does not remember what it applied, and a profile that was
-/// deleted or changed by somebody else is repaired at the next tick. The interface events cover
-/// the start of the daemon, when the netdevs are not known yet. A change during a run, or one
-/// that comes without an event, is applied at the end of the run or at the next tick. A failed
-/// run is shown in the status and tried again at the next tick. The status also warns when flow
-/// offloading is on, because offloaded packets do not reach the flow capture.
+/// Marmot monitors, and disables it when none is left. It runs a helper script for that, one run at
+/// a time, at start, on reload, when an interface goes up or down and every kSyncInterval. The
+/// helper changes nothing when the profile is as wanted, so the module does not remember what it
+/// applied, and a profile that was deleted or changed by somebody else is repaired at the next
+/// tick. The interface events cover the start of the daemon, when the netdevs are not known yet,
+/// and make the timer fire at once, so that all the interfaces of a netifd dump are in before the
+/// helper runs. A change during a run, or one that comes without an event, is applied at the end
+/// of the run or at the next tick. A failed run is shown in the status and tried again at the next
+/// tick. The status also warns when flow offloading is on, because offloaded packets do not reach
+/// the flow capture.
 class FlowsModule final : public Module {
   public:
     /// The interface that ipfixprobe writes to, see the profile that the module sets up.
@@ -70,7 +72,15 @@ class FlowsModule final : public Module {
     /// Returns the netdevs of the monitored networks, sorted, without duplicates.
     std::vector<std::string> monitoredDevices() const;
 
-    /// Runs the helper for the current netdevs, unless it runs already.
+    /// Tells whether netifd reported yet, that is whether any interface has a known up state.
+    ///
+    /// Interfaces restored from the saved state have none, until netifd is asked.
+    bool netifdReported() const;
+
+    /// Runs the helper for the current netdevs, unless it runs already or netifd did not report.
+    ///
+    /// Without netdevs the helper disables the profile, which stops the capture on a network that
+    /// went down.
     void syncProfile();
 
     /// Handles the end of the helper that was started for @p netdevs.

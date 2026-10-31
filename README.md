@@ -156,14 +156,15 @@ by installing its package, for example `marmot-mod-snmp` for managed switches.
 `libunirec`). The module creates and maintains the profile `marmot` in `/etc/config/ipfixprobe`: it
 captures on the network devices of the monitored networks that are up, with the plugins `basicplus`,
 `dnssd` and `idpcontent`, and sends the flows to the UniRec interface `u:marmot-flows`. Other
-profiles and the cache size are left alone. The module sets `enabled '1'` in its profile each time
-it runs, so to stop the capture set `enabled '0'` in the section `module 'flows'` of
-`/etc/config/marmot` and `enabled '0'` in the profile, or remove the package, which deletes the
-profile. Flow offloading hides most traffic from the capture, the status of the module warns about
-it. From the flows Marmot learns the open TCP ports (with the SSH banner) and the mDNS names of
-devices, and the `new_open_port` alert needs them. A port counts only for a connection that the
-capture saw from the SYN of the client on, `basicplus` provides that. A SYN with ECN flags (common
-from Apple clients) is skipped, so such services are missed.
+profiles and the cache size are left alone. When none of the networks is up, the module sets
+`enabled '0'` in its profile and removes its interfaces, until one is up again. The module sets
+`enabled '1'` in its profile each time it has netdevs, so to stop the capture set `enabled '0'` in
+the section `module 'flows'` of `/etc/config/marmot` and `enabled '0'` in the profile, or remove the
+package, which deletes the profile. Flow offloading hides most traffic from the capture, the status
+of the module warns about it. From the flows Marmot learns the open TCP ports (with the SSH banner)
+and the mDNS names of devices, and the `new_open_port` alert needs them. A port counts only for a
+connection that the capture saw from the SYN of the client on, `basicplus` provides that. A SYN with
+ECN flags (common from Apple clients) is skipped, so such services are missed.
 
 `marmotd` cannot be installed together with `nlbwmon` (or `luci-app-nlbwmon`, which pulls it in):
 nlbwmon resets the conntrack byte counters that Marmot's per-device traffic is computed from. Remove

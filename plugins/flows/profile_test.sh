@@ -98,11 +98,35 @@ check equals settings "ipfixprobe.settings=ipfixprobe
 ipfixprobe.settings.verbose='1'"
 check profile_is "'eth1'"
 
-# Arguments are required.
-if "$script" -c "$conf" 2>/dev/null; then
-    echo "FAILED: no netdev was accepted" >&2
-    failures=$((failures + 1))
-fi
+# Without netdevs the profile is disabled and loses its interfaces, the other options stay.
+uci -c "$conf" -t "$dir/save" set ipfixprobe.marmot.cache_size=19
+uci -c "$conf" -t "$dir/save" commit ipfixprobe
+run
+check equals marmot.enabled "ipfixprobe.marmot.enabled='0'"
+check equals marmot.cache_size "ipfixprobe.marmot.cache_size='19'"
+check equals marmot.interfaces ""
+check equals settings "ipfixprobe.settings=ipfixprobe
+ipfixprobe.settings.verbose='1'"
+
+# A second run without netdevs leaves the file alone.
+cp "$conf/ipfixprobe" "$dir/before"
+run
+check cmp -s "$dir/before" "$conf/ipfixprobe"
+
+# The netdevs enable the profile again.
+run eth2
+check equals marmot.enabled "ipfixprobe.marmot.enabled='1'"
+check equals marmot.interfaces "ipfixprobe.marmot.interfaces='eth2'"
+
+# A profile that does not exist is not created, neither is the file.
+printf "config ipfixprobe 'settings'\n\toption verbose '1'\n" >"$conf/ipfixprobe"
+cp "$conf/ipfixprobe" "$dir/before"
+run
+check cmp -s "$dir/before" "$conf/ipfixprobe"
+check equals marmot ""
+rm "$conf/ipfixprobe"
+run
+check [ ! -e "$conf/ipfixprobe" ]
 
 # A directory that cannot be written is an error.
 if "$script" -c "$dir/none" eth1 2>/dev/null; then

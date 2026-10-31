@@ -72,7 +72,10 @@ class Scenario {
     /// again, as the first interface report after the start, so the new recorder holds exactly
     /// that InterfaceChanged. The notifications of the old Core are cleared, and the clock keeps
     /// running.
-    void restart() {
+    ///
+    /// With @p netifd_reported false the `lan` is not configured, as before netifd answers: the
+    /// restored interfaces have an unknown state and nothing is monitored.
+    void restart(bool netifd_reported = true) {
         std::vector<Device> devices;
         core->inventory.devices().forEach([&](const MacAddr&, const Device& device) {
             devices.push_back(device);
@@ -120,7 +123,9 @@ class Scenario {
         for (Alert& alert : alerts) {
             core->alerts.restore(std::move(alert));
         }
-        configureLan();
+        if (netifd_reported) {
+            configureLan();
+        }
     }
 
     ManualClock clock;                      ///< Starts unsynced, like a router after boot.

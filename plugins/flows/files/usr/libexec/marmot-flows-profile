@@ -3,7 +3,10 @@
 # changes the profile and reloads ipfixprobe only if the profile is not as wanted, and it leaves
 # the other options and profiles alone.
 #
-# Usage: marmot-flows-profile [-c <confdir>] [--] <netdev>...
+# Without netdevs the profile is disabled and has no interfaces, so that the capture stops. A
+# profile that does not exist is not created for that.
+#
+# Usage: marmot-flows-profile [-c <confdir>] [--] [<netdev>...]
 
 profile=marmot
 confdir=/etc/config
@@ -19,11 +22,18 @@ fail() {
 while getopts c: option; do
     case $option in
         c) confdir=$OPTARG ;;
-        *) fail "usage: marmot-flows-profile [-c <confdir>] [--] <netdev>..." ;;
+        *) fail "usage: marmot-flows-profile [-c <confdir>] [--] [<netdev>...]" ;;
     esac
 done
 shift $((OPTIND - 1))
-[ $# -gt 0 ] || fail "usage: marmot-flows-profile [-c <confdir>] [--] <netdev>..."
+
+# With netdevs the profile is enabled, without them it is disabled.
+enabled=1
+if [ $# -eq 0 ]; then
+    enabled=0
+    # There is nothing to disable in a file that does not exist.
+    [ -e "$confdir/ipfixprobe" ] || exit 0
+fi
 
 # The changes are staged in a directory of their own, so that nothing that somebody else staged
 # is committed with them.
@@ -39,19 +49,28 @@ if [ ! -e "$confdir/ipfixprobe" ]; then
     touch "$confdir/ipfixprobe" || fail "cannot create $confdir/ipfixprobe"
 fi
 
+# Without netdevs a profile that does not exist stays so.
+if [ "$enabled" = 0 ] && ! uci_run -q show "ipfixprobe.$profile" >/dev/null 2>&1; then
+    exit 0
+fi
+
 # What the profile has to look like, in the form of `uci show`, which tells a list from an
 # option.
 wanted="ipfixprobe.$profile=profile
-ipfixprobe.$profile.enabled='1'
+ipfixprobe.$profile.enabled='$enabled'
 ipfixprobe.$profile.output='unirec'
 ipfixprobe.$profile.unirec_ifc='u:marmot-flows'
-ipfixprobe.$profile.plugins='basicplus' 'dnssd' 'idpcontent'
+ipfixprobe.$profile.plugins='basicplus' 'dnssd' 'idpcontent'"
+# An empty list is not shown by uci.
+if [ $# -gt 0 ]; then
+    wanted="$wanted
 ipfixprobe.$profile.interfaces="
-separator=
-for netdev in "$@"; do
-    wanted="$wanted$separator'$netdev'"
-    separator=" "
-done
+    separator=
+    for netdev in "$@"; do
+        wanted="$wanted$separator'$netdev'"
+        separator=" "
+    done
+fi
 
 current=$(uci_run show "ipfixprobe.$profile" 2>/dev/null |
     grep -E "^ipfixprobe\\.$profile(\\.(enabled|output|unirec_ifc|plugins|interfaces))?=")
@@ -61,7 +80,7 @@ fi
 
 set_all() {
     uci_run set "ipfixprobe.$profile=profile" &&
-        uci_run set "ipfixprobe.$profile.enabled=1" &&
+        uci_run set "ipfixprobe.$profile.enabled=$enabled" &&
         uci_run set "ipfixprobe.$profile.output=unirec" &&
         uci_run set "ipfixprobe.$profile.unirec_ifc=u:marmot-flows" &&
         { uci_run -q delete "ipfixprobe.$profile.plugins" || true; } &&

@@ -134,8 +134,10 @@ class Notifier {
     ~Notifier();
 
     /// Sets the channels. A channel with the same name, type and URL as before keeps its queue,
-    /// its health and its test, and takes the new minimum severity, detail level and switch. The
-    /// other channels start anew, and the ones that are gone have their request cancelled.
+    /// its health and its test, and takes the new minimum severity, detail level and switch. A
+    /// new detail level drops the messages that wait and the one on its way, which were rendered
+    /// with the old one. The other channels start anew, and the ones that are gone have their
+    /// request cancelled.
     void configure(std::vector<ChannelConfig> channels);
 
     /// Writes @p notification to the system log and, unless the notifications are muted, hands

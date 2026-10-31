@@ -215,13 +215,49 @@ TEST_CASE("a minimal channel sends no addresses, and the level changes in place"
     REQUIRE(f.notifier.test("chat", secret) == TestStart::kStarted);
     CHECK(f.transport.calls.back().body.find("192.168.1.9") == std::string::npos);
 
+    f.transport.respond(0, 204);
+    CHECK(f.first().sent == 1);
+
     config.detail_level = DetailLevel::kFull;
     f.notifier.configure({config});
-    f.transport.respond(0, 204);
     f.notifier.send(secret);
     REQUIRE(f.transport.calls.size() == 3);
     CHECK(f.transport.calls[2].body.find("192.168.1.9") != std::string::npos);
     CHECK(f.first().sent == 1);
+}
+
+TEST_CASE("a new detail level drops what was rendered with the old one", "[notifier]") {
+    Fixture f;
+    ChannelConfig config{.name = "chat",
+                         .type = ChannelType::kWebhook,
+                         .enabled = true,
+                         .min_severity = Severity::kInfo,
+                         .detail_level = DetailLevel::kFull,
+                         .url = "https://hook/1"};
+    f.notifier.configure({config});
+    Notification secret = message(Severity::kInfo, "New device 192.168.1.9");
+    secret.details = {{"ip", "192.168.1.9"}};
+    f.notifier.send(secret);
+    f.notifier.send(secret);
+    REQUIRE(f.transport.calls.size() == 1);
+    // The first one waits for its retry, the second one behind it.
+    f.transport.respond(0, 503);
+    REQUIRE(f.first().queued == 2);
+
+    config.detail_level = DetailLevel::kMinimal;
+    f.notifier.configure({config});
+    CHECK(f.first().queued == 0);
+    f.timers.advance(Notifier::kMaxBackoff);
+    CHECK(f.transport.calls.size() == 1);
+
+    // One on its way is cancelled as well.
+    f.notifier.send(secret);
+    REQUIRE(f.transport.calls.size() == 2);
+    CHECK(f.transport.calls[1].body.find("192.168.1.9") == std::string::npos);
+    config.detail_level = DetailLevel::kFull;
+    f.notifier.configure({config});
+    CHECK(*f.transport.calls[1].cancelled);
+    CHECK(f.first().queued == 0);
 }
 
 TEST_CASE("discard drops what waits and what is on its way", "[notifier]") {

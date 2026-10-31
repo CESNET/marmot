@@ -295,6 +295,10 @@ void Notifier::configure(std::vector<ChannelConfig> channels) {
         std::unique_ptr<Channel> kept = std::move(*same);
         kept->config.enabled = config.enabled;
         kept->config.min_severity = config.min_severity;
+        if (kept->config.detail_level != config.detail_level) {
+            // The messages that wait were rendered with the old level.
+            kept->discard();
+        }
         kept->config.detail_level = config.detail_level;
         if (!kept->config.enabled) {
             kept->stop();

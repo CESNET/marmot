@@ -15,6 +15,7 @@
 
 #include "core/address.h"
 #include "core/inventory_types.h"
+#include "core/utf8.h"
 #include "flows/unirec.h"
 
 namespace marmot::flows {
@@ -90,7 +91,7 @@ std::string sshBanner(std::span<const std::byte> payload) {
         const auto byte = static_cast<unsigned char>(c);
         return byte < 0x20 || byte >= 0x7f;
     });
-    return {text.begin(), end};
+    return cutUtf8({text.begin(), end}, kMaxBannerBytes);
 }
 
 /// Returns the host name that the SRV target @p target stands for, without the trailing dot and
@@ -112,6 +113,9 @@ std::string_view hostName(std::string_view target) {
 
 /// Returns the host names in the SRV targets of @p responses, deduplicated and bounded.
 ///
+/// Each name is cut to kMaxTextBytes before it is compared and kept, so that a record holds
+/// no more text than the Inventory keeps.
+///
 /// An entry that is not complete, with fewer fields than expected, ends the list.
 std::vector<std::string> mdnsNames(std::string_view responses) {
     std::vector<std::string> names;
@@ -131,7 +135,7 @@ std::vector<std::string> mdnsNames(std::string_view responses) {
         if (host.empty()) {
             continue;
         }
-        std::string name(host);
+        std::string name = cutUtf8(host, kMaxTextBytes);
         if (std::ranges::find(names, name) == names.end()) {
             names.push_back(std::move(name));
         }

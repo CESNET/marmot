@@ -221,6 +221,35 @@ TEST_CASE("several entries give deduplicated, bounded and trimmed names", "[flow
     CHECK(decoded(layout, flow).mdns_names.size() == kMaxNames);
 }
 
+TEST_CASE("the texts are cut before they are kept", "[flow]") {
+    const FlowLayout layout = layoutOf(std::string(kBasic) + std::string(kPayloads));
+    Flow flow;
+    flow.flags = kTcpSyn;
+    flow.flags_rev = kSynAck;
+    flow.idp_rev = "SSH-2.0-" + std::string(60000, 'a');
+    CHECK(decoded(layout, flow).server_banner == flow.idp_rev.substr(0, kMaxBannerBytes));
+
+    flow = Flow{};
+    flow.protocol = kUdp;
+    flow.src_port = 5353;
+    flow.dst = v4({224, 0, 0, 251});
+    flow.dnssd = entry(std::string(60000, 'h') + ".local");
+    CHECK(decoded(layout, flow).mdns_names ==
+          std::vector<std::string>{std::string(kMaxTextBytes, 'h')});
+
+    // The cut falls inside a two-byte character, so the character goes whole.
+    const std::string accent = "\xc3\xa9";
+    const std::string host = std::string(kMaxTextBytes - 1, 'h') + accent;
+    flow.dnssd = entry(host + ".local");
+    CHECK(decoded(layout, flow).mdns_names ==
+          std::vector<std::string>{std::string(kMaxTextBytes - 1, 'h')});
+
+    // Names that differ only after the cut are one name.
+    flow.dnssd = entry(std::string(kMaxTextBytes, 'h') + "1.local") +
+                 entry(std::string(kMaxTextBytes, 'h') + "2.local");
+    CHECK(decoded(layout, flow).mdns_names.size() == 1);
+}
+
 TEST_CASE("a separator inside a text shifts the fields and the entry is not a name", "[flow]") {
     const FlowLayout layout = layoutOf(std::string(kBasic) + std::string(kPayloads));
     Flow flow;

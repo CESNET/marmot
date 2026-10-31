@@ -21,6 +21,7 @@
 namespace marmot {
 
 inline constexpr size_t kMaxTextBytes = 64;          ///< Longest name or other text, in bytes.
+inline constexpr size_t kMaxBannerBytes = 128;       ///< Longest banner of a service, in bytes.
 inline constexpr size_t kMaxDescriptionBytes = 128;  ///< Longest description of an annotation.
 inline constexpr size_t kMaxNames = 8;               ///< Names per device.
 inline constexpr size_t kMaxAddrs = 8;               ///< Addresses per device or interface.

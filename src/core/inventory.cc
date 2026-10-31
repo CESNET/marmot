@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
-#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -29,7 +28,6 @@ namespace {
 using std::chrono::minutes;
 
 constexpr Duration kAttachmentHold = minutes{5};
-constexpr size_t kMaxBannerBytes = 128;
 
 /// Moves @p time back by @p correction if it is earlier than @p limit.
 void shift(TimePoint& time, TimePoint limit, Duration correction) {

@@ -55,6 +55,11 @@ function onlineText(online) {
     return online === undefined ? '-' : (online ? _('online') : _('offline'));
 }
 
+/* Returns the source @p source of a name as text. */
+function sourceText(source) {
+    return source === 'mdns' ? _('mDNS') : source;
+}
+
 /* Returns the text of the port or Wi-Fi network of a device in the list. */
 function portText(device) {
     const port = device.attached ? device.attached.port : '';
@@ -203,11 +208,12 @@ return view.extend({
         const device = await common.callDevice(mac);
         const annotation = device.annotation || {};
         const vendor = vendorOf(this.vendors, mac, row.randomized);
-        const [ rx, tx, open, recent ] = await Promise.all([
+        const [ rx, tx, open, recent, status ] = await Promise.all([
             common.getSeries('traffic', mac + '/rx', 86400, 360),
             common.getSeries('traffic', mac + '/tx', 86400, 360),
             L.resolveDefault(common.callAlerts('open', 0, 100), {}),
-            L.resolveDefault(common.callAlerts('all', 0, 100), {})
+            L.resolveDefault(common.callAlerts('all', 0, 100), {}),
+            L.resolveDefault(common.callStatus(), {})
         ]);
 
         const name = E('input', {
@@ -258,7 +264,7 @@ return view.extend({
         const content = [
             identity,
             section(_('Names'), listTable([ _('Name'), _('Source') ], device.names || [],
-                item => [ item.text, item.source ])),
+                item => [ item.text, sourceText(item.source) ])),
             section(_('Addresses'), historyTable(device.addrs || [],
                 item => item.owner ? _('%s (owner)').format(item.ip) : item.ip)),
             section(_('Leases'), historyTable(device.leases || [], item => item.ip)),
@@ -268,6 +274,12 @@ return view.extend({
                 item => [ item.switch ? '%s / %s'.format(item.switch, item.port) : item.port,
                     common.formatTime(item.since) ]))
         ];
+
+        if ((status.modules || []).some(module => module.name === 'flows'))
+            content.push(section(_('Services'), listTable(
+                [ _('Port'), _('Banner'), _('First seen'), _('Last seen') ], device.services || [],
+                item => [ String(item.port), common.orDash(item.banner),
+                    common.formatTime(item.first), common.formatTime(item.last) ])));
 
         content.push(section(_('Recent alerts'),
             alertTable(open.alerts || [], recent.alerts || [], mac)));

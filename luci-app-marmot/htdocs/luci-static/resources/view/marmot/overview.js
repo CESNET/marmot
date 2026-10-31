@@ -70,6 +70,20 @@ function moduleRunning(status, name) {
         module.name === name && module.enabled && module.state === 'running');
 }
 
+/* Returns the message of the module @p module, with the counters of the module flows. */
+function moduleMessage(module) {
+    const message = common.orDash(module.message);
+    const counters = module.counters;
+
+    if (module.name !== 'flows' || !module.enabled || !counters)
+        return message;
+
+    const text = _('%d records, %d dropped, %d malformed').format(counters.records || 0,
+        counters.dropped || 0, counters.malformed || 0);
+
+    return module.message ? '%s (%s)'.format(module.message, text) : text;
+}
+
 return view.extend({
     /* Reads what the running modules measure, for the tiles. A tile is null when its module does
      * not answer. */
@@ -227,7 +241,7 @@ return view.extend({
         common.fillTable(this.module_table, (status.modules || []).map(module => [
             common.orDash(module.name),
             module.enabled ? common.orDash(module.state) : _('disabled'),
-            common.orDash(module.message)
+            moduleMessage(module)
         ]), _('No modules'));
     },
 

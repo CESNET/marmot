@@ -3,7 +3,7 @@
 PROJECT_NAME           = Marmot
 
 # The headers and sources of the daemon and the test support, without the unit tests.
-INPUT                  = src tests/support
+INPUT                  = src plugins tests/support
 RECURSIVE              = YES
 EXCLUDE_PATTERNS       = *_test.cc
 

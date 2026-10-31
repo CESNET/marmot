@@ -19,7 +19,7 @@ if(CMAKE_CROSSCOMPILING)
 endif()
 option(MARMOT_BUILD_TESTS "Build the Catch2 tests" ${tests_default})
 option(MARMOT_WERROR "Treat compiler warnings as errors" OFF)
-option(MARMOT_MOD_FLOWS "Build the marmot-mod-flows plugin" OFF)
+option(MARMOT_MOD_FLOWS "Build the marmot-mod-flows plugin" ON)
 option(MARMOT_MOD_SNMP "Build the marmot-mod-snmp plugin" ON)
 option(MARMOT_MOD_EMAIL "Build the marmot-mod-email plugin" ON)
 
@@ -48,14 +48,19 @@ if(MARMOT_BUILD_TESTS)
     include("${catch2_SOURCE_DIR}/extras/Catch.cmake")
 endif()
 
-# One Catch2 executable per layer. Does nothing when tests are off.
+# One Catch2 executable per layer. Does nothing when tests are off. A TIMEOUT in seconds fails a
+# test that hangs, which a test with a thread or a socket may do.
 function(marmot_add_unit_tests name)
-    cmake_parse_arguments(PARSE_ARGV 1 arg "" "" "SOURCES;LIBRARIES")
+    cmake_parse_arguments(PARSE_ARGV 1 arg "" "TIMEOUT" "SOURCES;LIBRARIES")
     if(MARMOT_BUILD_TESTS)
         add_executable(${name} ${arg_SOURCES})
         target_link_libraries(${name}
             PRIVATE ${arg_LIBRARIES} marmot_warnings Catch2::Catch2WithMain)
-        catch_discover_tests(${name} DISCOVERY_MODE PRE_TEST)
+        if(arg_TIMEOUT)
+            catch_discover_tests(${name} DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT ${arg_TIMEOUT})
+        else()
+            catch_discover_tests(${name} DISCOVERY_MODE PRE_TEST)
+        endif()
     endif()
 endfunction()
 

@@ -1,1 +1,33 @@
-# marmot-mod-flows: flows from ipfixprobe.
+# marmot-mod-flows: flows from ipfixprobe, read with libtrap as UniRec records.
+find_library(TRAP_LIBRARY NAMES trap REQUIRED)
+find_path(TRAP_INCLUDE_DIR libtrap/trap.h REQUIRED)
+find_library(UNIREC_LIBRARY NAMES unirec REQUIRED)
+find_path(UNIREC_INCLUDE_DIR unirec/unirec.h REQUIRED)
+
+# The code of the plugin, apart from its entry. It calls core functions that marmotd exports, so
+# only the unit tests link marmot_core into it.
+add_library(marmot_flows STATIC
+    flows_module.cc
+    unirec.cc
+)
+set_target_properties(marmot_flows PROPERTIES
+    POSITION_INDEPENDENT_CODE ON
+    CXX_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN ON)
+# Includes are relative to plugins/ (flows/unirec.h) and to src/.
+target_include_directories(marmot_flows PUBLIC "${PROJECT_SOURCE_DIR}/src" "${PROJECT_SOURCE_DIR}/plugins")
+target_include_directories(marmot_flows SYSTEM PUBLIC "${TRAP_INCLUDE_DIR}" "${UNIREC_INCLUDE_DIR}")
+target_link_libraries(marmot_flows PUBLIC
+    marmot_defaults "${UNIREC_LIBRARY}" "${TRAP_LIBRARY}")
+
+marmot_add_plugin(flows SOURCES flows_plugin.cc)
+target_link_libraries(flows PRIVATE marmot_flows)
+
+marmot_add_unit_tests(marmot_flows_test
+    TIMEOUT 60
+    SOURCES
+        unirec_test.cc
+    LIBRARIES
+        marmot_flows
+        marmot_core
+)

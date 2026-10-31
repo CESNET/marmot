@@ -34,3 +34,7 @@ marmot_add_unit_tests(marmot_flows_test
         marmot_flows
         marmot_core
 )
+
+if(MARMOT_BUILD_TESTS)
+    add_subdirectory(load_order)
+endif()

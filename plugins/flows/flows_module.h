@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <expected>
 #include <memory>
 #include <optional>
@@ -10,21 +11,41 @@
 
 #include "core/alert_type.h"
 #include "core/clock.h"
+#include "core/event_bus.h"
 #include "core/module.h"
+#include "core/timer.h"
 #include "flows/flow_pump.h"
 #include "flows/flow_reader.h"
+#include "openwrt/child_process.h"
 
 namespace marmot::flows {
 
 /// Learns open ports, SSH banners and mDNS names from the flows that ipfixprobe exports.
+///
+/// It also keeps the ipfixprobe profile that produces the flows in step with the networks that
+/// Marmot monitors. It runs a helper script for that, one run at a time, at start, on reload, when
+/// an interface goes up or down and every kSyncInterval, whenever the netdevs of the monitored
+/// networks differ from the ones that the last successful run applied. The interface events cover
+/// the start of the daemon, when the netdevs are not known yet, and the ticks cover the changes
+/// that come without an event. A failed run is shown in the status and tried again at the
+/// next tick. The status also warns when flow offloading is on, because offloaded packets do not
+/// reach the flow capture.
 class FlowsModule final : public Module {
   public:
     /// The interface that ipfixprobe writes to, see the profile that the module sets up.
     static constexpr std::string_view kDefaultInterface = "u:marmot-flows";
 
-    /// Reads from @p ifc_spec, a libtrap interface. Tests pass a file or a socket of their own.
-    explicit FlowsModule(std::string ifc_spec = std::string(kDefaultInterface))
-        : ifc_spec_(std::move(ifc_spec)) {}
+    /// The script that sets up the ipfixprobe profile.
+    static constexpr std::string_view kDefaultHelper = "/usr/libexec/marmot-flows-profile";
+
+    /// How often the profile and the offloading are checked.
+    static constexpr std::chrono::seconds kSyncInterval{60};
+
+    /// Reads from @p ifc_spec, a libtrap interface, and runs the script @p helper. Tests pass a
+    /// file or a socket and a script of their own.
+    explicit FlowsModule(std::string ifc_spec = std::string(kDefaultInterface),
+                         std::string helper = std::string(kDefaultHelper))
+        : ifc_spec_(std::move(ifc_spec)), helper_(std::move(helper)) {}
 
     /// Returns the name of the module and of its configuration section.
     std::string_view name() const override { return "flows"; }
@@ -45,7 +66,32 @@ class FlowsModule final : public Module {
     std::vector<AlertType> alertTypes() const override { return {}; }
 
   private:
-    std::string ifc_spec_;                       ///< The interface to read.
+    /// Returns the netdevs of the monitored networks, sorted, without duplicates.
+    std::vector<std::string> monitoredDevices() const;
+
+    /// Runs the helper if there are netdevs that it did not apply yet and it does not run.
+    void syncProfile();
+
+    /// Handles the end of the helper that was started for @p netdevs.
+    void onHelperExit(std::vector<std::string> netdevs, int status);
+
+    /// Looks at the firewall configuration for flow offloading.
+    void checkOffloading();
+
+    /// Does the periodic work and arms the timer again.
+    void onTick();
+
+    std::string ifc_spec_;                 ///< The interface to read.
+    std::string helper_;                   ///< The script that sets up the profile.
+    Context* context_ = nullptr;           ///< Set between start() and stop().
+    std::string confdir_;                  ///< Where the helper and the firewall look.
+    Subscription interface_changed_;       ///< The subscription to InterfaceChanged.
+    std::unique_ptr<Timer> timer_;         ///< The periodic check, or a check right away.
+    std::unique_ptr<ChildProcess> child_;  ///< The latest helper, running if running_.
+    bool running_ = false;                 ///< The helper has not ended yet.
+    std::optional<std::vector<std::string>> applied_;  ///< What the last good run applied.
+    std::string helper_error_;                   ///< Why the last run failed, empty if it did not.
+    bool offloading_ = false;                    ///< The firewall has flow offloading on.
     ModuleState state_ = ModuleState::kStopped;  ///< Between start() and stop().
     std::string start_error_;                    ///< Why start() failed, empty if it did not.
     std::optional<TimePoint> last_data_;         ///< When the last flows were processed.

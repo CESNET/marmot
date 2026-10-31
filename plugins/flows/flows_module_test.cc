@@ -1,15 +1,21 @@
 #include "flows/flows_module.h"
 
+#include <chrono>
 #include <cstddef>
+#include <filesystem>  // NOLINT(build/c++17): makes the script executable.
+#include <fstream>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include "core/address.h"
+#include "core/inventory.h"
 #include "core/inventory_types.h"
 #include "core/module.h"
+#include "core/subject.h"
 #include "flows/test_producer.h"
 #include "openwrt/uloop.h"
 #include "tests/scenarios/scenario.h"
@@ -19,11 +25,15 @@ namespace marmot::flows {
 namespace {
 
 using ::marmot::test::ip;
+using ::marmot::test::runFor;
 using ::marmot::test::runUntil;
 using ::marmot::test::Scenario;
 using test::produce;
 using test::Sample;
 using test::ScopedDir;
+
+using std::chrono::milliseconds;
+using std::chrono::seconds;
 
 /// The samples of a client 192.168.1.12 and a server .11 that answers on port 22.
 std::vector<Sample> sshSamples(size_t count) {
@@ -40,20 +50,81 @@ std::vector<Sample> sshSamples(size_t count) {
     return samples;
 }
 
+/// Writes the script @p path that appends its arguments to @p log and then runs @p tail.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+void writeScript(const std::string& path, const std::string& log, const std::string& tail) {
+    std::ofstream file(path);
+    file << "#!/bin/sh\necho \"$*\" >> " << log << "\n" << tail << "\n";
+    file.close();
+    std::filesystem::permissions(path, std::filesystem::perms::owner_all);
+}
+
+/// Returns the lines of @p path, none if it does not exist.
+std::vector<std::string> linesOf(const std::string& path) {
+    std::vector<std::string> lines;
+    std::ifstream file(path);
+    std::string line;
+    while (std::getline(file, line)) {
+        lines.push_back(line);
+    }
+    return lines;
+}
+
 /// The module on the Core of a scenario, with the real loop.
 struct Env {
-    /// Lets the Inventory know the server, the MAC is the one that the samples carry.
+    /// Lets the Inventory know the server, the MAC is the one that the samples carry, and writes
+    /// a script that logs its arguments and succeeds.
     Env() {
+        writeScript(helper(), log(), "exit 0");
         scenario.core->inventory.neighborSeen(MacAddr{.bytes = {2, 0, 0, 0, 0, 11}},
                                               ip("192.168.1.11"), "br-lan");
     }
 
-    /// Returns the context of the module.
+    /// Returns the script that stands for the helper of the profile.
+    std::string helper() const { return tools.file("helper.sh"); }
+
+    /// Returns the file that the script logs to.
+    std::string log() const { return tools.file("helper.log"); }
+
+    /// Returns the lines that the script logged.
+    std::vector<std::string> runs() const { return linesOf(log()); }
+
+    /// Runs the loop until the script logged @p count lines. The timers are run too, which is how
+    /// the loop of the daemon continues after a run.
+    bool waitForRuns(size_t count) {
+        return runUntil([&] {
+            scenario.timers.advance(milliseconds{0});
+            return runs().size() >= count;
+        });
+    }
+
+    /// Returns the context of the module, with the configuration directory of the test.
     Context context() {
+        ModuleConfig config;
+        config.confdir = conf.file("");
         return Context{.core = *scenario.core,
-                       .timers = timers,
+                       .timers = scenario.timers,
                        .clock = scenario.clock,
-                       .config = ModuleConfig{}};
+                       .config = std::move(config)};
+    }
+
+    /// Adds the interface of a network, which is monitored if @p monitored and up if @p up.
+    void addInterface(const std::string& network, const std::string& device, bool monitored,
+                      bool up = true) const {
+        Inventory& inventory = scenario.core->inventory;
+        std::vector<NetworkName> networks = inventory.monitoredNetworks();
+        if (monitored) {
+            networks.push_back(NetworkName{.name = network});
+        }
+        inventory.setMonitoredNetworks(networks);
+        inventory.interfaceState(InterfaceState{
+            .network = network, .device = device, .up = up, .prefixes = {}, .members = {}});
+    }
+
+    /// Writes the firewall configuration with the given lines in its `defaults` section.
+    void writeFirewall(const std::string& options) const {
+        std::ofstream file(conf.file("firewall"));
+        file << "config defaults\n" << options;
     }
 
     /// Returns the SSH server of the samples, or nullptr.
@@ -64,15 +135,16 @@ struct Env {
     }
 
     std::unique_ptr<Uloop> loop = Uloop::create().value();  ///< The loop, which comes first.
-    Scenario scenario;                                      ///< The Core.
-    UloopTimerFactory timers;                               ///< The timers of the module.
+    Scenario scenario;                                      ///< The Core and its timers.
+    ScopedDir conf;                                         ///< The UCI directory.
+    ScopedDir tools;                                        ///< The script and what it writes.
 };
 
 TEST_CASE("the module reads flows and tells the Inventory", "[module]") {
     Env env;
     const ScopedDir dir;
     REQUIRE(produce("f:" + dir.file("flows.trap") + ":w", sshSamples(3)));
-    FlowsModule module("f:" + dir.file("flows.trap"));
+    FlowsModule module("f:" + dir.file("flows.trap"), env.helper());
     Context context = env.context();
     REQUIRE(module.start(context).has_value());
     CHECK(module.status().state == ModuleState::kRunning);
@@ -95,7 +167,7 @@ TEST_CASE("the module can be stopped and started again", "[module]") {
     Env env;
     const ScopedDir dir;
     REQUIRE(produce("f:" + dir.file("flows.trap") + ":w", sshSamples(1)));
-    FlowsModule module("f:" + dir.file("flows.trap"));
+    FlowsModule module("f:" + dir.file("flows.trap"), env.helper());
     Context context = env.context();
     for (int round = 0; round < 2; ++round) {
         REQUIRE(module.start(context).has_value());
@@ -109,7 +181,7 @@ TEST_CASE("the module can be stopped and started again", "[module]") {
 TEST_CASE("an input that cannot be opened is an error state", "[module]") {
     Env env;
     const ScopedDir dir;
-    FlowsModule module("f:" + dir.file("missing.trap"));
+    FlowsModule module("f:" + dir.file("missing.trap"), env.helper());
     Context context = env.context();
     const auto started = module.start(context);
     REQUIRE_FALSE(started.has_value());
@@ -123,7 +195,7 @@ TEST_CASE("a format without a required field is an error state with the reason",
     Env env;
     const ScopedDir dir;
     REQUIRE(test::produceRaw("f:" + dir.file("bad.trap") + ":w", "uint16 SRC_PORT", 2, 2, false));
-    FlowsModule module("f:" + dir.file("bad.trap"));
+    FlowsModule module("f:" + dir.file("bad.trap"), env.helper());
     Context context = env.context();
     REQUIRE(module.start(context).has_value());
     REQUIRE(runUntil([&] { return module.status().state == ModuleState::kError; }));
@@ -136,13 +208,208 @@ TEST_CASE("missing optional fields are a message and the module runs", "[module]
     const ScopedDir dir;
     REQUIRE(test::produceRaw("f:" + dir.file("plain.trap") + ":w", test::kPlainFormat, 2,
                              test::kPlainBytes, false));
-    FlowsModule module("f:" + dir.file("plain.trap"));
+    FlowsModule module("f:" + dir.file("plain.trap"), env.helper());
     Context context = env.context();
     REQUIRE(module.start(context).has_value());
     REQUIRE(runUntil([&] { return module.status().counters["records"] == 2; }));
     const ModuleStatus status = module.status();
     CHECK(status.state == ModuleState::kRunning);
     CHECK(status.message.find("DNSSD_RESPONSES") != std::string::npos);
+    module.stop();
+}
+
+/// A module that reads a file of one record, with the helper of the profile.
+struct ProfileEnv : Env {
+    /// Creates the module with a script that logs its arguments and then runs @p tail.
+    explicit ProfileEnv(const std::string& tail) : module("f:" + dir.file("none.trap"), helper()) {
+        writeScript(helper(), log(), tail);
+        REQUIRE(produce("f:" + dir.file("none.trap") + ":w", sshSamples(1)));
+    }
+
+    ScopedDir dir;       ///< The empty input.
+    FlowsModule module;  ///< The module under test.
+};
+
+TEST_CASE("the module sets up the profile for the netdevs of the monitored networks", "[profile]") {
+    ProfileEnv env("exit 0");
+    env.addInterface("guest", "br-guest", false);
+    Context context = env.context();
+    REQUIRE(env.module.start(context).has_value());
+    REQUIRE(env.waitForRuns(1));
+    CHECK(env.runs()[0] == "-c " + context.config.confdir + " -- br-lan");
+
+    // Nothing changed, so the next ticks do not run it again.
+    env.scenario.timers.advance(seconds{60});
+    runFor(milliseconds{100});
+    CHECK(env.runs().size() == 1);
+
+    // A new monitored network, listed in sorted order after the next tick.
+    env.addInterface("iot", "br-iot", true);
+    env.scenario.timers.advance(seconds{60});
+    REQUIRE(env.waitForRuns(2));
+    CHECK(env.runs()[1] == "-c " + context.config.confdir + " -- br-iot br-lan");
+    CHECK(env.module.status().message.empty());
+    env.module.stop();
+}
+
+TEST_CASE("a network that is down is not given to the script", "[profile]") {
+    ProfileEnv env("exit 0");
+    env.addInterface("iot", "br-iot", true, false);
+    Context context = env.context();
+    REQUIRE(env.module.start(context).has_value());
+    REQUIRE(env.waitForRuns(1));
+    CHECK(env.runs()[0] == "-c " + context.config.confdir + " -- br-lan");
+
+    // It is used as soon as it is up.
+    env.addInterface("iot", "br-iot", true);
+    env.scenario.timers.advance(seconds{60});
+    REQUIRE(env.waitForRuns(2));
+    CHECK(env.runs()[1] == "-c " + context.config.confdir + " -- br-iot br-lan");
+    env.module.stop();
+}
+
+TEST_CASE("an interface that goes up is applied without waiting for the timer", "[profile]") {
+    ProfileEnv env("exit 0");
+    Context context = env.context();
+    // Nothing is known about the interfaces yet, as when the daemon has just started.
+    env.scenario.core->inventory.setMonitoredNetworks({NetworkName{.name = "iot"}});
+    REQUIRE(env.module.start(context).has_value());
+    runFor(milliseconds{100});
+    CHECK(env.runs().empty());
+
+    env.scenario.core->inventory.interfaceState(InterfaceState{
+        .network = "iot", .device = "br-iot", .up = true, .prefixes = {}, .members = {}});
+    REQUIRE(env.waitForRuns(1));
+    CHECK(env.runs()[0] == "-c " + context.config.confdir + " -- br-iot");
+    env.module.stop();
+}
+
+TEST_CASE("the module runs the script on reload and does not run it without netdevs", "[profile]") {
+    ProfileEnv env("exit 0");
+    Context context = env.context();
+    // Nothing is monitored yet.
+    env.scenario.core->inventory.setMonitoredNetworks({});
+    REQUIRE(env.module.start(context).has_value());
+    runFor(milliseconds{100});
+    CHECK(env.runs().empty());
+
+    env.addInterface("lan", "br-lan", true);
+    env.module.reload(context.config);
+    REQUIRE(env.waitForRuns(1));
+    env.module.stop();
+}
+
+TEST_CASE("a change during a run is applied when the run ends", "[profile]") {
+    ProfileEnv env("sleep 0.3");
+    Context context = env.context();
+    REQUIRE(env.module.start(context).has_value());
+    REQUIRE(env.waitForRuns(1));
+    // The script is still running.
+    env.addInterface("iot", "br-iot", true);
+    env.module.reload(context.config);
+    runFor(milliseconds{50});
+    CHECK(env.runs().size() == 1);
+    REQUIRE(env.waitForRuns(2));
+    CHECK(env.runs()[1] == "-c " + context.config.confdir + " -- br-iot br-lan");
+    runFor(milliseconds{100});
+    CHECK(env.runs().size() == 2);
+    env.module.stop();
+}
+
+TEST_CASE("a failed run is a message and is tried again at the next tick", "[profile]") {
+    ProfileEnv env("exit 1");
+    Context context = env.context();
+    REQUIRE(env.module.start(context).has_value());
+    REQUIRE(env.waitForRuns(1));
+    REQUIRE(runUntil([&] { return !env.module.status().message.empty(); }));
+    CHECK(env.module.status().message.find("ipfixprobe profile") != std::string::npos);
+    CHECK(env.module.status().state == ModuleState::kRunning);
+    runFor(milliseconds{100});
+    CHECK(env.runs().size() == 1);
+
+    env.scenario.timers.advance(seconds{60});
+    REQUIRE(env.waitForRuns(2));
+    // Let the second run end, a tick during a run waits for the next one.
+    runFor(milliseconds{200});
+    // The script works now.
+    writeScript(env.helper(), env.log(), "exit 0");
+    env.scenario.timers.advance(seconds{60});
+    REQUIRE(env.waitForRuns(3));
+    REQUIRE(runUntil([&] { return env.module.status().message.empty(); }));
+    env.scenario.timers.advance(seconds{60});
+    runFor(milliseconds{100});
+    CHECK(env.runs().size() == 3);
+    env.module.stop();
+}
+
+TEST_CASE("a script that cannot be started is a message", "[profile]") {
+    Env env;
+    const ScopedDir dir;
+    REQUIRE(produce("f:" + dir.file("none.trap") + ":w", sshSamples(1)));
+    FlowsModule module("f:" + dir.file("none.trap"), env.tools.file("missing.sh"));
+    Context context = env.context();
+    REQUIRE(module.start(context).has_value());
+    CHECK(module.status().message.find("cannot start") != std::string::npos);
+    module.stop();
+}
+
+TEST_CASE("stopping the module lets the script finish and reports nothing", "[profile]") {
+    ProfileEnv env("sleep 0.2");
+    Context context = env.context();
+    REQUIRE(env.module.start(context).has_value());
+    REQUIRE(env.waitForRuns(1));
+    env.module.stop();
+    // The loop reaps the child without a callback, and the timer is gone.
+    env.scenario.timers.advance(seconds{60});
+    runFor(milliseconds{400});
+    CHECK(env.runs().size() == 1);
+}
+
+TEST_CASE("flow offloading in the firewall is a warning, checked at the ticks", "[firewall]") {
+    ProfileEnv env("exit 0");
+    Context context = env.context();
+    env.writeFirewall("\toption flow_offloading '1'\n");
+    REQUIRE(env.module.start(context).has_value());
+    CHECK(env.module.status().message.find("Flow offloading is on") != std::string::npos);
+    CHECK(env.module.status().state == ModuleState::kRunning);
+
+    env.writeFirewall("\toption flow_offloading '0'\n\toption flow_offloading_hw '1'\n");
+    env.scenario.timers.advance(seconds{60});
+    CHECK(env.module.status().message.find("Flow offloading is on") != std::string::npos);
+
+    env.writeFirewall("\toption synflood_protect '1'\n");
+    env.scenario.timers.advance(seconds{60});
+    CHECK(env.module.status().message.empty());
+    env.module.stop();
+}
+
+TEST_CASE("a missing firewall file is no warning", "[firewall]") {
+    ProfileEnv env("exit 0");
+    Context context = env.context();
+    REQUIRE(env.module.start(context).has_value());
+    CHECK(env.module.status().message.empty());
+    env.module.stop();
+}
+
+TEST_CASE("the messages are shown together, the most important first", "[firewall]") {
+    Env env;
+    const ScopedDir dir;
+    REQUIRE(test::produceRaw("f:" + dir.file("plain.trap") + ":w", test::kPlainFormat, 2,
+                             test::kPlainBytes, false));
+    FlowsModule module("f:" + dir.file("plain.trap"), env.tools.file("missing.sh"));
+    Context context = env.context();
+    env.writeFirewall("\toption flow_offloading '1'\n");
+    REQUIRE(module.start(context).has_value());
+    REQUIRE(runUntil([&] { return module.status().counters["records"] == 2; }));
+    const std::string message = module.status().message;
+    const auto cannot = message.find("cannot set up");
+    const auto offloading = message.find("Flow offloading");
+    const auto format = message.find("format lacks");
+    REQUIRE(cannot != std::string::npos);
+    REQUIRE(offloading != std::string::npos);
+    REQUIRE(format != std::string::npos);
+    CHECK(cannot < offloading);
+    CHECK(offloading < format);
     module.stop();
 }
 

@@ -1,5 +1,7 @@
 #include "flows/flows_module.h"
 
+#include <algorithm>
+#include <chrono>
 #include <expected>
 #include <map>
 #include <memory>
@@ -7,13 +9,20 @@
 #include <span>
 #include <string>
 #include <utility>
+#include <vector>
 
+#include "core/events.h"
+#include "core/inventory.h"
+#include "core/inventory_types.h"
 #include "core/module.h"
+#include "core/subject.h"
 #include "flows/enrichment.h"
 #include "flows/flow_pump.h"
 #include "flows/flow_reader.h"
 #include "flows/flow_record.h"
 #include "flows/unirec.h"
+#include "openwrt/child_process.h"
+#include "openwrt/uci.h"
 
 namespace marmot::flows {
 
@@ -45,28 +54,132 @@ std::expected<void, std::string> FlowsModule::start(Context& context) {
         return std::unexpected(start_error_);
     }
     pump_ = std::move(*pump);
+    context_ = &context;
+    confdir_ = context.config.confdir;
+    applied_.reset();
+    helper_error_.clear();
+    interface_changed_ = context.core.bus.subscribe<InterfaceChanged>(
+        [this](const InterfaceChanged&) { syncProfile(); });
+    timer_ = context.timers.create([this] { onTick(); });
+    onTick();
     state_ = ModuleState::kRunning;
     return {};
 }
 
-void FlowsModule::reload(const ModuleConfig& /*config*/) {}
+void FlowsModule::reload(const ModuleConfig& config) {
+    if (context_ == nullptr) {
+        return;
+    }
+    confdir_ = config.confdir;
+    syncProfile();
+    checkOffloading();
+}
 
 void FlowsModule::stop() {
+    // The child finishes on its own, nobody waits for it.
+    interface_changed_.reset();
+    timer_.reset();
+    child_.reset();
+    running_ = false;
+    context_ = nullptr;
     // The pump goes first, it uses the descriptor of the reader.
     pump_.reset();
     reader_.reset();
     state_ = ModuleState::kStopped;
 }
 
+std::vector<std::string> FlowsModule::monitoredDevices() const {
+    const Inventory& inventory = context_->core.inventory;
+    std::vector<std::string> devices;
+    for (const NetworkName& network : inventory.monitoredNetworks()) {
+        const Interface* interface = inventory.interfaces().find(network.name);
+        // A network that is down may keep a netdev that does not exist, and ipfixprobe fails the
+        // whole profile for such a netdev.
+        if (interface != nullptr && !interface->device.empty() && interface->up.current() == true) {
+            devices.push_back(interface->device);
+        }
+    }
+    std::ranges::sort(devices);
+    const auto duplicates = std::ranges::unique(devices);
+    devices.erase(duplicates.begin(), duplicates.end());
+    return devices;
+}
+
+void FlowsModule::syncProfile() {
+    // A change during a run is seen when the run ends.
+    if (running_) {
+        return;
+    }
+    std::vector<std::string> devices = monitoredDevices();
+    if (devices.empty() || applied_ == devices) {
+        return;
+    }
+    std::vector<std::string> argv{helper_, "-c", confdir_, "--"};
+    argv.insert(argv.end(), devices.begin(), devices.end());
+    auto child = ChildProcess::start(
+        argv, [this, devices](int status) mutable { onHelperExit(std::move(devices), status); });
+    if (!child) {
+        helper_error_ = "cannot set up the ipfixprobe profile: " + child.error();
+        return;
+    }
+    child_ = std::move(*child);
+    running_ = true;
+}
+
+void FlowsModule::onHelperExit(std::vector<std::string> netdevs, int status) {
+    running_ = false;
+    if (status != 0) {
+        helper_error_ = "cannot set up the ipfixprobe profile, the script exited with " +
+                        std::to_string(status);
+        return;
+    }
+    helper_error_.clear();
+    applied_ = std::move(netdevs);
+    // The networks may have changed during the run, the timer checks that on the next turn. The
+    // child object cannot be replaced from its own callback.
+    timer_->start(std::chrono::seconds{0});
+}
+
+void FlowsModule::checkOffloading() {
+    offloading_ = false;
+    // No firewall file means no offloading.
+    const auto firewall = UciPackage::load(confdir_, "firewall");
+    if (!firewall) {
+        return;
+    }
+    for (const UciSection& defaults : (*firewall)->sections("defaults")) {
+        if (defaults.option("flow_offloading") == "1" ||
+            defaults.option("flow_offloading_hw") == "1") {
+            offloading_ = true;
+        }
+    }
+}
+
+void FlowsModule::onTick() {
+    syncProfile();
+    checkOffloading();
+    timer_->start(kSyncInterval);
+}
+
 ModuleStatus FlowsModule::status() const {
     ModuleStatus status{
         .state = state_, .last_data = last_data_, .message = start_error_, .counters = {}};
     if (reader_) {
-        std::string error = reader_->error();
-        if (!error.empty()) {
+        // Everything that applies, the most important first.
+        std::string message = reader_->error();
+        if (!message.empty()) {
             status.state = ModuleState::kError;
         }
-        status.message = error.empty() ? reader_->note() : std::move(error);
+        const auto add = [&message](const std::string& text) {
+            if (!text.empty()) {
+                message += message.empty() ? "" : ". ";
+                message += text;
+            }
+        };
+        add(helper_error_);
+        add(offloading_ ? "Flow offloading is on, so most packets bypass the flow capture" : "");
+        add(reader_->note());
+        status.message = std::move(message);
         status.counters = {{"records", reader_->records()},
                            {"dropped", reader_->dropped()},
                            {"malformed", reader_->malformed()}};

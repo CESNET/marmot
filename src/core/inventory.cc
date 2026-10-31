@@ -323,7 +323,13 @@ void Inventory::nameSeen(const MacAddr& mac, const Name& name) {
     }
 }
 
-void Inventory::serviceSeen(const MacAddr& mac, uint16_t tcp_port, std::string_view banner) {
+void Inventory::serviceSeen(const MacAddr& mac, const IpAddr& ip, uint16_t tcp_port,
+                            std::string_view banner) {
+    // The address must be one of a monitored network and the device its owner, as for traffic.
+    // A routed connection has the MAC of the next hop with the address of the remote server.
+    if (!monitoredIp(ip) || owner(ip) != mac) {
+        return;
+    }
     Device* dev = devices_.find(mac);
     if (dev == nullptr) {
         return;

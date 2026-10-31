@@ -39,6 +39,8 @@ struct TwoDevices {
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the two directions of a flow.
 FlowRecord tcpFlow(uint8_t flags, uint8_t flags_rev) {
     FlowRecord flow;
+    flow.src_ip = ip("192.168.1.12");
+    flow.dst_ip = ip("192.168.1.11");
     flow.src_mac = mac(12);
     flow.dst_mac = mac(11);
     flow.src_port = 40000;
@@ -69,6 +71,8 @@ TEST_CASE("a flow that starts with the answer opens no port", "[enrichment]") {
     TwoDevices env;
     FlowRecord flow = tcpFlow(kSynAck, kTcpAck);
     // The source is the server now, but the missing SYN could be a missed answer too.
+    flow.src_ip = ip("192.168.1.11");
+    flow.dst_ip = ip("192.168.1.12");
     flow.src_mac = mac(11);
     flow.dst_mac = mac(12);
     flow.src_port = 22;
@@ -95,6 +99,21 @@ TEST_CASE("a server that is not in the Inventory is ignored", "[enrichment]") {
     flow.dst_mac = mac(99);
     enrichInventory(env.scenario.core->inventory, std::vector{flow});
     CHECK(env.scenario.core->inventory.device(mac(99)) == nullptr);
+    CHECK(env.device(11).services.size() == 0);
+    CHECK(env.device(12).services.size() == 0);
+}
+
+TEST_CASE("a routed connection gives no service to the next hop", "[enrichment]") {
+    TwoDevices env;
+    // The destination MAC is the router (mac 11), the destination address a remote server.
+    FlowRecord flow = tcpFlow(kTcpSyn, kSynAck);
+    flow.dst_ip = ip("93.184.216.34");
+    enrichInventory(env.scenario.core->inventory, std::vector{flow});
+    CHECK(env.device(11).services.size() == 0);
+
+    // The address belongs to another device than the MAC.
+    flow.dst_ip = ip("192.168.1.12");
+    enrichInventory(env.scenario.core->inventory, std::vector{flow});
     CHECK(env.device(11).services.size() == 0);
     CHECK(env.device(12).services.size() == 0);
 }

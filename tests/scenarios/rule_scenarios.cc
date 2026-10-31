@@ -293,13 +293,13 @@ TEST_CASE("the first services of a device are learned quietly and a later one al
     Scenario s;
     Rules rules(s);
     s.core->inventory.neighborSeen(mac(2), ip("192.168.1.11"), "br-lan");
-    s.core->inventory.serviceSeen(mac(2), 22, "SSH-2.0");
+    s.core->inventory.serviceSeen(mac(2), ip("192.168.1.11"), 22, "SSH-2.0");
     s.advance(hours{3});
-    s.core->inventory.serviceSeen(mac(2), 80, "");
+    s.core->inventory.serviceSeen(mac(2), ip("192.168.1.11"), 80, "");
     CHECK(openPortAlerts(s).empty());
 
     s.advance(hours{22});
-    s.core->inventory.serviceSeen(mac(2), 8080, "nginx");
+    s.core->inventory.serviceSeen(mac(2), ip("192.168.1.11"), 8080, "nginx");
     const std::vector<Alert> alerts = openPortAlerts(s);
     REQUIRE(alerts.size() == 1);
     CHECK(alerts[0].subject == Subject{mac(2)});
@@ -313,13 +313,13 @@ TEST_CASE("the learning time and the rule are options", "[rules]") {
     Scenario s;
     Rules rules(s, ModuleConfig{.options = {{"service_learning_h", {"1"}}}});
     s.core->inventory.neighborSeen(mac(2), ip("192.168.1.11"), "br-lan");
-    s.core->inventory.serviceSeen(mac(2), 22, "");
+    s.core->inventory.serviceSeen(mac(2), ip("192.168.1.11"), 22, "");
     s.advance(minutes{90});
-    s.core->inventory.serviceSeen(mac(2), 80, "");
+    s.core->inventory.serviceSeen(mac(2), ip("192.168.1.11"), 80, "");
     CHECK(openPortAlerts(s).size() == 1);
 
     rules.analyzer.reload(ModuleConfig{.options = {{"new_open_port_enabled", {"0"}}}});
-    s.core->inventory.serviceSeen(mac(2), 81, "");
+    s.core->inventory.serviceSeen(mac(2), ip("192.168.1.11"), 81, "");
     CHECK(openPortAlerts(s).size() == 1);
 }
 
@@ -328,9 +328,9 @@ TEST_CASE("a restart does not restart the learning or repeat an alert", "[rules]
     {
         Rules rules(s, ModuleConfig{.options = {{"service_learning_h", {"1"}}}});
         s.core->inventory.neighborSeen(mac(2), ip("192.168.1.11"), "br-lan");
-        s.core->inventory.serviceSeen(mac(2), 22, "");
+        s.core->inventory.serviceSeen(mac(2), ip("192.168.1.11"), 22, "");
         s.advance(minutes{90});
-        s.core->inventory.serviceSeen(mac(2), 80, "");
+        s.core->inventory.serviceSeen(mac(2), ip("192.168.1.11"), 80, "");
         REQUIRE(openPortAlerts(s).size() == 1);
     }
 
@@ -340,12 +340,12 @@ TEST_CASE("a restart does not restart the learning or repeat an alert", "[rules]
     const Device* device = s.core->inventory.device(mac(2));
     REQUIRE(device != nullptr);
     REQUIRE(device->services.size() == 2);
-    s.core->inventory.serviceSeen(mac(2), 22, "");
-    s.core->inventory.serviceSeen(mac(2), 80, "");
+    s.core->inventory.serviceSeen(mac(2), ip("192.168.1.11"), 22, "");
+    s.core->inventory.serviceSeen(mac(2), ip("192.168.1.11"), 80, "");
     CHECK(openPortAlerts(s).empty());
 
     // A port that is new after the restart alerts, the learning period is over.
-    s.core->inventory.serviceSeen(mac(2), 8080, "");
+    s.core->inventory.serviceSeen(mac(2), ip("192.168.1.11"), 8080, "");
     CHECK(openPortAlerts(s).size() == 1);
 }
 

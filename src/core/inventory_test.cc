@@ -385,7 +385,7 @@ TEST_CASE("untrusted strings are cut at a UTF-8 character boundary", "[inventory
     CHECK(f.inventory.displayName(mac(1)) == std::string(63, 'a'));
 
     const std::string banner = std::string(127, 'b') + "\xE2\x82\xAC";
-    f.inventory.serviceSeen(mac(1), 22, banner);
+    f.inventory.serviceSeen(mac(1), ip("192.168.1.10"), 22, banner);
     const ServiceInfo* service = device->services.find(22);
     REQUIRE(service != nullptr);
     CHECK(service->banner == std::string(127, 'b'));
@@ -421,16 +421,41 @@ TEST_CASE("the display name prefers the user's name, then DHCP, mDNS, NetBIOS an
 TEST_CASE("names and services never create devices", "[inventory]") {
     Fixture f;
     f.inventory.nameSeen(mac(1), Name{.source = NameSource::kMdns, .text = "x"});
-    f.inventory.serviceSeen(mac(1), 80, "");
+    f.inventory.serviceSeen(mac(1), ip("192.168.1.10"), 80, "");
     CHECK(f.inventory.devices().size() == 0);
     CHECK(f.events.service.empty());
+}
+
+TEST_CASE("a service counts only from the owner of an address in a monitored prefix",
+          "[inventory]") {
+    Fixture f;
+    f.inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");
+    f.inventory.neighborSeen(mac(2), ip("192.168.1.20"), "br-lan");
+
+    // A routed connection: the MAC of the next hop with the address of a remote server.
+    f.inventory.serviceSeen(mac(1), ip("8.8.8.8"), 443, "");
+    // The address belongs to another device, or to none that is known.
+    f.inventory.serviceSeen(mac(1), ip("192.168.1.20"), 22, "");
+    f.inventory.serviceSeen(mac(1), ip("192.168.1.99"), 23, "");
+    CHECK(f.inventory.device(mac(1))->services.size() == 0);
+    CHECK(f.inventory.device(mac(2))->services.size() == 0);
+    CHECK(f.events.service.empty());
+
+    // A network that is no longer monitored gives no services.
+    f.inventory.setMonitoredNetworks({});
+    f.inventory.serviceSeen(mac(1), ip("192.168.1.10"), 80, "");
+    CHECK(f.inventory.device(mac(1))->services.size() == 0);
+
+    f.inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
+    f.inventory.serviceSeen(mac(1), ip("192.168.1.10"), 80, "");
+    CHECK(f.inventory.device(mac(1))->services.size() == 1);
 }
 
 TEST_CASE("an empty banner keeps the known one", "[inventory]") {
     Fixture f;
     f.inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");
-    f.inventory.serviceSeen(mac(1), 22, "SSH-2.0-a");
-    f.inventory.serviceSeen(mac(1), 22, "");
+    f.inventory.serviceSeen(mac(1), ip("192.168.1.10"), 22, "SSH-2.0-a");
+    f.inventory.serviceSeen(mac(1), ip("192.168.1.10"), 22, "");
     const Device* dev = f.inventory.device(mac(1));
     REQUIRE(dev != nullptr);
     const ServiceInfo* service = dev->services.find(22);
@@ -443,10 +468,10 @@ TEST_CASE("a service is published once per newly opened port", "[inventory]") {
     f.inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");
     f.events.clear();
 
-    f.inventory.serviceSeen(mac(1), 22, "SSH-2.0");
+    f.inventory.serviceSeen(mac(1), ip("192.168.1.10"), 22, "SSH-2.0");
     f.advance(seconds{5});
-    f.inventory.serviceSeen(mac(1), 22, "SSH-2.0-new");
-    f.inventory.serviceSeen(mac(1), 80, "");
+    f.inventory.serviceSeen(mac(1), ip("192.168.1.10"), 22, "SSH-2.0-new");
+    f.inventory.serviceSeen(mac(1), ip("192.168.1.10"), 80, "");
 
     REQUIRE(f.events.service.size() == 2);
     CHECK(f.events.service[0].tcp_port == 22);
@@ -1130,12 +1155,12 @@ TEST_CASE("a full service table evicts the service seen longest ago", "[inventor
     f.inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");
     for (uint16_t port = 1; port <= kMaxServices; ++port) {
         f.advance(seconds{1});
-        f.inventory.serviceSeen(mac(1), port, "");
+        f.inventory.serviceSeen(mac(1), ip("192.168.1.10"), port, "");
     }
     // Seeing port 1 again makes port 2 the oldest.
     f.advance(seconds{1});
-    f.inventory.serviceSeen(mac(1), 1, "");
-    f.inventory.serviceSeen(mac(1), 1000, "");
+    f.inventory.serviceSeen(mac(1), ip("192.168.1.10"), 1, "");
+    f.inventory.serviceSeen(mac(1), ip("192.168.1.10"), 1000, "");
 
     const Device* dev = f.inventory.device(mac(1));
     CHECK(dev->services.size() == kMaxServices);

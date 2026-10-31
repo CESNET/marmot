@@ -137,8 +137,14 @@ class Inventory {
     /// Adds a name to an existing device (unknown devices are ignored).
     void nameSeen(const MacAddr& mac, const Name& name);
 
-    /// An open TCP port of an existing device (publishes ServiceOpened for a new port).
-    void serviceSeen(const MacAddr& mac, uint16_t tcp_port, std::string_view banner);
+    /// An open TCP port at @p ip of an existing device (publishes ServiceOpened for a new port).
+    ///
+    /// Like traffic, it counts only when @p ip is in a monitored prefix and @p mac owns it. A
+    /// routed connection arrives with the MAC of the next hop and the address of the remote
+    /// server, which must not give the router a service. An address without a known owner is
+    /// ignored too, a later flow brings the port again.
+    void serviceSeen(const MacAddr& mac, const IpAddr& ip, uint16_t tcp_port,
+                     std::string_view banner);
 
     /// Traffic from an existing device: a presence observation.
     ///

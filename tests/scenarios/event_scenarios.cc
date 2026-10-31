@@ -141,13 +141,13 @@ TEST_CASE("InterfaceChanged is raised when an interface goes up or down, not on 
 TEST_CASE("ServiceOpened is raised for a TCP port new to the device only", "[events]") {
     Scenario s;
     Inventory& inventory = s.core->inventory;
-    inventory.serviceSeen(mac(1), 22, "");
+    inventory.serviceSeen(mac(1), ip("192.168.1.10"), 22, "");
     CHECK(s.events->service.empty());
 
     inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");
-    inventory.serviceSeen(mac(1), 22, "SSH");
-    inventory.serviceSeen(mac(1), 22, "SSH");
-    inventory.serviceSeen(mac(1), 443, "");
+    inventory.serviceSeen(mac(1), ip("192.168.1.10"), 22, "SSH");
+    inventory.serviceSeen(mac(1), ip("192.168.1.10"), 22, "SSH");
+    inventory.serviceSeen(mac(1), ip("192.168.1.10"), 443, "");
     REQUIRE(s.events->service.size() == 2);
     CHECK(s.events->service[0].tcp_port == 22);
     CHECK(s.events->service[1].tcp_port == 443);
@@ -159,7 +159,7 @@ TEST_CASE("restoring raises no events, and the first reports afterwards carry no
     Inventory& inventory = s.core->inventory;
     inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");
     inventory.fdbEntry(mac(1), routerPort("lan1"));
-    inventory.serviceSeen(mac(1), 22, "");
+    inventory.serviceSeen(mac(1), ip("192.168.1.10"), 22, "");
     inventory.portState(routerPort("lan1"),
                         LinkState{.carrier = true, .speed_mbps = 1000, .duplex = Duplex::kFull},
                         Counters64{});
@@ -181,7 +181,7 @@ TEST_CASE("restoring raises no events, and the first reports afterwards carry no
     s.core->inventory.portState(
         routerPort("lan1"), LinkState{.carrier = true, .speed_mbps = 1000, .duplex = Duplex::kFull},
         Counters64{});
-    s.core->inventory.serviceSeen(mac(1), 22, "");
+    s.core->inventory.serviceSeen(mac(1), ip("192.168.1.10"), 22, "");
 
     REQUIRE(s.events->presence.size() == 1);
     CHECK_FALSE(s.events->presence[0].before.has_value());

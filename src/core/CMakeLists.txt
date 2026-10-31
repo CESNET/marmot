@@ -16,22 +16,24 @@ add_library(marmot_core STATIC
 target_include_directories(marmot_core PUBLIC "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(marmot_core PRIVATE marmot_defaults)
 
-marmot_add_unit_tests(marmot_core_test
-    SOURCES
-        address_test.cc
-        alert_manager_test.cc
-        alert_type_test.cc
-        capped_test.cc
-        clock_test.cc
-        core_test.cc
-        event_bus_test.cc
-        history_test.cc
-        inventory_test.cc
-        random_id_test.cc
-        series_test.cc
-        subject_test.cc
-        utf8_test.cc
-    LIBRARIES
-        marmot_core
-        marmot_test_support
-)
+if(NOT MARMOT_FLOWS_TESTS_ONLY)
+    marmot_add_unit_tests(marmot_core_test
+        SOURCES
+            address_test.cc
+            alert_manager_test.cc
+            alert_type_test.cc
+            capped_test.cc
+            clock_test.cc
+            core_test.cc
+            event_bus_test.cc
+            history_test.cc
+            inventory_test.cc
+            random_id_test.cc
+            series_test.cc
+            subject_test.cc
+            utf8_test.cc
+        LIBRARIES
+            marmot_core
+            marmot_test_support
+    )
+endif()

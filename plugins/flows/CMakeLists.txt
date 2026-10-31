@@ -24,11 +24,13 @@ target_include_directories(marmot_flows SYSTEM PUBLIC "${TRAP_INCLUDE_DIR}" "${U
 target_link_libraries(marmot_flows PUBLIC
     marmot_defaults "${UNIREC_LIBRARY}" "${TRAP_LIBRARY}")
 
-marmot_add_plugin(flows SOURCES flows_plugin.cc)
-target_link_libraries(flows PRIVATE marmot_flows)
+if(NOT MARMOT_FLOWS_TESTS_ONLY)
+    marmot_add_plugin(flows SOURCES flows_plugin.cc)
+    target_link_libraries(flows PRIVATE marmot_flows)
 
-# The script that sets up the profile of ipfixprobe, which the module runs.
-install(PROGRAMS files/usr/libexec/marmot-flows-profile DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")
+    # The script that sets up the profile of ipfixprobe, which the module runs.
+    install(PROGRAMS files/usr/libexec/marmot-flows-profile DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")
+endif()
 
 marmot_add_unit_tests(marmot_flows_test
     TIMEOUT 60
@@ -43,8 +45,16 @@ marmot_add_unit_tests(marmot_flows_test
         marmot_core
 )
 
-# The tests that need the loop, the Core or the test support are for the host only. The ones above
-# are free of them, so that they can run on the target.
+if(MARMOT_BUILD_TESTS)
+    add_subdirectory(load_order)
+endif()
+
+# The tests below need the loop, the Core or the test support, so they are for the host only. The
+# ones above are free of them, so that they can run on the target (scripts/cross-test.sh).
+if(MARMOT_FLOWS_TESTS_ONLY)
+    return()
+endif()
+
 marmot_add_unit_tests(marmot_flows_host_test
     TIMEOUT 60
     SOURCES
@@ -58,8 +68,6 @@ marmot_add_unit_tests(marmot_flows_host_test
 )
 
 if(MARMOT_BUILD_TESTS)
-    add_subdirectory(load_order)
-
     # The replay test runs the ipfixprobe of the host on the PCAP files, it is left out without one.
     find_program(MARMOT_IPFIXPROBE ipfixprobe)
     if(MARMOT_IPFIXPROBE)

@@ -74,6 +74,16 @@ from the prefix, and the configuration fails without them. `-DMARMOT_BUILD_TESTS
 `daemon` preset builds without them. The script lists the packages that it needs. CI builds the
 prefix once and caches it.
 
+## Cross-built tests
+
+The flows tests that need neither the loop nor ubus (`marmot_flows_test` and the load order test)
+also run on the architectures of OpenWrt, to catch unaligned reads and byte order bugs on MIPS.
+`scripts/cross-test.sh <sdk-dir>` builds them in `build-cross-<target>` with the toolchain of an
+OpenWrt SDK (`-DMARMOT_FLOWS_TESTS_ONLY=ON`) and runs them with `qemu-user` (package
+`qemu-user`). The SDK needs libtrap and libunirec, which `make package/nemea-framework/compile`
+builds after the feed of Marmot is added to it. CI does this for `ramips/mt7621` (little endian
+MIPS) and `ath79/generic` (big endian MIPS).
+
 ## Run marmotd on the host
 
 With the prefix in `~/.local/owrt-host`, `marmotd` runs as a normal user against a private `ubusd`,

@@ -239,12 +239,8 @@ TEST_CASE("the module sets up the profile for the netdevs of the monitored netwo
     REQUIRE(env.waitForRuns(1));
     CHECK(env.runs()[0] == "-c " + context.config.confdir + " -- br-lan");
 
-    // Nothing changed, so the next ticks do not run it again.
-    env.scenario.timers.advance(seconds{60});
-    runFor(milliseconds{100});
-    CHECK(env.runs().size() == 1);
-
     // A new monitored network, listed in sorted order after the next tick.
+    runFor(milliseconds{100});
     env.addInterface("iot", "br-iot", true);
     env.scenario.timers.advance(seconds{60});
     REQUIRE(env.waitForRuns(2));
@@ -317,6 +313,31 @@ TEST_CASE("a change during a run is applied when the run ends", "[profile]") {
     env.module.stop();
 }
 
+TEST_CASE("the profile is checked at every tick, and not again right after a success",
+          "[profile]") {
+    ProfileEnv env("exit 0");
+    Context context = env.context();
+    REQUIRE(env.module.start(context).has_value());
+    REQUIRE(env.waitForRuns(1));
+    runFor(milliseconds{100});
+
+    // Nothing changed, so a success does not make the timer fire at once.
+    env.scenario.timers.advance(milliseconds{0});
+    runFor(milliseconds{100});
+    CHECK(env.runs().size() == 1);
+
+    // The helper is idempotent, so the module runs it at each tick and repairs a profile that
+    // was deleted or changed meanwhile.
+    for (size_t round = 2; round <= 3; ++round) {
+        env.scenario.timers.advance(seconds{60});
+        REQUIRE(env.waitForRuns(round));
+        runFor(milliseconds{100});
+        CHECK(env.runs().size() == round);
+        CHECK(env.runs()[round - 1] == env.runs()[0]);
+    }
+    env.module.stop();
+}
+
 TEST_CASE("a failed run is a message and is tried again at the next tick", "[profile]") {
     ProfileEnv env("exit 1");
     Context context = env.context();
@@ -337,7 +358,6 @@ TEST_CASE("a failed run is a message and is tried again at the next tick", "[pro
     env.scenario.timers.advance(seconds{60});
     REQUIRE(env.waitForRuns(3));
     REQUIRE(runUntil([&] { return env.module.status().message.empty(); }));
-    env.scenario.timers.advance(seconds{60});
     runFor(milliseconds{100});
     CHECK(env.runs().size() == 3);
     env.module.stop();

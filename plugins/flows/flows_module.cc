@@ -56,7 +56,6 @@ std::expected<void, std::string> FlowsModule::start(Context& context) {
     pump_ = std::move(*pump);
     context_ = &context;
     confdir_ = context.config.confdir;
-    applied_.reset();
     helper_error_.clear();
     interface_changed_ = context.core.bus.subscribe<InterfaceChanged>(
         [this](const InterfaceChanged&) { syncProfile(); });
@@ -111,13 +110,13 @@ void FlowsModule::syncProfile() {
         return;
     }
     std::vector<std::string> devices = monitoredDevices();
-    if (devices.empty() || applied_ == devices) {
+    if (devices.empty()) {
         return;
     }
     std::vector<std::string> argv{helper_, "-c", confdir_, "--"};
     argv.insert(argv.end(), devices.begin(), devices.end());
-    auto child = ChildProcess::start(
-        argv, [this, devices](int status) mutable { onHelperExit(std::move(devices), status); });
+    auto child =
+        ChildProcess::start(argv, [this, devices](int status) { onHelperExit(devices, status); });
     if (!child) {
         helper_error_ = "cannot set up the ipfixprobe profile: " + child.error();
         return;
@@ -126,7 +125,7 @@ void FlowsModule::syncProfile() {
     running_ = true;
 }
 
-void FlowsModule::onHelperExit(std::vector<std::string> netdevs, int status) {
+void FlowsModule::onHelperExit(const std::vector<std::string>& netdevs, int status) {
     running_ = false;
     if (status != 0) {
         helper_error_ = "cannot set up the ipfixprobe profile, the script exited with " +
@@ -134,10 +133,11 @@ void FlowsModule::onHelperExit(std::vector<std::string> netdevs, int status) {
         return;
     }
     helper_error_.clear();
-    applied_ = std::move(netdevs);
     // The networks may have changed during the run, the timer checks that on the next turn. The
     // child object cannot be replaced from its own callback.
-    timer_->start(std::chrono::seconds{0});
+    if (monitoredDevices() != netdevs) {
+        timer_->start(std::chrono::seconds{0});
+    }
 }
 
 void FlowsModule::checkOffloading() {

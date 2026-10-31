@@ -1,2 +1,2 @@
-gcovr~=8.7
+gcovr~=8.8
 pre-commit~=4.7

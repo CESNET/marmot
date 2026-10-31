@@ -48,9 +48,9 @@ jobs:
 
       # gcovr.cfg sets the sources and prints the summary. No threshold is enforced.
       - name: Report
-        run: gcovr --txt --html-details coverage/
+        run: gcovr --txt --html-details build-coverage/html/
 
       - uses: actions/upload-artifact@v7
         with:
           name: coverage-html
-          path: coverage/
+          path: build-coverage/html/

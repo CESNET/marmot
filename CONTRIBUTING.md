@@ -44,14 +44,15 @@ cmake --build --preset asan
 ctest --preset asan
 ```
 
-Test coverage comes from gcovr (in `requirements.dev.txt`), configured by `gcovr.cfg`. CI prints
-the summary and keeps the HTML report as the `coverage-html` artifact.
+Test coverage comes from gcovr (in `requirements.dev.txt`, 8.8 or newer, older ones crash on our
+data), configured by `gcovr.cfg`. CI runs the same command, prints the table and the summary, and
+keeps the HTML report as the `coverage-html` artifact.
 
 ```sh
 cmake --preset coverage
 cmake --build --preset coverage
 ctest --preset coverage
-gcovr --html-details build-coverage/html/
+gcovr --txt --html-details build-coverage/html/
 ```
 
 Unit tests sit next to the code as `<name>_test.cc`. `tests/` holds the shared test support and

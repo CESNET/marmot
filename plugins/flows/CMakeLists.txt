@@ -27,6 +27,9 @@ target_link_libraries(marmot_flows PUBLIC
 marmot_add_plugin(flows SOURCES flows_plugin.cc)
 target_link_libraries(flows PRIVATE marmot_flows)
 
+# The script that sets up the profile of ipfixprobe, which the module runs.
+install(PROGRAMS files/usr/libexec/marmot-flows-profile DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")
+
 marmot_add_unit_tests(marmot_flows_test
     TIMEOUT 60
     SOURCES
@@ -56,4 +59,16 @@ marmot_add_unit_tests(marmot_flows_host_test
 
 if(MARMOT_BUILD_TESTS)
     add_subdirectory(load_order)
+
+    # The script runs against the uci of the host prefix, which is skipped when there is none.
+    find_program(MARMOT_UCI_CLI uci)
+    if(MARMOT_UCI_CLI)
+        get_filename_component(uci_dir "${MARMOT_UCI_CLI}" DIRECTORY)
+        add_test(NAME flows_profile_script
+            COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/profile_test.sh"
+                "${CMAKE_CURRENT_SOURCE_DIR}/files/usr/libexec/marmot-flows-profile" "${uci_dir}")
+        set_tests_properties(flows_profile_script PROPERTIES TIMEOUT 60)
+    else()
+        message(STATUS "uci not found, the test of marmot-flows-profile is skipped")
+    endif()
 endif()

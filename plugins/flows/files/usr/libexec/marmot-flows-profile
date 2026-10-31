@@ -1,0 +1,82 @@
+#!/bin/sh
+# Makes sure that ipfixprobe has the profile that the flows module of marmotd reads from. It
+# changes the profile and reloads ipfixprobe only if the profile is not as wanted, and it leaves
+# the other options and profiles alone.
+#
+# Usage: marmot-flows-profile [-c <confdir>] [--] <netdev>...
+
+profile=marmot
+confdir=/etc/config
+
+fail() {
+    echo "marmot-flows-profile: $*" >&2
+    if command -v logger >/dev/null 2>&1; then
+        logger -t marmot-flows-profile "$*"
+    fi
+    exit 1
+}
+
+while getopts c: option; do
+    case $option in
+        c) confdir=$OPTARG ;;
+        *) fail "usage: marmot-flows-profile [-c <confdir>] [--] <netdev>..." ;;
+    esac
+done
+shift $((OPTIND - 1))
+[ $# -gt 0 ] || fail "usage: marmot-flows-profile [-c <confdir>] [--] <netdev>..."
+
+# The changes are staged in a directory of their own, so that nothing that somebody else staged
+# is committed with them.
+savedir=$(mktemp -d) || fail "cannot create a temporary directory"
+trap 'rm -rf "$savedir"' EXIT
+
+uci_run() {
+    uci -c "$confdir" -t "$savedir" "$@"
+}
+
+# uci needs the file to exist.
+if [ ! -e "$confdir/ipfixprobe" ]; then
+    touch "$confdir/ipfixprobe" || fail "cannot create $confdir/ipfixprobe"
+fi
+
+# What the profile has to look like, in the form of `uci show`, which tells a list from an
+# option.
+wanted="ipfixprobe.$profile=profile
+ipfixprobe.$profile.enabled='1'
+ipfixprobe.$profile.output='unirec'
+ipfixprobe.$profile.unirec_ifc='u:marmot-flows'
+ipfixprobe.$profile.plugins='dnssd' 'idpcontent'
+ipfixprobe.$profile.interfaces="
+separator=
+for netdev in "$@"; do
+    wanted="$wanted$separator'$netdev'"
+    separator=" "
+done
+
+current=$(uci_run show "ipfixprobe.$profile" 2>/dev/null |
+    grep -E "^ipfixprobe\\.$profile(\\.(enabled|output|unirec_ifc|plugins|interfaces))?=")
+if [ "$(printf '%s\n' "$current" | sort)" = "$(printf '%s\n' "$wanted" | sort)" ]; then
+    exit 0
+fi
+
+set_all() {
+    uci_run set "ipfixprobe.$profile=profile" &&
+        uci_run set "ipfixprobe.$profile.enabled=1" &&
+        uci_run set "ipfixprobe.$profile.output=unirec" &&
+        uci_run set "ipfixprobe.$profile.unirec_ifc=u:marmot-flows" &&
+        { uci_run -q delete "ipfixprobe.$profile.plugins" || true; } &&
+        uci_run add_list "ipfixprobe.$profile.plugins=dnssd" &&
+        uci_run add_list "ipfixprobe.$profile.plugins=idpcontent" &&
+        { uci_run -q delete "ipfixprobe.$profile.interfaces" || true; } &&
+        for netdev in "$@"; do
+            uci_run add_list "ipfixprobe.$profile.interfaces=$netdev" || return 1
+        done &&
+        uci_run commit ipfixprobe
+}
+
+set_all "$@" || fail "cannot write the profile $profile of ipfixprobe"
+
+# A host without the init script of ipfixprobe has nothing to reload.
+if [ -x /etc/init.d/ipfixprobe ]; then
+    /etc/init.d/ipfixprobe reload || fail "cannot reload ipfixprobe"
+fi

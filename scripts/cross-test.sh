@@ -33,9 +33,6 @@ export STAGING_DIR
 libs=$target/usr/lib:$toolchain/lib
 emulator="qemu-$arch;-L;$toolchain;-E;LD_LIBRARY_PATH=$libs"
 
-# 64-bit atomics of the plugin are a call into libatomic on 32-bit MIPS.
-libraries=-latomic
-
 cmake -S "$src" -B "$build" -G Ninja \
     -DCMAKE_SYSTEM_NAME=Linux \
     -DCMAKE_SYSTEM_PROCESSOR="$arch" \
@@ -45,7 +42,6 @@ cmake -S "$src" -B "$build" -G Ninja \
     -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY \
     -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY \
     -DCMAKE_BUILD_TYPE=MinSizeRel \
-    -DCMAKE_CXX_STANDARD_LIBRARIES="$libraries" \
     -DCMAKE_CROSSCOMPILING_EMULATOR="$emulator" \
     -DMARMOT_BUILD_TESTS=ON \
     -DMARMOT_FLOWS_TESTS_ONLY=ON \

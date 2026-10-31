@@ -21,8 +21,10 @@ set_target_properties(marmot_flows PROPERTIES
 # Includes are relative to plugins/ (flows/unirec.h) and to src/.
 target_include_directories(marmot_flows PUBLIC "${PROJECT_SOURCE_DIR}/src" "${PROJECT_SOURCE_DIR}/plugins")
 target_include_directories(marmot_flows SYSTEM PUBLIC "${TRAP_INCLUDE_DIR}" "${UNIREC_INCLUDE_DIR}")
+# The 64-bit atomic counters of FlowReader are calls into libatomic on 32-bit MIPS, and the
+# plugin is loaded without it unless it is linked here.
 target_link_libraries(marmot_flows PUBLIC
-    marmot_defaults "${UNIREC_LIBRARY}" "${TRAP_LIBRARY}")
+    marmot_defaults "${UNIREC_LIBRARY}" "${TRAP_LIBRARY}" atomic)
 
 if(NOT MARMOT_FLOWS_TESTS_ONLY)
     marmot_add_plugin(flows SOURCES flows_plugin.cc)

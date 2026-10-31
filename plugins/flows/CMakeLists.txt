@@ -28,6 +28,7 @@ marmot_add_unit_tests(marmot_flows_test
     TIMEOUT 60
     SOURCES
         flow_record_test.cc
+        trap_reader_test.cc
         unirec_test.cc
     LIBRARIES
         marmot_flows

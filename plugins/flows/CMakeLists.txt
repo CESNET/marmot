@@ -47,6 +47,7 @@ marmot_add_unit_tests(marmot_flows_host_test
     SOURCES
         enrichment_test.cc
         flow_pump_test.cc
+        flows_module_test.cc
         test_lsan.cc
     LIBRARIES
         marmot_flows

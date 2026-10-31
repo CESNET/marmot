@@ -60,6 +60,17 @@ marmot_add_unit_tests(marmot_flows_host_test
 if(MARMOT_BUILD_TESTS)
     add_subdirectory(load_order)
 
+    # The replay test runs the ipfixprobe of the host on the PCAP files, it is left out without one.
+    find_program(MARMOT_IPFIXPROBE ipfixprobe)
+    if(MARMOT_IPFIXPROBE)
+        target_sources(marmot_flows_host_test PRIVATE flow_replay_test.cc)
+        target_compile_definitions(marmot_flows_host_test PRIVATE
+            MARMOT_IPFIXPROBE="${MARMOT_IPFIXPROBE}"
+            MARMOT_PCAP_DIR="${CMAKE_CURRENT_SOURCE_DIR}/pcap")
+    else()
+        message(STATUS "ipfixprobe not found, the replay test of the flows is skipped")
+    endif()
+
     # The script runs against the uci of the host prefix, which is skipped when there is none.
     find_program(MARMOT_UCI_CLI uci)
     if(MARMOT_UCI_CLI)

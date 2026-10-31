@@ -1,0 +1,204 @@
+// Replays the PCAP files of pcap/ through the ipfixprobe of the host and checks what the module
+// learns from the flows. It is built only if the host has ipfixprobe, see CMakeLists.txt.
+
+#include <fcntl.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include "core/address.h"
+#include "core/inventory_types.h"
+#include "flows/enrichment.h"
+#include "flows/flow_record.h"
+#include "flows/test_producer.h"
+#include "flows/unirec.h"
+#include "tests/scenarios/scenario.h"
+
+namespace marmot::flows {
+namespace {
+
+using ::marmot::test::ip;
+using ::marmot::test::Scenario;
+using test::ScopedDir;
+
+/// Returns the MAC address of the device of the captures that ends in @p last.
+MacAddr deviceMac(uint8_t last) { return MacAddr{.bytes = {0x02, 0, 0, 0, 0, last}}; }
+
+/// Runs ipfixprobe on the PCAP file @p pcap with the plugins of the profile and writes the flows
+/// to the libtrap file @p out. Returns whether it exited with zero.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+bool runIpfixprobe(const std::string& pcap, const std::string& out) {
+    std::vector<std::string> arguments = {
+        MARMOT_IPFIXPROBE,
+        "-i",
+        "pcap;file=" + pcap,
+        "-p",
+        "dnssd",
+        "-p",
+        "idpcontent",
+        "-o",
+        "unirec;i=f:" + out + ":w:buffer=off:timeout=WAIT;p=(dnssd,idpcontent)",
+        "-s",
+        "cache"};
+    std::vector<char*> argv(arguments.size() + 1, nullptr);
+    for (size_t i = 0; i < arguments.size(); ++i) {
+        argv[i] = arguments[i].data();
+    }
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
+    pid_t pid = -1;
+    const int started = posix_spawn(&pid, argv[0], &actions, nullptr, argv.data(), environ);
+    posix_spawn_file_actions_destroy(&actions);
+    if (started != 0) {
+        return false;
+    }
+    int status = 0;
+    return waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
+/// Replays the file @p name of pcap/ and returns the flows that ipfixprobe exported, in order.
+std::vector<FlowRecord> replay(const std::string& name) {
+    const ScopedDir dir;
+    const std::string out = dir.file("flows.trap");
+    REQUIRE(runIpfixprobe(std::string(MARMOT_PCAP_DIR) + "/" + name, out));
+    auto reader = TrapReader::create("f:" + out, std::chrono::milliseconds{200});
+    REQUIRE(reader.has_value());
+    std::vector<FlowRecord> flows;
+    std::vector<FlowLayout> layouts;
+    for (;;) {
+        const Received got = (*reader)->recv();
+        if (got.status == Received::Status::kEnd) {
+            break;
+        }
+        REQUIRE(got.status == Received::Status::kRecord);
+        if (got.format) {
+            auto created = FlowLayout::create(*got.format);
+            REQUIRE(created.has_value());
+            layouts.clear();
+            layouts.push_back(std::move(*created));
+        }
+        REQUIRE(layouts.size() == 1);
+        const auto flow = decodeFlow(layouts[0], got.record);
+        REQUIRE(flow.has_value());
+        flows.push_back(*flow);
+    }
+    return flows;
+}
+
+/// A scenario whose Inventory knows the devices of the captures.
+struct Devices {
+    /// Lets the Inventory see the devices on the monitored network.
+    Devices() {
+        for (const auto& [last, address] :
+             std::vector<std::pair<uint8_t, std::string>>{{0x10, "192.168.1.10"},
+                                                          {0x11, "192.168.1.11"},
+                                                          {0x20, "192.168.1.20"},
+                                                          {0x21, "192.168.1.21"},
+                                                          {0x30, "192.168.1.30"},
+                                                          {0x40, "192.168.1.40"},
+                                                          {0x41, "192.168.1.41"},
+                                                          {0x50, "192.168.1.50"}}) {
+            scenario.core->inventory.neighborSeen(deviceMac(last), ip(address), "br-lan");
+        }
+    }
+
+    /// Returns the device with the last byte @p last of its MAC address.
+    const Device& device(uint8_t last) const {
+        const Device* found = scenario.core->inventory.device(deviceMac(last));
+        REQUIRE(found != nullptr);
+        return *found;
+    }
+
+    /// Tells the Inventory about @p flows.
+    void enrich(const std::vector<FlowRecord>& flows) const {
+        enrichInventory(scenario.core->inventory, flows);
+    }
+
+    Scenario scenario;  ///< The Core under test.
+};
+
+TEST_CASE("an SSH connection gives the server an open port with the banner", "[replay]") {
+    const auto flows = replay("ssh.pcap");
+    REQUIRE(flows.size() == 1);
+    // The SYN came first, so the client is the source.
+    CHECK(flows[0].src_mac == deviceMac(0x10));
+    CHECK(flows[0].dst_port == 22);
+
+    Devices env;
+    env.enrich(flows);
+    const auto* service = env.device(0x20).services.find(22);
+    REQUIRE(service != nullptr);
+    CHECK(service->banner == "SSH-2.0-OpenSSH_9.2p1 Debian-2+deb12u3");
+    CHECK(env.device(0x20).services.size() == 1);
+    CHECK(env.device(0x10).services.size() == 0);
+}
+
+TEST_CASE("a connection that is seen from the answer on gives no service", "[replay]") {
+    const auto flows = replay("ssh-server-first.pcap");
+    REQUIRE(flows.size() == 1);
+    CHECK(flows[0].src_mac == deviceMac(0x21));
+    CHECK(flows[0].src_port == 22);
+    // Without the SYN the server is not certain, so there is no banner and no service.
+    CHECK(flows[0].server_banner.empty());
+
+    Devices env;
+    env.enrich(flows);
+    CHECK(env.device(0x21).services.size() == 0);
+    CHECK(env.device(0x11).services.size() == 0);
+}
+
+TEST_CASE("an open web port is a service and a refused port is not", "[replay]") {
+    const auto flows = replay("http.pcap");
+    CHECK(flows.size() == 2);
+
+    Devices env;
+    env.enrich(flows);
+    const auto* service = env.device(0x40).services.find(80);
+    REQUIRE(service != nullptr);
+    CHECK(service->banner.empty());
+    CHECK(env.device(0x40).services.size() == 1);
+    CHECK(env.device(0x41).services.size() == 0);
+    CHECK(env.device(0x10).services.size() == 0);
+}
+
+TEST_CASE("an mDNS announcement to the group names the device that sent it", "[replay]") {
+    const auto flows = replay("mdns.pcap");
+    // The announcement over IPv4 and over IPv6, and the unicast exchange.
+    REQUIRE(flows.size() == 3);
+
+    Devices env;
+    env.enrich(flows);
+    const Device& printer = env.device(0x30);
+    CHECK(printer.names.size() == 1);
+    CHECK(printer.names.find(Name{.source = NameSource::kMdns, .text = "office-printer"}) !=
+          nullptr);
+    CHECK(env.device(0x50).names.empty());
+}
+
+TEST_CASE("a unicast mDNS exchange names nobody", "[replay]") {
+    std::vector<FlowRecord> unicast;
+    for (const FlowRecord& flow : replay("mdns.pcap")) {
+        if (flow.src_port == 40000 || flow.dst_port == 40000) {
+            unicast.push_back(flow);
+        }
+    }
+    REQUIRE(unicast.size() == 1);
+
+    Devices env;
+    env.enrich(unicast);
+    CHECK(env.device(0x30).names.empty());
+    CHECK(env.device(0x50).names.empty());
+}
+
+}  // namespace
+}  // namespace marmot::flows

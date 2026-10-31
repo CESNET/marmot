@@ -6,10 +6,15 @@
 # Without netdevs the profile is disabled and has no interfaces, so that the capture stops. A
 # profile that does not exist is not created for that.
 #
-# Usage: marmot-flows-profile [-c <confdir>] [--] [<netdev>...]
+# With -f ipfixprobe is reloaded even if the profile is already as wanted, but the profile is not
+# written again then. It is for the caller whose last reload failed after the profile was
+# committed.
+#
+# Usage: marmot-flows-profile [-c <confdir>] [-f] [--] [<netdev>...]
 
 profile=marmot
 confdir=/etc/config
+force=0
 
 fail() {
     echo "marmot-flows-profile: $*" >&2
@@ -19,10 +24,11 @@ fail() {
     exit 1
 }
 
-while getopts c: option; do
+while getopts c:f option; do
     case $option in
         c) confdir=$OPTARG ;;
-        *) fail "usage: marmot-flows-profile [-c <confdir>] [--] [<netdev>...]" ;;
+        f) force=1 ;;
+        *) fail "usage: marmot-flows-profile [-c <confdir>] [-f] [--] [<netdev>...]" ;;
     esac
 done
 shift $((OPTIND - 1))
@@ -74,9 +80,6 @@ fi
 
 current=$(uci_run show "ipfixprobe.$profile" 2>/dev/null |
     grep -E "^ipfixprobe\\.$profile(\\.(enabled|output|unirec_ifc|plugins|interfaces))?=")
-if [ "$(printf '%s\n' "$current" | sort)" = "$(printf '%s\n' "$wanted" | sort)" ]; then
-    exit 0
-fi
 
 set_all() {
     uci_run set "ipfixprobe.$profile=profile" &&
@@ -94,7 +97,11 @@ set_all() {
         uci_run commit ipfixprobe
 }
 
-set_all "$@" || fail "cannot write the profile $profile of ipfixprobe"
+if [ "$(printf '%s\n' "$current" | sort)" != "$(printf '%s\n' "$wanted" | sort)" ]; then
+    set_all "$@" || fail "cannot write the profile $profile of ipfixprobe"
+elif [ "$force" = 0 ]; then
+    exit 0
+fi
 
 # A host without the init script of ipfixprobe has nothing to reload.
 if [ -x /etc/init.d/ipfixprobe ]; then

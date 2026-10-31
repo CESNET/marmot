@@ -58,6 +58,12 @@ run br-lan eth1
 check cmp -s "$dir/before" "$conf/ipfixprobe"
 check [ "$(date -r "$conf/ipfixprobe" +%Y)" = 2001 ]
 
+# With -f a profile that matches is accepted and not written again (the reload that it makes sure
+# of is not checked, the script runs the init script of the host only if it has one).
+check "$script" -c "$conf" -f -- br-lan eth1
+check cmp -s "$dir/before" "$conf/ipfixprobe"
+check [ "$(date -r "$conf/ipfixprobe" +%Y)" = 2001 ]
+
 # Other netdevs replace the old ones.
 run br-lan
 check profile_is "'br-lan'"

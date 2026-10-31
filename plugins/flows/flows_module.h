@@ -31,8 +31,10 @@ namespace marmot::flows {
 /// and make the timer fire at once, so that all the interfaces of a netifd dump are in before the
 /// helper runs. A change during a run, or one that comes without an event, is applied at the end
 /// of the run or at the next tick. A failed run is shown in the status and tried again at the next
-/// tick. The status also warns when flow offloading is on, because offloaded packets do not reach
-/// the flow capture.
+/// tick, with an option that makes the helper reload ipfixprobe even if the profile matches,
+/// because the failure may be the reload after the commit of the profile. The first run after the
+/// start does that too, as the daemon may have stopped between the two. The status also warns when
+/// flow offloading is on, because offloaded packets do not reach the flow capture.
 class FlowsModule final : public Module {
   public:
     /// The interface that ipfixprobe writes to, see the profile that the module sets up.
@@ -94,14 +96,16 @@ class FlowsModule final : public Module {
     /// Does the periodic work and arms the timer again.
     void onTick();
 
-    std::string ifc_spec_;                       ///< The interface to read.
-    std::string helper_;                         ///< The script that sets up the profile.
-    Context* context_ = nullptr;                 ///< Set between start() and stop().
-    std::string confdir_;                        ///< Where the helper and the firewall look.
-    Subscription interface_changed_;             ///< The subscription to InterfaceChanged.
-    std::unique_ptr<Timer> timer_;               ///< The periodic check, or a check right away.
-    std::unique_ptr<ChildProcess> child_;        ///< The latest helper, running if running_.
-    bool running_ = false;                       ///< The helper has not ended yet.
+    std::string ifc_spec_;                 ///< The interface to read.
+    std::string helper_;                   ///< The script that sets up the profile.
+    Context* context_ = nullptr;           ///< Set between start() and stop().
+    std::string confdir_;                  ///< Where the helper and the firewall look.
+    Subscription interface_changed_;       ///< The subscription to InterfaceChanged.
+    std::unique_ptr<Timer> timer_;         ///< The periodic check, or a check right away.
+    std::unique_ptr<ChildProcess> child_;  ///< The latest helper, running if running_.
+    bool running_ = false;                 ///< The helper has not ended yet.
+    /// The helper is told to reload ipfixprobe even if the profile matches, until a run succeeds.
+    bool force_ = true;
     std::string helper_error_;                   ///< Why the last run failed, empty if it did not.
     bool offloading_ = false;                    ///< The firewall has flow offloading on.
     ModuleState state_ = ModuleState::kStopped;  ///< Between start() and stop().

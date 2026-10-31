@@ -237,7 +237,7 @@ TEST_CASE("the module sets up the profile for the netdevs of the monitored netwo
     Context context = env.context();
     REQUIRE(env.module.start(context).has_value());
     REQUIRE(env.waitForRuns(1));
-    CHECK(env.runs()[0] == "-c " + context.config.confdir + " -- br-lan");
+    CHECK(env.runs()[0] == "-c " + context.config.confdir + " -f -- br-lan");
 
     // A new monitored network, listed in sorted order after the next tick.
     runFor(milliseconds{100});
@@ -255,7 +255,7 @@ TEST_CASE("a network that is down is not given to the script", "[profile]") {
     Context context = env.context();
     REQUIRE(env.module.start(context).has_value());
     REQUIRE(env.waitForRuns(1));
-    CHECK(env.runs()[0] == "-c " + context.config.confdir + " -- br-lan");
+    CHECK(env.runs()[0] == "-c " + context.config.confdir + " -f -- br-lan");
 
     // It is used as soon as it is up.
     env.addInterface("iot", "br-iot", true);
@@ -278,7 +278,7 @@ TEST_CASE("an interface that goes up is applied without waiting for the timer", 
     env.scenario.core->inventory.interfaceState(InterfaceState{
         .network = "iot", .device = "br-iot", .up = true, .prefixes = {}, .members = {}});
     REQUIRE(env.waitForRuns(1));
-    CHECK(env.runs()[0] == "-c " + context.config.confdir + " -- br-iot");
+    CHECK(env.runs()[0] == "-c " + context.config.confdir + " -f -- br-iot");
     env.module.stop();
 }
 
@@ -299,7 +299,7 @@ TEST_CASE("the profile is not touched while netifd has not reported", "[profile]
     env.scenario.core->inventory.interfaceState(InterfaceState{
         .network = "lan", .device = "br-lan", .up = false, .prefixes = {}, .members = {}});
     REQUIRE(env.waitForRuns(1));
-    CHECK(env.runs()[0] == "-c " + context.config.confdir + " --");
+    CHECK(env.runs()[0] == "-c " + context.config.confdir + " -f --");
     env.module.stop();
 }
 
@@ -318,7 +318,7 @@ TEST_CASE("the interfaces of one netifd dump give one run, not one for each", "[
         .network = "lan", .device = "br-lan", .up = true, .prefixes = {}, .members = {}});
     REQUIRE(env.waitForRuns(1));
     runFor(milliseconds{200});
-    CHECK(env.runs() == std::vector<std::string>{"-c " + context.config.confdir + " -- br-lan"});
+    CHECK(env.runs() == std::vector<std::string>{"-c " + context.config.confdir + " -f -- br-lan"});
     env.module.stop();
 }
 
@@ -327,7 +327,7 @@ TEST_CASE("the script runs without netdevs when the last network goes down", "[p
     Context context = env.context();
     REQUIRE(env.module.start(context).has_value());
     REQUIRE(env.waitForRuns(1));
-    CHECK(env.runs()[0] == "-c " + context.config.confdir + " -- br-lan");
+    CHECK(env.runs()[0] == "-c " + context.config.confdir + " -f -- br-lan");
     runFor(milliseconds{100});
 
     env.scenario.core->inventory.interfaceState(InterfaceState{
@@ -344,7 +344,7 @@ TEST_CASE("the script runs on reload, with no netdevs if nothing is monitored", 
     env.scenario.core->inventory.setMonitoredNetworks({});
     REQUIRE(env.module.start(context).has_value());
     REQUIRE(env.waitForRuns(1));
-    CHECK(env.runs()[0] == "-c " + context.config.confdir + " --");
+    CHECK(env.runs()[0] == "-c " + context.config.confdir + " -f --");
     runFor(milliseconds{100});
 
     env.addInterface("lan", "br-lan", true);
@@ -391,7 +391,7 @@ TEST_CASE("the profile is checked at every tick, and not again right after a suc
         REQUIRE(env.waitForRuns(round));
         runFor(milliseconds{100});
         CHECK(env.runs().size() == round);
-        CHECK(env.runs()[round - 1] == env.runs()[0]);
+        CHECK(env.runs()[round - 1] == env.runs()[1]);
     }
     env.module.stop();
 }
@@ -418,6 +418,32 @@ TEST_CASE("a failed run is a message and is tried again at the next tick", "[pro
     REQUIRE(runUntil([&] { return env.module.status().message.empty(); }));
     runFor(milliseconds{100});
     CHECK(env.runs().size() == 3);
+    env.module.stop();
+}
+
+TEST_CASE("the first run and the one after a failure make the script reload", "[profile]") {
+    ProfileEnv env("exit 0");
+    Context context = env.context();
+    const std::string plain = "-c " + context.config.confdir + " -- br-lan";
+    const std::string forced = "-c " + context.config.confdir + " -f -- br-lan";
+    // Runs the next tick and waits until the script has ended.
+    const auto tick = [&env](size_t runs) {
+        env.scenario.timers.advance(seconds{60});
+        REQUIRE(env.waitForRuns(runs));
+        runFor(milliseconds{200});
+    };
+    REQUIRE(env.module.start(context).has_value());
+    REQUIRE(env.waitForRuns(1));
+    runFor(milliseconds{200});
+    tick(2);
+    // The script fails once and works again.
+    writeScript(env.helper(), env.log(), "exit 1");
+    tick(3);
+    writeScript(env.helper(), env.log(), "exit 0");
+    tick(4);
+    tick(5);
+    const std::vector<std::string> expected{forced, plain, plain, forced, plain};
+    CHECK(env.runs() == expected);
     env.module.stop();
 }
 

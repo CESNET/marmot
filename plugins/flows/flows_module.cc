@@ -57,6 +57,7 @@ std::expected<void, std::string> FlowsModule::start(Context& context) {
     context_ = &context;
     confdir_ = context.config.confdir;
     helper_error_.clear();
+    force_ = true;
     // The dump of netifd is applied interface by interface, so the check waits for the loop to be
     // idle again, when the whole dump is in.
     interface_changed_ = context.core.bus.subscribe<InterfaceChanged>(
@@ -122,7 +123,11 @@ void FlowsModule::syncProfile() {
         return;
     }
     const std::vector<std::string> devices = monitoredDevices();
-    std::vector<std::string> argv{helper_, "-c", confdir_, "--"};
+    std::vector<std::string> argv{helper_, "-c", confdir_};
+    if (force_) {
+        argv.emplace_back("-f");
+    }
+    argv.emplace_back("--");
     argv.insert(argv.end(), devices.begin(), devices.end());
     auto child =
         ChildProcess::start(argv, [this, devices](int status) { onHelperExit(devices, status); });
@@ -139,9 +144,11 @@ void FlowsModule::onHelperExit(const std::vector<std::string>& netdevs, int stat
     if (status != 0) {
         helper_error_ = "cannot set up the ipfixprobe profile, the script exited with " +
                         std::to_string(status);
+        force_ = true;
         return;
     }
     helper_error_.clear();
+    force_ = false;
     // The networks may have changed during the run, the timer checks that on the next turn. The
     // child object cannot be replaced from its own callback.
     if (monitoredDevices() != netdevs) {

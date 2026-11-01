@@ -133,6 +133,20 @@ function trafficCells(item) {
         String(item.records) ];
 }
 
+/* Returns the table of the exact totals @p inside and @p outside the monitored networks, either
+ * of which may be missing. */
+function totalsTable(inside, outside) {
+    return common.listTable([ _('Where the peer is'), _('Flow records'), _('Sent'), _('Received') ],
+        [ [ _('Inside the monitored networks'), inside ],
+            [ _('Outside the monitored networks'), outside ] ],
+        ([ title, item ]) => {
+            const total = item || {};
+
+            return [ title, String(total.records || 0), common.formatBytes(total.sent),
+                common.formatBytes(total.received) ];
+        });
+}
+
 /* Returns the content of the section of the flow statistics @p stats, which may be missing.
  * @p onDetails is called by the button that opens the details of the hours. */
 function flowStatsContent(stats, onDetails) {
@@ -140,20 +154,11 @@ function flowStatsContent(stats, onDetails) {
         return E('p', {}, [ _('No flow statistics are kept for this device. Statistics are kept for at most 64 active devices at a time.') ]);
 
     const titles = [ _('Sent'), _('Received'), _('Flow records') ];
-    const totals = (title, item) => {
-        const total = item || {};
-
-        return [ title, String(total.records || 0), common.formatBytes(total.sent),
-            common.formatBytes(total.received) ];
-    };
 
     return E('div', {}, [
         E('p', {}, [ _('Last 24 hours, since %s. Approximate.').format(
             common.formatTime(stats.since)) ]),
-        common.listTable([ _('Where the peer is'), _('Flow records'), _('Sent'), _('Received') ],
-            [ [ _('Inside the monitored networks'), stats.inside ],
-                [ _('Outside the monitored networks'), stats.outside ] ],
-            ([ title, total ]) => totals(title, total)),
+        totalsTable(stats.inside, stats.outside),
         E('h5', {}, [ _('Peers') ]),
         common.listTable([ _('Peer') ].concat(titles), stats.peers || [],
             peer => [ peerCell(peer) ].concat(trafficCells(peer))),
@@ -224,11 +229,13 @@ function hourCells(item) {
         common.formatBytes(item.error) ]);
 }
 
-/* Returns the peers and services of the hour @p hour. */
+/* Returns the exact totals, the peers and the services of the hour @p hour. */
 function hourDetails(hour) {
     const counters = [ _('Sent'), _('Received'), _('Flow records'), _('Estimate'), _('Error') ];
 
     return E('div', {}, [
+        E('h5', {}, [ _('Totals') ]),
+        totalsTable(hour.inside, hour.outside),
         hourHeading(_('Peers'), _('Peers with at most %s may be missing from this hour.'),
             hour.peers_min_estimate),
         common.listTable([ _('Peer IP'), _('Location') ].concat(counters), hour.peers || [],

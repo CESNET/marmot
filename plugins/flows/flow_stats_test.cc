@@ -11,6 +11,7 @@
 
 #include "core/address.h"
 #include "core/clock.h"
+#include "core/inventory.h"
 #include "flows/flow_record.h"
 #include "flows/test_inventory.h"
 
@@ -453,6 +454,28 @@ TEST_CASE("the peers and services of an hour are sorted and a peer has its locat
     REQUIRE(found[0].services.size() == 2);
     CHECK(found[0].services[0].key.port == 8443);
     CHECK(found[0].services[1].key.port == 443);
+}
+
+TEST_CASE("the location of a peer follows the networks of now, the totals keep theirs",
+          "[flow_stats]") {
+    Env env;
+    env.add(flow(12, 0, "10.0.0.1", 10, 0), at(1));
+    REQUIRE(env.stats.hours(env.inventory, deviceMac(12), at(1))[0].peers.size() == 1);
+    CHECK_FALSE(env.stats.hours(env.inventory, deviceMac(12), at(1))[0].peers[0].inside);
+
+    // The monitored network grows to take the peer in.
+    env.inventory.interfaceState(
+        InterfaceState{.network = "lan",
+                       .device = "br-lan",
+                       .up = true,
+                       .prefixes = {IpPrefix::parse("192.168.1.1/24").value_or(IpPrefix{}),
+                                    IpPrefix::parse("10.0.0.254/8").value_or(IpPrefix{})},
+                       .members = {}});
+    const auto found = env.stats.hours(env.inventory, deviceMac(12), at(1));
+    REQUIRE(found.size() == 1);
+    CHECK(found[0].peers[0].inside);
+    CHECK(found[0].inside.records == 0);
+    CHECK(found[0].outside.records == 1);
 }
 
 TEST_CASE("a full table of an hour gives the smallest estimate as its bound", "[flow_stats]") {

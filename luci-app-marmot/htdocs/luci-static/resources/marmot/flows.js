@@ -238,7 +238,8 @@ function hourDetails(hour) {
         totalsTable(hour.inside, hour.outside),
         hourHeading(_('Peers'), _('Peers with at most %s may be missing from this hour.'),
             hour.peers_min_estimate),
-        common.listTable([ _('Peer IP'), _('Location') ].concat(counters), hour.peers || [],
+        common.listTable([ _('Peer IP'), _('Current location') ].concat(counters),
+            hour.peers || [],
             peer => [ peer.ip, peer.location === 'inside' ? _('Inside') : _('Outside') ]
                 .concat(hourCells(peer))),
         hourHeading(_('Services'), _('Services with at most %s may be missing from this hour.'),
@@ -269,7 +270,7 @@ function hoursContent(hours, current, buttons) {
         hoursChart(hours, current),
         E('div', { 'class': 'cbi-section' }, [ E('label', {}, [ _('Hour') ]), ' ', select ]),
         detail,
-        E('p', {}, [ _('Estimate is the most bytes (sent and received) that an entry can stand for. Error: up to this many of these bytes may belong to peers or services that were dropped from the table to make room. Sent and received count only while the entry was tracked. An hour without data had no flow records. Hours before the device got statistics, before the module started or older than 24 hours are not shown.') ]),
+        E('p', {}, [ _('Estimate is the most bytes (sent and received) that an entry can stand for. Error: up to this many of these bytes may belong to peers or services that were dropped from the table to make room. Sent and received count only while the entry was tracked. The current location of a peer follows the monitored networks of now, while the totals keep where the traffic went when it was counted, so they can differ after the networks changed. An hour without data had no flow records. Hours before the device got statistics, before the module started or older than 24 hours are not shown.') ]),
         buttons
     ];
 }

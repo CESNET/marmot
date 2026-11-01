@@ -20,11 +20,13 @@ const OS_LABELS = {
 };
 
 /* The sources of the observations of the operating system: the name in the daemon, the words
- * and the short words. */
+ * and the short words. They are listed from the one that usually tells the most to the one that
+ * tells the least: an SSH banner often names the distribution, a user agent the system and the
+ * TCP/IP fingerprint only a family. */
 const OS_SOURCES = [
-    [ 'tcp', _('TCP/IP fingerprint'), _('TCP/IP') ],
+    [ 'ssh', _('SSH banner'), _('SSH') ],
     [ 'http', _('HTTP user agent'), _('HTTP') ],
-    [ 'ssh', _('SSH banner'), _('SSH') ]
+    [ 'tcp', _('TCP/IP fingerprint'), _('TCP/IP') ]
 ];
 
 /* What a service type of a model of a device stands for, in words, for the key @p key. */

@@ -1,5 +1,6 @@
 #include "flows/enrichment.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -118,6 +119,63 @@ TEST_CASE("a routed connection gives no service to the next hop", "[enrichment]"
     enrichInventory(env.scenario.core->inventory, std::vector{flow});
     CHECK(env.device(11).services.size() == 0);
     CHECK(env.device(12).services.size() == 0);
+}
+
+/// Returns the findings of @p source of the device @p last, or nullptr.
+const OsFindings* osOf(const TwoDevices& env, uint8_t last, OsSource source) {
+    const auto& slot = env.device(last).os[static_cast<size_t>(source)];
+    return slot ? &*slot : nullptr;
+}
+
+TEST_CASE("the SYN of a client is an observation of the source", "[enrichment]") {
+    TwoDevices env;
+    FlowRecord flow = tcpFlow(60, kSynAck);
+    flow.ip_ttl = 64;
+    enrichInventory(env.scenario.core->inventory, std::vector{flow});
+
+    const OsFindings* source = osOf(env, 12, OsSource::kTcp);
+    REQUIRE(source != nullptr);
+    CHECK(source->labels.size() == 1);
+    CHECK(source->labels.find("linux_android_like") != nullptr);
+    CHECK(osOf(env, 11, OsSource::kTcp) == nullptr);
+}
+
+TEST_CASE("a routed SYN gives no observation to the next hop", "[enrichment]") {
+    TwoDevices env;
+    // The source MAC is the one of the next hop, the address is a remote client behind a port
+    // forward.
+    FlowRecord flow = tcpFlow(60, kSynAck);
+    flow.ip_ttl = 64;
+    flow.src_ip = ip("93.184.216.34");
+    enrichInventory(env.scenario.core->inventory, std::vector{flow});
+    CHECK(osOf(env, 12, OsSource::kTcp) == nullptr);
+}
+
+TEST_CASE("a SYN that matches no rule counts as unmatched", "[enrichment]") {
+    TwoDevices env;
+    FlowRecord flow = tcpFlow(77, kSynAck);
+    flow.ip_ttl = 64;
+    enrichInventory(env.scenario.core->inventory, std::vector{flow});
+    const OsFindings* source = osOf(env, 12, OsSource::kTcp);
+    REQUIRE(source != nullptr);
+    CHECK(source->unmatched == 1);
+    CHECK(source->labels.size() == 0);
+}
+
+TEST_CASE("a flow is no SYN observation without the SYN, the TTL or TCP", "[enrichment]") {
+    TwoDevices env;
+    FlowRecord no_syn = tcpFlow(0, kSynAck);
+    no_syn.ip_ttl = 64;
+    FlowRecord no_ttl = tcpFlow(60, kSynAck);
+    FlowRecord udp = tcpFlow(60, kSynAck);
+    udp.ip_ttl = 64;
+    udp.protocol = 17;
+    FlowRecord unknown = tcpFlow(60, kSynAck);
+    unknown.ip_ttl = 64;
+    unknown.src_mac = mac(99);
+    enrichInventory(env.scenario.core->inventory, std::vector{no_syn, no_ttl, udp, unknown});
+    CHECK(osOf(env, 12, OsSource::kTcp) == nullptr);
+    CHECK(env.scenario.core->inventory.device(mac(99)) == nullptr);
 }
 
 TEST_CASE("the names of an mDNS announcement belong to its source", "[enrichment]") {

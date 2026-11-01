@@ -68,9 +68,18 @@ def pseudo_header(src, dst, proto, length):
     return src + dst + struct.pack("!IBBBB", length, 0, 0, 0, proto)
 
 
+# The options of the SYN of a Linux client: mss, sack permitted, timestamps, nop, window scale.
+# They make the SYN 60 bytes long, which is what the fingerprint of Linux looks for.
+SYN_OPTIONS = (
+    b"\x02\x04\x05\xb4" + b"\x04\x02" + b"\x08\x0a" + bytes(8) + b"\x01" + b"\x03\x03\x07"
+)
+
+
 def tcp_segment(src, dst, sport, dport, seq, ack, flags, payload=b""):
-    header = struct.pack("!HHIIBBHHH", sport, dport, seq, ack, 5 << 4, flags, 64240, 0, 0)
-    segment = header + payload
+    options = SYN_OPTIONS if flags == SYN else b""
+    offset = (20 + len(options)) // 4
+    header = struct.pack("!HHIIBBHHH", sport, dport, seq, ack, offset << 4, flags, 64240, 0, 0)
+    segment = header + options + payload
     total = checksum(pseudo_header(src, dst, 6, len(segment)) + segment)
     return segment[:16] + struct.pack("!H", total) + segment[18:]
 

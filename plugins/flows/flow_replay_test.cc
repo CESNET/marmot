@@ -141,9 +141,16 @@ TEST_CASE("an SSH connection gives the server an open port with the banner", "[r
     // The SYN came first, so the client is the source.
     CHECK(flows[0].src_mac == deviceMac(0x10));
     CHECK(flows[0].dst_port == 22);
+    // The client is a Linux one: its SYN has 60 bytes and the TTL is 64.
+    CHECK(flows[0].tcp_syn_size == 60);
+    CHECK(flows[0].ip_ttl == 64);
 
     Devices env;
     env.enrich(flows);
+    const auto& slot = env.device(0x10).os[static_cast<size_t>(OsSource::kTcp)];
+    const OsFindings* tcp = slot ? &*slot : nullptr;
+    REQUIRE(tcp != nullptr);
+    CHECK(tcp->labels.find("linux_android_like") != nullptr);
     const auto* service = env.device(0x20).services.find(22);
     REQUIRE(service != nullptr);
     CHECK(service->banner == "SSH-2.0-OpenSSH_9.2p1 Debian-2+deb12u3");

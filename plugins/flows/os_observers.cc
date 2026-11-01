@@ -1,0 +1,76 @@
+#include "flows/os_observers.h"
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string_view>
+
+#include "core/inventory_types.h"
+#include "flows/flow_record.h"
+
+namespace marmot::flows {
+
+namespace {
+
+/// Returns the number of different labels in @p rules, which need a `label` member.
+template <typename Rules>
+constexpr size_t distinctLabels(const Rules& rules) {
+    size_t count = 0;
+    for (size_t i = 0; i < rules.size(); ++i) {
+        bool seen = false;
+        for (size_t before = 0; before < i; ++before) {
+            seen = seen || rules[before].label == rules[i].label;
+        }
+        count += seen ? 0 : 1;
+    }
+    return count;
+}
+
+/// A rule for the SYN of a TCP client.
+struct SynRule {
+    bool v6;                 ///< Whether the rule is for IPv6.
+    uint8_t ttl;             ///< The initial TTL, 64, 128 or 255.
+    uint16_t size;           ///< The IP length of the SYN.
+    std::string_view label;  ///< What a SYN that matches looks like.
+};
+
+/// The rules for the SYN, see tcpSynLabel().
+constexpr std::array<SynRule, 6> kSynRules = {{
+    {.v6 = false, .ttl = 128, .size = 52, .label = "windows_like"},
+    {.v6 = false, .ttl = 64, .size = 60, .label = "linux_android_like"},
+    {.v6 = false, .ttl = 64, .size = 64, .label = "macos_ios_like"},
+    {.v6 = true, .ttl = 128, .size = 72, .label = "windows_like"},
+    {.v6 = true, .ttl = 64, .size = 80, .label = "linux_android_like"},
+    {.v6 = true, .ttl = 64, .size = 84, .label = "macos_ios_like"},
+}};
+static_assert(distinctLabels(kSynRules) <= kMaxOsLabels);
+
+/// Returns the initial TTL that @p ttl is rounded up to.
+uint8_t ttlBucket(uint8_t ttl) {
+    if (ttl <= 64) {
+        return 64;
+    }
+    return ttl <= 128 ? 128 : 255;
+}
+
+}  // namespace
+
+bool isTcpSynObservation(const FlowRecord& flow) {
+    return flow.protocol == kTcp && flow.tcp_syn_size > 0 && flow.ip_ttl > 0;
+}
+
+std::optional<std::string_view> tcpSynLabel(const FlowRecord& flow) {
+    const uint8_t ttl = ttlBucket(flow.ip_ttl);
+    const auto* rule = std::ranges::find_if(kSynRules, [&](const SynRule& candidate) {
+        return candidate.v6 == flow.src_ip.v6 && candidate.ttl == ttl &&
+               candidate.size == flow.tcp_syn_size;
+    });
+    if (rule == kSynRules.end()) {
+        return std::nullopt;
+    }
+    return rule->label;
+}
+
+}  // namespace marmot::flows

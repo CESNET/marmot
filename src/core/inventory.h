@@ -146,6 +146,12 @@ class Inventory {
     void serviceSeen(const MacAddr& mac, const IpAddr& ip, uint16_t tcp_port,
                      std::string_view banner);
 
+    /// Adds a model that an existing device announced (unknown devices are ignored).
+    ///
+    /// The three texts are cut to kMaxTextBytes. A model with an empty part is ignored. It is not
+    /// a presence observation and it publishes no event.
+    void modelSeen(const MacAddr& mac, const DeviceModel& model);
+
     /// Counts an observation about the operating system of an existing device (unknown devices
     /// are ignored).
     ///

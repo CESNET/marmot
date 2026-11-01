@@ -299,6 +299,11 @@ void toBlob(const Device& device, const Inventory& inventory, const Clock& clock
         out.addString("source", enumName(kNameSources, name.source));
         out.addString("text", name.text);
     });
+    addHistory(out, "models", device.models, clock, [&](const DeviceModel& model) {
+        out.addString("service", model.service);
+        out.addString("key", model.key);
+        out.addString("text", model.text);
+    });
     addHistory(out, "addrs", device.addrs, clock, [&](const IpAddr& ip) {
         out.addString("ip", ip.toString());
         if (inventory.owner(ip) == device.mac) {
@@ -345,6 +350,12 @@ std::optional<Device> deviceFromBlob(const BlobView& in, const LoadTimes& times)
             device.names.restore(Name{.source = *source, .text = getString(item, "text")},
                                  getTime(item, "first", times), getTime(item, "last", times));
         }
+    }
+    for (const BlobView& item : getItems(in, "models")) {
+        device.models.restore(DeviceModel{.service = getString(item, "service"),
+                                          .key = getString(item, "key"),
+                                          .text = getString(item, "text")},
+                              getTime(item, "first", times), getTime(item, "last", times));
     }
     readIpHistory(in, "addrs", times, device.addrs);
     for (const BlobView& item : getItems(in, "addrs")) {

@@ -60,6 +60,17 @@ void cutLabels(OsFindings& findings) {
     findings.labels = std::move(labels);
 }
 
+/// Returns @p model with its texts cut, or std::nullopt if a part is empty then.
+std::optional<DeviceModel> cutModel(const DeviceModel& model) {
+    DeviceModel cut{.service = cutUtf8(model.service, kMaxTextBytes),
+                    .key = cutUtf8(model.key, kMaxTextBytes),
+                    .text = cutUtf8(model.text, kMaxTextBytes)};
+    if (cut.service.empty() || cut.key.empty() || cut.text.empty()) {
+        return std::nullopt;
+    }
+    return cut;
+}
+
 /// Cuts the strings of a loaded device like the mutators cut what they are given.
 void cutStrings(Device& dev) {
     dev.client_id = cutUtf8(dev.client_id, kMaxTextBytes);
@@ -72,6 +83,13 @@ void cutStrings(Device& dev) {
         }
     }
     dev.names = std::move(names);
+    History<DeviceModel> models(kMaxModels);
+    for (const auto& entry : dev.models) {
+        if (const auto cut = cutModel(entry.value)) {
+            models.restore(*cut, entry.first_seen, entry.last_seen);
+        }
+    }
+    dev.models = std::move(models);
     ChangeLog<PortRef> attached(kMaxAttachedEntries);
     for (const auto& entry : dev.attached) {
         attached.restore(cutPort(entry.value), entry.since);
@@ -242,6 +260,14 @@ void Inventory::addName(Device& dev, const Name& name) {
     Name cut{.source = name.source, .text = std::move(text)};
     const TimePoint now = clock_.monotonicNow();
     static_cast<void>(dev.names.observe(cut, now));
+}
+
+void Inventory::modelSeen(const MacAddr& mac, const DeviceModel& model) {
+    Device* dev = devices_.find(mac);
+    const std::optional<DeviceModel> cut = cutModel(model);
+    if (dev != nullptr && cut) {
+        static_cast<void>(dev->models.observe(*cut, clock_.monotonicNow()));
+    }
 }
 
 void Inventory::neighborSeen(const MacAddr& mac, const IpAddr& ip, std::string_view netdev) {
@@ -650,6 +676,7 @@ void Inventory::correctTimes(Duration correction) {
         }
         dev.online.shiftBefore(limit, correction);
         dev.names.shiftBefore(limit, correction);
+        dev.models.shiftBefore(limit, correction);
         dev.addrs.shiftBefore(limit, correction);
         dev.leases.shiftBefore(limit, correction);
         dev.attached.shiftBefore(limit, correction);

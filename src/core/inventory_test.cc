@@ -620,6 +620,76 @@ TEST_CASE("restored OS labels are cut and merged like the new ones", "[inventory
     CHECK(tcp->labels.find("short") != nullptr);
 }
 
+TEST_CASE("models are kept with their service and times", "[inventory]") {
+    Fixture f;
+    f.inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");
+    f.events.clear();
+    const DeviceModel tv{.service = "_airplay._tcp.local", .key = "model", .text = "AppleTV6,2"};
+    const TimePoint first = f.clock.monotonicNow();
+    f.inventory.modelSeen(mac(1), tv);
+    f.advance(seconds{5});
+    f.inventory.modelSeen(mac(1), tv);
+    f.inventory.modelSeen(mac(1),
+                          DeviceModel{.service = "_ipp._tcp.local", .key = "ty", .text = "X"});
+
+    const Device* dev = f.inventory.device(mac(1));
+    REQUIRE(dev != nullptr);
+    CHECK(dev->models.size() == 2);
+    const auto* entry = dev->models.find(tv);
+    REQUIRE(entry != nullptr);
+    CHECK(entry->first_seen == first);
+    CHECK(entry->last_seen == first + seconds{5});
+    CHECK(dev->last_seen == first);
+    CHECK(f.events.presence.empty());
+}
+
+TEST_CASE("models of unknown devices and with an empty part are ignored", "[inventory]") {
+    Fixture f;
+    f.inventory.modelSeen(mac(9), DeviceModel{.service = "s", .key = "k", .text = "t"});
+    CHECK(f.inventory.device(mac(9)) == nullptr);
+    f.inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");
+    f.inventory.modelSeen(mac(1), DeviceModel{.service = "", .key = "k", .text = "t"});
+    f.inventory.modelSeen(mac(1), DeviceModel{.service = "s", .key = "", .text = "t"});
+    f.inventory.modelSeen(mac(1), DeviceModel{.service = "s", .key = "k", .text = ""});
+    CHECK(f.inventory.device(mac(1))->models.empty());
+}
+
+TEST_CASE("models are cut and bounded, and the least recent one goes", "[inventory]") {
+    Fixture f;
+    f.inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");
+    f.inventory.modelSeen(
+        mac(1),
+        DeviceModel{.service = "s", .key = "k", .text = std::string(kMaxTextBytes + 10, 'a')});
+    CHECK(f.inventory.device(mac(1))->models.find(DeviceModel{
+              .service = "s", .key = "k", .text = std::string(kMaxTextBytes, 'a')}) != nullptr);
+    for (size_t i = 0; i < kMaxModels; ++i) {
+        f.advance(seconds{1});
+        f.inventory.modelSeen(mac(1),
+                              DeviceModel{.service = "s", .key = "k", .text = std::to_string(i)});
+    }
+    const Device* dev = f.inventory.device(mac(1));
+    CHECK(dev->models.size() == kMaxModels);
+    CHECK(dev->models.find(DeviceModel{.service = "s", .key = "k", .text = "0"}) != nullptr);
+}
+
+TEST_CASE("restored models are cut and corrected like the names", "[inventory]") {
+    Fixture f;
+    const TimePoint loaded = f.clock.monotonicNow() - days(1);
+    Device old_device(mac(1));
+    old_device.models.restore(
+        DeviceModel{.service = "s", .key = "k", .text = std::string(kMaxTextBytes + 5, 'b')},
+        loaded, loaded);
+    old_device.models.restore(DeviceModel{.service = "s", .key = "k", .text = ""}, loaded, loaded);
+    REQUIRE(f.inventory.restoreDevice(old_device));
+    f.inventory.correctTimes(seconds{100});
+    const Device* dev = f.inventory.device(mac(1));
+    REQUIRE(dev->models.size() == 1);
+    const auto* entry = dev->models.find(
+        DeviceModel{.service = "s", .key = "k", .text = std::string(kMaxTextBytes, 'b')});
+    REQUIRE(entry != nullptr);
+    CHECK(entry->first_seen == loaded - seconds{100});
+}
+
 TEST_CASE("a service is published once per newly opened port", "[inventory]") {
     Fixture f;
     f.inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");

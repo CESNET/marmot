@@ -24,6 +24,7 @@ inline constexpr size_t kMaxTextBytes = 64;          ///< Longest name or other 
 inline constexpr size_t kMaxBannerBytes = 128;       ///< Longest banner of a service, in bytes.
 inline constexpr size_t kMaxDescriptionBytes = 128;  ///< Longest description of an annotation.
 inline constexpr size_t kMaxNames = 8;               ///< Names per device.
+inline constexpr size_t kMaxModels = 4;              ///< Device models per device.
 inline constexpr size_t kMaxAddrs = 8;               ///< Addresses per device or interface.
 inline constexpr size_t kMaxLeases = 4;              ///< Leases per device.
 inline constexpr size_t kMaxServices = 32;           ///< Open TCP ports per device.
@@ -57,6 +58,19 @@ struct Name {
 
     /// Compares source and text.
     bool operator==(const Name&) const = default;
+};
+
+/// What a device announced about its model, with the service that it announced it in.
+///
+/// It is a text that a human reads, not a finding about the operating system, so it is kept
+/// apart from OsFindings.
+struct DeviceModel {
+    std::string service;  ///< The service type it came with, such as `_airplay._tcp.local`.
+    std::string key;      ///< The key of the item, such as `model`.
+    std::string text;     ///< The model text, cut to a safe length.
+
+    /// Compares service, key and text.
+    bool operator==(const DeviceModel&) const = default;
 };
 
 /// The current DHCPv4 lease of a device.
@@ -129,6 +143,7 @@ struct Device {
     TimePoint last_seen;                               ///< Latest presence observation.
     ChangeLog<bool> online{kMaxOnlineEntries};         ///< Presence timeline.
     History<Name> names{kMaxNames};                    ///< Announced names.
+    History<DeviceModel> models{kMaxModels};           ///< Announced device models.
     History<IpAddr> addrs{kMaxAddrs};                  ///< Addresses seen with this device.
     History<IpAddr> leases{kMaxLeases};                ///< Leased addresses.
     std::optional<Lease> lease;                        ///< Current DHCPv4 lease (RAM only).

@@ -434,9 +434,17 @@ TEST_CASE("device returns the OS findings of the sources that have some", "[api]
     REQUIRE(env->callWith("device", R"({"mac":"02:00:00:00:00:01"})").status == UBUS_STATUS_OK);
     CHECK_FALSE(hasAt(env->callWith("device", R"({"mac":"02:00:00:00:00:01"})").view(), {"os"}));
 
+    inventory.modelSeen(mac(1),
+                        DeviceModel{.service = "_ipp._tcp.local", .key = "ty", .text = "X1"});
     inventory.osObserved(mac(1), OsSource::kHttp, "windows_like");
     inventory.osObserved(mac(1), OsSource::kHttp, std::nullopt);
     const Reply reply = env->callWith("device", R"({"mac":"02:00:00:00:00:01"})");
+    const auto models = itemsAt(reply.view(), {"models"});
+    REQUIRE(models.size() == 1);
+    CHECK(stringAt(models[0], {"service"}) == "_ipp._tcp.local");
+    CHECK(stringAt(models[0], {"key"}) == "ty");
+    CHECK(stringAt(models[0], {"text"}) == "X1");
+    CHECK(hasAt(models[0], {"first"}));
     CHECK(numberAt(reply.view(), {"os", "http", "unmatched"}) == 1);
     CHECK(hasAt(reply.view(), {"os", "http", "since"}));
     CHECK(hasAt(reply.view(), {"os", "http", "last_observed"}));

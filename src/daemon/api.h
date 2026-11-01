@@ -70,8 +70,9 @@ struct ApiServices {
 /// member `os` is there only if a source observed something about the operating system: it has
 /// `tcp`, `http` and `ssh` (each only if present) with `since`, `last_observed`, `unmatched` (the
 /// observations that matched no label) and `labels`, a list of `label`, `count`, `first` and
-/// `last`. There is no verdict, only what each source saw. Each
-/// running module may add members to a table of its own, named like the module, inside the table
+/// `last`. There is no verdict, only what each source saw. The member `models` lists the models
+/// that the device announced, each with `service`, `key`, `text`, `first` and `last`. Each running
+/// module may add members to a table of its own, named like the module, inside the table
 /// `modules` of the reply of a device that is known (see Module::deviceDetail()).
 /// `ports` lists the ports with the current link (`link_now`, with `duplex`) and the counters, and
 /// the `devices` (`mac` and `name`) whose current attachment is the port and that are online now.

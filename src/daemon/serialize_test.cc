@@ -119,6 +119,9 @@ Device fullDevice(const Fixture& f) {
     tcp.labels.insert("linux_like",
                       OsObservation{.count = 7, .first = f.at(-400), .last = f.at(-9)});
     device.os[static_cast<size_t>(OsSource::kSsh)].emplace().last_observed = f.at(-300);
+    device.models.restore(
+        DeviceModel{.service = "_ipp._tcp.local", .key = "ty", .text = "HL-L2350DW"}, f.at(-700),
+        f.at(-20));
     return device;
 }
 
@@ -164,6 +167,19 @@ TEST_CASE("the OS findings of a device keep their counts and times", "[serialize
     CHECK(label->count == 7);
     CHECK(label->first == f.at(-400));
     CHECK(label->last == f.at(-9));
+}
+
+TEST_CASE("the models of a device keep their texts and times", "[serialize]") {
+    const Fixture f;
+    const BlobBuilder line =
+        roundTrip([&](BlobBuilder& out) { toBlob(fullDevice(f), f.inventory, f.clock, out); });
+    const Device restored = deviceOf(line, f);
+    REQUIRE(restored.models.size() == 1);
+    const auto* entry = restored.models.find(
+        DeviceModel{.service = "_ipp._tcp.local", .key = "ty", .text = "HL-L2350DW"});
+    REQUIRE(entry != nullptr);
+    CHECK(entry->first_seen == f.at(-700));
+    CHECK(entry->last_seen == f.at(-20));
 }
 
 TEST_CASE("only the OS sources that have findings are stored", "[serialize]") {

@@ -85,6 +85,12 @@ Alert alertOf(const BlobBuilder& line, const Fixture& f) {
     return alert.value_or(Alert{});
 }
 
+/// Returns what @p source observed about @p device, or nullptr if nothing.
+const OsFindings* osOf(const Device& device, OsSource source) {
+    const auto& slot = device.os[static_cast<size_t>(source)];
+    return slot ? &*slot : nullptr;
+}
+
 Device fullDevice(const Fixture& f) {
     Device device(mac(1));
     device.first_seen = f.at(-3600);
@@ -106,6 +112,13 @@ Device fullDevice(const Fixture& f) {
         631, ServiceInfo{.first_seen = f.at(-900), .last_seen = f.at(-60), .banner = "CUPS"});
     device.services.insert(
         80, ServiceInfo{.first_seen = f.at(-800), .last_seen = f.at(-70), .banner = ""});
+    auto& tcp = device.os[static_cast<size_t>(OsSource::kTcp)].emplace();
+    tcp.since = f.at(-500);
+    tcp.last_observed = f.at(-8);
+    tcp.unmatched = 3;
+    tcp.labels.insert("linux_like",
+                      OsObservation{.count = 7, .first = f.at(-400), .last = f.at(-9)});
+    device.os[static_cast<size_t>(OsSource::kSsh)].emplace().last_observed = f.at(-300);
     return device;
 }
 
@@ -133,6 +146,41 @@ TEST_CASE("a restored device has the values and times that were stored", "[seria
     CHECK(restored.attached_seen == f.at(-15));
     CHECK(restored.online.size() == 2);
     CHECK(restored.services.size() == 2);
+}
+
+TEST_CASE("the OS findings of a device keep their counts and times", "[serialize]") {
+    const Fixture f;
+    const BlobBuilder line =
+        roundTrip([&](BlobBuilder& out) { toBlob(fullDevice(f), f.inventory, f.clock, out); });
+    const Device restored = deviceOf(line, f);
+
+    const OsFindings* tcp = osOf(restored, OsSource::kTcp);
+    REQUIRE(tcp != nullptr);
+    CHECK(tcp->since == f.at(-500));
+    CHECK(tcp->last_observed == f.at(-8));
+    CHECK(tcp->unmatched == 3);
+    const OsObservation* label = tcp->labels.find("linux_like");
+    REQUIRE(label != nullptr);
+    CHECK(label->count == 7);
+    CHECK(label->first == f.at(-400));
+    CHECK(label->last == f.at(-9));
+}
+
+TEST_CASE("only the OS sources that have findings are stored", "[serialize]") {
+    const Fixture f;
+    const BlobBuilder line =
+        roundTrip([&](BlobBuilder& out) { toBlob(fullDevice(f), f.inventory, f.clock, out); });
+    const Device restored = deviceOf(line, f);
+
+    CHECK(osOf(restored, OsSource::kSsh) != nullptr);
+    CHECK(osOf(restored, OsSource::kHttp) == nullptr);
+}
+
+TEST_CASE("a device without OS findings has no os member", "[serialize]") {
+    const Fixture f;
+    BlobBuilder line;
+    toBlob(Device(mac(2)), f.inventory, f.clock, line);
+    CHECK_FALSE(line.view().find("os").has_value());
 }
 
 TEST_CASE("a device that was never attached has no attachment time", "[serialize]") {

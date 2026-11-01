@@ -420,6 +420,35 @@ TEST_CASE("device returns the record, the name and the current state", "[api]") 
     CHECK(stringAt(reply.view(), {"modules", "fake", "fake_mac"}) == "02:00:00:00:00:01");
 }
 
+TEST_CASE("device returns the OS findings of the sources that have some", "[api]") {
+    const auto env = startEnv();
+    Inventory& inventory = env->core.inventory;
+    inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
+    inventory.interfaceState(
+        InterfaceState{.network = "lan",
+                       .device = "br-lan",
+                       .up = true,
+                       .prefixes = {IpPrefix::parse("192.168.1.1/24").value_or(IpPrefix{})},
+                       .members = {}});
+    inventory.neighborSeen(mac(1), IpAddr::parse("192.168.1.20").value_or(IpAddr{}), "br-lan");
+    REQUIRE(env->callWith("device", R"({"mac":"02:00:00:00:00:01"})").status == UBUS_STATUS_OK);
+    CHECK_FALSE(hasAt(env->callWith("device", R"({"mac":"02:00:00:00:00:01"})").view(), {"os"}));
+
+    inventory.osObserved(mac(1), OsSource::kHttp, "windows_like");
+    inventory.osObserved(mac(1), OsSource::kHttp, std::nullopt);
+    const Reply reply = env->callWith("device", R"({"mac":"02:00:00:00:00:01"})");
+    CHECK(numberAt(reply.view(), {"os", "http", "unmatched"}) == 1);
+    CHECK(hasAt(reply.view(), {"os", "http", "since"}));
+    CHECK(hasAt(reply.view(), {"os", "http", "last_observed"}));
+    const auto labels = itemsAt(reply.view(), {"os", "http", "labels"});
+    REQUIRE(labels.size() == 1);
+    CHECK(stringAt(labels[0], {"label"}) == "windows_like");
+    CHECK(numberAt(labels[0], {"count"}) == 1);
+    CHECK(hasAt(labels[0], {"first"}));
+    CHECK(hasAt(labels[0], {"last"}));
+    CHECK_FALSE(hasAt(reply.view(), {"os", "tcp"}));
+}
+
 TEST_CASE("device answers an unknown or bad MAC address", "[api]") {
     const auto env = startEnv();
     const Reply unknown = env->callWith("device", R"({"mac":"02:00:00:00:00:09"})");

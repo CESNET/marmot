@@ -31,6 +31,7 @@ namespace marmot {
 namespace {
 
 constexpr std::array<std::string_view, 4> kNameSources = {"dhcp", "mdns", "netbios", "ssdp"};
+constexpr std::array<std::string_view, kOsSourceCount> kOsSources = {"tcp", "http", "ssh"};
 constexpr std::array<std::string_view, 3> kDuplexes = {"unknown", "half", "full"};
 constexpr std::array<std::string_view, 3> kClosures = {"recovered", "ignored", "untracked"};
 
@@ -167,6 +168,57 @@ void readIpHistory(const BlobView& in, std::string_view key, const LoadTimes& ti
     }
 }
 
+/// Adds the table @p key with the findings of one OS source.
+void addOsFindings(BlobBuilder& out, std::string_view key, const OsFindings& findings,
+                   const Clock& clock) {
+    const auto table = out.openTable(key);
+    addTime(out, "since", clock, findings.since);
+    addTime(out, "last_observed", clock, findings.last_observed);
+    out.addInt64("unmatched", findings.unmatched);
+    const auto labels = out.openArray("labels");
+    findings.labels.forEach([&](const std::string& label, const OsObservation& observation) {
+        const auto item = out.openTable("");
+        out.addString("label", label);
+        out.addInt64("count", observation.count);
+        addTime(out, "first", clock, observation.first);
+        addTime(out, "last", clock, observation.last);
+    });
+}
+
+/// Adds the table `os` with the findings of the sources that have some, none if no source has.
+void addOs(BlobBuilder& out, const Device& device, const Clock& clock) {
+    const auto present = [](const std::optional<OsFindings>& slot) { return slot.has_value(); };
+    if (std::ranges::none_of(device.os, present)) {
+        return;
+    }
+    const auto os = out.openTable("os");
+    for (size_t source = 0; source < kOsSourceCount; ++source) {
+        if (const auto& findings = device.os[source]) {
+            addOsFindings(out, kOsSources[source], *findings, clock);
+        }
+    }
+}
+
+/// Reads the findings of one OS source, with at most kMaxOsLabels distinct labels.
+OsFindings osFindingsFromBlob(const BlobView& in, const LoadTimes& times) {
+    OsFindings findings;
+    findings.since = getTime(in, "since", times);
+    findings.last_observed = getTime(in, "last_observed", times);
+    findings.unmatched = getUint(in, "unmatched", std::numeric_limits<uint32_t>::max(), 0);
+    for (const BlobView& item : getItems(in, "labels")) {
+        std::string label = getString(item, "label");
+        if (!label.empty() && findings.labels.find(label) == nullptr) {
+            findings.labels.insert(
+                std::move(label),
+                OsObservation{
+                    .count = getUint(item, "count", std::numeric_limits<uint32_t>::max(), 0),
+                    .first = getTime(item, "first", times),
+                    .last = getTime(item, "last", times)});
+        }
+    }
+    return findings;
+}
+
 }  // namespace
 
 int64_t toEpochSeconds(const Clock& clock, TimePoint time) {
@@ -263,14 +315,17 @@ void toBlob(const Device& device, const Inventory& inventory, const Clock& clock
     if (device.attached_seen != TimePoint{}) {
         addTime(out, "attached_seen", clock, device.attached_seen);
     }
-    const auto services = out.openArray("services");
-    device.services.forEach([&](uint16_t number, const ServiceInfo& service) {
-        const auto item = out.openTable("");
-        out.addInt64("port", number);
-        addTime(out, "first", clock, service.first_seen);
-        addTime(out, "last", clock, service.last_seen);
-        out.addString("banner", service.banner);
-    });
+    {
+        const auto services = out.openArray("services");
+        device.services.forEach([&](uint16_t number, const ServiceInfo& service) {
+            const auto item = out.openTable("");
+            out.addInt64("port", number);
+            addTime(out, "first", clock, service.first_seen);
+            addTime(out, "last", clock, service.last_seen);
+            out.addString("banner", service.banner);
+        });
+    }
+    addOs(out, device, clock);
 }
 
 std::optional<Device> deviceFromBlob(const BlobView& in, const LoadTimes& times) {
@@ -306,6 +361,13 @@ std::optional<Device> deviceFromBlob(const BlobView& in, const LoadTimes& times)
         }
     }
     device.attached_seen = getOptionalTime(in, "attached_seen", times).value_or(TimePoint{});
+    if (const auto os = in.find("os")) {
+        for (size_t source = 0; source < kOsSourceCount; ++source) {
+            if (const auto item = os->find(kOsSources[source])) {
+                device.os[source] = osFindingsFromBlob(*item, times);
+            }
+        }
+    }
     for (const BlobView& item : getItems(in, "services")) {
         const uint32_t number = getUint(item, "port", std::numeric_limits<uint16_t>::max(), 0);
         if (number != 0 && device.services.find(static_cast<uint16_t>(number)) == nullptr) {

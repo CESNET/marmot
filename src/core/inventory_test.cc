@@ -71,6 +71,12 @@ PortRef switchPort(std::string name) {
     return PortRef{.switch_id = "sw1", .name = std::move(name)};
 }
 
+/// Returns what @p source observed about @p device, or nullptr if nothing.
+const OsFindings* osOf(const Device& device, OsSource source) {
+    const auto& slot = device.os[static_cast<size_t>(source)];
+    return slot ? &*slot : nullptr;
+}
+
 /// An Inventory with a monitored `lan` (br-lan, lan1..lan4, 192.168.1.1/24).
 struct Fixture {
     explicit Fixture(size_t max_devices = 100) : Fixture(Limits{.max_devices = max_devices}) {}
@@ -461,6 +467,157 @@ TEST_CASE("an empty banner keeps the known one", "[inventory]") {
     const ServiceInfo* service = dev->services.find(22);
     REQUIRE(service != nullptr);
     CHECK(service->banner == "SSH-2.0-a");
+}
+
+TEST_CASE("OS observations count per label and per source", "[inventory]") {
+    Fixture f;
+    f.inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");
+    f.events.clear();
+    const TimePoint first = f.clock.monotonicNow();
+
+    f.inventory.osObserved(mac(1), OsSource::kTcp, "linux_like");
+    f.advance(seconds{5});
+    f.inventory.osObserved(mac(1), OsSource::kTcp, "linux_like");
+    f.inventory.osObserved(mac(1), OsSource::kTcp, "windows_like");
+    f.advance(seconds{5});
+    f.inventory.osObserved(mac(1), OsSource::kTcp, std::nullopt);
+
+    const Device* dev = f.inventory.device(mac(1));
+    REQUIRE(dev != nullptr);
+    const OsFindings* tcp = osOf(*dev, OsSource::kTcp);
+    REQUIRE(tcp != nullptr);
+    CHECK(tcp->since == first);
+    CHECK(tcp->last_observed == first + seconds{10});
+    CHECK(tcp->unmatched == 1);
+    REQUIRE(tcp->labels.size() == 2);
+    const OsObservation* linux_like = tcp->labels.find("linux_like");
+    REQUIRE(linux_like != nullptr);
+    CHECK(linux_like->count == 2);
+    CHECK(linux_like->first == first);
+    CHECK(linux_like->last == first + seconds{5});
+    CHECK(tcp->labels.find("windows_like")->count == 1);
+    CHECK(osOf(*dev, OsSource::kHttp) == nullptr);
+    CHECK(osOf(*dev, OsSource::kSsh) == nullptr);
+    CHECK(dev->last_seen == first);
+    CHECK(f.events.presence.empty());
+}
+
+TEST_CASE("an OS observation of an unknown device is ignored", "[inventory]") {
+    Fixture f;
+    f.inventory.osObserved(mac(9), OsSource::kSsh, "openssh");
+    CHECK(f.inventory.device(mac(9)) == nullptr);
+}
+
+TEST_CASE("an OS label is cut to a safe length", "[inventory]") {
+    Fixture f;
+    f.inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");
+    f.inventory.osObserved(mac(1), OsSource::kHttp, std::string(kMaxTextBytes + 10, 'a'));
+    const OsFindings* http = osOf(*f.inventory.device(mac(1)), OsSource::kHttp);
+    REQUIRE(http != nullptr);
+    CHECK(http->labels.find(std::string(kMaxTextBytes, 'a')) != nullptr);
+}
+
+TEST_CASE("OS labels and sources expire after a week without observation", "[inventory]") {
+    Fixture f;
+    f.inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");
+    f.inventory.osObserved(mac(1), OsSource::kTcp, "old");
+    f.inventory.osObserved(mac(1), OsSource::kSsh, "gone");
+    f.advance(days(6));
+    f.inventory.osObserved(mac(1), OsSource::kTcp, "fresh");
+    f.advance(days(1) + seconds{1});
+    f.inventory.expire();
+
+    const Device* dev = f.inventory.device(mac(1));
+    const OsFindings* tcp = osOf(*dev, OsSource::kTcp);
+    REQUIRE(tcp != nullptr);
+    CHECK(tcp->labels.find("old") == nullptr);
+    CHECK(tcp->labels.find("fresh") != nullptr);
+    CHECK(osOf(*dev, OsSource::kSsh) == nullptr);
+}
+
+TEST_CASE("OS labels expire only after more than a week", "[inventory]") {
+    Fixture f;
+    f.inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");
+    f.inventory.osObserved(mac(1), OsSource::kTcp, "old");
+    f.advance(days(7));
+    f.inventory.expire();
+    CHECK(osOf(*f.inventory.device(mac(1)), OsSource::kTcp) != nullptr);
+    f.advance(seconds{1});
+    f.inventory.expire();
+    CHECK(osOf(*f.inventory.device(mac(1)), OsSource::kTcp) == nullptr);
+}
+
+TEST_CASE("a source whose labels all expire stays while it is observed", "[inventory]") {
+    Fixture f;
+    f.inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");
+    f.inventory.osObserved(mac(1), OsSource::kTcp, "old");
+    f.advance(days(6));
+    f.inventory.osObserved(mac(1), OsSource::kTcp, std::nullopt);
+    f.advance(days(2));
+    f.inventory.expire();
+    const OsFindings* tcp = osOf(*f.inventory.device(mac(1)), OsSource::kTcp);
+    REQUIRE(tcp != nullptr);
+    CHECK(tcp->labels.size() == 0);
+    CHECK(tcp->unmatched == 1);
+}
+
+TEST_CASE("a ninth OS label replaces the one that was seen least recently", "[inventory]") {
+    Fixture f;
+    f.inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");
+    // A file may hold as many labels as the limit.
+    Device loaded(mac(2));
+    OsFindings& findings = loaded.os[static_cast<size_t>(OsSource::kTcp)].emplace();
+    const TimePoint t0 = f.clock.monotonicNow();
+    for (size_t i = 0; i < kMaxOsLabels; ++i) {
+        findings.labels.insert(
+            "label" + std::to_string(i),
+            OsObservation{
+                .count = 1, .first = t0, .last = t0 + seconds{static_cast<int64_t>(10 - i)}});
+    }
+    findings.last_observed = t0 + seconds{10};
+    REQUIRE(f.inventory.restoreDevice(loaded));
+
+    f.advance(seconds{20});
+    f.inventory.osObserved(mac(2), OsSource::kTcp, "ninth");
+    const OsFindings* tcp = osOf(*f.inventory.device(mac(2)), OsSource::kTcp);
+    REQUIRE(tcp != nullptr);
+    CHECK(tcp->labels.size() == kMaxOsLabels);
+    CHECK(tcp->labels.find("ninth") != nullptr);
+    // The last label has the oldest time.
+    CHECK(tcp->labels.find("label7") == nullptr);
+    CHECK(tcp->labels.find("label0") != nullptr);
+}
+
+TEST_CASE("the OS counts stop at their largest value", "[inventory]") {
+    Fixture f;
+    Device loaded(mac(2));
+    OsFindings& findings = loaded.os[static_cast<size_t>(OsSource::kTcp)].emplace();
+    findings.unmatched = UINT32_MAX;
+    findings.labels.insert("full", OsObservation{.count = UINT32_MAX, .first = {}, .last = {}});
+    REQUIRE(f.inventory.restoreDevice(loaded));
+    f.inventory.osObserved(mac(2), OsSource::kTcp, std::nullopt);
+    f.inventory.osObserved(mac(2), OsSource::kTcp, "full");
+    const OsFindings* tcp = osOf(*f.inventory.device(mac(2)), OsSource::kTcp);
+    REQUIRE(tcp != nullptr);
+    CHECK(tcp->unmatched == UINT32_MAX);
+    CHECK(tcp->labels.find("full")->count == UINT32_MAX);
+}
+
+TEST_CASE("restored OS labels are cut and merged like the new ones", "[inventory]") {
+    Fixture f;
+    Device loaded(mac(2));
+    OsFindings& findings = loaded.os[static_cast<size_t>(OsSource::kTcp)].emplace();
+    findings.labels.insert(std::string(70, 'a'),
+                           OsObservation{.count = 1, .first = {}, .last = {}});
+    findings.labels.insert(std::string(80, 'a'),
+                           OsObservation{.count = 2, .first = {}, .last = {}});
+    findings.labels.insert("short", OsObservation{.count = 3, .first = {}, .last = {}});
+    REQUIRE(f.inventory.restoreDevice(loaded));
+    const OsFindings* tcp = osOf(*f.inventory.device(mac(2)), OsSource::kTcp);
+    REQUIRE(tcp != nullptr);
+    CHECK(tcp->labels.size() == 2);
+    CHECK(tcp->labels.find(std::string(kMaxTextBytes, 'a')) != nullptr);
+    CHECK(tcp->labels.find("short") != nullptr);
 }
 
 TEST_CASE("a service is published once per newly opened port", "[inventory]") {
@@ -906,6 +1063,10 @@ TEST_CASE("correcting times moves only times before the process start", "[invent
     old_device.online.report(true, loaded);
     old_device.services.insert(
         22, ServiceInfo{.first_seen = loaded, .last_seen = loaded, .banner = ""});
+    auto& tcp = old_device.os[static_cast<size_t>(OsSource::kTcp)].emplace();
+    tcp.since = loaded;
+    tcp.last_observed = loaded;
+    tcp.labels.insert("linux_like", OsObservation{.count = 1, .first = loaded, .last = loaded});
     REQUIRE(f.inventory.restoreDevice(old_device));
 
     f.advance(seconds{30});
@@ -924,6 +1085,12 @@ TEST_CASE("correcting times moves only times before the process start", "[invent
     const ServiceInfo* service = corrected->services.find(22);
     REQUIRE(service != nullptr);
     CHECK(service->first_seen == loaded - seconds{100});
+    const OsFindings* findings = osOf(*corrected, OsSource::kTcp);
+    REQUIRE(findings != nullptr);
+    CHECK(findings->since == loaded - seconds{100});
+    CHECK(findings->last_observed == loaded - seconds{100});
+    CHECK(findings->labels.find("linux_like")->first == loaded - seconds{100});
+    CHECK(findings->labels.find("linux_like")->last == loaded - seconds{100});
     CHECK(f.inventory.device(mac(2))->last_seen == since_boot);
 }
 

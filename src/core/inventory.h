@@ -146,6 +146,15 @@ class Inventory {
     void serviceSeen(const MacAddr& mac, const IpAddr& ip, uint16_t tcp_port,
                      std::string_view banner);
 
+    /// Counts an observation about the operating system of an existing device (unknown devices
+    /// are ignored).
+    ///
+    /// @p label names what the observation matched, std::nullopt means that it matched nothing.
+    /// The label is cut to kMaxTextBytes. A source has at most kMaxOsLabels labels, a new one
+    /// replaces the one that was observed least recently when they are all taken. The counts
+    /// stop at their largest value. It is not a presence observation and it publishes no event.
+    void osObserved(const MacAddr& mac, OsSource source, std::optional<std::string_view> label);
+
     /// Traffic from an existing device: a presence observation.
     ///
     /// Flow data is spoofable, so it refreshes an address the device owns and never moves one.
@@ -184,7 +193,9 @@ class Inventory {
 
     /// Marks devices offline that were not seen for 10 minutes. Call it every minute.
     ///
-    /// The time is counted from the later of the last observation and the process start.
+    /// The time is counted from the later of the last observation and the process start. It also
+    /// removes the OS labels that were not observed for a week, and the findings of a source
+    /// that was not observed at all for that long.
     void expire();
 
     /// Removes devices without annotation, ports and interfaces unseen for 30 days.
@@ -266,6 +277,8 @@ class Inventory {
     void publishAdded(const MacAddr& mac, bool created);
     /// Records a presence observation.
     void markSeen(Device& dev);
+    /// Removes the OS labels and sources of all devices that were not observed for a week.
+    void expireOs(TimePoint now);
     /// Records an address of @p dev and gives it the address if it had another owner.
     void observeAddress(Device& dev, const IpAddr& ip);
     /// Observes @p reported, cut, as the attachment of @p mac, for fdbEntry() and wifiStation().

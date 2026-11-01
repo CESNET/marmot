@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <optional>
 #include <string>
@@ -29,11 +31,33 @@ using std::chrono::minutes;
 
 constexpr Duration kAttachmentHold = minutes{5};
 
+/// How long an OS label or a source stays without a new observation.
+constexpr Duration kOsExpiry = std::chrono::hours{24 * 7};
+
+/// Adds one to @p count unless it is at the largest value already.
+void increment(uint32_t& count) {
+    if (count < std::numeric_limits<uint32_t>::max()) {
+        ++count;
+    }
+}
+
 /// Moves @p time back by @p correction if it is earlier than @p limit.
 void shift(TimePoint& time, TimePoint limit, Duration correction) {
     if (time < limit) {
         time -= correction;
     }
+}
+
+/// Cuts the labels of loaded OS findings, and drops the ones that are empty or now equal.
+void cutLabels(OsFindings& findings) {
+    CappedMap<std::string, OsObservation> labels(kMaxOsLabels);
+    findings.labels.forEach([&](const std::string& label, const OsObservation& observation) {
+        const std::string text = cutUtf8(label, kMaxTextBytes);
+        if (!text.empty() && labels.find(text) == nullptr) {
+            labels.insert(text, observation);
+        }
+    });
+    findings.labels = std::move(labels);
 }
 
 /// Cuts the strings of a loaded device like the mutators cut what they are given.
@@ -56,6 +80,11 @@ void cutStrings(Device& dev) {
     dev.services.forEach([](uint16_t, ServiceInfo& service) {
         service.banner = cutUtf8(service.banner, kMaxBannerBytes);
     });
+    for (std::optional<OsFindings>& slot : dev.os) {
+        if (slot) {
+            cutLabels(*slot);
+        }
+    }
 }
 
 }  // namespace
@@ -357,6 +386,39 @@ void Inventory::serviceSeen(const MacAddr& mac, const IpAddr& ip, uint16_t tcp_p
     bus_.publish(ServiceOpened{.mac = mac, .tcp_port = tcp_port});
 }
 
+void Inventory::osObserved(const MacAddr& mac, OsSource source,
+                           std::optional<std::string_view> label) {
+    Device* dev = devices_.find(mac);
+    if (dev == nullptr) {
+        return;
+    }
+    const TimePoint now = clock_.monotonicNow();
+    std::optional<OsFindings>& slot = dev->os[static_cast<size_t>(source)];
+    if (!slot) {
+        slot.emplace();
+        slot->since = now;
+    }
+    slot->last_observed = now;
+    if (!label) {
+        increment(slot->unmatched);
+        return;
+    }
+    const std::string text = cutUtf8(*label, kMaxTextBytes);
+    if (OsObservation* seen = slot->labels.find(text)) {
+        increment(seen->count);
+        seen->last = now;
+        return;
+    }
+    // A file from an older version may hold as many labels as the limit, the one that was not
+    // seen for the longest time makes room.
+    if (slot->labels.full()) {
+        const std::optional<std::string> oldest = slot->labels.victim(
+            [](const std::string&, const OsObservation& item) { return std::optional(item.last); });
+        slot->labels.erase(oldest.value_or(""));
+    }
+    slot->labels.insert(text, OsObservation{.count = 1, .first = now, .last = now});
+}
+
 void Inventory::trafficSeen(const MacAddr& mac, const IpAddr& ip) {
     if (!monitoredIp(ip)) {
         return;
@@ -516,6 +578,30 @@ void Inventory::expire() {
     for (const PresenceChanged& change : changes) {
         bus_.publish(change);
     }
+    expireOs(now);
+}
+
+void Inventory::expireOs(TimePoint now) {
+    devices_.forEach([&](const MacAddr&, Device& dev) {
+        for (std::optional<OsFindings>& findings : dev.os) {
+            if (!findings) {
+                continue;
+            }
+            if (now - findings->last_observed > kOsExpiry) {
+                findings.reset();
+                continue;
+            }
+            std::vector<std::string> old;
+            findings->labels.forEach([&](const std::string& label, const OsObservation& item) {
+                if (now - item.last > kOsExpiry) {
+                    old.push_back(label);
+                }
+            });
+            for (const std::string& label : old) {
+                findings->labels.erase(label);
+            }
+        }
+    });
 }
 
 void Inventory::age() {
@@ -574,6 +660,17 @@ void Inventory::correctTimes(Duration correction) {
             shift(service.first_seen, limit, correction);
             shift(service.last_seen, limit, correction);
         });
+        for (std::optional<OsFindings>& findings : dev.os) {
+            if (!findings) {
+                continue;
+            }
+            shift(findings->since, limit, correction);
+            shift(findings->last_observed, limit, correction);
+            findings->labels.forEach([&](const std::string&, OsObservation& item) {
+                shift(item.first, limit, correction);
+                shift(item.last, limit, correction);
+            });
+        }
     });
     ports_.forEach([&](const PortRef&, Port& port) {
         shift(port.last_seen, limit, correction);

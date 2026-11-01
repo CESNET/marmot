@@ -27,6 +27,7 @@ inline constexpr size_t kMaxNames = 8;               ///< Names per device.
 inline constexpr size_t kMaxAddrs = 8;               ///< Addresses per device or interface.
 inline constexpr size_t kMaxLeases = 4;              ///< Leases per device.
 inline constexpr size_t kMaxServices = 32;           ///< Open TCP ports per device.
+inline constexpr size_t kMaxOsLabels = 8;            ///< Labels per source of OS observations.
 inline constexpr size_t kMaxOnlineEntries = 16;      ///< Presence changes kept per device.
 inline constexpr size_t kMaxAttachedEntries = 8;     ///< Port changes kept per device.
 inline constexpr size_t kMaxLinkEntries = 32;        ///< Link state changes kept per port.
@@ -72,6 +73,35 @@ struct WifiStation {
     uint32_t rate_kbps = 0;  ///< Link rate.
 };
 
+/// Where an observation about the operating system of a device came from.
+enum class OsSource : uint8_t {
+    kTcp,   ///< The TCP SYN of the device.
+    kHttp,  ///< An HTTP user agent.
+    kSsh,   ///< An SSH banner.
+};
+
+/// The number of OS sources.
+inline constexpr size_t kOsSourceCount = 3;
+
+/// How often a device matched one label of one source.
+struct OsObservation {
+    uint32_t count = 0;  ///< The matching observations since `first`.
+    TimePoint first;     ///< The first matching observation.
+    TimePoint last;      ///< The latest matching observation.
+};
+
+/// What one source observed about the operating system of a device.
+///
+/// There is no score and no winner, only counts and times per label. The labels are defined by
+/// the source, the core does not interpret them.
+struct OsFindings {
+    /// The observations by label, such as `windows_like`, at most kMaxOsLabels.
+    CappedMap<std::string, OsObservation> labels{kMaxOsLabels};
+    uint32_t unmatched = 0;   ///< The eligible observations without a label, since `since`.
+    TimePoint since;          ///< The first eligible observation, where `unmatched` starts.
+    TimePoint last_observed;  ///< The latest eligible observation, with a label or without.
+};
+
 /// An open TCP port of a device.
 struct ServiceInfo {
     TimePoint first_seen;  ///< When the port was first seen open.
@@ -110,6 +140,9 @@ struct Device {
     /// Addresses that the device owned when it was saved, read by Inventory::restoreDevice() to
     /// restore the ownership. Empty everywhere else.
     std::vector<IpAddr> owned;
+    /// What each source observed about the operating system, by OsSource. A source that never
+    /// observed anything, or whose findings expired, has none.
+    std::array<std::optional<OsFindings>, kOsSourceCount> os;
 };
 
 /// A router netdev or a switch port.

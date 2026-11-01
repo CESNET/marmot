@@ -182,7 +182,8 @@ and the device dialog of LuCI show. They are facts with counts and times, never 
 - The models that a device announces over DNS-SD, such as an AirPlay model or a printer type.
 - Statistics of the last 24 hours for up to 64 devices: the traffic that it sent and received
   inside and outside the monitored networks, and the peers and services with the most traffic. They
-  are approximate, and a flow record is not one connection.
+  are approximate, and a flow record is not one connection. LuCI also shows the hourly details of
+  the last 24 hours of a device.
 - The alert `scan`, described next.
 
 These facts are about people's devices. The TLS server names that a device used (up to 32 peers

@@ -219,6 +219,14 @@ return baseclass.extend({
         });
     },
 
+    /* Formats the epoch seconds @p seconds as the time of day of the browser, such as "10:37". */
+    formatClock(seconds) {
+        return new Date(seconds * 1000).toLocaleTimeString([], {
+            hour: '2-digit',
+            minute: '2-digit'
+        });
+    },
+
     /* Formats @p value (bytes per second) with a binary prefix, such as "1.5 KiB/s". */
     formatRate(value) {
         return '%1024.1mB/s'.format(value || 0);
@@ -317,13 +325,20 @@ return baseclass.extend({
                 label), [ this.formatStamp(t1) ])
         ];
 
-        for (const line of lines)
+        for (const line of lines) {
+            // A line of one point draws nothing, so its value shows as a dot.
+            if (line.points.length === 1) {
+                parts.push(svg('circle', { cx: x(line.points[0][0]), cy: y(line.points[0][1]),
+                    r: '3', fill: line.color }));
+                continue;
+            }
             parts.push(svg('polyline', {
                 points: line.points.map(p => '%.1f,%.1f'.format(x(p[0]), y(p[1]))).join(' '),
                 fill: 'none',
                 stroke: line.color,
                 'stroke-width': '1.5'
             }));
+        }
 
         return svg('svg', {
             viewBox: '0 0 %d %d'.format(width, height),

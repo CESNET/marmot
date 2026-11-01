@@ -287,8 +287,9 @@ function trafficCells(item) {
         String(item.records) ];
 }
 
-/* Returns the content of the section of the flow statistics @p stats, which may be missing. */
-function flowStatsContent(stats) {
+/* Returns the content of the section of the flow statistics @p stats, which may be missing.
+ * @p onDetails is called by the button that opens the details of the hours. */
+function flowStatsContent(stats, onDetails) {
     if (!stats)
         return E('p', {}, [ _('No flow statistics are kept for this device. Statistics are kept for at most 64 active devices at a time.') ]);
 
@@ -314,8 +315,110 @@ function flowStatsContent(stats) {
         listTable([ _('Service') ].concat(titles), stats.services || [],
             item => [ '%s %d'.format(String(item.protocol).toUpperCase(), item.port) ]
                 .concat(trafficCells(item))),
-        E('p', {}, [ _('Sent and received count only while the peer or service was tracked. A flow record is not one connection.') ])
+        E('p', {}, [ _('Sent and received count only while the peer or service was tracked. A flow record is not one connection.') ]),
+        E('button', { 'class': 'cbi-button', 'click': onDetails }, [
+            _('Details of the last 24 hours') ])
     ]);
+}
+
+/* The series of the chart of the hours: the table of the totals, the member of the hour, the
+ * words and the color. */
+const HOUR_SERIES = [
+    [ 'inside', 'sent', _('Sent, inside'), '#0066ff' ],
+    [ 'inside', 'received', _('Received, inside'), '#00aa00' ],
+    [ 'outside', 'sent', _('Sent, outside'), '#ee7700' ],
+    [ 'outside', 'received', _('Received, outside'), '#9933cc' ]
+];
+
+/* Returns a chart of the exact totals of the hours @p hours (newest first) in bytes, from the
+ * oldest of them up to the hour @p current, with 0 for an hour in between that has no data. */
+function hoursChart(hours, current) {
+    const count = Math.round((current - hours[hours.length - 1].start) / 3600) + 1;
+    const lines = HOUR_SERIES.map(([ where, what, , color ]) => {
+        const points = [];
+
+        for (let age = count - 1; age >= 0; age--)
+            points.push([ current - age * 3600, 0 ]);
+        for (const hour of hours) {
+            const index = count - 1 - Math.round((current - hour.start) / 3600);
+
+            if (index >= 0 && index < points.length)
+                points[index][1] = (hour[where] || {})[what] || 0;
+        }
+
+        return { points, color };
+    });
+
+    return E('div', {}, [
+        common.chart(lines, v => common.formatBytes(v)),
+        E('div', {}, HOUR_SERIES.flatMap(([ , , title, color ]) => [
+            E('strong', { 'style': 'border-bottom:2px solid ' + color }, [ title ]), ' ' ]))
+    ]);
+}
+
+/* Returns the label of the hour @p hour in the list of hours: its time range, and the word
+ * "current" for the hour that starts at @p current. */
+function hourLabel(hour, current) {
+    const range = '%s\u2013%s'.format(common.formatClock(hour.start),
+        common.formatClock(hour.start + 3600));
+
+    return hour.start === current ? _('%s (current)').format(range) : range;
+}
+
+/* Returns the heading @p title of a table of an hour, with the note that the entries with at most
+ * the bound @p bound (bytes, or undefined if the table was not full) may be missing. */
+function hourHeading(title, note, bound) {
+    return E('h5', {}, [ title ].concat(bound === undefined ? [] :
+        [ ' ', E('small', {}, [ note.format(common.formatBytes(bound)) ]) ]));
+}
+
+/* Returns the cells of the bytes and the counters of the Space-Saving of @p item. */
+function hourCells(item) {
+    return trafficCells(item).concat([ common.formatBytes(item.estimate),
+        common.formatBytes(item.error) ]);
+}
+
+/* Returns the peers and services of the hour @p hour. */
+function hourDetails(hour) {
+    const counters = [ _('Sent'), _('Received'), _('Flow records'), _('Estimate'), _('Error') ];
+
+    return E('div', {}, [
+        hourHeading(_('Peers'), _('Peers with at most %s may be missing from this hour.'),
+            hour.peers_min_estimate),
+        listTable([ _('Peer IP'), _('Location') ].concat(counters), hour.peers || [],
+            peer => [ peer.ip, peer.location === 'inside' ? _('Inside') : _('Outside') ]
+                .concat(hourCells(peer))),
+        hourHeading(_('Services'), _('Services with at most %s may be missing from this hour.'),
+            hour.services_min_estimate),
+        listTable([ _('Service') ].concat(counters), hour.services || [],
+            item => [ '%s %d'.format(String(item.protocol).toUpperCase(), item.port) ]
+                .concat(hourCells(item)))
+    ]);
+}
+
+/* Returns the content of the dialog of the hours @p hours (newest first), where @p current is
+ * the start of the hour that is running, with the buttons @p buttons. */
+function hoursContent(hours, current, buttons) {
+    if (hours.length === 0)
+        return [ E('p', {}, [ _('No flows were counted for this device in the last 24 hours.') ]),
+            buttons ];
+
+    const detail = E('div');
+    const select = E('select', { 'class': 'cbi-input-select' }, hours.map((hour, index) =>
+        E('option', { 'value': String(index) }, [ hourLabel(hour, current) ])));
+    const show = () => detail.replaceChildren(hourDetails(hours[Number(select.value)]));
+
+    select.addEventListener('change', show);
+    show();
+
+    return [
+        E('p', {}, [ _('Exact totals per hour. The hours count from the start of the router, so they are not round hours of the clock.') ]),
+        hoursChart(hours, current),
+        E('div', { 'class': 'cbi-section' }, [ E('label', {}, [ _('Hour') ]), ' ', select ]),
+        detail,
+        E('p', {}, [ _('Estimate is the most bytes (sent and received) that an entry can stand for. Error: up to this many of these bytes may belong to peers or services that were dropped from the table to make room. Sent and received count only while the entry was tracked. An hour without data had no flow records. Hours before the device got statistics, before the module started or older than 24 hours are not shown.') ]),
+        buttons
+    ];
 }
 
 return view.extend({
@@ -449,7 +552,7 @@ return view.extend({
                 item => [ String(item.port), common.orDash(item.banner),
                     common.formatTime(item.first), common.formatTime(item.last) ])));
             content.push(section(_('Flow statistics'), flowStatsContent(
-                ((device.modules || {}).flows || {}).stats)));
+                ((device.modules || {}).flows || {}).stats, () => this.showFlowHours(row))));
         }
 
         content.push(section(_('Recent alerts'),
@@ -497,6 +600,30 @@ return view.extend({
         ]));
 
         ui.showModal([ device.name || mac ], content);
+    },
+
+    /* Replaces the dialog of the device of the list row @p row with the details of its flows of
+     * the last 24 hours. */
+    async showFlowHours(row) {
+        let reply;
+
+        try {
+            reply = await common.callModuleDevice('flows', row.mac);
+        } catch (e) {
+            common.notify(_('The flow details could not be read: %s').format(e.message || e),
+                'danger');
+            return;
+        }
+
+        const buttons = E('div', { 'class': 'right' }, [
+            E('button', { 'class': 'cbi-button', 'click': () => this.showDevice(row) },
+                [ _('Back') ]),
+            ' ',
+            E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, [ _('Close') ])
+        ]);
+
+        ui.showModal([ _('Flows of %s').format(row.name || row.mac) ],
+            hoursContent(reply.hours || [], reply.current, buttons));
     },
 
     /* Saves the name, the important flag, the description and the traffic thresholds @p traffic

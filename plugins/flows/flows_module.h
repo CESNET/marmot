@@ -54,6 +54,9 @@ namespace marmot::flows {
 /// to 1000, and the status shows the counters `scan_findings` of the findings, folded or not,
 /// and `scan_untracked` of the probes that the detector had no room for.
 ///
+/// A device that leaves the Inventory (DeviceRemoved) is forgotten by the statistics and by the
+/// scan detector at once, so that the same MAC address starts empty when it is seen again.
+///
 /// It keeps statistics of the traffic of the devices (see FlowStats) and adds them to the reply
 /// of the `device` call, in the table `modules.flows`, as the member `stats` when there are any
 /// for the device:
@@ -139,6 +142,7 @@ class FlowsModule final : public Module {
     Context* context_ = nullptr;           ///< Set between start() and stop().
     std::string confdir_;                  ///< Where the helper and the firewall look.
     Subscription interface_changed_;       ///< The subscription to InterfaceChanged.
+    Subscription device_removed_;          ///< The subscription to DeviceRemoved.
     std::unique_ptr<Timer> timer_;         ///< The periodic check, or a check right away.
     std::unique_ptr<ChildProcess> child_;  ///< The latest helper, running if running_.
     bool running_ = false;                 ///< The helper has not ended yet.

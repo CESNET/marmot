@@ -188,10 +188,7 @@ void FlowStats::count(const MacAddr& mac, const FlowRecord& flow, bool source, b
     named->names.front() = flow.tls_sni;
 }
 
-void FlowStats::prune(const Inventory& inventory) {
-    std::erase_if(devices_,
-                  [&](const auto& item) { return inventory.device(item.first) == nullptr; });
-}
+void FlowStats::forget(const MacAddr& mac) { devices_.erase(mac); }
 
 std::optional<FlowStats::Summary> FlowStats::summary(const MacAddr& mac, TimePoint now) const {
     const auto found = devices_.find(mac);

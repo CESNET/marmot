@@ -65,6 +65,10 @@ void addCounters(BlobBuilder& out, const Row& row) {
 std::expected<void, std::string> FlowsModule::start(Context& context) {
     start_error_.clear();
     last_data_.reset();
+    // The statistics and the scans are RAM only, and a device that left the Inventory while the
+    // module was stopped must not bring its old figures back.
+    stats_ = FlowStats{};
+    scans_ = ScanDetector{};
     // The check uses libunirec, which is not thread safe, so it comes before the thread starts.
     if (const auto table = checkUnirecTable(); !table) {
         state_ = ModuleState::kError;
@@ -106,6 +110,10 @@ std::expected<void, std::string> FlowsModule::start(Context& context) {
     // idle again, when the whole dump is in.
     interface_changed_ = context.core.bus.subscribe<InterfaceChanged>(
         [this](const InterfaceChanged&) { timer_->start(std::chrono::seconds{0}); });
+    device_removed_ = context.core.bus.subscribe<DeviceRemoved>([this](const DeviceRemoved& event) {
+        stats_.forget(event.mac);
+        scans_.forget(event.mac);
+    });
     timer_ = context.timers.create([this] { onTick(); });
     onTick();
     state_ = ModuleState::kRunning;
@@ -125,6 +133,7 @@ void FlowsModule::reload(const ModuleConfig& config) {
 void FlowsModule::stop() {
     // The child finishes on its own, nobody waits for it.
     interface_changed_.reset();
+    device_removed_.reset();
     timer_.reset();
     child_.reset();
     running_ = false;
@@ -300,7 +309,6 @@ void FlowsModule::deviceDetail(const MacAddr& mac, BlobBuilder& reply) const {
 }
 
 void FlowsModule::onTick() {
-    stats_.prune(context_->core.inventory);
     scans_.prune(context_->clock.monotonicNow());
     syncProfile();
     checkOffloading();

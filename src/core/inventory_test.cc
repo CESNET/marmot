@@ -1020,6 +1020,8 @@ TEST_CASE("a full inventory evicts the least recently seen offline device withou
 
     CHECK(f.inventory.device(mac(2)) == nullptr);
     CHECK(f.removed == std::vector<Subject>{mac(2)});
+    REQUIRE(f.events.removed.size() == 1);
+    CHECK(f.events.removed[0].mac == mac(2));
     CHECK_FALSE(f.inventory.owner(ip("192.168.1.12")).has_value());
     CHECK(f.inventory.device(mac(4)) != nullptr);
     CHECK(f.inventory.devices().size() == 3);
@@ -1085,6 +1087,39 @@ TEST_CASE("forgetting a device removes its annotation and address ownership", "[
 
     CHECK(f.inventory.annotate(mac(2), note("only annotation")));
     CHECK(f.inventory.forgetDevice(mac(2)));
+}
+
+TEST_CASE("a device that is forgotten, evicted or aged out is published as removed",
+          "[inventory]") {
+    Fixture f(2);
+    f.inventory.neighborSeen(mac(1), ip("192.168.1.11"), "br-lan");
+    f.inventory.neighborSeen(mac(2), ip("192.168.1.12"), "br-lan");
+    f.events.clear();
+
+    CHECK(f.inventory.forgetDevice(mac(1)));
+    REQUIRE(f.events.removed.size() == 1);
+    CHECK(f.events.removed[0].mac == mac(1));
+
+    // A MAC address without a device, and one with an annotation only, give no event.
+    f.events.clear();
+    CHECK_FALSE(f.inventory.forgetDevice(mac(1)));
+    CHECK(f.inventory.annotate(mac(5), note("only annotation")));
+    CHECK(f.inventory.forgetDevice(mac(5)));
+    CHECK(f.events.removed.empty());
+
+    // The inventory is full again and device 2 is offline, so it is evicted for device 3.
+    f.inventory.neighborSeen(mac(3), ip("192.168.1.13"), "br-lan");
+    f.advance(minutes{11});
+    f.inventory.expire();
+    f.events.clear();
+    f.inventory.neighborSeen(mac(4), ip("192.168.1.14"), "br-lan");
+    REQUIRE(f.events.removed.size() == 1);
+    CHECK(f.inventory.device(f.events.removed[0].mac) == nullptr);
+
+    f.events.clear();
+    f.advance(days(31));
+    f.inventory.age();
+    CHECK(f.events.removed.size() == 2);
 }
 
 TEST_CASE(

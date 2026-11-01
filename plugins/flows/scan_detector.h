@@ -98,6 +98,13 @@ class ScanDetector {
     /// Drops the entries that expired by @p now, and the lists and the sources that are empty.
     void prune(TimePoint now);
 
+    /// Drops everything that is tracked for the source @p mac and gives its entries back to the
+    /// budget.
+    ///
+    /// A device that leaves the Inventory is forgotten at once, so that the same MAC address
+    /// does not complete an old scan with a new probe.
+    void forget(const MacAddr& mac);
+
     /// Returns the number of probes that were not tracked because the entries of all the lists or
     /// of the source ran out.
     uint64_t untracked() const { return untracked_; }

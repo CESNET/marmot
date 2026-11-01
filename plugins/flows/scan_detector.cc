@@ -124,6 +124,15 @@ std::vector<ScanFinding> ScanDetector::add(const Inventory& inventory,
     return findings;
 }
 
+void ScanDetector::forget(const MacAddr& mac) {
+    const auto found = sources_.find(mac);
+    if (found == sources_.end()) {
+        return;
+    }
+    entries_ -= found->second.entries;
+    sources_.erase(found);
+}
+
 void ScanDetector::prune(TimePoint now) {
     for (auto source = sources_.begin(); source != sources_.end();) {
         Source& current = source->second;

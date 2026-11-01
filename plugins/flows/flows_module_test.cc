@@ -238,6 +238,57 @@ TEST_CASE("the module adds the flow statistics of a device to the reply", "[modu
     module.stop();
 }
 
+TEST_CASE("a device that leaves the Inventory loses its flow statistics", "[module]") {
+    Env env;
+    const ScopedDir dir;
+    REQUIRE(produce("f:" + dir.file("flows.trap") + ":w", sshSamples(3)));
+    FlowsModule module("f:" + dir.file("flows.trap"), env.helper());
+    Context context = env.context();
+    const MacAddr server{.bytes = {2, 0, 0, 0, 0, 11}};
+    REQUIRE(module.start(context).has_value());
+    REQUIRE(runUntil([&] {
+        BlobBuilder probe;
+        module.deviceDetail(server, probe);
+        return numberAt(probe.view(), {"stats", "inside", "records"}) == 3;
+    }));
+
+    // Forgetting the device and seeing it again must not bring the old statistics back.
+    REQUIRE(env.scenario.core->inventory.forgetDevice(server));
+    env.scenario.core->inventory.neighborSeen(server, ip("192.168.1.11"), "br-lan");
+    BlobBuilder reply;
+    module.deviceDetail(server, reply);
+    CHECK_FALSE(reply.view().find("stats").has_value());
+    module.stop();
+}
+
+TEST_CASE("a device that left while the module was stopped starts empty at the next start",
+          "[module]") {
+    Env env;
+    const ScopedDir dir;
+    REQUIRE(produce("f:" + dir.file("flows.trap") + ":w", sshSamples(3)));
+    FlowsModule module("f:" + dir.file("flows.trap"), env.helper());
+    Context context = env.context();
+    const MacAddr server{.bytes = {2, 0, 0, 0, 0, 11}};
+    const auto records = [&] {
+        BlobBuilder probe;
+        module.deviceDetail(server, probe);
+        return numberAt(probe.view(), {"stats", "inside", "records"});
+    };
+    REQUIRE(module.start(context).has_value());
+    REQUIRE(runUntil([&] { return records() == 3; }));
+    module.stop();
+
+    // Nobody listens for the removal now. The file is read again at the start, so the old
+    // figures would add up to 6 if they came back.
+    REQUIRE(env.scenario.core->inventory.forgetDevice(server));
+    env.scenario.core->inventory.neighborSeen(server, ip("192.168.1.11"), "br-lan");
+    REQUIRE(module.start(context).has_value());
+    REQUIRE(runUntil([&] { return module.status().counters["records"] == 3; }));
+    runFor(milliseconds{200});
+    CHECK(records() == 3);
+    module.stop();
+}
+
 TEST_CASE("the module can be stopped and started again", "[module]") {
     Env env;
     const ScopedDir dir;

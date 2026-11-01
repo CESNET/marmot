@@ -132,8 +132,11 @@ class FlowStats {
     /// that one has been idle for more than an hour, and is not counted otherwise.
     void add(const Inventory& inventory, std::span<const FlowRecord> flows, TimePoint now);
 
-    /// Forgets the devices that @p inventory no longer knows.
-    void prune(const Inventory& inventory);
+    /// Forgets the statistics and the names of the device @p mac, if it has any.
+    ///
+    /// A device that leaves the Inventory is forgotten at once, so that the same MAC address
+    /// starts empty when it is seen again.
+    void forget(const MacAddr& mac);
 
     /// Returns the merged statistics of @p mac for the hours after @p now minus 24 hours, or
     /// std::nullopt if there are none.

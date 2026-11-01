@@ -231,6 +231,29 @@ TEST_CASE("a change of the thresholds forgets what was tracked", "[scan]") {
     CHECK(env.detector.entries() == 0);
 }
 
+TEST_CASE("a source that is forgotten gives its entries back and starts a new scan", "[scan]") {
+    Env env;
+    env.inventory.addDevice(13);
+    // Four of five ports, and entries of another source that stay.
+    CHECK(env.ports("10.0.0.1", 1, 4, seconds{0}) == 0);
+    FlowRecord other = probe("10.0.0.1", 1);
+    other.src_mac = deviceMac(13);
+    other.src_ip = address("192.168.1.13");
+    CHECK(env.add(other, seconds{0}).empty());
+    CHECK(env.detector.entries() == 10);
+
+    env.detector.forget(deviceMac(12));
+    CHECK(env.detector.entries() == 2);
+    // Forgetting a source that is not tracked does nothing.
+    env.detector.forget(deviceMac(12));
+    CHECK(env.detector.entries() == 2);
+
+    // One new probe does not complete the old scan, a whole new one does.
+    CHECK(env.add(probe("10.0.0.1", 5), seconds{1}).empty());
+    CHECK(env.detector.entries() == 4);
+    CHECK(env.ports("10.0.0.1", 6, 4, seconds{2}) == 1);
+}
+
 /// Returns @p count probes of the device @p source to new hosts and ports, from @p first on.
 std::vector<FlowRecord> sweep(uint8_t source, size_t first, size_t count) {
     std::vector<FlowRecord> flows;

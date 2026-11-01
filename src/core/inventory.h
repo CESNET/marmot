@@ -296,7 +296,8 @@ class Inventory {
     void recordAttachment(Device& dev, const PortRef& port, const WifiStation* station);
     /// Observes a name of @p dev, which makes it the newest of its source.
     void addName(Device& dev, const Name& name);
-    /// Removes a device and the ownership of its addresses, and tells the removal hook.
+    /// Removes a device and the ownership of its addresses, tells the removal hook and publishes
+    /// DeviceRemoved. Does nothing if there is no such device.
     void removeDevice(const MacAddr& mac);
     /// Calls the removal hook, if there is one.
     void notifyRemoved(const Subject& subject);

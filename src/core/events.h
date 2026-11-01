@@ -20,6 +20,19 @@ struct DeviceAdded {
     MacAddr mac;  ///< The new device.
 };
 
+/// A device left the Inventory: it was forgotten, evicted for room or aged out.
+///
+/// It is published right after the device is gone, so a subscriber that keeps data about the device
+/// can drop it. A MAC address that is seen again afterwards is a new device with a new
+/// DeviceAdded. It is not published for a MAC address that has no device.
+///
+/// The removal hook (the alerts) runs first. The event can be published from inside a mutator of
+/// the Inventory, such as an eviction for room or ageing, so a subscriber must not change the
+/// Inventory.
+struct DeviceRemoved {
+    MacAddr mac;  ///< The device that is gone.
+};
+
 /// A device went online or offline.
 struct PresenceChanged {
     MacAddr mac;                 ///< The device.

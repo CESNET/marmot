@@ -10,7 +10,6 @@
 
 #include "core/address.h"
 #include "core/clock.h"
-#include "core/inventory.h"
 #include "flows/flow_record.h"
 #include "flows/test_inventory.h"
 
@@ -368,13 +367,26 @@ TEST_CASE("the devices that are tracked stay while they are not idle", "[flow_st
     CHECK(env.stats.summary(deviceMac(101), at(2, 1)).has_value());
 }
 
-TEST_CASE("a device that the Inventory forgot is pruned", "[flow_stats]") {
+TEST_CASE("a device that is forgotten starts empty when it is seen again", "[flow_stats]") {
     Env env;
-    env.add(flow(12, 11, "192.168.1.11", 1, 1), at(1));
-    env.inventory.forgetDevice(deviceMac(12));
-    env.stats.prune(env.inventory);
+    FlowRecord record = flow(12, 0, "10.0.0.1", 100, 200);
+    record.tls_sni = "example.org";
+    env.add(record, at(1));
+    env.add(flow(11, 0, "10.0.0.1", 1, 1), at(1));
+
+    env.stats.forget(deviceMac(12));
     CHECK_FALSE(env.stats.summary(deviceMac(12), at(1)).has_value());
-    CHECK(env.stats.summary(deviceMac(11), at(1)).has_value());
+    // Another device keeps its statistics, and forgetting an unknown one does nothing.
+    env.stats.forget(deviceMac(99));
+    CHECK(env.summary(11, at(1)).outside.records == 1);
+
+    // The same MAC address counts from zero, with no name of the old peer.
+    env.add(flow(12, 0, "10.0.0.1", 1, 0), at(1));
+    const FlowStats::Summary summary = env.summary(12, at(1));
+    CHECK(summary.outside.records == 1);
+    CHECK(summary.outside.sent == 1);
+    REQUIRE(summary.peers.size() == 1);
+    CHECK(summary.peers[0].names.empty());
 }
 
 }  // namespace

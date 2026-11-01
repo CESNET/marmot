@@ -16,6 +16,8 @@ class EventRecorder {
     explicit EventRecorder(EventBus& bus) {
         subs_.push_back(
             bus.subscribe<DeviceAdded>([this](const DeviceAdded& e) { added.push_back(e); }));
+        subs_.push_back(
+            bus.subscribe<DeviceRemoved>([this](const DeviceRemoved& e) { removed.push_back(e); }));
         subs_.push_back(bus.subscribe<PresenceChanged>(
             [this](const PresenceChanged& e) { presence.push_back(e); }));
         subs_.push_back(bus.subscribe<AddressAssigned>(
@@ -37,6 +39,7 @@ class EventRecorder {
     /// Forgets the events recorded so far.
     void clear() {
         added.clear();
+        removed.clear();
         presence.clear();
         assigned.clear();
         attachment.clear();
@@ -46,6 +49,7 @@ class EventRecorder {
     }
 
     std::vector<DeviceAdded> added;             ///< DeviceAdded events.
+    std::vector<DeviceRemoved> removed;         ///< DeviceRemoved events.
     std::vector<PresenceChanged> presence;      ///< PresenceChanged events.
     std::vector<AddressAssigned> assigned;      ///< AddressAssigned events.
     std::vector<AttachmentChanged> attachment;  ///< AttachmentChanged events.

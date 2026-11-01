@@ -244,6 +244,7 @@ void Inventory::removeDevice(const MacAddr& mac) {
     }
     devices_.erase(mac);
     notifyRemoved(mac);
+    bus_.publish(DeviceRemoved{.mac = mac});
 }
 
 void Inventory::notifyRemoved(const Subject& subject) {

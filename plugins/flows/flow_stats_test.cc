@@ -302,6 +302,26 @@ TEST_CASE("a peer has its three latest names, a repeat moves up", "[flow_stats]"
     CHECK(env.summary(12, at(1)).peers[0].names == std::vector<std::string>{"d", "a", "c"});
 }
 
+TEST_CASE("a name is attached only by a flow that starts with a client SYN", "[flow_stats]") {
+    Env env;
+    // The record starts at the server (no SYN), so its source is no client.
+    FlowRecord from_server = flow(12, 0, "10.0.0.1", 1, 0);
+    from_server.tcp_syn_size = 0;
+    from_server.tls_sni = "wrong.example.org";
+    env.add(from_server, at(1));
+    // Not TCP.
+    FlowRecord udp = flow(12, 0, "10.0.0.1", 1, 0);
+    udp.protocol = kUdp;
+    udp.tls_sni = "wrong.example.org";
+    env.add(udp, at(1));
+
+    const FlowStats::Summary summary = env.summary(12, at(1));
+    // The traffic is still counted.
+    CHECK(summary.outside.records == 2);
+    REQUIRE(summary.peers.size() == 1);
+    CHECK(summary.peers[0].names.empty());
+}
+
 TEST_CASE("the names of 32 peers are kept and the least recent one is replaced", "[flow_stats]") {
     Env env;
     const auto send = [&](uint8_t peer, uint64_t bytes, TimePoint now) {

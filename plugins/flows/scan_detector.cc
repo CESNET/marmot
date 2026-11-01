@@ -20,7 +20,7 @@ namespace {
 /// Tells whether @p flow is a failed attempt to connect: a flow that starts with the SYN of the
 /// client, where the destination never sent a SYN.
 bool isProbe(const FlowRecord& flow) {
-    return flow.protocol == kTcp && flow.tcp_syn_size > 0 && (flow.tcp_flags_rev & kTcpSyn) == 0;
+    return sourceIsClient(flow) && (flow.tcp_flags_rev & kTcpSyn) == 0;
 }
 
 }  // namespace

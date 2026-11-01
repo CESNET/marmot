@@ -12,6 +12,9 @@ only. Every file starts one second after the previous one, the checksums are cor
   http.pcap              an open port 80 with a user agent and a refused port
   mdns.pcap              mDNS responses to the group over IPv4 and IPv6 and a unicast exchange
   tls.pcap               the start of a TLS connection with a server name
+  http-server-first.pcap
+                         an HTTP request whose SYN is missing, which gives no user agent
+  tls-server-first.pcap  the start of a TLS connection whose SYN is missing, which gives no name
   scan-vertical.pcap     a device that probes 60 ports of a host, which refuses all of them
   scan-horizontal.pcap   a device that probes port 23 of 35 outside hosts, which do not answer
   ecn.pcap               an SSH connection whose client SYN has the ECN flags
@@ -256,6 +259,37 @@ def make_tls():
     capture.write("tls.pcap")
 
 
+def make_http_server_first():
+    # The capture starts with the answer of the server, so the server is the source of the flow
+    # and the user agent of the client must not be credited to it.
+    capture = Capture(9)
+    web = Connection(capture, CLIENT2, WEB_SERVER, 53100, 80)
+    web.seq["c"] = 1001
+    web.send("s", SYN | ACK)
+    web.send("c", ACK)
+    web.send("c", PSH | ACK, b"GET / HTTP/1.1\r\nHost: 192.168.1.40\r\nUser-Agent: marmot-test/1.0\r\n\r\n")
+    web.send("s", PSH | ACK, b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+    web.send("c", FIN | ACK)
+    web.send("s", FIN | ACK)
+    web.send("c", ACK)
+    capture.write("http-server-first.pcap")
+
+
+def make_tls_server_first():
+    # As above, the server name of the client hello must not be attached to the client.
+    capture = Capture(10)
+    tls = Connection(capture, CLIENT2, TLS_SERVER, 54100, 443)
+    tls.seq["c"] = 1001
+    tls.send("s", SYN | ACK)
+    tls.send("c", ACK)
+    tls.send("c", PSH | ACK, client_hello("tls.example.org"))
+    tls.send("s", ACK)
+    tls.send("c", FIN | ACK)
+    tls.send("s", FIN | ACK)
+    tls.send("c", ACK)
+    capture.write("tls-server-first.pcap")
+
+
 def make_scan_vertical():
     capture = Capture(6)
     for i in range(60):
@@ -353,6 +387,8 @@ if __name__ == "__main__":
     make_http()
     make_mdns()
     make_tls()
+    make_http_server_first()
+    make_tls_server_first()
     make_scan_vertical()
     make_scan_horizontal()
     make_ecn()

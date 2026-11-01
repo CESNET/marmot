@@ -189,7 +189,7 @@ TEST_CASE("a routed request gives no observation to the next hop", "[enrichment]
 
 TEST_CASE("a user agent is an observation of the client that sent it", "[enrichment]") {
     TwoDevices env;
-    FlowRecord flow = tcpFlow(0, 0);
+    FlowRecord flow = tcpFlow(kSynSize, 0);
     flow.http_agent = "Microsoft NCSI";
     FlowRecord other = flow;
     other.http_agent = "curl/8.5.0";
@@ -205,6 +205,20 @@ TEST_CASE("a user agent is an observation of the client that sent it", "[enrichm
     CHECK(client->unmatched == 1);
     CHECK(osOf(env, 11, OsSource::kHttp) == nullptr);
     CHECK(env.scenario.core->inventory.device(mac(99)) == nullptr);
+}
+
+TEST_CASE("a user agent of a record that does not start with the client SYN is no observation",
+          "[enrichment]") {
+    TwoDevices env;
+    // The record starts at the server, so its source is not the client that sent the agent.
+    FlowRecord flow = tcpFlow(0, kSynAck);
+    flow.http_agent = "Microsoft NCSI";
+    FlowRecord udp = tcpFlow(kSynSize, 0);
+    udp.protocol = kUdp;
+    udp.http_agent = "Microsoft NCSI";
+    enrichInventory(env.scenario.core->inventory, std::vector{flow, udp});
+    CHECK(osOf(env, 12, OsSource::kHttp) == nullptr);
+    CHECK(osOf(env, 11, OsSource::kHttp) == nullptr);
 }
 
 TEST_CASE("a routed connection gives no banner observation to the next hop", "[enrichment]") {

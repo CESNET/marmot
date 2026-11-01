@@ -83,6 +83,10 @@ struct FlowObservation {
 
 /// Returns the observations that @p flow gives, in the order of the sources: the SYN and the user
 /// agent of the client (the source of the flow) and the banner of the server (the destination).
+/// The user agent counts only for a record that starts with the SYN of the client (see
+/// sourceIsClient()), because a record that starts at the server would credit it to the server.
+/// So the later requests of a keep-alive connection, whose records ipfixprobe reinserts without
+/// the SYN, give no agent, like a connection that is seen from the middle.
 ///
 /// This is the one place that tells which flows are observations, of which device and with
 /// which rule, for enrichInventory() and the tools. The ownership of the address is not checked

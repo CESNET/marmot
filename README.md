@@ -174,7 +174,11 @@ and the device dialog of LuCI show. They are facts with counts and times, never 
 - Experimental observations of the operating system, from three sources that can disagree: the
   fingerprint of the TCP SYN of the device, the HTTP user agents that it sends and the SSH banner
   of a server. Each has its labels with a count and the first and last time, and the number of
-  observations that matched no label.
+  observations that matched no label. The user agent and the TLS server name are taken only from
+  a record that starts with the SYN of the client. So a connection that the capture saw from the
+  middle gives neither, and a connection with several HTTP requests gives an agent only for the
+  first one (ipfixprobe starts a new record without the SYN for each further request), though
+  the traffic is counted.
 - The models that a device announces over DNS-SD, such as an AirPlay model or a printer type.
 - Statistics of the last 24 hours for up to 64 devices: the traffic that it sent and received
   inside and outside the monitored networks, and the peers and services with the most traffic. They

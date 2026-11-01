@@ -37,7 +37,7 @@ int64_t hourOf(TimePoint time) {
 
 /// Returns the service that @p flow shows its source using, if it shows who started it.
 std::optional<ServiceKey> serviceOf(const FlowRecord& flow) {
-    if (flow.protocol == kTcp && flow.tcp_syn_size > 0) {
+    if (sourceIsClient(flow)) {
         return ServiceKey{.protocol = kTcp, .port = flow.dst_port};
     }
     if (flow.protocol == kUdp && flow.src_port >= kFirstHighPort &&
@@ -161,8 +161,9 @@ void FlowStats::count(const MacAddr& mac, const FlowRecord& flow, bool source, b
     if (const std::optional<ServiceKey> service = source ? serviceOf(flow) : std::nullopt) {
         track(bucket.services, *service, sent, received);
     }
-    // The server name tells what the source talks to, so only the source side has it.
-    if (!source || flow.tls_sni.empty()) {
+    // The server name tells what the client talks to, so only the client side has it, and only a
+    // flow that starts with the SYN proves who the client is.
+    if (!source || flow.tls_sni.empty() || !sourceIsClient(flow)) {
         return;
     }
     auto named = std::ranges::find(device.names, peer, &PeerNames::ip);

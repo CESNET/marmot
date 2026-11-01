@@ -65,6 +65,10 @@ struct Counted {
 /// example when the active timeout runs out or for each HTTP request, so a record is not a
 /// connection and nothing here counts connections.
 ///
+/// The server name of a TLS handshake is attached to the peer only for a flow that starts with
+/// the SYN of the client (see sourceIsClient()). A record of a connection that is seen from the
+/// middle gives no name, but its traffic is counted.
+///
 /// A service is a role heuristic on ports and not a detection of the protocol: it is the
 /// destination of a TCP flow that starts with a SYN, or of a UDP flow from a port of 1024 or more
 /// to one below 1024, and always seen from the side that started the flow.

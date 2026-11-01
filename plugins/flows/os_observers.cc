@@ -104,9 +104,7 @@ uint8_t ttlBucket(uint8_t ttl) {
 
 }  // namespace
 
-bool isTcpSynObservation(const FlowRecord& flow) {
-    return flow.protocol == kTcp && flow.tcp_syn_size > 0 && flow.ip_ttl > 0;
-}
+bool isTcpSynObservation(const FlowRecord& flow) { return sourceIsClient(flow) && flow.ip_ttl > 0; }
 
 std::optional<std::string_view> tcpSynLabel(const FlowRecord& flow) {
     const uint8_t ttl = ttlBucket(flow.ip_ttl);
@@ -136,7 +134,7 @@ std::vector<FlowObservation> observationsOf(const FlowRecord& flow) {
                                         .source = OsSource::kTcp,
                                         .label = tcpSynLabel(flow)});
     }
-    if (!flow.http_agent.empty()) {
+    if (sourceIsClient(flow) && !flow.http_agent.empty()) {
         found.push_back(FlowObservation{.mac = flow.src_mac,
                                         .address = flow.src_ip,
                                         .source = OsSource::kHttp,

@@ -158,5 +158,18 @@ TEST_CASE("a flow gives an observation for each source, of the device that it is
     CHECK(observationsOf(FlowRecord{}).empty());
 }
 
+TEST_CASE("a user agent is an observation only of a record that starts with a client SYN", "[os]") {
+    FlowRecord flow = syn(false, 64, 60);
+    flow.http_agent = "curl/8.5.0";
+    CHECK(observationsOf(flow).size() == 2);
+
+    // A record that starts at the server would credit the agent of the client to the server.
+    flow.tcp_syn_size = 0;
+    CHECK(observationsOf(flow).empty());
+    flow.tcp_syn_size = 60;
+    flow.protocol = kUdp;
+    CHECK(observationsOf(flow).empty());
+}
+
 }  // namespace
 }  // namespace marmot::flows

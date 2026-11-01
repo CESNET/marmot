@@ -15,9 +15,10 @@ namespace marmot::flows {
 /// Flows are no proof of presence, so nothing else is reported besides the EXPERIMENTAL
 /// observations of the operating system: the SYN of a TCP client (see tcpSynLabel()) and the user
 /// agent of an HTTP client (see httpAgentLabel()), both for the source, and the banner of an SSH
-/// server (see sshBannerLabel()), for the destination. Each flow record is one observation, so an
-/// HTTP connection with several requests gives several, and an SSH server gives one for each
-/// connection. The Inventory ignores unknown devices and cuts the texts to its limits.
+/// server (see sshBannerLabel()), for the destination. Each flow record is one observation. An HTTP
+/// connection gives one, from its first request, because ipfixprobe reinserts the record for each
+/// further request without the SYN. An SSH server gives one for each connection. The Inventory
+/// ignores unknown devices and cuts the texts to its limits.
 ///
 /// A routed flow carries the MAC of the next hop with the address of a remote host. So a MAC
 /// counts for a side of a flow only when it owns the address of that side (see owns()): the

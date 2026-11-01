@@ -99,6 +99,16 @@ struct FlowRecord {
     std::vector<MdnsText> mdns_texts;
 };
 
+/// Returns whether @p flow proves that its source is the client of a TCP connection.
+///
+/// That is the case when it starts with a client SYN (see serverIsDestination()). A record that
+/// starts elsewhere, for example a capture that began late or the next record of a connection that
+/// ipfixprobe split, may start at the server, so what only a client sends (the user agent and the
+/// server name) is not taken from it.
+inline bool sourceIsClient(const FlowRecord& flow) {
+    return flow.protocol == kTcp && flow.tcp_syn_size > 0;
+}
+
 /// The fields of a UniRec format that a flow is read from.
 struct FlowLayout {
     /// Resolves the fields in @p format, or returns why a required one is missing or wrong.

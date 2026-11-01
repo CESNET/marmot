@@ -19,10 +19,12 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "core/address.h"
+#include "core/clock.h"
 #include "core/inventory_types.h"
 #include "flows/enrichment.h"
 #include "flows/flow_capture.h"
 #include "flows/flow_record.h"
+#include "flows/flow_stats.h"
 #include "flows/scan_detector.h"
 #include "flows/test_producer.h"
 #include "tests/scenarios/scenario.h"
@@ -103,6 +105,7 @@ struct Devices {
                                                           {0x50, "192.168.1.50"},
                                                           {0x51, "192.168.1.51"},
                                                           {0x52, "192.168.1.52"},
+                                                          {0x60, "192.168.1.60"},
                                                           {0x70, "192.168.1.70"}}) {
             scenario.core->inventory.neighborSeen(deviceMac(last), ip(address), "br-lan");
         }
@@ -248,6 +251,39 @@ TEST_CASE("a TLS client hello gives the server name", "[replay]") {
     const auto flows = replay("tls.pcap");
     REQUIRE(flows.size() == 1);
     CHECK(flows[0].tls_sni == "tls.example.org");
+}
+
+TEST_CASE("a user agent of a connection seen from the answer on is no observation", "[replay]") {
+    const auto flows = replay("http-server-first.pcap");
+    REQUIRE(flows.size() == 1);
+    // The server is the source, and the agent of the client may still be in the record.
+    CHECK(flows[0].src_mac == deviceMac(0x40));
+    CHECK(flows[0].tcp_syn_size == 0);
+
+    Devices env;
+    env.enrich(flows);
+    CHECK_FALSE(env.device(0x40).os[static_cast<size_t>(OsSource::kHttp)].has_value());
+    CHECK_FALSE(env.device(0x11).os[static_cast<size_t>(OsSource::kHttp)].has_value());
+}
+
+TEST_CASE("a server name of a connection seen from the answer on names no peer", "[replay]") {
+    const auto flows = replay("tls-server-first.pcap");
+    REQUIRE(flows.size() == 1);
+    CHECK(flows[0].src_mac == deviceMac(0x60));
+    CHECK(flows[0].tcp_syn_size == 0);
+
+    Devices env;
+    FlowStats stats;
+    const TimePoint now = env.scenario.clock.monotonicNow();
+    stats.add(env.scenario.core->inventory, flows, now);
+    // The traffic is counted for both devices, and neither has a name for its peer.
+    for (const uint8_t last : std::array<uint8_t, 2>{0x11, 0x60}) {
+        const auto found = stats.summary(deviceMac(last), now);
+        REQUIRE(found.has_value());
+        const FlowStats::Summary summary = found.value_or(FlowStats::Summary{});
+        REQUIRE(summary.peers.size() == 1);
+        CHECK(summary.peers[0].names.empty());
+    }
 }
 
 TEST_CASE("a client SYN with the ECN flags still gives the server its service", "[replay]") {

@@ -85,8 +85,13 @@ if(MARMOT_BUILD_TESTS)
     # The replay test runs the ipfixprobe of the host on the PCAP files, it is left out without one.
     find_program(MARMOT_IPFIXPROBE ipfixprobe)
     if(MARMOT_IPFIXPROBE)
-        target_sources(marmot_flows_host_test PRIVATE flow_replay_test.cc)
+        target_sources(marmot_flows_host_test PRIVATE flow_capture.cc flow_replay_test.cc)
+        # The tool that prints the observations of a capture, which the replay test runs once.
+        add_executable(flows_observe tools/flows_observe.cc flow_capture.cc)
+        target_link_libraries(flows_observe PRIVATE marmot_flows marmot_core)
+        add_dependencies(marmot_flows_host_test flows_observe)
         target_compile_definitions(marmot_flows_host_test PRIVATE
+            MARMOT_FLOWS_OBSERVE="$<TARGET_FILE:flows_observe>"
             MARMOT_IPFIXPROBE="${MARMOT_IPFIXPROBE}"
             MARMOT_PCAP_DIR="${CMAKE_CURRENT_SOURCE_DIR}/pcap"
             MARMOT_DNSSD_TXT="${CMAKE_CURRENT_SOURCE_DIR}/files/usr/share/marmot/dnssd-txt.conf")

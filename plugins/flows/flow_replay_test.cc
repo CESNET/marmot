@@ -3,12 +3,15 @@
 
 #include <fcntl.h>
 #include <spawn.h>
+#include <stdio.h>  // NOLINT(modernize-deprecated-headers): popen is not in <cstdio>.
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <string>
 #include <utility>
 #include <vector>
@@ -18,10 +21,10 @@
 #include "core/address.h"
 #include "core/inventory_types.h"
 #include "flows/enrichment.h"
+#include "flows/flow_capture.h"
 #include "flows/flow_record.h"
 #include "flows/scan_detector.h"
 #include "flows/test_producer.h"
-#include "flows/unirec.h"
 #include "tests/scenarios/scenario.h"
 
 namespace marmot::flows {
@@ -78,28 +81,9 @@ std::vector<FlowRecord> replay(const std::string& name) {
     const ScopedDir dir;
     const std::string out = dir.file("flows.trap");
     REQUIRE(runIpfixprobe(std::string(MARMOT_PCAP_DIR) + "/" + name, out));
-    auto reader = TrapReader::create("f:" + out, std::chrono::milliseconds{200});
-    REQUIRE(reader.has_value());
-    std::vector<FlowRecord> flows;
-    std::vector<FlowLayout> layouts;
-    for (;;) {
-        const Received got = (*reader)->recv();
-        if (got.status == Received::Status::kEnd) {
-            break;
-        }
-        REQUIRE(got.status == Received::Status::kRecord);
-        if (got.format) {
-            auto created = FlowLayout::create(*got.format);
-            REQUIRE(created.has_value());
-            layouts.clear();
-            layouts.push_back(std::move(*created));
-        }
-        REQUIRE(layouts.size() == 1);
-        const auto flow = decodeFlow(layouts[0], got.record);
-        REQUIRE(flow.has_value());
-        flows.push_back(*flow);
-    }
-    return flows;
+    auto flows = readFlows("f:" + out, std::chrono::milliseconds{200});
+    REQUIRE(flows.has_value());
+    return std::move(*flows);
 }
 
 /// A scenario whose Inventory knows the devices of the captures.
@@ -309,6 +293,27 @@ TEST_CASE("a port that many outside hosts do not answer is a horizontal scan", "
     CHECK(findings[0].port == 23);
     CHECK(findings[0].inside == false);
     CHECK(findings[0].count == 30);
+}
+
+TEST_CASE("the observe tool prints the observations of a capture", "[replay]") {
+    const ScopedDir dir;
+    const std::string out = dir.file("flows.trap");
+    REQUIRE(runIpfixprobe(std::string(MARMOT_PCAP_DIR) + "/ssh.pcap", out));
+
+    FILE* pipe = popen((std::string(MARMOT_FLOWS_OBSERVE) + " f:" + out).c_str(), "r");
+    REQUIRE(pipe != nullptr);
+    std::string text;
+    std::array<char, 256> buffer{};
+    while (fgets(buffer.data(), static_cast<int>(buffer.size()), pipe) != nullptr) {
+        text += buffer.data();
+    }
+    CHECK(pclose(pipe) == 0);
+
+    // The client of the capture sent a SYN of a Linux, the server a Debian banner.
+    CHECK(text.find("{\"mac\": \"02:00:00:00:00:10\", \"source\": \"tcp\", \"labels\": "
+                    "{\"linux_android_like\": 1}, \"unmatched\": 0}") != std::string::npos);
+    CHECK(text.find("{\"mac\": \"02:00:00:00:00:20\", \"source\": \"ssh\", \"labels\": "
+                    "{\"debian\": 1}, \"unmatched\": 0}") != std::string::npos);
 }
 
 TEST_CASE("a unicast mDNS exchange names nobody", "[replay]") {

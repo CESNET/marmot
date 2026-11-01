@@ -2,7 +2,10 @@
 
 #include <optional>
 #include <string_view>
+#include <vector>
 
+#include "core/address.h"
+#include "core/inventory_types.h"
 #include "flows/flow_record.h"
 
 namespace marmot::flows {
@@ -69,5 +72,21 @@ std::optional<std::string_view> httpAgentLabel(std::string_view agent);
 /// plain `SSH-2.0-OpenSSH_9.6` matches nothing. A distribution adds its name to the banner of its
 /// own OpenSSH package only.
 std::optional<std::string_view> sshBannerLabel(std::string_view banner);
+
+/// One observation about the operating system of a device that a flow record gives.
+struct FlowObservation {
+    MacAddr mac;                            ///< The device that is observed.
+    IpAddr address;                         ///< Its address in the flow, which @p mac has to own.
+    OsSource source;                        ///< What made the observation.
+    std::optional<std::string_view> label;  ///< What it matched, std::nullopt if nothing.
+};
+
+/// Returns the observations that @p flow gives, in the order of the sources: the SYN and the user
+/// agent of the client (the source of the flow) and the banner of the server (the destination).
+///
+/// This is the one place that tells which flows are observations, of which device and with
+/// which rule, for enrichInventory() and the tools. The ownership of the address is not checked
+/// here, because that needs an Inventory.
+std::vector<FlowObservation> observationsOf(const FlowRecord& flow);
 
 }  // namespace marmot::flows

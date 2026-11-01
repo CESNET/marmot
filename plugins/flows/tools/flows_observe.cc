@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "core/address.h"
+#include "core/inventory_types.h"
 #include "flows/flow_capture.h"
 #include "flows/flow_record.h"
 #include "flows/os_observers.h"
@@ -28,7 +29,7 @@ constexpr std::string_view kUsage =
     "Prints one JSON object per line: the labels of each source (tcp, http, ssh) that the\n"
     "observers of the flows module give to a device, with their counts and the number of\n"
     "observations that matched no label, and the models that a device announced over DNS-SD.\n"
-    "The rules and the device that is observed are those of enrichInventory(). There is no\n"
+    "The observations are those of enrichInventory(), made by the same function. There is no\n"
     "Inventory here, so the check that a device owns its address is not made.\n";
 
 /// What one source observed about one device.
@@ -53,15 +54,17 @@ std::string jsonString(std::string_view text) {
 /// The observations of the devices, by MAC address and source.
 using Observations = std::map<std::pair<std::string, std::string>, Counts>;
 
-/// Counts one observation for @p mac and @p source, with @p label or without.
-void observe(Observations& found, const MacAddr& mac, std::string_view source,
-             std::optional<std::string_view> label) {
-    Counts& counts = found[{mac.toString(), std::string(source)}];
-    if (label) {
-        ++counts.labels[std::string(*label)];
-    } else {
-        ++counts.unmatched;
+/// Returns the name of @p source in the output.
+std::string_view sourceName(OsSource source) {
+    switch (source) {
+        case OsSource::kTcp:
+            return "tcp";
+        case OsSource::kHttp:
+            return "http";
+        case OsSource::kSsh:
+            return "ssh";
     }
+    return "";
 }
 
 /// The models of the devices, by MAC address.
@@ -70,14 +73,14 @@ using Models = std::map<std::string, std::vector<MdnsText>>;
 /// Collects what the observers of enrichInventory() make of @p flows.
 void collect(const std::vector<FlowRecord>& flows, Observations& found, Models& models) {
     for (const FlowRecord& flow : flows) {
-        if (isTcpSynObservation(flow)) {
-            observe(found, flow.src_mac, "tcp", tcpSynLabel(flow));
-        }
-        if (!flow.http_agent.empty()) {
-            observe(found, flow.src_mac, "http", httpAgentLabel(flow.http_agent));
-        }
-        if (!flow.server_banner.empty()) {
-            observe(found, flow.dst_mac, "ssh", sshBannerLabel(flow.server_banner));
+        for (const FlowObservation& observation : observationsOf(flow)) {
+            Counts& counts =
+                found[{observation.mac.toString(), std::string(sourceName(observation.source))}];
+            if (observation.label) {
+                ++counts.labels[std::string(*observation.label)];
+            } else {
+                ++counts.unmatched;
+            }
         }
         for (const MdnsText& text : flow.mdns_texts) {
             std::vector<MdnsText>& list = models[flow.src_mac.toString()];

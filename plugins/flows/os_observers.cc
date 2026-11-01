@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <optional>
 #include <string_view>
+#include <vector>
 
 #include "core/inventory_types.h"
 #include "flows/flow_record.h"
@@ -125,6 +126,29 @@ std::optional<std::string_view> httpAgentLabel(std::string_view agent) {
 
 std::optional<std::string_view> sshBannerLabel(std::string_view banner) {
     return firstLabel(kBannerRules, banner);
+}
+
+std::vector<FlowObservation> observationsOf(const FlowRecord& flow) {
+    std::vector<FlowObservation> found;
+    if (isTcpSynObservation(flow)) {
+        found.push_back(FlowObservation{.mac = flow.src_mac,
+                                        .address = flow.src_ip,
+                                        .source = OsSource::kTcp,
+                                        .label = tcpSynLabel(flow)});
+    }
+    if (!flow.http_agent.empty()) {
+        found.push_back(FlowObservation{.mac = flow.src_mac,
+                                        .address = flow.src_ip,
+                                        .source = OsSource::kHttp,
+                                        .label = httpAgentLabel(flow.http_agent)});
+    }
+    if (!flow.server_banner.empty()) {
+        found.push_back(FlowObservation{.mac = flow.dst_mac,
+                                        .address = flow.dst_ip,
+                                        .source = OsSource::kSsh,
+                                        .label = sshBannerLabel(flow.server_banner)});
+    }
+    return found;
 }
 
 }  // namespace marmot::flows

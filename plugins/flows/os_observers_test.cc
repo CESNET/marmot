@@ -3,14 +3,20 @@
 #include <cstdint>
 #include <optional>
 #include <string_view>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include "core/address.h"
+#include "core/inventory_types.h"
 #include "flows/flow_record.h"
+#include "flows/test_inventory.h"
 
 namespace marmot::flows {
 namespace {
+
+using test::address;
+using test::deviceMac;
 
 /// Returns a TCP flow that starts with a SYN of @p size bytes, with the TTL @p ttl.
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the TTL and the size.
@@ -125,6 +131,31 @@ TEST_CASE("an SSH banner without a distribution matches nothing", "[os]") {
     CHECK_FALSE(sshBannerLabel("SSH-2.0-OpenSSH_9.6").has_value());
     CHECK_FALSE(sshBannerLabel("SSH-2.0-Dropbear").has_value());
     CHECK_FALSE(sshBannerLabel("").has_value());
+}
+
+TEST_CASE("a flow gives an observation for each source, of the device that it is about", "[os]") {
+    FlowRecord flow = syn(false, 64, 60);
+    flow.src_mac = deviceMac(10);
+    flow.dst_mac = deviceMac(20);
+    flow.dst_ip = address("192.168.1.20");
+    flow.http_agent = "curl/8.5.0";
+    flow.server_banner = "SSH-2.0-OpenSSH_10.0p2 Debian-7";
+
+    const std::vector<FlowObservation> found = observationsOf(flow);
+    REQUIRE(found.size() == 3);
+    // The SYN and the agent are about the client, the banner about the server.
+    CHECK(found[0].source == OsSource::kTcp);
+    CHECK(found[0].mac == deviceMac(10));
+    CHECK(found[0].address == flow.src_ip);
+    CHECK(found[0].label == "linux_android_like");
+    CHECK(found[1].source == OsSource::kHttp);
+    CHECK_FALSE(found[1].label.has_value());
+    CHECK(found[2].source == OsSource::kSsh);
+    CHECK(found[2].mac == deviceMac(20));
+    CHECK(found[2].address == flow.dst_ip);
+    CHECK(found[2].label == "debian");
+
+    CHECK(observationsOf(FlowRecord{}).empty());
 }
 
 }  // namespace

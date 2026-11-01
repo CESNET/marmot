@@ -15,9 +15,8 @@
 #include "core/address.h"
 #include "core/clock.h"
 #include "core/inventory.h"
-#include "core/inventory_types.h"
-#include "core/subject.h"
 #include "flows/flow_record.h"
+#include "flows/locality.h"
 #include "flows/ownership.h"
 
 namespace marmot::flows {
@@ -34,11 +33,6 @@ constexpr Duration kIdleBeforeReplace = std::chrono::hours{1};
 int64_t hourOf(TimePoint time) {
     return std::chrono::duration_cast<std::chrono::seconds>(time.time_since_epoch()).count() /
            kSecondsPerHour;
-}
-
-/// Tells whether @p ip is link-local, 169.254.0.0/16 or fe80::/10.
-bool linkLocal(const IpAddr& ip) {
-    return ip.isLinkLocalV6() || (!ip.v6 && ip.bytes[0] == 169 && ip.bytes[1] == 254);
 }
 
 /// Returns the service that @p flow shows its source using, if it shows who started it.
@@ -111,27 +105,17 @@ std::vector<Row> top(const std::map<Key, Row>& merged, size_t count) {
 
 void FlowStats::add(const Inventory& inventory, std::span<const FlowRecord> flows, TimePoint now) {
     // The prefixes are the same for all the records of a slice.
-    std::vector<IpPrefix> prefixes;
-    for (const NetworkName& network : inventory.monitoredNetworks()) {
-        if (const Interface* interface = inventory.interfaces().find(network.name)) {
-            prefixes.insert(prefixes.end(), interface->prefixes.begin(), interface->prefixes.end());
-        }
-    }
-    const auto inside = [&](const IpAddr& peer) {
-        return linkLocal(peer) || std::ranges::any_of(prefixes, [&](const IpPrefix& prefix) {
-                   return prefix.contains(peer);
-               });
-    };
+    const Locality locality(inventory);
     for (const FlowRecord& flow : flows) {
         // The I/G bit: broadcast and multicast.
         if ((flow.dst_mac.bytes[0] & 0x01U) != 0) {
             continue;
         }
         if (owns(inventory, flow.src_mac, flow.src_ip)) {
-            count(flow.src_mac, flow, true, inside(flow.dst_ip), now);
+            count(flow.src_mac, flow, true, locality.inside(flow.dst_ip), now);
         }
         if (owns(inventory, flow.dst_mac, flow.dst_ip)) {
-            count(flow.dst_mac, flow, false, inside(flow.src_ip), now);
+            count(flow.dst_mac, flow, false, locality.inside(flow.src_ip), now);
         }
     }
 }

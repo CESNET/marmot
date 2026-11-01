@@ -13,6 +13,7 @@ add_library(marmot_flows STATIC
     flow_record.cc
     flow_stats.cc
     flows_module.cc
+    locality.cc
     os_observers.cc
     unirec.cc
 )

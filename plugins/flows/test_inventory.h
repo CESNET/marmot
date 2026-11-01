@@ -45,7 +45,7 @@ struct BareInventory {
                            .members = {}});
     }
 
-    /// Lets the Inventory know the device @p last, which owns 192.168.1.<last>.
+    /// Lets the Inventory know the device @p last, which owns `192.168.1.<last>`.
     void addDevice(uint8_t last) {
         inventory.neighborSeen(deviceMac(last), address("192.168.1." + std::to_string(last)),
                                "br-lan");

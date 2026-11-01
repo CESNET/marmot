@@ -9,8 +9,9 @@ only. Every file starts one second after the previous one, the checksums are cor
   ssh-syn-retransmitted.pcap
                          an SSH connection that is seen from the answer of the server on, with
                          a retransmitted SYN of the client, which gives no service
-  http.pcap              an open port 80 and a refused port
+  http.pcap              an open port 80 with a user agent and a refused port
   mdns.pcap              mDNS responses to the group over IPv4 and IPv6 and a unicast exchange
+  tls.pcap               the start of a TLS connection with a server name
 """
 
 import os
@@ -28,6 +29,7 @@ REFUSING = ("02:00:00:00:00:41", "192.168.1.41")
 PRINTER = ("02:00:00:00:00:30", "192.168.1.30")
 PRINTER_V6 = "fe80::30"
 QUERIER = ("02:00:00:00:00:50", "192.168.1.50")
+TLS_SERVER = ("02:00:00:00:00:60", "192.168.1.60")
 
 SYN, FIN, RST, PSH, ACK = 0x02, 0x01, 0x04, 0x08, 0x10
 START = 1700000000
@@ -199,7 +201,7 @@ def make_http():
     web.send("c", SYN)
     web.send("s", SYN | ACK)
     web.send("c", ACK)
-    web.send("c", PSH | ACK, b"GET / HTTP/1.1\r\nHost: 192.168.1.40\r\n\r\n")
+    web.send("c", PSH | ACK, b"GET / HTTP/1.1\r\nHost: 192.168.1.40\r\nUser-Agent: marmot-test/1.0\r\n\r\n")
     web.send("s", PSH | ACK, b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
     web.send("c", FIN | ACK)
     web.send("s", FIN | ACK)
@@ -208,6 +210,33 @@ def make_http():
     refused.send("c", SYN)
     refused.send("s", RST | ACK)
     capture.write("http.pcap")
+
+
+def client_hello(server_name):
+    """Returns a TLS 1.2 ClientHello record that asks for @p server_name."""
+    name = server_name.encode()
+    entry = struct.pack("!BH", 0, len(name)) + name
+    sni = struct.pack("!H", len(entry)) + entry
+    extensions = struct.pack("!HH", 0, len(sni)) + sni
+    body = struct.pack("!H", 0x0303) + bytes(range(32)) + b"\0"
+    body += struct.pack("!HH", 2, 0x1301) + b"\x01\x00"
+    body += struct.pack("!H", len(extensions)) + extensions
+    handshake = b"\x01" + len(body).to_bytes(3, "big") + body
+    return b"\x16\x03\x01" + struct.pack("!H", len(handshake)) + handshake
+
+
+def make_tls():
+    capture = Capture(5)
+    tls = Connection(capture, CLIENT, TLS_SERVER, 54000, 443)
+    tls.send("c", SYN)
+    tls.send("s", SYN | ACK)
+    tls.send("c", ACK)
+    tls.send("c", PSH | ACK, client_hello("tls.example.org"))
+    tls.send("s", ACK)
+    tls.send("c", FIN | ACK)
+    tls.send("s", FIN | ACK)
+    tls.send("c", ACK)
+    capture.write("tls.pcap")
 
 
 def dns_name(name):
@@ -277,3 +306,4 @@ if __name__ == "__main__":
     make_ssh_syn_retransmitted()
     make_http()
     make_mdns()
+    make_tls()

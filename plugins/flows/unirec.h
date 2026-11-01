@@ -27,6 +27,7 @@ enum class UrType : uint8_t {
     kBytes,   ///< Variable length bytes.
     kUint8,   ///< Unsigned 8 bits.
     kUint16,  ///< Unsigned 16 bits.
+    kUint64,  ///< Unsigned 64 bits.
     kIp,      ///< 16 bytes, an IPv4 address is mapped as in libunirec.
     kMac,     ///< 6 bytes.
     kOther,   ///< Any other type.

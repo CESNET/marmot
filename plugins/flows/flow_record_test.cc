@@ -1,9 +1,12 @@
 #include "flows/flow_record.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <fstream>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -23,9 +26,10 @@ using test::TestRecord;
 
 constexpr std::string_view kBasic =
     "ipaddr SRC_IP,ipaddr DST_IP,macaddr SRC_MAC,macaddr DST_MAC,uint16 SRC_PORT,uint16 "
-    "DST_PORT,uint8 PROTOCOL,uint8 TCP_FLAGS_REV";
+    "DST_PORT,uint8 PROTOCOL,uint8 TCP_FLAGS_REV,uint64 BYTES,uint64 BYTES_REV";
 constexpr std::string_view kOptional =
-    ",uint16 TCP_SYN_SIZE,string DNSSD_RESPONSES,bytes IDP_CONTENT_REV";
+    ",uint16 TCP_SYN_SIZE,uint8 IP_TTL,string TLS_SNI,string HTTP_REQUEST_AGENT,string "
+    "DNSSD_RESPONSES,bytes IDP_CONTENT_REV";
 constexpr uint16_t kSynSize = 60;  ///< TCP_SYN_SIZE of a flow that starts with a SYN.
 constexpr uint8_t kSynAck = kTcpSyn | kTcpAck;
 constexpr uint8_t kTcp = 6;
@@ -48,6 +52,11 @@ struct Flow {
     uint8_t protocol = kTcp;                              ///< PROTOCOL.
     uint16_t syn_size = 0;                                ///< TCP_SYN_SIZE.
     uint8_t flags_rev = 0;                                ///< TCP_FLAGS_REV.
+    uint64_t bytes = 0;                                   ///< BYTES.
+    uint64_t bytes_rev = 0;                               ///< BYTES_REV.
+    uint8_t ip_ttl = 0;                                   ///< IP_TTL.
+    std::string tls_sni;                                  ///< TLS_SNI.
+    std::string http_agent;                               ///< HTTP_REQUEST_AGENT.
     std::string dnssd;                                    ///< DNSSD_RESPONSES.
     std::string idp_rev;                                  ///< IDP_CONTENT_REV.
 };
@@ -72,8 +81,19 @@ TestRecord recordOf(const FlowLayout& layout, const Flow& flow) {
     record.setNumber<uint16_t>(layout.dst_port, flow.dst_port);
     record.setNumber<uint8_t>(layout.protocol, flow.protocol);
     record.setNumber<uint8_t>(layout.tcp_flags_rev, flow.flags_rev);
+    record.setNumber<uint64_t>(layout.bytes, flow.bytes);
+    record.setNumber<uint64_t>(layout.bytes_rev, flow.bytes_rev);
     if (layout.syn_size) {
         record.setNumber<uint16_t>(*layout.syn_size, flow.syn_size);
+    }
+    if (layout.ip_ttl) {
+        record.setNumber<uint8_t>(*layout.ip_ttl, flow.ip_ttl);
+    }
+    if (layout.tls_sni) {
+        record.setVariable(*layout.tls_sni, flow.tls_sni);
+    }
+    if (layout.http_agent) {
+        record.setVariable(*layout.http_agent, flow.http_agent);
     }
     if (layout.dnssd) {
         record.setVariable(layout.dnssd.value_or(Field{}), flow.dnssd);
@@ -120,6 +140,9 @@ TEST_CASE("the basic fields are decoded, for IPv4 and IPv6", "[flow]") {
     Flow flow;
     flow.syn_size = kSynSize;
     flow.flags_rev = kSynAck;
+    flow.bytes = 0x1122334455667788;
+    flow.bytes_rev = 77;
+    flow.ip_ttl = 64;
     FlowRecord record = decoded(layout, flow);
     CHECK(record.src_ip == IpAddr::parse("192.168.1.10"));
     CHECK(record.dst_ip == IpAddr::parse("192.168.1.20"));
@@ -130,8 +153,14 @@ TEST_CASE("the basic fields are decoded, for IPv4 and IPv6", "[flow]") {
     CHECK(record.protocol == kTcp);
     CHECK(record.tcp_syn_size == kSynSize);
     CHECK(record.tcp_flags_rev == kSynAck);
+    CHECK(record.bytes == 0x1122334455667788);
+    CHECK(record.bytes_rev == 77);
+    CHECK(record.ip_ttl == 64);
     CHECK(record.server_banner.empty());
+    CHECK(record.tls_sni.empty());
+    CHECK(record.http_agent.empty());
     CHECK(record.mdns_names.empty());
+    CHECK(record.mdns_texts.empty());
 
     const auto six = IpAddr::parse("fe80::1234:5678");
     const auto other = IpAddr::parse("2001:db8::1");
@@ -280,10 +309,128 @@ TEST_CASE("malformed DNS-SD text gives no name or only the complete entries", "[
     CHECK(decoded(layout, flow).mdns_names == std::vector<std::string>{"ok"});
 }
 
+TEST_CASE("the TLS server name and the user agent are kept if they are printable", "[flow]") {
+    const FlowLayout layout = layoutOf(std::string(kBasic) + std::string(kOptional));
+    Flow flow;
+    flow.tls_sni = "example.org";
+    flow.http_agent = "Mozilla/5.0 (X11; Linux x86_64)";
+    FlowRecord record = decoded(layout, flow);
+    CHECK(record.tls_sni == "example.org");
+    CHECK(record.http_agent == "Mozilla/5.0 (X11; Linux x86_64)");
+
+    // A control byte, a byte above US-ASCII and the DEL byte drop the whole value.
+    for (const std::string bad : {"a\x1b"
+                                  "b",
+                                  "caf\xc3\xa9", "a\x7f"}) {
+        flow.tls_sni = bad;
+        flow.http_agent = bad;
+        record = decoded(layout, flow);
+        CHECK(record.tls_sni.empty());
+        CHECK(record.http_agent.empty());
+    }
+
+    // They are cut to their limits.
+    // A server name loses its beginning, which keeps the registrable domain.
+    flow.tls_sni = std::string(500, 'a') + ".example.org";
+    flow.http_agent = std::string(500, 'b');
+    record = decoded(layout, flow);
+    CHECK(record.tls_sni == std::string(kMaxTextBytes - 12, 'a') + ".example.org");
+    CHECK(record.http_agent == std::string(kMaxBannerBytes, 'b'));
+}
+
+#ifdef MARMOT_DNSSD_TXT
+TEST_CASE("the whitelist of the profile is the table of the parser", "[flow]") {
+    std::ifstream file(MARMOT_DNSSD_TXT);
+    REQUIRE(file.is_open());
+    std::set<std::pair<std::string, std::string>> listed;
+    std::string line;
+    while (std::getline(file, line)) {
+        // A line is the service followed by its keys, separated by commas.
+        std::vector<std::string> parts;
+        for (size_t begin = 0; begin <= line.size();) {
+            const size_t end = std::min(line.find(',', begin), line.size());
+            parts.push_back(line.substr(begin, end - begin));
+            begin = end + 1;
+        }
+        REQUIRE(parts.size() >= 2);
+        for (size_t i = 1; i < parts.size(); ++i) {
+            listed.emplace(parts[0], parts[i]);
+        }
+    }
+    std::set<std::pair<std::string, std::string>> parsed;
+    for (const MdnsTextKey& item : kMdnsTextKeys) {
+        parsed.emplace(std::string(item.service), std::string(item.key));
+    }
+    CHECK(listed == parsed);
+}
+#endif
+
+TEST_CASE("the model texts of mDNS services are read for the wanted keys", "[flow]") {
+    const FlowLayout layout = layoutOf(std::string(kBasic) + std::string(kOptional));
+    Flow flow;
+    flow.protocol = kUdp;
+    flow.src_port = 5353;
+    flow.dst = v4({224, 0, 0, 251});
+    const auto announce = [](std::string_view instance, std::string_view text) {
+        return std::string(instance) + ";80;host.local;;" + std::string(text) + ";";
+    };
+    flow.dnssd = announce("Living Room._airplay._tcp.local",
+                          "deviceid=AA:BB:cc:dd:ee:ff:model=AppleTV6,2:") +
+                 announce("Brother HL._ipp._tcp.local", "rp=ipp/print:ty=Brother HL-L2350DW:") +
+                 // An entry without a text, and one with a service that is not wanted.
+                 announce("Empty._ipps._tcp.local", "") +
+                 announce("Mac._ssh._tcp.local", "model=MacBookPro") +
+                 // A key that is not wanted for the service, and items that are no pairs.
+                 announce("Mac._device-info._tcp.local", "foo=bar:novalue:model=Mac14,2::") +
+                 // An instance name that holds a dot shifts the service to something else.
+                 announce("my._ipp._tcp.printer._printer._tcp.local.", "ty=Odd:") +
+                 // An underscore label inside the instance name, and a name with no service.
+                 announce("My._Room._ipps._tcp.local.", "ty=Roomy:") +
+                 announce("plain._x", "ty=Never:");
+    const std::vector<MdnsText> expected = {
+        {"_airplay._tcp.local", "model", "AppleTV6,2"},
+        {"_ipp._tcp.local", "ty", "Brother HL-L2350DW"},
+        {"_device-info._tcp.local", "model", "Mac14,2"},
+        {"_ipps._tcp.local", "ty", "Roomy"},
+    };
+    CHECK(decoded(layout, flow).mdns_texts == expected);
+
+    // The same text twice is kept once, and only mDNS announcements are read.
+    flow.dnssd =
+        announce("A._ipp._tcp.local", "ty=X:ty=X:") + announce("B._ipp._tcp.local", "ty=X:");
+    CHECK(decoded(layout, flow).mdns_texts.size() == 1);
+    flow.dst = v4({192, 168, 1, 20});
+    CHECK(decoded(layout, flow).mdns_texts.empty());
+}
+
+TEST_CASE("the model texts are bounded, cut and printable", "[flow]") {
+    const FlowLayout layout = layoutOf(std::string(kBasic) + std::string(kOptional));
+    Flow flow;
+    flow.protocol = kUdp;
+    flow.src_port = 5353;
+    flow.dst = v4({224, 0, 0, 251});
+    flow.dnssd = "A._ipp._tcp.local;1;h.local;;ty=" + std::string(500, 'x') + ":;" +
+                 "B._ipp._tcp.local;1;h.local;;ty=caf\xc3\xa9:;";
+    const FlowRecord record = decoded(layout, flow);
+    REQUIRE(record.mdns_texts.size() == 1);
+    CHECK(record.mdns_texts[0].value == std::string(kMaxTextBytes, 'x'));
+
+    flow.dnssd.clear();
+    for (size_t i = 0; i < kMaxNames + 5; ++i) {
+        flow.dnssd += "A._ipp._tcp.local;1;h.local;;ty=" + std::to_string(i) + ":;";
+    }
+    CHECK(decoded(layout, flow).mdns_texts.size() == kMaxNames);
+
+    // An incomplete entry ends the list, and the complete one before it stays.
+    flow.dnssd = "A._ipp._tcp.local;1;h.local;;ty=x:;B._ipp._tcp.local;1;h.local;;ty=y:";
+    CHECK(decoded(layout, flow).mdns_texts.size() == 1);
+}
+
 TEST_CASE("a format without the optional fields still decodes", "[flow]") {
     const FlowLayout layout = layoutOf(kBasic);
     CHECK(layout.missingOptional() ==
-          std::vector<std::string_view>{"TCP_SYN_SIZE", "DNSSD_RESPONSES", "IDP_CONTENT_REV"});
+          std::vector<std::string_view>{"TCP_SYN_SIZE", "IP_TTL", "TLS_SNI", "HTTP_REQUEST_AGENT",
+                                        "DNSSD_RESPONSES", "IDP_CONTENT_REV"});
     Flow flow;
     flow.flags_rev = kSynAck;
     flow.protocol = kUdp;
@@ -291,13 +438,16 @@ TEST_CASE("a format without the optional fields still decodes", "[flow]") {
     flow.dst = v4({224, 0, 0, 251});
     const FlowRecord record = decoded(layout, flow);
     CHECK(record.src_port == 5353);
+    CHECK(record.ip_ttl == 0);
     CHECK(record.server_banner.empty());
     CHECK(record.mdns_names.empty());
 }
 
 TEST_CASE("a format without TCP_SYN_SIZE learns no server", "[flow]") {
     const FlowLayout layout =
-        layoutOf(std::string(kBasic) + ",string DNSSD_RESPONSES,bytes IDP_CONTENT_REV");
+        layoutOf(std::string(kBasic) +
+                 ",uint8 IP_TTL,string TLS_SNI,string HTTP_REQUEST_AGENT,string "
+                 "DNSSD_RESPONSES,bytes IDP_CONTENT_REV");
     CHECK(layout.missingOptional() == std::vector<std::string_view>{"TCP_SYN_SIZE"});
     Flow flow;
     flow.flags_rev = kSynAck;
@@ -312,8 +462,9 @@ TEST_CASE("extra fields and the full ipfixprobe format are accepted", "[flow]") 
         "uint64 BYTES,uint64 BYTES_REV,uint64 LINK_BIT_FIELD,time TIME_FIRST,time TIME_LAST,"
         "uint32 PACKETS,uint32 PACKETS_REV,ipaddr DST_IP,ipaddr SRC_IP,macaddr DST_MAC,macaddr "
         "SRC_MAC,uint16 DST_PORT,uint16 SRC_PORT,uint8 DIR_BIT_FIELD,uint8 PROTOCOL,uint8 "
-        "TCP_FLAGS,uint8 TCP_FLAGS_REV,uint16 TCP_SYN_SIZE,string DNSSD_QUERIES,string "
-        "DNSSD_RESPONSES,bytes IDP_CONTENT,bytes IDP_CONTENT_REV");
+        "TCP_FLAGS,uint8 TCP_FLAGS_REV,uint8 IP_TTL,uint16 TCP_SYN_SIZE,string TLS_SNI,string "
+        "HTTP_REQUEST_AGENT,string DNSSD_QUERIES,string DNSSD_RESPONSES,bytes IDP_CONTENT,bytes "
+        "IDP_CONTENT_REV");
     CHECK(layout.missingOptional().empty());
     Flow flow;
     flow.syn_size = kSynSize;
@@ -377,6 +528,14 @@ TEST_CASE("a truncated or inconsistent record is malformed", "[flow]") {
     flow.dnssd = entry("a.local");
     record = recordOf(layout, flow);
     record.setHeader(layout.dnssd.value_or(Field{}), 0, 0xffff);
+    CHECK_FALSE(decodeFlow(layout, record.bytes()).has_value());
+
+    // The TLS server name and the user agent lie outside the record.
+    record = good;
+    record.setHeader(layout.tls_sni.value_or(Field{}), 0, 0xffff);
+    CHECK_FALSE(decodeFlow(layout, record.bytes()).has_value());
+    record = good;
+    record.setHeader(layout.http_agent.value_or(Field{}), 0xffff, 1);
     CHECK_FALSE(decodeFlow(layout, record.bytes()).has_value());
 
     // A payload that nothing reads is not checked.

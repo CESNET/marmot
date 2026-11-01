@@ -26,13 +26,13 @@ extern "C" {
 
 namespace marmot::flows::test {
 
-/// The format of the producer: the basic fields of ipfixprobe, TCP_SYN_SIZE, the payload fields
-/// and some that the plugin does not use.
+/// The format of the producer: the basic fields of ipfixprobe, the optional ones that the plugin
+/// reads and some that it does not use.
 inline constexpr const char* kProducerFormat =
-    "uint64 BYTES,time TIME_FIRST,ipaddr SRC_IP,ipaddr DST_IP,macaddr SRC_MAC,macaddr DST_MAC,"
-    "uint16 SRC_PORT,uint16 DST_PORT,uint8 PROTOCOL,uint8 TCP_FLAGS_REV,"
-    "uint16 TCP_SYN_SIZE,string DNSSD_QUERIES,string DNSSD_RESPONSES,bytes IDP_CONTENT,bytes "
-    "IDP_CONTENT_REV";
+    "uint64 BYTES,uint64 BYTES_REV,time TIME_FIRST,ipaddr SRC_IP,ipaddr DST_IP,macaddr SRC_MAC,"
+    "macaddr DST_MAC,uint16 SRC_PORT,uint16 DST_PORT,uint8 PROTOCOL,uint8 TCP_FLAGS_REV,"
+    "uint8 IP_TTL,uint16 TCP_SYN_SIZE,string TLS_SNI,string HTTP_REQUEST_AGENT,"
+    "string DNSSD_QUERIES,string DNSSD_RESPONSES,bytes IDP_CONTENT,bytes IDP_CONTENT_REV";
 
 /// A temporary directory that is removed with its content.
 class ScopedDir {
@@ -85,6 +85,11 @@ struct Sample {
     uint8_t protocol = 6;                         ///< PROTOCOL.
     uint8_t flags_rev = 0;                        ///< TCP_FLAGS_REV.
     uint16_t syn_size = 0;                        ///< TCP_SYN_SIZE.
+    uint64_t bytes = 0;                           ///< BYTES.
+    uint64_t bytes_rev = 0;                       ///< BYTES_REV.
+    uint8_t ip_ttl = 0;                           ///< IP_TTL.
+    std::string tls_sni;                          ///< TLS_SNI.
+    std::string http_agent;                       ///< HTTP_REQUEST_AGENT.
     std::string queries;                          ///< DNSSD_QUERIES.
     std::string responses;                        ///< DNSSD_RESPONSES.
     std::string idp;                              ///< IDP_CONTENT.
@@ -137,6 +142,11 @@ class RecordWriter {
         put("PROTOCOL", &sample.protocol, 1);
         put("TCP_FLAGS_REV", &sample.flags_rev, 1);
         put("TCP_SYN_SIZE", &sample.syn_size, sizeof sample.syn_size);
+        put("BYTES", &sample.bytes, sizeof sample.bytes);
+        put("BYTES_REV", &sample.bytes_rev, sizeof sample.bytes_rev);
+        put("IP_TTL", &sample.ip_ttl, sizeof sample.ip_ttl);
+        putVar("TLS_SNI", sample.tls_sni);
+        putVar("HTTP_REQUEST_AGENT", sample.http_agent);
         putVar("DNSSD_QUERIES", sample.queries);
         putVar("DNSSD_RESPONSES", sample.responses);
         putVar("IDP_CONTENT", sample.idp);
@@ -203,10 +213,10 @@ inline bool produce(const std::string& ifc_spec, const std::vector<Sample>& samp
 /// The format of a producer without the payload fields.
 inline constexpr const char* kPlainFormat =
     "ipaddr SRC_IP,ipaddr DST_IP,macaddr SRC_MAC,macaddr DST_MAC,uint16 SRC_PORT,"
-    "uint16 DST_PORT,uint8 PROTOCOL,uint8 TCP_FLAGS_REV";
+    "uint16 DST_PORT,uint8 PROTOCOL,uint8 TCP_FLAGS_REV,uint64 BYTES,uint64 BYTES_REV";
 
 /// Size of the static part of kPlainFormat.
-inline constexpr size_t kPlainBytes = 16 + 16 + 6 + 6 + 2 + 2 + 1 + 1;
+inline constexpr size_t kPlainBytes = 16 + 16 + 6 + 6 + 2 + 2 + 1 + 1 + 8 + 8;
 
 /// Writes @p count records of @p size zero bytes each in @p format.
 ///

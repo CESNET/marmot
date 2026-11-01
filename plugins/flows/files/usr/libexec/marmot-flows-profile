@@ -14,6 +14,8 @@
 
 profile=marmot
 confdir=/etc/config
+# The services and keys of the DNS-SD text that the dnssd plugin keeps, with the option txt.
+txt_whitelist=/usr/share/marmot/dnssd-txt.conf
 force=0
 
 fail() {
@@ -66,7 +68,7 @@ wanted="ipfixprobe.$profile=profile
 ipfixprobe.$profile.enabled='$enabled'
 ipfixprobe.$profile.output='unirec'
 ipfixprobe.$profile.unirec_ifc='u:marmot-flows'
-ipfixprobe.$profile.plugins='basicplus' 'dnssd' 'idpcontent'"
+ipfixprobe.$profile.plugins='basicplus' 'dnssd;txt=$txt_whitelist' 'http' 'idpcontent' 'tls'"
 # An empty list is not shown by uci.
 if [ $# -gt 0 ]; then
     wanted="$wanted
@@ -88,8 +90,10 @@ set_all() {
         uci_run set "ipfixprobe.$profile.unirec_ifc=u:marmot-flows" &&
         { uci_run -q delete "ipfixprobe.$profile.plugins" || true; } &&
         uci_run add_list "ipfixprobe.$profile.plugins=basicplus" &&
-        uci_run add_list "ipfixprobe.$profile.plugins=dnssd" &&
+        uci_run add_list "ipfixprobe.$profile.plugins=dnssd;txt=$txt_whitelist" &&
+        uci_run add_list "ipfixprobe.$profile.plugins=http" &&
         uci_run add_list "ipfixprobe.$profile.plugins=idpcontent" &&
+        uci_run add_list "ipfixprobe.$profile.plugins=tls" &&
         { uci_run -q delete "ipfixprobe.$profile.interfaces" || true; } &&
         for netdev in "$@"; do
             uci_run add_list "ipfixprobe.$profile.interfaces=$netdev" || return 1

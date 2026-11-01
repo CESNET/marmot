@@ -32,6 +32,8 @@ if(NOT MARMOT_FLOWS_TESTS_ONLY)
 
     # The script that sets up the profile of ipfixprobe, which the module runs.
     install(PROGRAMS files/usr/libexec/marmot-flows-profile DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")
+    # The whitelist of the DNS-SD text that the profile gives to the dnssd plugin.
+    install(FILES files/usr/share/marmot/dnssd-txt.conf DESTINATION "${CMAKE_INSTALL_DATADIR}/marmot")
 endif()
 
 marmot_add_unit_tests(marmot_flows_test
@@ -46,8 +48,10 @@ marmot_add_unit_tests(marmot_flows_test
         marmot_flows
         marmot_core
 )
-
 if(MARMOT_BUILD_TESTS)
+    # The whitelist that the profile gives to ipfixprobe, which the parser has to agree with.
+    target_compile_definitions(marmot_flows_test PRIVATE
+        MARMOT_DNSSD_TXT="${CMAKE_CURRENT_SOURCE_DIR}/files/usr/share/marmot/dnssd-txt.conf")
     add_subdirectory(load_order)
 endif()
 
@@ -76,7 +80,8 @@ if(MARMOT_BUILD_TESTS)
         target_sources(marmot_flows_host_test PRIVATE flow_replay_test.cc)
         target_compile_definitions(marmot_flows_host_test PRIVATE
             MARMOT_IPFIXPROBE="${MARMOT_IPFIXPROBE}"
-            MARMOT_PCAP_DIR="${CMAKE_CURRENT_SOURCE_DIR}/pcap")
+            MARMOT_PCAP_DIR="${CMAKE_CURRENT_SOURCE_DIR}/pcap"
+            MARMOT_DNSSD_TXT="${CMAKE_CURRENT_SOURCE_DIR}/files/usr/share/marmot/dnssd-txt.conf")
     else()
         message(STATUS "ipfixprobe not found, the replay test of the flows is skipped")
     endif()

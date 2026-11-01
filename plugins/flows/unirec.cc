@@ -39,6 +39,8 @@ UrType typeOf(ur_field_type_t type) {
             return UrType::kUint8;
         case UR_TYPE_UINT16:
             return UrType::kUint16;
+        case UR_TYPE_UINT64:
+            return UrType::kUint64;
         case UR_TYPE_IP:
             return UrType::kIp;
         case UR_TYPE_MAC:

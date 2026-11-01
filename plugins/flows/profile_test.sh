@@ -43,7 +43,7 @@ profile_is() {
 ipfixprobe.marmot.enabled='1'
 ipfixprobe.marmot.output='unirec'
 ipfixprobe.marmot.unirec_ifc='u:marmot-flows'
-ipfixprobe.marmot.plugins='basicplus' 'dnssd' 'idpcontent'
+ipfixprobe.marmot.plugins='basicplus' 'dnssd;txt=/usr/share/marmot/dnssd-txt.conf' 'http' 'idpcontent' 'tls'
 ipfixprobe.marmot.interfaces=$1"
 }
 
@@ -77,7 +77,7 @@ uci -c "$conf" -t "$dir/save" add_list ipfixprobe.marmot.plugins=dnssd
 uci -c "$conf" -t "$dir/save" set ipfixprobe.marmot.cache_size=19
 uci -c "$conf" -t "$dir/save" commit ipfixprobe
 run eth1 eth2 eth3
-check equals marmot.plugins "ipfixprobe.marmot.plugins='basicplus' 'dnssd' 'idpcontent'"
+check equals marmot.plugins "ipfixprobe.marmot.plugins='basicplus' 'dnssd;txt=/usr/share/marmot/dnssd-txt.conf' 'http' 'idpcontent' 'tls'"
 check equals marmot.cache_size "ipfixprobe.marmot.cache_size='19'"
 
 # A disabled profile is enabled again.

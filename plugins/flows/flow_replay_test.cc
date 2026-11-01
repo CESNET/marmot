@@ -44,11 +44,15 @@ bool runIpfixprobe(const std::string& pcap, const std::string& out) {
         "-p",
         "basicplus",
         "-p",
-        "dnssd",
+        std::string("dnssd;txt=") + MARMOT_DNSSD_TXT,
+        "-p",
+        "http",
         "-p",
         "idpcontent",
+        "-p",
+        "tls",
         "-o",
-        "unirec;i=f:" + out + ":w:buffer=off:timeout=WAIT;p=(basicplus,dnssd,idpcontent)",
+        "unirec;i=f:" + out + ":w:buffer=off:timeout=WAIT;p=(basicplus,dnssd,http,idpcontent,tls)",
         "-s",
         "cache"};
     std::vector<char*> argv(arguments.size() + 1, nullptr);
@@ -181,6 +185,14 @@ TEST_CASE("a retransmitted SYN of the client does not turn its port into a servi
 TEST_CASE("an open web port is a service and a refused port is not", "[replay]") {
     const auto flows = replay("http.pcap");
     CHECK(flows.size() == 2);
+    for (const FlowRecord& flow : flows) {
+        if (flow.dst_port == 80) {
+            CHECK(flow.http_agent == "marmot-test/1.0");
+            CHECK(flow.ip_ttl == 64);
+            CHECK(flow.bytes > 0);
+            CHECK(flow.bytes_rev > 0);
+        }
+    }
 
     Devices env;
     env.enrich(flows);
@@ -204,6 +216,29 @@ TEST_CASE("an mDNS announcement to the group names the device that sent it", "[r
     CHECK(printer.names.find(Name{.source = NameSource::kMdns, .text = "office-printer"}) !=
           nullptr);
     CHECK(env.device(0x50).names.empty());
+}
+
+TEST_CASE("an mDNS announcement gives the model text of the wanted keys only", "[replay]") {
+    const std::vector<MdnsText> expected = {
+        {.service = "_ipp._tcp.local", .key = "ty", .value = "Office Printer"}};
+    size_t announcements = 0;
+    for (const FlowRecord& flow : replay("mdns.pcap")) {
+        // The announcements go to the group, the unicast exchange is not read. ipfixprobe adds
+        // the rp item too, as it does not filter, and may add empty items.
+        if (flow.src_port == 5353 && flow.dst_port == 5353) {
+            CHECK(flow.mdns_texts == expected);
+            ++announcements;
+        } else {
+            CHECK(flow.mdns_texts.empty());
+        }
+    }
+    CHECK(announcements == 2);
+}
+
+TEST_CASE("a TLS client hello gives the server name", "[replay]") {
+    const auto flows = replay("tls.pcap");
+    REQUIRE(flows.size() == 1);
+    CHECK(flows[0].tls_sni == "tls.example.org");
 }
 
 TEST_CASE("a unicast mDNS exchange names nobody", "[replay]") {

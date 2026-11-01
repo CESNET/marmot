@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "core/address.h"
 #include "core/alert_type.h"
 #include "core/clock.h"
 #include "core/event_bus.h"
@@ -16,6 +17,8 @@
 #include "core/timer.h"
 #include "flows/flow_pump.h"
 #include "flows/flow_reader.h"
+#include "flows/flow_stats.h"
+#include "openwrt/blob.h"
 #include "openwrt/child_process.h"
 
 namespace marmot::flows {
@@ -35,6 +38,17 @@ namespace marmot::flows {
 /// because the failure may be the reload after the commit of the profile. The first run after the
 /// start does that too, as the daemon may have stopped between the two. The status also warns when
 /// flow offloading is on, because offloaded packets do not reach the flow capture.
+///
+/// It keeps statistics of the traffic of the devices (see FlowStats) and adds them to the reply
+/// of the `device` call, in the table `modules.flows`, as the member `stats` when there are any
+/// for the device:
+/// `{"since", "inside": {"records", "sent", "received"}, "outside": {...}, "peers": [{"ip",
+/// "names", "estimate", "error", "sent", "received", "records"}], "services": [{"protocol",
+/// "port", "estimate", "error", "sent", "received", "records"}]}`. The times are epoch seconds,
+/// and `since` is the start of an hour counted from the boot of the router, so it is not a round
+/// hour of the clock. The bytes are those of the device (`sent` by it), `inside` and `outside`
+/// tell where the peers are, the lists hold the 10 heaviest by `estimate`, and the figures are
+/// approximate (see FlowStats::Summary).
 class FlowsModule final : public Module {
   public:
     /// The interface that ipfixprobe writes to, see the profile that the module sets up.
@@ -69,6 +83,9 @@ class FlowsModule final : public Module {
 
     /// Returns no alert types, the module raises no alerts.
     std::vector<AlertType> alertTypes() const override { return {}; }
+
+    /// Adds the flow statistics of @p mac to @p reply, if there are any.
+    void deviceDetail(const MacAddr& mac, BlobBuilder& reply) const override;
 
   private:
     /// Returns the netdevs of the monitored networks, sorted, without duplicates.
@@ -113,6 +130,7 @@ class FlowsModule final : public Module {
     std::optional<TimePoint> last_data_;         ///< When the last flows were processed.
     std::unique_ptr<FlowReader> reader_;         ///< Reads on a thread, destroyed after pump_.
     std::unique_ptr<FlowPump> pump_;             ///< Passes the flows to the Inventory.
+    FlowStats stats_;                            ///< The traffic of the devices.
 };
 
 }  // namespace marmot::flows

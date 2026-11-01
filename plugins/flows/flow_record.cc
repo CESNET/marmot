@@ -22,7 +22,6 @@ namespace marmot::flows {
 
 namespace {
 
-constexpr uint8_t kUdp = 17;          ///< The IP protocol number of UDP.
 constexpr uint16_t kMdnsPort = 5353;  ///< The port of mDNS.
 
 /// The start of the banner of an SSH server.

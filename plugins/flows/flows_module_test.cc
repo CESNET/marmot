@@ -21,17 +21,23 @@ extern "C" {
 #include "core/module.h"
 #include "core/subject.h"
 #include "flows/test_producer.h"
+#include "openwrt/blob.h"
 #include "openwrt/uloop.h"
 #include "tests/scenarios/scenario.h"
+#include "tests/support/blob_path.h"
 #include "tests/support/run_loop.h"
 
 namespace marmot::flows {
 namespace {
 
+using ::marmot::test::hasAt;
 using ::marmot::test::ip;
+using ::marmot::test::itemsAt;
+using ::marmot::test::numberAt;
 using ::marmot::test::runFor;
 using ::marmot::test::runUntil;
 using ::marmot::test::Scenario;
+using ::marmot::test::stringAt;
 using test::produce;
 using test::Sample;
 using test::ScopedDir;
@@ -165,6 +171,68 @@ TEST_CASE("the module reads flows and tells the Inventory", "[module]") {
     CHECK(env.service()->banner == "SSH-2.0-test");
     module.stop();
     CHECK(module.status().state == ModuleState::kStopped);
+}
+
+TEST_CASE("the module adds the flow statistics of a device to the reply", "[module]") {
+    Env env;
+    const ScopedDir dir;
+    std::vector<Sample> samples = sshSamples(3);
+    for (Sample& sample : samples) {
+        sample.bytes = 100;
+        sample.bytes_rev = 300;
+        sample.tls_sni = "example.org";
+    }
+    REQUIRE(produce("f:" + dir.file("flows.trap") + ":w", samples));
+    FlowsModule module("f:" + dir.file("flows.trap"), env.helper());
+    Context context = env.context();
+    const MacAddr server{.bytes = {2, 0, 0, 0, 0, 11}};
+    const MacAddr client{.bytes = {2, 0, 0, 0, 0, 12}};
+    env.scenario.core->inventory.neighborSeen(client, ip("192.168.1.12"), "br-lan");
+
+    // Nothing is kept before a record came, and nothing is added for another device.
+    BlobBuilder none;
+    module.deviceDetail(server, none);
+    CHECK_FALSE(none.view().find("stats").has_value());
+
+    REQUIRE(module.start(context).has_value());
+    // The flows reach the statistics from the loop, after the reader counted them.
+    REQUIRE(runUntil([&] {
+        BlobBuilder probe;
+        module.deviceDetail(server, probe);
+        return numberAt(probe.view(), {"stats", "inside", "records"}) == 3;
+    }));
+    BlobBuilder reply;
+    module.deviceDetail(server, reply);
+    const BlobView view = reply.view();
+    CHECK(hasAt(view, {"stats", "since"}));
+    CHECK(numberAt(view, {"stats", "inside", "records"}) == 3);
+    // The server sent what the flow counts in the other direction.
+    CHECK(numberAt(view, {"stats", "inside", "sent"}) == 900);
+    CHECK(numberAt(view, {"stats", "inside", "received"}) == 300);
+    CHECK(numberAt(view, {"stats", "outside", "records"}) == 0);
+    const auto peers = itemsAt(view, {"stats", "peers"});
+    REQUIRE(peers.size() == 1);
+    CHECK(stringAt(peers[0], {"ip"}) == "192.168.1.12");
+    CHECK(itemsAt(peers[0], {"names"}).empty());
+    CHECK(numberAt(peers[0], {"estimate"}) == 1200);
+    CHECK(itemsAt(view, {"stats", "services"}).empty());
+
+    // The client started the flows, so it has the name and the service of the server.
+    BlobBuilder from_client;
+    module.deviceDetail(client, from_client);
+    const auto client_peers = itemsAt(from_client.view(), {"stats", "peers"});
+    REQUIRE(client_peers.size() == 1);
+    CHECK(stringAt(client_peers[0], {"ip"}) == "192.168.1.11");
+    CHECK(itemsAt(client_peers[0], {"names"}).size() == 1);
+    const auto services = itemsAt(from_client.view(), {"stats", "services"});
+    REQUIRE(services.size() == 1);
+    CHECK(stringAt(services[0], {"protocol"}) == "tcp");
+    CHECK(numberAt(services[0], {"port"}) == 22);
+
+    BlobBuilder other;
+    module.deviceDetail(MacAddr{.bytes = {2, 0, 0, 0, 0, 99}}, other);
+    CHECK_FALSE(other.view().find("stats").has_value());
+    module.stop();
 }
 
 TEST_CASE("the module can be stopped and started again", "[module]") {

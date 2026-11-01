@@ -16,6 +16,9 @@
 
 namespace marmot::flows {
 
+inline constexpr uint8_t kTcp = 6;   ///< The IP protocol number of TCP.
+inline constexpr uint8_t kUdp = 17;  ///< The IP protocol number of UDP.
+
 inline constexpr uint8_t kTcpSyn = 0x02;  ///< The SYN bit of the TCP flags.
 inline constexpr uint8_t kTcpAck = 0x10;  ///< The ACK bit of the TCP flags.
 

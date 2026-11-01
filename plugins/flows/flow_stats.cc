@@ -1,0 +1,253 @@
+#include "flows/flow_stats.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <iterator>
+#include <map>
+#include <optional>
+#include <span>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "core/address.h"
+#include "core/clock.h"
+#include "core/inventory.h"
+#include "core/inventory_types.h"
+#include "core/subject.h"
+#include "flows/flow_record.h"
+#include "flows/ownership.h"
+
+namespace marmot::flows {
+
+namespace {
+
+constexpr uint16_t kFirstHighPort = 1024;  ///< The first port that a client uses.
+constexpr int64_t kSecondsPerHour = 3600;  ///< Seconds in an hour.
+
+/// How long a device has to be idle before a new one may take its place.
+constexpr Duration kIdleBeforeReplace = std::chrono::hours{1};
+
+/// Returns the whole hours of @p time.
+int64_t hourOf(TimePoint time) {
+    return std::chrono::duration_cast<std::chrono::seconds>(time.time_since_epoch()).count() /
+           kSecondsPerHour;
+}
+
+/// Tells whether @p ip is link-local, 169.254.0.0/16 or fe80::/10.
+bool linkLocal(const IpAddr& ip) {
+    return ip.isLinkLocalV6() || (!ip.v6 && ip.bytes[0] == 169 && ip.bytes[1] == 254);
+}
+
+/// Returns the service that @p flow shows its source using, if it shows who started it.
+std::optional<ServiceKey> serviceOf(const FlowRecord& flow) {
+    if (flow.protocol == kTcp && flow.tcp_syn_size > 0) {
+        return ServiceKey{.protocol = kTcp, .port = flow.dst_port};
+    }
+    if (flow.protocol == kUdp && flow.src_port >= kFirstHighPort &&
+        flow.dst_port < kFirstHighPort) {
+        return ServiceKey{.protocol = kUdp, .port = flow.dst_port};
+    }
+    return std::nullopt;
+}
+
+/// Adds the weight of a record to @p table by weighted Space-Saving.
+///
+/// @p sent and @p received are the bytes of the record from the side of the device.
+template <typename Entry, typename Key>
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the two byte counts.
+void track(std::vector<Entry>& table, const Key& key, uint64_t sent, uint64_t received) {
+    auto found = std::ranges::find(table, key, &Entry::key);
+    if (found != table.end()) {
+        found->sent += sent;
+        found->received += received;
+        ++found->records;
+        return;
+    }
+    Entry entry{.error = 0, .sent = sent, .received = received, .records = 1, .key = key};
+    if (table.size() < FlowStats::kTableSize) {
+        if (table.empty()) {
+            table.reserve(FlowStats::kTableSize);
+        }
+        table.push_back(entry);
+        return;
+    }
+    // The entry with the smallest estimate is replaced, and the new key starts above its estimate.
+    found = std::ranges::min_element(
+        table, [](const Entry& a, const Entry& b) { return a.estimate() < b.estimate(); });
+    entry.error = found->estimate();
+    *found = entry;
+}
+
+/// Adds the entries of @p table to @p merged, summing the counters of equal keys.
+template <typename Entry, typename Row, typename Key>
+void merge(std::map<Key, Row>& merged, const std::vector<Entry>& table) {
+    for (const Entry& entry : table) {
+        Row& row = merged[entry.key];
+        row.key = entry.key;
+        row.error += entry.error;
+        row.sent += entry.sent;
+        row.received += entry.received;
+        row.records += entry.records;
+    }
+}
+
+/// Returns the heaviest rows of @p merged by estimate, ties by key, at most @p count.
+template <typename Row, typename Key>
+std::vector<Row> top(const std::map<Key, Row>& merged, size_t count) {
+    std::vector<Row> rows;
+    std::ranges::transform(merged, std::back_inserter(rows),
+                           [](const auto& item) { return item.second; });
+    // The map is ordered by key, so a stable sort keeps the ties in the order of the keys.
+    std::ranges::stable_sort(
+        rows, [](const Row& a, const Row& b) { return a.estimate() > b.estimate(); });
+    rows.resize(std::min(rows.size(), count));
+    return rows;
+}
+
+}  // namespace
+
+void FlowStats::add(const Inventory& inventory, std::span<const FlowRecord> flows, TimePoint now) {
+    // The prefixes are the same for all the records of a slice.
+    std::vector<IpPrefix> prefixes;
+    for (const NetworkName& network : inventory.monitoredNetworks()) {
+        if (const Interface* interface = inventory.interfaces().find(network.name)) {
+            prefixes.insert(prefixes.end(), interface->prefixes.begin(), interface->prefixes.end());
+        }
+    }
+    const auto inside = [&](const IpAddr& peer) {
+        return linkLocal(peer) || std::ranges::any_of(prefixes, [&](const IpPrefix& prefix) {
+                   return prefix.contains(peer);
+               });
+    };
+    for (const FlowRecord& flow : flows) {
+        // The I/G bit: broadcast and multicast.
+        if ((flow.dst_mac.bytes[0] & 0x01U) != 0) {
+            continue;
+        }
+        if (owns(inventory, flow.src_mac, flow.src_ip)) {
+            count(flow.src_mac, flow, true, inside(flow.dst_ip), now);
+        }
+        if (owns(inventory, flow.dst_mac, flow.dst_ip)) {
+            count(flow.dst_mac, flow, false, inside(flow.src_ip), now);
+        }
+    }
+}
+
+FlowStats::DeviceStats* FlowStats::deviceFor(const MacAddr& mac, TimePoint now) {
+    if (const auto found = devices_.find(mac); found != devices_.end()) {
+        return &found->second;
+    }
+    if (devices_.size() >= kMaxDevices) {
+        const auto oldest = std::ranges::min_element(devices_, [](const auto& a, const auto& b) {
+            return a.second.last_activity < b.second.last_activity;
+        });
+        if (now - oldest->second.last_activity <= kIdleBeforeReplace) {
+            return nullptr;
+        }
+        devices_.erase(oldest);
+    }
+    return &devices_[mac];
+}
+
+void FlowStats::count(const MacAddr& mac, const FlowRecord& flow, bool source, bool inside,
+                      TimePoint now) {
+    DeviceStats* found = deviceFor(mac, now);
+    if (found == nullptr) {
+        return;
+    }
+    DeviceStats& device = *found;
+    device.last_activity = now;
+    const int64_t hour = hourOf(now);
+    Hour& bucket = device.hours[static_cast<size_t>(hour) % kHours];
+    if (bucket.hour != hour) {
+        bucket = Hour{};
+        bucket.hour = hour;
+    }
+    const uint64_t sent = source ? flow.bytes : flow.bytes_rev;
+    const uint64_t received = source ? flow.bytes_rev : flow.bytes;
+    Total& total = bucket.totals[inside ? 0 : 1];
+    ++total.records;
+    total.sent += sent;
+    total.received += received;
+    const IpAddr& peer = source ? flow.dst_ip : flow.src_ip;
+    track(bucket.peers, peer, sent, received);
+    if (const std::optional<ServiceKey> service = source ? serviceOf(flow) : std::nullopt) {
+        track(bucket.services, *service, sent, received);
+    }
+    // The server name tells what the source talks to, so only the source side has it.
+    if (!source || flow.tls_sni.empty()) {
+        return;
+    }
+    auto named = std::ranges::find(device.names, peer, &PeerNames::ip);
+    if (named == device.names.end()) {
+        if (device.names.size() < kMaxNamedPeers) {
+            named = device.names.insert(device.names.end(),
+                                        PeerNames{.ip = peer, .updated = {}, .names = {}});
+        } else {
+            named = std::ranges::min_element(
+                device.names,
+                [](const PeerNames& a, const PeerNames& b) { return a.updated < b.updated; });
+            *named = PeerNames{.ip = peer, .updated = {}, .names = {}};
+        }
+    }
+    named->updated = now;
+    // A name that is there moves to the front, a new one pushes the oldest out.
+    auto* at = std::ranges::find(named->names, flow.tls_sni);
+    if (at == named->names.end()) {
+        at = named->names.end() - 1;
+    }
+    std::rotate(named->names.begin(), at, at + 1);
+    named->names.front() = flow.tls_sni;
+}
+
+void FlowStats::prune(const Inventory& inventory) {
+    std::erase_if(devices_,
+                  [&](const auto& item) { return inventory.device(item.first) == nullptr; });
+}
+
+std::optional<FlowStats::Summary> FlowStats::summary(const MacAddr& mac, TimePoint now) const {
+    const auto found = devices_.find(mac);
+    if (found == devices_.end()) {
+        return std::nullopt;
+    }
+    const int64_t now_hour = hourOf(now);
+    std::optional<int64_t> oldest;
+    Summary result;
+    std::map<IpAddr, PeerRow> peers;
+    std::map<ServiceKey, ServiceRow> services;
+    for (const Hour& bucket : found->second.hours) {
+        if (bucket.hour < 0 || bucket.hour <= now_hour - static_cast<int64_t>(kHours) ||
+            bucket.hour > now_hour) {
+            continue;
+        }
+        oldest = std::min(oldest.value_or(bucket.hour), bucket.hour);
+        result.inside.records += bucket.totals[0].records;
+        result.inside.sent += bucket.totals[0].sent;
+        result.inside.received += bucket.totals[0].received;
+        result.outside.records += bucket.totals[1].records;
+        result.outside.sent += bucket.totals[1].sent;
+        result.outside.received += bucket.totals[1].received;
+        merge(peers, bucket.peers);
+        merge(services, bucket.services);
+    }
+    if (!oldest) {
+        return std::nullopt;
+    }
+    result.since = TimePoint(std::chrono::seconds(*oldest * kSecondsPerHour));
+    for (const PeerRow& row : top(peers, kTopCount)) {
+        PeerSummary peer{.row = row, .names = {}};
+        const auto named = std::ranges::find(found->second.names, row.key, &PeerNames::ip);
+        if (named != found->second.names.end()) {
+            std::ranges::copy_if(named->names, std::back_inserter(peer.names),
+                                 [](const std::string& name) { return !name.empty(); });
+        }
+        result.peers.push_back(std::move(peer));
+    }
+    result.services = top(services, kTopCount);
+    return result;
+}
+
+}  // namespace marmot::flows

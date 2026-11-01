@@ -2,15 +2,19 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <expected>
 #include <map>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
+#include "core/address.h"
+#include "core/clock.h"
 #include "core/events.h"
 #include "core/inventory.h"
 #include "core/inventory_types.h"
@@ -20,11 +24,35 @@
 #include "flows/flow_pump.h"
 #include "flows/flow_reader.h"
 #include "flows/flow_record.h"
+#include "flows/flow_stats.h"
 #include "flows/unirec.h"
+#include "openwrt/blob.h"
 #include "openwrt/child_process.h"
 #include "openwrt/uci.h"
 
 namespace marmot::flows {
+
+namespace {
+
+/// Adds the table @p key with the totals @p total.
+void addTotal(BlobBuilder& out, std::string_view key, const FlowStats::Total& total) {
+    const auto table = out.openTable(key);
+    out.addInt64("records", static_cast<int64_t>(total.records));
+    out.addInt64("sent", static_cast<int64_t>(total.sent));
+    out.addInt64("received", static_cast<int64_t>(total.received));
+}
+
+/// Adds the counters of @p row, which are the same for a peer and a service.
+template <typename Row>
+void addCounters(BlobBuilder& out, const Row& row) {
+    out.addInt64("estimate", static_cast<int64_t>(row.estimate()));
+    out.addInt64("error", static_cast<int64_t>(row.error));
+    out.addInt64("sent", static_cast<int64_t>(row.sent));
+    out.addInt64("received", static_cast<int64_t>(row.received));
+    out.addInt64("records", static_cast<int64_t>(row.records));
+}
+
+}  // namespace
 
 std::expected<void, std::string> FlowsModule::start(Context& context) {
     start_error_.clear();
@@ -43,11 +71,12 @@ std::expected<void, std::string> FlowsModule::start(Context& context) {
         return std::unexpected(start_error_);
     }
     reader_ = std::move(*reader);
-    auto pump = FlowPump::create(*reader_, context.timers,
-                                 [this, &context](std::span<const FlowRecord> flows) {
-                                     enrichInventory(context.core.inventory, flows);
-                                     last_data_ = context.clock.monotonicNow();
-                                 });
+    auto pump = FlowPump::create(
+        *reader_, context.timers, [this, &context](std::span<const FlowRecord> flows) {
+            enrichInventory(context.core.inventory, flows);
+            stats_.add(context.core.inventory, flows, context.clock.monotonicNow());
+            last_data_ = context.clock.monotonicNow();
+        });
     if (!pump) {
         reader_.reset();
         releaseUnirecTable();
@@ -175,7 +204,44 @@ void FlowsModule::checkOffloading() {
     }
 }
 
+void FlowsModule::deviceDetail(const MacAddr& mac, BlobBuilder& reply) const {
+    if (context_ == nullptr) {
+        return;
+    }
+    const Clock& clock = context_->clock;
+    const auto summary = stats_.summary(mac, clock.monotonicNow());
+    if (!summary) {
+        return;
+    }
+    const auto stats = reply.openTable("stats");
+    reply.addInt64("since", wallEpochSeconds(clock.toWall(summary->since)));
+    addTotal(reply, "inside", summary->inside);
+    addTotal(reply, "outside", summary->outside);
+    {
+        const auto peers = reply.openArray("peers");
+        for (const FlowStats::PeerSummary& peer : summary->peers) {
+            const auto item = reply.openTable("");
+            reply.addString("ip", peer.row.key.toString());
+            {
+                const auto names = reply.openArray("names");
+                for (const std::string& name : peer.names) {
+                    reply.addString("", name);
+                }
+            }
+            addCounters(reply, peer.row);
+        }
+    }
+    const auto services = reply.openArray("services");
+    for (const FlowStats::ServiceRow& service : summary->services) {
+        const auto item = reply.openTable("");
+        reply.addString("protocol", service.key.protocol == kTcp ? "tcp" : "udp");
+        reply.addInt64("port", service.key.port);
+        addCounters(reply, service);
+    }
+}
+
 void FlowsModule::onTick() {
+    stats_.prune(context_->core.inventory);
     syncProfile();
     checkOffloading();
     timer_->start(kSyncInterval);

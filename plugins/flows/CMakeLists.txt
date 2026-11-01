@@ -11,6 +11,7 @@ add_library(marmot_flows STATIC
     flow_pump.cc
     flow_reader.cc
     flow_record.cc
+    flow_stats.cc
     flows_module.cc
     unirec.cc
 )
@@ -41,6 +42,7 @@ marmot_add_unit_tests(marmot_flows_test
     SOURCES
         flow_reader_test.cc
         flow_record_test.cc
+        flow_stats_test.cc
         trap_reader_test.cc
         test_lsan.cc
         unirec_test.cc
@@ -66,6 +68,7 @@ marmot_add_unit_tests(marmot_flows_host_test
     SOURCES
         enrichment_test.cc
         flow_pump_test.cc
+        memory_test.cc
         flows_module_test.cc
         test_lsan.cc
     LIBRARIES

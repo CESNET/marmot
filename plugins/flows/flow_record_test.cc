@@ -32,8 +32,6 @@ constexpr std::string_view kOptional =
     "DNSSD_RESPONSES,bytes IDP_CONTENT_REV";
 constexpr uint16_t kSynSize = 60;  ///< TCP_SYN_SIZE of a flow that starts with a SYN.
 constexpr uint8_t kSynAck = kTcpSyn | kTcpAck;
-constexpr uint8_t kTcp = 6;
-constexpr uint8_t kUdp = 17;
 
 /// Returns the IPv4 address in the form of libunirec.
 std::array<uint8_t, 16> v4(std::array<uint8_t, 4> addr) {

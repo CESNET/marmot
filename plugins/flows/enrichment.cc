@@ -1,6 +1,5 @@
 #include "flows/enrichment.h"
 
-#include <cstdint>
 #include <span>
 #include <string>
 
@@ -9,12 +8,6 @@
 #include "flows/flow_record.h"
 
 namespace marmot::flows {
-
-namespace {
-
-constexpr uint8_t kTcp = 6;  ///< The IP protocol number of TCP.
-
-}  // namespace
 
 void enrichInventory(Inventory& inventory, std::span<const FlowRecord> flows) {
     for (const FlowRecord& flow : flows) {

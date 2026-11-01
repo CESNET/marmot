@@ -290,7 +290,7 @@ function trafficCells(item) {
 /* Returns the content of the section of the flow statistics @p stats, which may be missing. */
 function flowStatsContent(stats) {
     if (!stats)
-        return E('p', {}, [ _('No flow statistics are kept for this device.') ]);
+        return E('p', {}, [ _('No flow statistics are kept for this device. Statistics are kept for at most 64 active devices at a time.') ]);
 
     const titles = [ _('Sent'), _('Received'), _('Flow records') ];
     const totals = (title, item) => {

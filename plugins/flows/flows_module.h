@@ -66,7 +66,8 @@ namespace marmot::flows {
 /// and `since` is the start of an hour counted from the boot of the router, so it is not a round
 /// hour of the clock. The bytes are those of the device (`sent` by it), `inside` and `outside`
 /// tell where the peers are, the lists hold the 10 heaviest by `estimate`, and the figures are
-/// approximate (see FlowStats::Summary).
+/// approximate (see FlowStats::Summary). The status counter `stats_untracked` is the number of
+/// records that were not counted because all the places for devices were taken by active ones.
 class FlowsModule final : public Module {
   public:
     /// The interface that ipfixprobe writes to, see the profile that the module sets up.

@@ -335,11 +335,10 @@ ModuleStatus FlowsModule::status() const {
         add(offloading_ ? "Flow offloading is on, so most packets bypass the flow capture" : "");
         add(reader_->note());
         status.message = std::move(message);
-        status.counters = {{"records", reader_->records()},
-                           {"dropped", reader_->dropped()},
-                           {"malformed", reader_->malformed()},
-                           {"scan_findings", scan_findings_},
-                           {"scan_untracked", scans_.untracked()}};
+        status.counters = {
+            {"records", reader_->records()},        {"dropped", reader_->dropped()},
+            {"malformed", reader_->malformed()},    {"scan_findings", scan_findings_},
+            {"scan_untracked", scans_.untracked()}, {"stats_untracked", stats_.untracked()}};
     }
     return status;
 }

@@ -385,6 +385,7 @@ TEST_CASE("the devices that are tracked stay while they are not idle", "[flow_st
     env.addDevice(200);
     env.add(flow(200, 0, "10.0.0.1", 1, 0), at(1, 64));
     CHECK_FALSE(env.stats.summary(deviceMac(200), at(1, 64)).has_value());
+    CHECK(env.stats.untracked() == 1);
     CHECK(env.stats.summary(deviceMac(100), at(1, 64)).has_value());
 
     // After an idle hour the one with the oldest activity gives way.
@@ -392,6 +393,8 @@ TEST_CASE("the devices that are tracked stay while they are not idle", "[flow_st
     CHECK(env.stats.summary(deviceMac(200), at(2, 1)).has_value());
     CHECK_FALSE(env.stats.summary(deviceMac(100), at(2, 1)).has_value());
     CHECK(env.stats.summary(deviceMac(101), at(2, 1)).has_value());
+    // The record that found a place is not counted as lost.
+    CHECK(env.stats.untracked() == 1);
 }
 
 TEST_CASE("a device that is forgotten starts empty when it is seen again", "[flow_stats]") {

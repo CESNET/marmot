@@ -417,6 +417,7 @@ TEST_CASE("the module raises the alert of a scan with its key and summary", "[mo
           std::string::npos);
     CHECK(module.status().counters["scan_findings"] == 1);
     CHECK(module.status().counters["scan_untracked"] == 0);
+    CHECK(module.status().counters["stats_untracked"] == 0);
     CHECK(module.alertTypes() == std::vector<AlertType>{AlertType::kScan});
     module.stop();
 }

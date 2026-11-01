@@ -140,6 +140,7 @@ void FlowStats::count(const MacAddr& mac, const FlowRecord& flow, bool source, b
                       TimePoint now) {
     DeviceStats* found = deviceFor(mac, now);
     if (found == nullptr) {
+        ++untracked_;
         return;
     }
     DeviceStats& device = *found;

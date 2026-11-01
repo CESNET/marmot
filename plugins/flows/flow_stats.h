@@ -76,7 +76,8 @@ struct Counted {
 /// Used from the main loop only.
 class FlowStats {
   public:
-    static constexpr size_t kMaxDevices = 64;     ///< Devices with statistics.
+    /// Devices with statistics. The note of LuCI for a device without them names the same number.
+    static constexpr size_t kMaxDevices = 64;
     static constexpr size_t kHours = 24;          ///< Hourly buckets of a device.
     static constexpr size_t kTableSize = 32;      ///< Peers, and services, tracked in a bucket.
     static constexpr size_t kMaxNamedPeers = 32;  ///< Peers of a device that have names.
@@ -138,6 +139,10 @@ class FlowStats {
     /// starts empty when it is seen again.
     void forget(const MacAddr& mac);
 
+    /// Returns the number of records that were not counted for a device because all kMaxDevices
+    /// places were taken by active devices. A record between two such devices counts twice.
+    uint64_t untracked() const { return untracked_; }
+
     /// Returns the merged statistics of @p mac for the hours after @p now minus 24 hours, or
     /// std::nullopt if there are none.
     ///
@@ -187,6 +192,7 @@ class FlowStats {
     DeviceStats* deviceFor(const MacAddr& mac, TimePoint now);
 
     std::map<MacAddr, DeviceStats> devices_;  ///< The devices with statistics.
+    uint64_t untracked_ = 0;                  ///< The records that found no place for a device.
 };
 
 }  // namespace marmot::flows

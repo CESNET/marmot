@@ -150,8 +150,27 @@ function section(title, content) {
     return E('div', { 'class': 'cbi-section' }, [ E('h4', {}, [ title ]), content ]);
 }
 
+/* Tells whether a dialog is open, the class that ui.showModal() sets and ui.hideModal() removes. */
+function dialogOpen() {
+    return document.body.classList.contains('modal-overlay-active');
+}
+
 return view.extend({
     offset: 0,
+
+    /* How many dialogs were asked for, so that a late reply can tell that it is outdated. */
+    dialogs: 0,
+
+    /* Starts loading a dialog and returns a function that tells whether its reply still counts:
+     * no other dialog was asked for since, and the dialog it was asked from, if any, is still
+     * open. Without that, a reply that comes after the dialog was closed would open it again,
+     * or replace the dialog of another device. */
+    startDialog() {
+        const ticket = ++this.dialogs;
+        const fromDialog = dialogOpen();
+
+        return () => ticket === this.dialogs && (!fromDialog || dialogOpen());
+    },
 
     load() {
         return Promise.all([ common.callDevices(0, PAGE_SIZE), loadVendors(),
@@ -196,6 +215,7 @@ return view.extend({
 
     /* Shows the details of the device of the list row @p row in a dialog. */
     async showDevice(row) {
+        const current = this.startDialog();
         const mac = row.mac;
         const device = await common.callDevice(mac);
         const annotation = device.annotation || {};
@@ -330,21 +350,26 @@ return view.extend({
             E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, [ _('Close') ])
         ]));
 
-        ui.showModal([ device.name || mac ], content);
+        if (current())
+            ui.showModal([ device.name || mac ], content);
     },
 
     /* Replaces the dialog of the device of the list row @p row with the details of its flows of
      * the last 24 hours. */
     async showFlowHours(row) {
+        const current = this.startDialog();
         let reply;
 
         try {
             reply = await common.callModuleDevice('flows', row.mac);
         } catch (e) {
-            common.notify(_('The flow details could not be read: %s').format(e.message || e),
-                'danger');
+            if (current())
+                common.notify(_('The flow details could not be read: %s').format(e.message || e),
+                    'danger');
             return;
         }
+        if (!current())
+            return;
 
         const buttons = E('div', { 'class': 'right' }, [
             E('button', { 'class': 'cbi-button', 'click': () => this.showDevice(row) },

@@ -27,10 +27,14 @@ struct ServiceKey {
 
 /// A peer or a service with its counters, as it is tracked by the Space-Saving algorithm.
 ///
-/// `estimate()` and `error` only serve to rank: the true weight of the key is in
+/// For an entry of one hourly table the true weight of the key in that hour is in
 /// [estimate() - error, estimate()]. `sent`, `received` and `records` are what was accumulated
 /// while the key was tracked, so they can be less than the truth. The estimate is what was
 /// accumulated plus the error, so it is not stored.
+///
+/// A summary merges the entries of several hourly tables by summing them. A key that is missing
+/// from one of the tables may have had traffic in that hour, which is in no sum, so the interval
+/// does not hold for a merged entry: its estimate() and `error` only serve to rank.
 /// @tparam Key The thing that is counted.
 /// @tparam Records The type of the record counter, which is small in the tables and wide in sums.
 template <typename Key, typename Records>

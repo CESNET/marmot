@@ -47,7 +47,7 @@ FlowRecord tcpFlow(uint16_t syn_size, uint8_t flags_rev) {
     flow.dst_mac = mac(11);
     flow.src_port = 40000;
     flow.dst_port = 22;
-    flow.protocol = 6;
+    flow.protocol = kTcp;
     flow.tcp_syn_size = syn_size;
     flow.tcp_flags_rev = flags_rev;
     return flow;
@@ -89,7 +89,7 @@ TEST_CASE("a flow that starts with the answer opens no port", "[enrichment]") {
 TEST_CASE("a flow without SYN and ACK, or not TCP, opens no port", "[enrichment]") {
     TwoDevices env;
     FlowRecord udp = tcpFlow(kSynSize, kSynAck);
-    udp.protocol = 17;
+    udp.protocol = kUdp;
     enrichInventory(env.scenario.core->inventory,
                     std::vector{tcpFlow(kSynSize, kTcpAck), tcpFlow(0, 0), udp});
     CHECK(env.device(11).services.size() == 0);
@@ -169,7 +169,7 @@ TEST_CASE("a flow is no SYN observation without the SYN, the TTL or TCP", "[enri
     FlowRecord no_ttl = tcpFlow(60, kSynAck);
     FlowRecord udp = tcpFlow(60, kSynAck);
     udp.ip_ttl = 64;
-    udp.protocol = 17;
+    udp.protocol = kUdp;
     FlowRecord unknown = tcpFlow(60, kSynAck);
     unknown.ip_ttl = 64;
     unknown.src_mac = mac(99);
@@ -237,12 +237,32 @@ TEST_CASE("an SSH banner is an observation of the server", "[enrichment]") {
     CHECK(env.scenario.core->inventory.device(mac(99)) == nullptr);
 }
 
+TEST_CASE("the models of an mDNS announcement belong to its source", "[enrichment]") {
+    TwoDevices env;
+    FlowRecord flow;
+    flow.src_mac = mac(12);
+    flow.dst_mac = mac(1);
+    flow.protocol = kUdp;
+    flow.mdns_texts = {{.service = "_ipp._tcp.local", .key = "ty", .value = "HL-L2350DW"},
+                       {.service = "_airplay._tcp.local", .key = "model", .value = "AppleTV6,2"}};
+    FlowRecord unknown = flow;
+    unknown.src_mac = mac(99);
+    enrichInventory(env.scenario.core->inventory, std::vector{flow, unknown});
+
+    const Device& device = env.device(12);
+    CHECK(device.models.size() == 2);
+    CHECK(device.models.find(DeviceModel{
+              .service = "_ipp._tcp.local", .key = "ty", .text = "HL-L2350DW"}) != nullptr);
+    CHECK(env.device(11).models.empty());
+    CHECK(env.scenario.core->inventory.device(mac(99)) == nullptr);
+}
+
 TEST_CASE("the names of an mDNS announcement belong to its source", "[enrichment]") {
     TwoDevices env;
     FlowRecord flow;
     flow.src_mac = mac(12);
     flow.dst_mac = mac(1);
-    flow.protocol = 17;
+    flow.protocol = kUdp;
     flow.mdns_names = {"martins-iphone", "other"};
     FlowRecord unknown = flow;
     unknown.src_mac = mac(99);

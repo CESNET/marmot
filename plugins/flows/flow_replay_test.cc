@@ -233,6 +233,10 @@ TEST_CASE("an mDNS announcement to the group names the device that sent it", "[r
     CHECK(printer.names.find(Name{.source = NameSource::kMdns, .text = "office-printer"}) !=
           nullptr);
     CHECK(env.device(0x50).names.empty());
+    // The model of the printer comes with the service that announced it.
+    CHECK(printer.models.size() == 1);
+    CHECK(printer.models.find(DeviceModel{
+              .service = "_ipp._tcp.local", .key = "ty", .text = "Office Printer"}) != nullptr);
 }
 
 TEST_CASE("an mDNS announcement gives the model text of the wanted keys only", "[replay]") {

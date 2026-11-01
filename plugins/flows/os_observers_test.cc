@@ -67,5 +67,49 @@ TEST_CASE("IP options can move a size onto another rule, a known limitation", "[
     CHECK(tcpSynLabel(syn(false, 64, 60 + 4)) == "macos_ios_like");
 }
 
+TEST_CASE("a user agent gives the label of the first rule that matches", "[os]") {
+    CHECK(httpAgentLabel("Microsoft NCSI") == "windows");
+    CHECK(httpAgentLabel("Microsoft-CryptoAPI/10.0") == "windows");
+    CHECK(httpAgentLabel("Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:159.0) Gecko/20100101 "
+                         "Firefox/159.0") == "windows");
+    CHECK(httpAgentLabel("Debian APT-HTTP/1.3 (3.0.3)") == "linux");
+    CHECK(httpAgentLabel("Debian APT-HTTP/1.3 (3.2.0) non-interactive") == "linux");
+    CHECK(httpAgentLabel("NetworkManager/1.46.0") == "linux");
+    CHECK(httpAgentLabel(
+              "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0") == "linux");
+    CHECK(
+        httpAgentLabel("Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/126") ==
+        "android");
+    CHECK(httpAgentLabel("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
+                         "Safari/605.1.15") == "macos");
+}
+
+TEST_CASE("an iPad that sends a desktop agent reads as macOS, a known limitation", "[os]") {
+    // iPadOS Safari asks for the desktop site by default, and says Macintosh.
+    CHECK(httpAgentLabel("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
+                         "(KHTML, like Gecko) Version/17.5 Safari/605.1.15") == "macos");
+    CHECK_FALSE(httpAgentLabel("CaptiveNetworkSupport-355.60.2 wispr").has_value());
+}
+
+TEST_CASE("the order of the user agent rules settles the conflicts", "[os]") {
+    // The probe of Android claims desktop Linux and has to come before the Linux token.
+    CHECK(httpAgentLabel("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                         "Chrome/60.0.3112.32 Safari/537.36") == "android");
+    // An iPhone says that it is like Mac OS X and has to come before the macOS token.
+    CHECK(httpAgentLabel("Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) "
+                         "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 "
+                         "Safari/604.1") == "ios");
+    CHECK(httpAgentLabel("Mozilla/5.0 (iPad; CPU OS 17_5 like Mac OS X)") == "ios");
+    CHECK(httpAgentLabel("iPod touch") == "ios");
+}
+
+TEST_CASE("other user agents match nothing and the match is case-sensitive", "[os]") {
+    CHECK_FALSE(httpAgentLabel("curl/8.5.0").has_value());
+    CHECK_FALSE(httpAgentLabel("").has_value());
+    CHECK_FALSE(httpAgentLabel("Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) Chrome/124").has_value());
+    CHECK_FALSE(httpAgentLabel("windows").has_value());
+    CHECK_FALSE(httpAgentLabel("Microsoft Edge").has_value());
+}
+
 }  // namespace
 }  // namespace marmot::flows

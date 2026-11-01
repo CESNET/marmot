@@ -178,6 +178,35 @@ TEST_CASE("a flow is no SYN observation without the SYN, the TTL or TCP", "[enri
     CHECK(env.scenario.core->inventory.device(mac(99)) == nullptr);
 }
 
+TEST_CASE("a routed request gives no observation to the next hop", "[enrichment]") {
+    TwoDevices env;
+    FlowRecord flow = tcpFlow(0, 0);
+    flow.http_agent = "Microsoft NCSI";
+    flow.src_ip = ip("93.184.216.34");
+    enrichInventory(env.scenario.core->inventory, std::vector{flow});
+    CHECK(osOf(env, 12, OsSource::kHttp) == nullptr);
+}
+
+TEST_CASE("a user agent is an observation of the client that sent it", "[enrichment]") {
+    TwoDevices env;
+    FlowRecord flow = tcpFlow(0, 0);
+    flow.http_agent = "Microsoft NCSI";
+    FlowRecord other = flow;
+    other.http_agent = "curl/8.5.0";
+    FlowRecord none = flow;
+    none.http_agent = "";
+    FlowRecord unknown = flow;
+    unknown.src_mac = mac(99);
+    enrichInventory(env.scenario.core->inventory, std::vector{flow, other, none, unknown});
+
+    const OsFindings* client = osOf(env, 12, OsSource::kHttp);
+    REQUIRE(client != nullptr);
+    CHECK(client->labels.find("windows") != nullptr);
+    CHECK(client->unmatched == 1);
+    CHECK(osOf(env, 11, OsSource::kHttp) == nullptr);
+    CHECK(env.scenario.core->inventory.device(mac(99)) == nullptr);
+}
+
 TEST_CASE("the names of an mDNS announcement belong to its source", "[enrichment]") {
     TwoDevices env;
     FlowRecord flow;

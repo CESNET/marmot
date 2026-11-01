@@ -36,4 +36,25 @@ bool isTcpSynObservation(const FlowRecord& flow);
 /// gives it no TCP_SYN_SIZE, see serverIsDestination()).
 std::optional<std::string_view> tcpSynLabel(const FlowRecord& flow);
 
+/// Returns the label that the HTTP user agent @p agent matches, or std::nullopt if it matches
+/// none. A request with an agent is an observation of its source, the client.
+///
+/// The rules are case-sensitive substrings, the first one that matches counts:
+/// 1. `Chrome/60.0.3112.32` is `android`. It is the fixed agent of the captive portal probe of
+///    AOSP (`config_captive_portal_user_agent`), which claims desktop Linux, so it comes before
+///    the generic tokens.
+/// 2. `Android` is `android`.
+/// 3. `iPhone`, `iPad` or `iPod` is `ios`, before macOS because iOS agents contain `like Mac OS X`.
+/// 4. `Macintosh` or `Mac OS X` is `macos`.
+/// 5. `Windows`, `Microsoft NCSI` or `Microsoft-` (system agents such as `Microsoft-CryptoAPI`)
+///    is `windows`.
+/// 6. `NetworkManager`, `Debian APT` or `Linux` is `linux`. Ubuntu's APT says `Debian APT` too,
+///    so the label is only the family.
+///
+/// Other agents, such as curl, app agents and `CrOS`, match nothing, and neither does the probe of
+/// the captive portal of Apple (`CaptiveNetworkSupport-... wispr`). iPadOS Safari sends a desktop
+/// Macintosh agent by default, so an iPad reads as `macos`. An agent is what the client says
+/// about itself, so it is a hint and not proof.
+std::optional<std::string_view> httpAgentLabel(std::string_view agent);
+
 }  // namespace marmot::flows

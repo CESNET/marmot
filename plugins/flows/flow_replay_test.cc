@@ -209,6 +209,11 @@ TEST_CASE("an open web port is a service and a refused port is not", "[replay]")
     CHECK(env.device(0x40).services.size() == 1);
     CHECK(env.device(0x41).services.size() == 0);
     CHECK(env.device(0x10).services.size() == 0);
+    // The agent of the client matches no rule.
+    const auto& slot = env.device(0x10).os[static_cast<size_t>(OsSource::kHttp)];
+    const OsFindings* http = slot ? &*slot : nullptr;
+    REQUIRE(http != nullptr);
+    CHECK(http->unmatched == 1);
 }
 
 TEST_CASE("an mDNS announcement to the group names the device that sent it", "[replay]") {

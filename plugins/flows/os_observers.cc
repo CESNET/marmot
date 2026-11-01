@@ -28,6 +28,23 @@ constexpr size_t distinctLabels(const Rules& rules) {
     return count;
 }
 
+/// A rule that matches a text that contains a token.
+struct TextRule {
+    std::string_view token;  ///< The substring to look for, case-sensitive.
+    std::string_view label;  ///< The label of a text that has it.
+};
+
+/// Returns the label of the first of @p rules whose token is in @p text, in the table order.
+template <typename Rules>
+std::optional<std::string_view> firstLabel(const Rules& rules, std::string_view text) {
+    const auto* rule = std::ranges::find_if(
+        rules, [&](const TextRule& candidate) { return text.contains(candidate.token); });
+    if (rule == rules.end()) {
+        return std::nullopt;
+    }
+    return rule->label;
+}
+
 /// A rule for the SYN of a TCP client.
 struct SynRule {
     bool v6;                 ///< Whether the rule is for IPv6.
@@ -46,6 +63,24 @@ constexpr std::array<SynRule, 6> kSynRules = {{
     {.v6 = true, .ttl = 64, .size = 84, .label = "macos_ios_like"},
 }};
 static_assert(distinctLabels(kSynRules) <= kMaxOsLabels);
+
+/// The rules for the user agent in the order that they apply, see httpAgentLabel().
+constexpr std::array<TextRule, 13> kAgentRules = {{
+    {.token = "Chrome/60.0.3112.32", .label = "android"},
+    {.token = "Android", .label = "android"},
+    {.token = "iPhone", .label = "ios"},
+    {.token = "iPad", .label = "ios"},
+    {.token = "iPod", .label = "ios"},
+    {.token = "Macintosh", .label = "macos"},
+    {.token = "Mac OS X", .label = "macos"},
+    {.token = "Windows", .label = "windows"},
+    {.token = "Microsoft NCSI", .label = "windows"},
+    {.token = "Microsoft-", .label = "windows"},
+    {.token = "NetworkManager", .label = "linux"},
+    {.token = "Debian APT", .label = "linux"},
+    {.token = "Linux", .label = "linux"},
+}};
+static_assert(distinctLabels(kAgentRules) <= kMaxOsLabels);
 
 /// Returns the initial TTL that @p ttl is rounded up to.
 uint8_t ttlBucket(uint8_t ttl) {
@@ -71,6 +106,10 @@ std::optional<std::string_view> tcpSynLabel(const FlowRecord& flow) {
         return std::nullopt;
     }
     return rule->label;
+}
+
+std::optional<std::string_view> httpAgentLabel(std::string_view agent) {
+    return firstLabel(kAgentRules, agent);
 }
 
 }  // namespace marmot::flows

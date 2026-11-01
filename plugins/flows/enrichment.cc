@@ -21,6 +21,10 @@ void enrichInventory(Inventory& inventory, std::span<const FlowRecord> flows) {
         if (isTcpSynObservation(flow) && owns(inventory, flow.src_mac, flow.src_ip)) {
             inventory.osObserved(flow.src_mac, OsSource::kTcp, tcpSynLabel(flow));
         }
+        // EXPERIMENTAL as well: the user agent of the client, with the same check.
+        if (!flow.http_agent.empty() && owns(inventory, flow.src_mac, flow.src_ip)) {
+            inventory.osObserved(flow.src_mac, OsSource::kHttp, httpAgentLabel(flow.http_agent));
+        }
         for (const std::string& name : flow.mdns_names) {
             inventory.nameSeen(flow.src_mac, Name{.source = NameSource::kMdns, .text = name});
         }

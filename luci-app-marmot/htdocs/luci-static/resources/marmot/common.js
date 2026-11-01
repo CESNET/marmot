@@ -262,6 +262,15 @@ return baseclass.extend({
         ]);
     },
 
+    /* Returns a table of @p titles with a row for every item of @p items, made by @p toCells. */
+    listTable(titles, items, toCells) {
+        const table = this.makeTable(titles);
+
+        this.fillTable(table, items.map(toCells), _('None'));
+
+        return table;
+    },
+
     /* Replaces the rows of @p table with @p rows, which are arrays of cells, or shows @p empty.
      * Every cell is passed to E() inside an array, so a string becomes a text node and network
      * text is never read as markup. A row may be given as { cells, onclick } to make it a link. */

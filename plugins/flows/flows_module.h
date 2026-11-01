@@ -68,6 +68,20 @@ namespace marmot::flows {
 /// tell where the peers are, the lists hold the 10 heaviest by `estimate`, and the figures are
 /// approximate (see FlowStats::Summary). The status counter `stats_untracked` is the number of
 /// records that were not counted because all the places for devices were taken by active ones.
+///
+/// The call `module_device` answers `{"current", "hours": [...]}`. The `current` is the start of
+/// the hour that is running, in epoch seconds, and `hours` are the hours of the last 24 that hold
+/// data, the newest first (an empty list for a device without statistics), so the newest one is
+/// not always the current one. An hour is
+/// `{"start", "inside", "outside", "peers", "services"}`, with `start` in epoch seconds (the
+/// hours count from the boot of the router, so they are no round hours of the clock, and so is
+/// `current`), `inside` and
+/// `outside` the exact totals (`records`, `sent`, `received`), and the tracked peers
+/// (`ip`, `location`, which is `inside` or `outside` as the networks are monitored at the time
+/// of the call, and the counters) and services (`protocol`, `port` and the counters), each with
+/// `estimate`, `error`, `sent`, `received` and `records` and sorted by `estimate`. When the table
+/// of an hour is full, `peers_min_estimate` or `services_min_estimate` is the smallest estimate in
+/// it, and a key that is missing from the hour had at most that. There are no server names.
 class FlowsModule final : public Module {
   public:
     /// The interface that ipfixprobe writes to, see the profile that the module sets up.
@@ -105,6 +119,9 @@ class FlowsModule final : public Module {
 
     /// Adds the flow statistics of @p mac to @p reply, if there are any.
     void deviceDetail(const MacAddr& mac, BlobBuilder& reply) const override;
+
+    /// Adds the hourly flow statistics of @p mac to @p reply, see the class comment.
+    void deviceQuery(const MacAddr& mac, BlobBuilder& reply) const override;
 
   private:
     /// Returns the netdevs of the monitored networks, sorted, without duplicates.

@@ -1,6 +1,7 @@
 #include "flows/flow_stats.h"
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -395,6 +396,94 @@ TEST_CASE("the devices that are tracked stay while they are not idle", "[flow_st
     CHECK(env.stats.summary(deviceMac(101), at(2, 1)).has_value());
     // The record that found a place is not counted as lost.
     CHECK(env.stats.untracked() == 1);
+}
+
+TEST_CASE("the hours of the last 24 come newest first with their exact totals", "[flow_stats]") {
+    Env env;
+    env.add(flow(12, 0, "10.0.0.1", 10, 20), at(10, 5));
+    env.add(flow(12, 0, "10.0.0.1", 1, 2), at(10, 6));
+    env.add(flow(12, 0, "10.0.0.2", 100, 200), at(20));
+    env.add(flow(12, 11, "192.168.1.11", 7, 8), at(30));
+
+    const auto found = env.stats.hours(env.inventory, deviceMac(12), at(30, 60));
+    REQUIRE(found.size() == 3);
+    CHECK(found[0].start == at(30));
+    CHECK(found[1].start == at(20));
+    CHECK(found[2].start == at(10));
+    // The totals are split by the location of the peer.
+    CHECK(found[0].inside.records == 1);
+    CHECK(found[0].inside.sent == 7);
+    CHECK(found[0].outside.records == 0);
+    CHECK(found[2].outside.records == 2);
+    CHECK(found[2].outside.sent == 11);
+    CHECK(found[2].outside.received == 22);
+    // A table that is not full has no bound.
+    CHECK_FALSE(found[2].peers_min_estimate.has_value());
+    CHECK_FALSE(found[2].services_min_estimate.has_value());
+
+    // The newest hour with data need not be the current one.
+    CHECK(FlowStats::hourStart(at(33, 5)) == at(33));
+    const auto later = env.stats.hours(env.inventory, deviceMac(12), at(33, 5));
+    REQUIRE(later.size() == 3);
+    CHECK(later[0].start == at(30));
+
+    // The window is the last 24 hours, as it is for the summary.
+    CHECK(env.stats.hours(env.inventory, deviceMac(12), at(34)).size() == 2);
+    CHECK(env.stats.hours(env.inventory, deviceMac(12), at(60)).empty());
+    CHECK(env.stats.hours(env.inventory, deviceMac(99), at(30)).empty());
+}
+
+TEST_CASE("the peers and services of an hour are sorted and a peer has its location",
+          "[flow_stats]") {
+    Env env;
+    env.add(flow(12, 0, "10.0.0.1", 10, 0), at(1));
+    env.add(flow(12, 11, "192.168.1.11", 500, 0), at(1));
+    FlowRecord other = flow(12, 0, "10.0.0.1", 1000, 0);
+    other.dst_port = 8443;
+    env.add(other, at(1));
+
+    const auto found = env.stats.hours(env.inventory, deviceMac(12), at(1));
+    REQUIRE(found.size() == 1);
+    REQUIRE(found[0].peers.size() == 2);
+    CHECK(found[0].peers[0].row.key == address("10.0.0.1"));
+    CHECK(found[0].peers[0].row.estimate() == 1010);
+    CHECK_FALSE(found[0].peers[0].inside);
+    CHECK(found[0].peers[1].row.key == address("192.168.1.11"));
+    CHECK(found[0].peers[1].inside);
+    REQUIRE(found[0].services.size() == 2);
+    CHECK(found[0].services[0].key.port == 8443);
+    CHECK(found[0].services[1].key.port == 443);
+}
+
+TEST_CASE("a full table of an hour gives the smallest estimate as its bound", "[flow_stats]") {
+    Env env;
+    const auto send = [&](size_t index) {
+        FlowRecord record = flow(
+            12, 0, "10.0." + std::to_string(index / 200) + "." + std::to_string((index % 200) + 1),
+            (index + 1) * 10, 0);
+        record.dst_port = static_cast<uint16_t>(1000 + index);
+        env.add(record, at(1));
+    };
+    for (size_t index = 0; index + 1 < FlowStats::kTableSize; ++index) {
+        send(index);
+    }
+    auto found = env.stats.hours(env.inventory, deviceMac(12), at(1));
+    REQUIRE(found.size() == 1);
+    CHECK_FALSE(found[0].peers_min_estimate.has_value());
+    CHECK_FALSE(found[0].services_min_estimate.has_value());
+
+    send(FlowStats::kTableSize - 1);
+    found = env.stats.hours(env.inventory, deviceMac(12), at(1));
+    REQUIRE(found[0].peers.size() == FlowStats::kTableSize);
+    // The lightest peer is the first one, with 10 bytes.
+    CHECK(found[0].peers_min_estimate == 10);
+    CHECK(found[0].services_min_estimate == 10);
+
+    // A new peer replaces the lightest and starts above its estimate, so the bound rises.
+    send(FlowStats::kTableSize);
+    found = env.stats.hours(env.inventory, deviceMac(12), at(1));
+    CHECK(found[0].peers.size() == FlowStats::kTableSize);
+    CHECK(found[0].peers_min_estimate == 20);
 }
 
 TEST_CASE("a device that is forgotten starts empty when it is seen again", "[flow_stats]") {

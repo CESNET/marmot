@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string_view>
+#include <vector>
 
 #include "core/clock.h"
 #include "flows/flow_stats.h"
@@ -14,6 +15,38 @@ void addTotal(BlobBuilder& out, std::string_view key, const FlowStats::Total& to
     out.addInt64("records", static_cast<int64_t>(total.records));
     out.addInt64("sent", static_cast<int64_t>(total.sent));
     out.addInt64("received", static_cast<int64_t>(total.received));
+}
+
+void addHours(BlobBuilder& out, const std::vector<FlowStats::HourSummary>& hours, TimePoint current,
+              const Clock& clock) {
+    out.addInt64("current", wallEpochSeconds(clock.toWall(FlowStats::hourStart(current))));
+    const auto list = out.openArray("hours");
+    for (const FlowStats::HourSummary& hour : hours) {
+        const auto item = out.openTable("");
+        out.addInt64("start", wallEpochSeconds(clock.toWall(hour.start)));
+        addTotal(out, "inside", hour.inside);
+        addTotal(out, "outside", hour.outside);
+        if (hour.peers_min_estimate) {
+            out.addInt64("peers_min_estimate", static_cast<int64_t>(*hour.peers_min_estimate));
+        }
+        if (hour.services_min_estimate) {
+            out.addInt64("services_min_estimate",
+                         static_cast<int64_t>(*hour.services_min_estimate));
+        }
+        {
+            const auto peers = out.openArray("peers");
+            for (const FlowStats::HourPeer& peer : hour.peers) {
+                const auto row = out.openTable("");
+                out.addString("ip", peer.row.key.toString());
+                out.addString("location", peer.inside ? "inside" : "outside");
+                addCounters(out, peer.row);
+            }
+        }
+        const auto services = out.openArray("services");
+        for (const FlowStats::ServiceRow& service : hour.services) {
+            addServiceRow(out, service);
+        }
+    }
 }
 
 void addStatsSummary(BlobBuilder& out, const FlowStats::Summary& summary, const Clock& clock) {

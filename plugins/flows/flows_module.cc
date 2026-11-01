@@ -264,6 +264,15 @@ void FlowsModule::deviceDetail(const MacAddr& mac, BlobBuilder& reply) const {
     }
 }
 
+void FlowsModule::deviceQuery(const MacAddr& mac, BlobBuilder& reply) const {
+    if (context_ == nullptr) {
+        return;
+    }
+    const Clock& clock = context_->clock;
+    const TimePoint now = clock.monotonicNow();
+    addHours(reply, stats_.hours(context_->core.inventory, mac, now), now, clock);
+}
+
 void FlowsModule::onTick() {
     scans_.prune(context_->clock.monotonicNow());
     syncProfile();

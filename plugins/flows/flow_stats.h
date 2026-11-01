@@ -119,6 +119,26 @@ class FlowStats {
         std::vector<ServiceRow> services;  ///< The top services, heaviest estimate first.
     };
 
+    /// A peer of an hour with where it is.
+    struct HourPeer {
+        PeerRow row;          ///< The counters.
+        bool inside = false;  ///< Whether the peer is inside, see hours().
+    };
+
+    /// The traffic of one hour of a device, as it is stored.
+    struct HourSummary {
+        TimePoint start;                   ///< The start of the hour, see Summary::since.
+        Total inside;                      ///< The exact totals of the records with peers inside.
+        Total outside;                     ///< The exact totals of the records with peers outside.
+        std::vector<HourPeer> peers;       ///< The tracked peers, heaviest estimate first.
+        std::vector<ServiceRow> services;  ///< The tracked services, heaviest estimate first.
+        /// The smallest estimate of the peers if the table is full, otherwise std::nullopt. A
+        /// peer that is missing from the hour had at most that.
+        std::optional<uint64_t> peers_min_estimate;
+        /// The same for the services.
+        std::optional<uint64_t> services_min_estimate;
+    };
+
     /// Counts @p flows, which were received at @p now, for the devices of @p inventory.
     ///
     /// A flow to a group address (broadcast or multicast) is skipped, it is no conversation with a
@@ -152,6 +172,20 @@ class FlowStats {
     ///
     /// A name of a peer is left out unless it was observed within those hours too.
     std::optional<Summary> summary(const MacAddr& mac, TimePoint now) const;
+
+    /// Returns the start of the hour that @p time is in, the same whole hour of the monotonic time
+    /// that the hours of hours() and Summary::since start at.
+    static TimePoint hourStart(TimePoint time);
+
+    /// Returns the hours of the last 24 that hold data for @p mac, the newest first. It is empty
+    /// for a device without statistics.
+    ///
+    /// The entries of an hour are the stored tables as they are, sorted by estimate and then by
+    /// key, with the guarantee of Counted for each of them. Whether a peer is inside is
+    /// evaluated now, with the prefixes of the monitored networks of @p inventory, and not when
+    /// the flow was counted.
+    std::vector<HourSummary> hours(const Inventory& inventory, const MacAddr& mac,
+                                   TimePoint now) const;
 
   private:
     using PeerEntry = Counted<IpAddr, uint32_t>;         ///< A tracked peer.

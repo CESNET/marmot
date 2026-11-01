@@ -4,6 +4,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "core/clock.h"
 #include "flows/flow_record.h"
@@ -53,6 +54,17 @@ void addServiceRow(BlobBuilder& out, const Row& row) {
     out.addInt64("port", row.key.port);
     addCounters(out, row);
 }
+
+/// Adds `current`, the start of the hour that @p current is in, and the array `hours` with
+/// @p hours, the newest first, which need not include it. An hour is `{"start", "inside",
+/// "outside", "peers", "services"}`, where a peer is `{"ip", "location"}` (`inside` or `outside`)
+/// and the counters (see addCounters()) and a service is as in addServiceRow(). The members
+/// `peers_min_estimate` and `services_min_estimate` are there only when the table of the hour is
+/// full: a key that is missing from the hour had at most that.
+///
+/// The times `current` and `start` are epoch seconds, converted with @p clock.
+void addHours(BlobBuilder& out, const std::vector<FlowStats::HourSummary>& hours, TimePoint current,
+              const Clock& clock);
 
 /// Adds the table `stats` with @p summary: `{"since", "inside", "outside", "peers", "services"}`.
 ///

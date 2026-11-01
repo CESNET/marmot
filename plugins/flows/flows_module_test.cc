@@ -238,6 +238,51 @@ TEST_CASE("the module adds the flow statistics of a device to the reply", "[modu
     module.stop();
 }
 
+TEST_CASE("the module answers the hourly flow statistics of a device", "[module]") {
+    Env env;
+    const ScopedDir dir;
+    std::vector<Sample> samples = sshSamples(3);
+    for (Sample& sample : samples) {
+        sample.bytes = 100;
+        sample.bytes_rev = 300;
+    }
+    REQUIRE(produce("f:" + dir.file("flows.trap") + ":w", samples));
+    FlowsModule module("f:" + dir.file("flows.trap"), env.helper());
+    Context context = env.context();
+    const MacAddr server{.bytes = {2, 0, 0, 0, 0, 11}};
+    REQUIRE(module.start(context).has_value());
+    REQUIRE(runUntil([&] {
+        BlobBuilder probe;
+        module.deviceDetail(server, probe);
+        return numberAt(probe.view(), {"stats", "inside", "records"}) == 3;
+    }));
+
+    BlobBuilder reply;
+    module.deviceQuery(server, reply);
+    const auto hours = itemsAt(reply.view(), {"hours"});
+    REQUIRE(hours.size() == 1);
+    CHECK(hasAt(hours[0], {"start"}));
+    // The records came in this hour, so it is the current one.
+    CHECK(numberAt(reply.view(), {"current"}) == numberAt(hours[0], {"start"}));
+    CHECK(numberAt(hours[0], {"inside", "records"}) == 3);
+    CHECK(numberAt(hours[0], {"inside", "sent"}) == 900);
+    const auto peers = itemsAt(hours[0], {"peers"});
+    REQUIRE(peers.size() == 1);
+    CHECK(stringAt(peers[0], {"ip"}) == "192.168.1.12");
+    CHECK(stringAt(peers[0], {"location"}) == "inside");
+    CHECK(numberAt(peers[0], {"records"}) == 3);
+    CHECK_FALSE(hasAt(peers[0], {"names"}));
+    CHECK_FALSE(hasAt(hours[0], {"peers_min_estimate"}));
+
+    // A device without statistics has an empty list.
+    BlobBuilder other;
+    module.deviceQuery(MacAddr{.bytes = {2, 0, 0, 0, 0, 99}}, other);
+    CHECK(hasAt(other.view(), {"current"}));
+    CHECK(hasAt(other.view(), {"hours"}));
+    CHECK(itemsAt(other.view(), {"hours"}).empty());
+    module.stop();
+}
+
 TEST_CASE("a device that leaves the Inventory loses its flow statistics", "[module]") {
     Env env;
     const ScopedDir dir;

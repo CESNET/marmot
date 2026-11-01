@@ -192,6 +192,54 @@ void FlowStats::count(const MacAddr& mac, const FlowRecord& flow, bool source, b
 
 void FlowStats::forget(const MacAddr& mac) { devices_.erase(mac); }
 
+TimePoint FlowStats::hourStart(TimePoint time) {
+    return TimePoint(std::chrono::seconds(hourOf(time) * kSecondsPerHour));
+}
+
+std::vector<FlowStats::HourSummary> FlowStats::hours(const Inventory& inventory, const MacAddr& mac,
+                                                     TimePoint now) const {
+    std::vector<HourSummary> result;
+    const auto found = devices_.find(mac);
+    if (found == devices_.end()) {
+        return result;
+    }
+    const Locality locality(inventory);
+    const int64_t now_hour = hourOf(now);
+    std::vector<const Hour*> used;
+    for (const Hour& bucket : found->second.hours) {
+        if (bucket.hour >= 0 && bucket.hour > now_hour - static_cast<int64_t>(kHours) &&
+            bucket.hour <= now_hour) {
+            used.push_back(&bucket);
+        }
+    }
+    std::ranges::sort(used, [](const Hour* a, const Hour* b) { return a->hour > b->hour; });
+    for (const Hour* bucket : used) {
+        HourSummary hour{.start = TimePoint(std::chrono::seconds(bucket->hour * kSecondsPerHour)),
+                         .inside = bucket->totals[0],
+                         .outside = bucket->totals[1],
+                         .peers = {},
+                         .services = {},
+                         .peers_min_estimate = std::nullopt,
+                         .services_min_estimate = std::nullopt};
+        std::map<IpAddr, PeerRow> peers;
+        std::map<ServiceKey, ServiceRow> services;
+        merge(peers, bucket->peers);
+        merge(services, bucket->services);
+        for (const PeerRow& row : top(peers, kTableSize)) {
+            hour.peers.push_back(HourPeer{.row = row, .inside = locality.inside(row.key)});
+        }
+        hour.services = top(services, kTableSize);
+        if (bucket->peers.size() >= kTableSize) {
+            hour.peers_min_estimate = hour.peers.back().row.estimate();
+        }
+        if (bucket->services.size() >= kTableSize) {
+            hour.services_min_estimate = hour.services.back().estimate();
+        }
+        result.push_back(std::move(hour));
+    }
+    return result;
+}
+
 std::optional<FlowStats::Summary> FlowStats::summary(const MacAddr& mac, TimePoint now) const {
     const auto found = devices_.find(mac);
     if (found == devices_.end()) {

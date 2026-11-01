@@ -7,7 +7,7 @@ clang-format and clang-tidy 21, cppcheck 2.19, CMake 4.2):
 
 ```sh
 sudo apt install build-essential g++-14 clang cmake ninja-build git python3-venv \
-    clang-format clang-tidy cppcheck doxygen libjson-c-dev nodejs
+    clang-format clang-tidy cppcheck doxygen libjson-c-dev
 ```
 
 On Ubuntu 26.04, GCC is 15.2 by default, but OpenWrt toolchain uses GCC 14, so both are used here.

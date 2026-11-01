@@ -45,7 +45,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            build-essential g++-14 clang cmake ninja-build git ca-certificates nodejs
+            build-essential g++-14 clang cmake ninja-build git ca-certificates
 
       - uses: actions/checkout@v7
 

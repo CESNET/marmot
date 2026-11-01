@@ -158,16 +158,34 @@ by installing its package, for example `marmot-mod-snmp` for managed switches.
 captures on the network devices of the monitored networks that are up, with the plugins `basicplus`,
 `dnssd` (keeping the TXT keys of `/usr/share/marmot/dnssd-txt.conf`), `http`, `idpcontent` and `tls`,
 and sends the flows to the UniRec interface `u:marmot-flows`. Other profiles and the cache size are
-left alone. When none of the networks is up, the module sets
-`enabled '0'` in its profile and removes its interfaces, until one is up again. The module sets
-`enabled '1'` in its profile each time it has netdevs, so to stop the capture set `enabled '0'` in
-the section `module 'flows'` of `/etc/config/marmot` and `enabled '0'` in the profile, or remove the
-package, which deletes the profile. Flow offloading hides most traffic from the capture, the status
+left alone. When none of the networks is up, the module sets `enabled '0'` in its profile and
+removes its interfaces, until one is up again. The module sets `enabled '1'` in its profile each
+time it has netdevs, so to stop the capture set `enabled '0'` in the section `module 'flows'` of
+`/etc/config/marmot` and `enabled '0'` in the profile, or remove the package, which deletes the
+profile. Flow offloading hides most traffic from the capture, the status
 of the module warns about it. From the flows Marmot learns the open TCP ports (with the SSH banner)
 and the mDNS names of devices, and the `new_open_port` alert needs them. A port counts only for a
 connection that the capture saw from the SYN of the client on, `basicplus` provides that. The
 `ipfixprobe` of the feed does it for a SYN with ECN flags (common from Apple clients) too, an
 unpatched one skips such a connection and its service is missed.
+
+Besides that, the flows tell Marmot a few more things about each device, which the `device` call
+and the device dialog of LuCI show. They are facts with counts and times, never a verdict.
+- Experimental observations of the operating system, from three sources that can disagree: the
+  fingerprint of the TCP SYN of the device, the HTTP user agents that it sends and the SSH banner
+  of a server. Each has its labels with a count and the first and last time, and the number of
+  observations that matched no label.
+- The models that a device announces over DNS-SD, such as an AirPlay model or a printer type.
+- Statistics of the last 24 hours for up to 64 devices: the traffic that it sent and received
+  inside and outside the monitored networks, and the peers and services with the most traffic. They
+  are approximate, and a flow record is not one connection.
+- The alert `scan`, described next.
+
+These facts are about people's devices. The TLS server names that a device used (up to 32 peers
+with 3 names each) are kept in memory with the statistics. An HTTP user agent and an SSH banner
+are not kept as text for this: only the label that it matched and the counts are, in the saved
+inventory with the models. The banner of an open SSH port is kept with the service, as before.
+Administrators see all of this in the `device` reply and in LuCI.
 
 The module also raises the alert `scan` for a device that probes many ports of one host or one
 port on many hosts, within 5 minutes. A probe is a TCP connection attempt that failed, refused

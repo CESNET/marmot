@@ -82,6 +82,9 @@ class ModuleManager {
     /// Returns the running module called @p name, or nullptr if there is none.
     const Module* running(std::string_view name) const;
 
+    /// Returns all running modules in registration order.
+    std::vector<const Module*> runningModules() const;
+
   private:
     /// A registered module with what the manager knows about it.
     struct Entry {

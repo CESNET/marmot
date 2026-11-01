@@ -44,6 +44,8 @@ struct ApiServices {
     std::function<void()> discard_notifications;
     /// Returns the running module with the given name, or nullptr if there is none.
     std::function<const Module*(std::string_view)> module;
+    /// Returns all running modules, which add to the reply of `device`.
+    std::function<std::vector<const Module*>()> modules;
 };
 
 /// The `marmot` object on ubus: the read calls `status`, `devices`, `device`, `ports`, `alerts`,
@@ -64,7 +66,9 @@ struct ApiServices {
 /// `offset` and `limit` (at most kMaxListLimit) and answer with the `total`. `devices` lists a
 /// summary of each device (at most about 0.5 KB, so a page stays far below 1 MiB), with the `ssid`
 /// while it is associated, and its `attached` is the last known port. `device` has the whole
-/// record, where an entry of `addrs` has `"owner": true` if the device owns the address.
+/// record, where an entry of `addrs` has `"owner": true` if the device owns the address. Each
+/// running module may add members to a table of its own, named like the module, inside the table
+/// `modules` of the reply of a device that is known (see Module::deviceDetail()).
 /// `ports` lists the ports with the current link (`link_now`, with `duplex`) and the counters, and
 /// the `devices` (`mac` and `name`) whose current attachment is the port and that are online now.
 /// `ports` also lists the logical `interfaces` (not paged): the `network`, `up_now` while the state

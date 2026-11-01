@@ -154,7 +154,8 @@ void Daemon::begin() {
                                                   makeTestNotification(core_, clock_, router_));
                         },
                     .discard_notifications = [this] { notifier_.discard(); },
-                    .module = [this](std::string_view name) { return modules_.running(name); }});
+                    .module = [this](std::string_view name) { return modules_.running(name); },
+                    .modules = [this] { return modules_.runningModules(); }});
     if (!api) {
         fail(api.error());
         return;

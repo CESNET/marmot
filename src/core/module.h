@@ -9,6 +9,7 @@
 #include <string_view>
 #include <vector>
 
+#include "core/address.h"
 #include "core/alert_type.h"
 #include "core/clock.h"
 #include "core/core.h"
@@ -16,6 +17,8 @@
 #include "core/timer.h"
 
 namespace marmot {
+
+class BlobBuilder;
 
 /// The settings of a module from its `module` section of the configuration.
 struct ModuleConfig {
@@ -95,6 +98,18 @@ class Module {
     virtual const Series* series(std::string_view id) const {
         static_cast<void>(id);
         return nullptr;
+    }
+
+    /// Adds members of its own to the reply of the `device` call for @p mac.
+    ///
+    /// The reply has a table of the module, named like it, open. The tables of the modules are
+    /// inside the table `modules`, so the members of a module cannot collide with those of the
+    /// core or of another module. It is called from the main loop for a device that the Inventory
+    /// knows, and does nothing by default. Only a reference of the builder is used here, so the
+    /// core does not link the OpenWrt wrappers.
+    virtual void deviceDetail(const MacAddr& mac, BlobBuilder& reply) const {
+        static_cast<void>(mac);
+        static_cast<void>(reply);
     }
 
   protected:

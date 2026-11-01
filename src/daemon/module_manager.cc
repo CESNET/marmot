@@ -212,4 +212,14 @@ const Module* ModuleManager::running(std::string_view name) const {
     return found == entries_.end() ? nullptr : (*found)->module.get();
 }
 
+std::vector<const Module*> ModuleManager::runningModules() const {
+    std::vector<const Module*> result;
+    for (const auto& entry : entries_) {
+        if (entry->running) {
+            result.push_back(entry->module.get());
+        }
+    }
+    return result;
+}
+
 }  // namespace marmot

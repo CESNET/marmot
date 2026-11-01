@@ -421,6 +421,13 @@ UbusStatus MarmotApi::device(const BlobView& request, BlobBuilder& reply) const 
         toBlob(*found, inventory, services_.clock, reply);
         addDeviceExtras(reply, inventory, *found);
         addCurrentState(reply, *found, services_.clock);
+        // A module that is named like a member of the core, such as `wifi`, must not hide it,
+        // so the tables of the modules are inside one of their own.
+        const auto modules = reply.openTable("modules");
+        for (const Module* module : services_.modules()) {
+            const auto table = reply.openTable(module->name());
+            module->deviceDetail(*mac, reply);
+        }
     } else {
         reply.addString("mac", mac->toString());
     }

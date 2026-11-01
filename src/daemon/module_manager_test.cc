@@ -224,6 +224,13 @@ TEST_CASE("running finds a module only while it runs", "[modules]") {
     CHECK(f.manager.running("alpha") == nullptr);
 }
 
+TEST_CASE("runningModules lists the modules that run", "[modules]") {
+    Fixture f;
+    CHECK(f.manager.runningModules().empty());
+    f.manager.apply({setting("beta", false)});
+    CHECK(f.manager.runningModules() == std::vector<const Module*>{f.alpha});
+}
+
 TEST_CASE("the alert types are those of the modules that are enabled", "[modules]") {
     Fixture f;
     CHECK(f.manager.alertTypes({}) == std::set<AlertType>{AlertType::kScan, AlertType::kPortDown});

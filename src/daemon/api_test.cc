@@ -113,6 +113,9 @@ class SeriesModule final : public Module {
     void stop() override {}
     ModuleStatus status() const override { return ModuleStatus{}; }
     std::vector<AlertType> alertTypes() const override { return {}; }
+    void deviceDetail(const MacAddr& mac, BlobBuilder& reply) const override {
+        reply.addString("fake_mac", mac.toString());
+    }
     std::vector<std::string> seriesIds() const override { return {"cpu", "idle"}; }
     const Series* series(std::string_view id) const override {
         if (id == "cpu") {
@@ -178,7 +181,8 @@ struct Env {
                     return channel == "chat" ? TestStart::kStarted : TestStart::kNoChannel;
                 },
             .discard_notifications = [this] { ++discards; },
-            .module = [this](std::string_view name) { return name == "fake" ? &fake : nullptr; }};
+            .module = [this](std::string_view name) { return name == "fake" ? &fake : nullptr; },
+            .modules = [this] { return std::vector<const Module*>{&fake}; }};
     }
 
     /// Calls @p method with the arguments @p arguments and runs the loop until it ends.
@@ -413,6 +417,7 @@ TEST_CASE("device returns the record, the name and the current state", "[api]") 
     CHECK(stringAt(reply.view(), {"name"}) == "Mine");
     CHECK(stringAt(reply.view(), {"lease", "ip"}) == "192.168.1.20");
     CHECK(stringAt(reply.view(), {"annotation", "description"}) == "d");
+    CHECK(stringAt(reply.view(), {"modules", "fake", "fake_mac"}) == "02:00:00:00:00:01");
 }
 
 TEST_CASE("device answers an unknown or bad MAC address", "[api]") {
@@ -430,6 +435,7 @@ TEST_CASE("device knows an annotation of a device that was never seen", "[api]")
     const Reply reply = env->callWith("device", R"({"mac":"02:00:00:00:00:07"})");
     CHECK(reply.status == UBUS_STATUS_OK);
     CHECK(stringAt(reply.view(), {"mac"}) == "02:00:00:00:00:07");
+    CHECK_FALSE(hasAt(reply.view(), {"modules", "fake", "fake_mac"}));
     CHECK(stringAt(reply.view(), {"annotation", "name"}) == "Later");
 }
 
@@ -1036,7 +1042,8 @@ void useIdlePersistence(Env& env, Persistence& idle) {
                     .reload = [] { return std::vector<std::string>{}; },
                     .test_notification = [](const std::string&) { return TestStart::kNoChannel; },
                     .discard_notifications = [] {},
-                    .module = [](std::string_view) { return nullptr; }});
+                    .module = [](std::string_view) { return nullptr; },
+                    .modules = [] { return std::vector<const Module*>{}; }});
     REQUIRE(api.has_value());
     env.api = std::move(*api);
 }

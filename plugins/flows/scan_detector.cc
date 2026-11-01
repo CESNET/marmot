@@ -65,7 +65,11 @@ bool ScanDetector::touch(const MacAddr& mac, Lists Source::* lists, const ListKe
                 return false;
             }
             // A list is as long as its threshold at most, and a full list has reported already.
+            // A new target takes the place of the oldest one, so that a scan that goes on keeps
+            // the list alive and is not reported again, and the budget does not change.
             if (list->entries.size() >= threshold) {
+                *std::ranges::min_element(list->entries, {}, &Entry<Key>::last) =
+                    Entry<Key>{.key = key, .last = now};
                 return false;
             }
         }

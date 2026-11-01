@@ -63,8 +63,8 @@ struct ScanFinding {
 /// not tracked and is counted by untracked(). A source and a list are made only when an entry is
 /// stored, so that the memory is bounded by the entries even for a sweep of new hosts. A list that
 /// reaches its threshold gives a finding once, and gives none again until it has emptied by
-/// expiry. A scan that goes on keeps its lists partly full, so they do not report again, but
-/// other lists of it that reach their threshold do.
+/// expiry. A new target of a full list replaces its oldest entry, so a scan that goes on keeps its
+/// list alive and is not reported again, but other lists of it that reach their threshold do.
 ///
 /// A device that is scanned for no bad reason is found too. A broken uplink for IPv6 leaves many
 /// SYNs to port 443 of new servers without an answer, a firewall or the provider may block a port

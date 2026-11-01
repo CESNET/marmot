@@ -212,6 +212,21 @@ TEST_CASE("a list reports once until it has emptied", "[scan]") {
     CHECK(env.ports("10.0.0.1", 1, 5, minutes{12}) == 1);
 }
 
+TEST_CASE("a scan that goes on with new targets stays in its list and reports once", "[scan]") {
+    Env env;
+    CHECK(env.ports("10.0.0.1", 1, 5, seconds{0}) == 1);
+    // A new port every 50 seconds for 20 minutes, which is longer than the entries of the burst
+    // live. Each takes the place of the oldest entry, so that the list stays above the threshold
+    // while the scan goes on.
+    size_t findings = 0;
+    for (uint16_t i = 0; i < 24; ++i) {
+        findings += env.ports("10.0.0.1", static_cast<uint16_t>(6 + i), 1, seconds{50 * (i + 1)});
+    }
+    CHECK(findings == 0);
+    // The probes stop for longer than the window, then another scan starts.
+    CHECK(env.ports("10.0.0.1", 100, 5, minutes{30}) == 1);
+}
+
 TEST_CASE("the lists and sources that are empty are dropped when they expire", "[scan]") {
     Env env;
     CHECK(env.ports("10.0.0.1", 1, 3, seconds{0}) == 0);

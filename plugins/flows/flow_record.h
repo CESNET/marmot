@@ -37,9 +37,11 @@ inline constexpr uint8_t kTcpAck = 0x10;  ///< The ACK bit of the TCP flags.
 /// the client sees the SYN+ACK of the server first, so the server becomes the source, TCP_SYN_SIZE
 /// stays 0 and no port is taken from the flow, even if a retransmitted SYN of the client follows.
 ///
-/// The comparison with exactly SYN is strict, so a SYN that carries ECN flags (SYN, ECE and CWR,
-/// 0xC2) gives 0 and such flows are skipped. That is the safe side: a service is missed, but
-/// the ephemeral port of a client is never invented as one.
+/// The basicplus of the ipfixprobe of the feed also sets TCP_SYN_SIZE for a SYN with ECN flags
+/// (SYN, ECE and CWR, 0xC2), as it does for any SYN without ACK, RST and FIN. An unpatched
+/// ipfixprobe compares with exactly SYN, so it gives 0 for such a SYN and the flow is skipped.
+/// That is the safe side: a service is missed, but the ephemeral port of a client is never
+/// invented as one.
 bool serverIsDestination(uint16_t syn_size, uint8_t flags_rev);
 
 /// The most model texts that a record keeps. It is the bound of the names too, so that an

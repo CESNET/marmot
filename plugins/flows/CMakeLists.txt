@@ -15,6 +15,7 @@ add_library(marmot_flows STATIC
     flows_module.cc
     locality.cc
     os_observers.cc
+    scan_detector.cc
     unirec.cc
 )
 set_target_properties(marmot_flows PROPERTIES
@@ -46,6 +47,7 @@ marmot_add_unit_tests(marmot_flows_test
         flow_record_test.cc
         flow_stats_test.cc
         os_observers_test.cc
+        scan_detector_test.cc
         trap_reader_test.cc
         test_lsan.cc
         unirec_test.cc

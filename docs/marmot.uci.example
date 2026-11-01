@@ -112,6 +112,12 @@
 	# Keeps the profile `marmot` of ipfixprobe (/etc/config/ipfixprobe) set up for the capture.
 	# 0 stops the module, 1 (the default) runs it.
 	#option enabled '1'
+	# A device that probes this many ports of one host, or one port on this many hosts, within 5
+	# minutes raises the alert `scan`. A probe is a TCP connection attempt that failed. Hosts
+	# inside and outside the monitored networks are counted apart. Each is from 2 to 1000.
+	#option scan_ports '50'
+	#option scan_hosts_inside '10'
+	#option scan_hosts_outside '30'
 	# Any other option or list is handed to the module itself.
 
 #config module 'dhcp'

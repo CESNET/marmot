@@ -18,6 +18,7 @@
 #include "flows/flow_pump.h"
 #include "flows/flow_reader.h"
 #include "flows/flow_stats.h"
+#include "flows/scan_detector.h"
 #include "openwrt/blob.h"
 #include "openwrt/child_process.h"
 
@@ -38,6 +39,20 @@ namespace marmot::flows {
 /// because the failure may be the reload after the commit of the profile. The first run after the
 /// start does that too, as the daemon may have stopped between the two. The status also warns when
 /// flow offloading is on, because offloaded packets do not reach the flow capture.
+///
+/// It raises the alert `scan` for a device that probes many ports of a host or one port on many
+/// hosts (see ScanDetector). The subject is the MAC of the device, and the key is only the kind:
+/// `ports` for many ports of one host, `hosts:inside` or `hosts:outside` for many hosts, as seen
+/// from the monitored networks. So a scan over a whole network is one alert, not one for each
+/// target, and the target, the location and the count of a finding are in the details of the
+/// alert as it opened. The AlertManager folds every further finding with the same type, subject
+/// and key within the window of the type (an hour) into the open alert, which raises its count
+/// and moves its `last` to the latest finding. A scan that goes on is reported again by every
+/// list that reaches its threshold, but not by a list that has not emptied since it reported, so
+/// the count is the number of findings and not of probes. The thresholds are the options
+/// `scan_ports` (default 50), `scan_hosts_inside` (10) and `scan_hosts_outside` (30), each from 2
+/// to 1000, and the status shows the counters `scan_findings` of the findings, folded or not,
+/// and `scan_untracked` of the probes that the detector had no room for.
 ///
 /// It keeps statistics of the traffic of the devices (see FlowStats) and adds them to the reply
 /// of the `device` call, in the table `modules.flows`, as the member `stats` when there are any
@@ -81,8 +96,8 @@ class FlowsModule final : public Module {
     /// Returns the state, when flows were last processed and the counters.
     ModuleStatus status() const override;
 
-    /// Returns no alert types, the module raises no alerts.
-    std::vector<AlertType> alertTypes() const override { return {}; }
+    /// Returns the alert type of a scan, the only one that the module raises.
+    std::vector<AlertType> alertTypes() const override { return {AlertType::kScan}; }
 
     /// Adds the flow statistics of @p mac to @p reply, if there are any.
     void deviceDetail(const MacAddr& mac, BlobBuilder& reply) const override;
@@ -110,6 +125,12 @@ class FlowsModule final : public Module {
     /// Looks at the firewall configuration for flow offloading.
     void checkOffloading();
 
+    /// Reads the thresholds of the scan detector from @p config.
+    void applyOptions(const ModuleConfig& config);
+
+    /// Raises the alert of the scan @p finding.
+    void raiseScan(const ScanFinding& finding);
+
     /// Does the periodic work and arms the timer again.
     void onTick();
 
@@ -131,6 +152,9 @@ class FlowsModule final : public Module {
     std::unique_ptr<FlowReader> reader_;         ///< Reads on a thread, destroyed after pump_.
     std::unique_ptr<FlowPump> pump_;             ///< Passes the flows to the Inventory.
     FlowStats stats_;                            ///< The traffic of the devices.
+    ScanDetector scans_;                         ///< Finds the devices that scan.
+    std::string option_message_;                 ///< The options that were ignored, for the status.
+    uint64_t scan_findings_ = 0;                 ///< The scans that were reported.
 };
 
 }  // namespace marmot::flows

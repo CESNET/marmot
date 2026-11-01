@@ -19,6 +19,7 @@
 #include "core/inventory_types.h"
 #include "flows/enrichment.h"
 #include "flows/flow_record.h"
+#include "flows/scan_detector.h"
 #include "flows/test_producer.h"
 #include "flows/unirec.h"
 #include "tests/scenarios/scenario.h"
@@ -115,7 +116,10 @@ struct Devices {
                                                           {0x30, "192.168.1.30"},
                                                           {0x40, "192.168.1.40"},
                                                           {0x41, "192.168.1.41"},
-                                                          {0x50, "192.168.1.50"}}) {
+                                                          {0x50, "192.168.1.50"},
+                                                          {0x51, "192.168.1.51"},
+                                                          {0x52, "192.168.1.52"},
+                                                          {0x70, "192.168.1.70"}}) {
             scenario.core->inventory.neighborSeen(deviceMac(last), ip(address), "br-lan");
         }
     }
@@ -260,6 +264,51 @@ TEST_CASE("a TLS client hello gives the server name", "[replay]") {
     const auto flows = replay("tls.pcap");
     REQUIRE(flows.size() == 1);
     CHECK(flows[0].tls_sni == "tls.example.org");
+}
+
+TEST_CASE("a client SYN with the ECN flags still gives the server its service", "[replay]") {
+    const auto flows = replay("ecn.pcap");
+    REQUIRE(flows.size() == 1);
+    // The exporter of the feed sets the size of the SYN for the ECN flags too.
+    CHECK(flows[0].src_mac == deviceMac(0x51));
+    CHECK(flows[0].tcp_syn_size > 0);
+
+    Devices env;
+    env.enrich(flows);
+    const auto* service = env.device(0x52).services.find(22);
+    REQUIRE(service != nullptr);
+    CHECK(service->banner == "SSH-2.0-OpenSSH_9.2p1 Debian-2+deb12u3");
+}
+
+TEST_CASE("ports that a host refuses are a vertical scan", "[replay][scan]") {
+    const auto flows = replay("scan-vertical.pcap");
+    CHECK(flows.size() == 60);
+
+    Devices env;
+    ScanDetector detector;
+    const auto findings =
+        detector.add(env.scenario.core->inventory, flows, env.scenario.clock.monotonicNow());
+    REQUIRE(findings.size() == 1);
+    CHECK(findings[0].kind == ScanKind::kVertical);
+    CHECK(findings[0].source == deviceMac(0x70));
+    CHECK(findings[0].host == ip("192.168.1.41"));
+    CHECK(findings[0].count == 50);
+}
+
+TEST_CASE("a port that many outside hosts do not answer is a horizontal scan", "[replay][scan]") {
+    const auto flows = replay("scan-horizontal.pcap");
+    CHECK(flows.size() == 35);
+
+    Devices env;
+    ScanDetector detector;
+    const auto findings =
+        detector.add(env.scenario.core->inventory, flows, env.scenario.clock.monotonicNow());
+    REQUIRE(findings.size() == 1);
+    CHECK(findings[0].kind == ScanKind::kHorizontal);
+    CHECK(findings[0].source == deviceMac(0x70));
+    CHECK(findings[0].port == 23);
+    CHECK(findings[0].inside == false);
+    CHECK(findings[0].count == 30);
 }
 
 TEST_CASE("a unicast mDNS exchange names nobody", "[replay]") {

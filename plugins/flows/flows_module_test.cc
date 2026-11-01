@@ -6,6 +6,7 @@ extern "C" {
 
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>  // NOLINT(build/c++17): makes the script executable.
 #include <fstream>
 #include <memory>
@@ -16,6 +17,8 @@ extern "C" {
 #include <catch2/catch_test_macros.hpp>
 
 #include "core/address.h"
+#include "core/alert_manager.h"
+#include "core/alert_type.h"
 #include "core/inventory.h"
 #include "core/inventory_types.h"
 #include "core/module.h"
@@ -315,6 +318,130 @@ TEST_CASE("missing optional fields are a message and the module runs", "[module]
     CHECK(status.state == ModuleState::kRunning);
     CHECK(status.message.find("TCP_SYN_SIZE") != std::string::npos);
     CHECK(status.message.find("DNSSD_RESPONSES") != std::string::npos);
+    module.stop();
+}
+
+/// The probes of the client 192.168.1.12, which the Inventory knows, to @p count ports of the
+/// server .11, which nobody answers.
+std::vector<Sample> probeSamples(size_t count) {
+    std::vector<Sample> samples(count);
+    for (size_t i = 0; i < count; ++i) {
+        samples[i].src = {192, 168, 1, 12};
+        samples[i].dst = {192, 168, 1, 11};
+        samples[i].src_port = 40000;
+        samples[i].dst_port = static_cast<uint16_t>(1000 + i);
+        samples[i].syn_size = 60;
+    }
+    return samples;
+}
+
+/// Returns the alerts of the type scan.
+std::vector<Alert> scanAlerts(const Env& env) {
+    std::vector<Alert> found;
+    env.scenario.core->alerts.alerts().forEach([&](uint64_t, const Alert& alert) {
+        if (alert.type == AlertType::kScan) {
+            found.push_back(alert);
+        }
+    });
+    return found;
+}
+
+TEST_CASE("the module raises the alert of a scan with its key and summary", "[module][scan]") {
+    Env env;
+    env.scenario.core->inventory.neighborSeen(MacAddr{.bytes = {2, 0, 0, 0, 0, 12}},
+                                              ip("192.168.1.12"), "br-lan");
+    const ScopedDir dir;
+    REQUIRE(produce("f:" + dir.file("flows.trap") + ":w", probeSamples(3)));
+    FlowsModule module("f:" + dir.file("flows.trap"), env.helper());
+    Context context = env.context();
+    context.config.options["scan_ports"] = {"3"};
+    REQUIRE(module.start(context).has_value());
+    REQUIRE(runUntil([&] { return !scanAlerts(env).empty(); }));
+
+    const std::vector<Alert> alerts = scanAlerts(env);
+    REQUIRE(alerts.size() == 1);
+    CHECK(alerts[0].subject == Subject(MacAddr{.bytes = {2, 0, 0, 0, 0, 12}}));
+    CHECK(alerts[0].key == "ports");
+    CHECK(alerts[0].summary.find("probed 3 TCP ports of 192.168.1.11 within 5 minutes") !=
+          std::string::npos);
+    CHECK(module.status().counters["scan_findings"] == 1);
+    CHECK(module.status().counters["scan_untracked"] == 0);
+    CHECK(module.alertTypes() == std::vector<AlertType>{AlertType::kScan});
+    module.stop();
+}
+
+TEST_CASE("a second scan of another target folds into the alert of the first", "[module][scan]") {
+    Env env;
+    env.scenario.core->inventory.neighborSeen(MacAddr{.bytes = {2, 0, 0, 0, 0, 12}},
+                                              ip("192.168.1.12"), "br-lan");
+    std::vector<Sample> samples = probeSamples(3);
+    std::vector<Sample> other = samples;
+    for (Sample& sample : other) {
+        sample.dst = {192, 168, 1, 13};
+    }
+    samples.insert(samples.end(), other.begin(), other.end());
+    const ScopedDir dir;
+    REQUIRE(produce("f:" + dir.file("flows.trap") + ":w", samples));
+    FlowsModule module("f:" + dir.file("flows.trap"), env.helper());
+    Context context = env.context();
+    context.config.options["scan_ports"] = {"3"};
+    REQUIRE(module.start(context).has_value());
+    REQUIRE(runUntil([&] { return module.status().counters["scan_findings"] == 2; }));
+
+    // One alert, which counts both findings and keeps the target of the first.
+    const std::vector<Alert> alerts = scanAlerts(env);
+    REQUIRE(alerts.size() == 1);
+    CHECK(alerts[0].key == "ports");
+    CHECK(alerts[0].count == 2);
+    CHECK(alerts[0].summary.find("192.168.1.11") != std::string::npos);
+    module.stop();
+}
+
+TEST_CASE("the module raises the alert of a scan of many hosts outside", "[module][scan]") {
+    Env env;
+    env.scenario.core->inventory.neighborSeen(MacAddr{.bytes = {2, 0, 0, 0, 0, 12}},
+                                              ip("192.168.1.12"), "br-lan");
+    std::vector<Sample> samples = probeSamples(2);
+    for (size_t i = 0; i < samples.size(); ++i) {
+        samples[i].dst = {198, 51, 100, static_cast<uint8_t>(1 + i)};
+        samples[i].dst_port = 23;
+    }
+    const ScopedDir dir;
+    REQUIRE(produce("f:" + dir.file("flows.trap") + ":w", samples));
+    FlowsModule module("f:" + dir.file("flows.trap"), env.helper());
+    Context context = env.context();
+    context.config.options["scan_hosts_outside"] = {"2"};
+    REQUIRE(module.start(context).has_value());
+    REQUIRE(runUntil([&] { return !scanAlerts(env).empty(); }));
+
+    const std::vector<Alert> alerts = scanAlerts(env);
+    REQUIRE(alerts.size() == 1);
+    CHECK(alerts[0].key == "hosts:outside");
+    CHECK(alerts[0].summary.find("probed TCP port 23 on 2 hosts outside the monitored networks") !=
+          std::string::npos);
+    module.stop();
+}
+
+TEST_CASE("the scan options are read at start and at reload, a bad one is reported",
+          "[module][scan]") {
+    Env env;
+    const ScopedDir dir;
+    REQUIRE(produce("f:" + dir.file("flows.trap") + ":w", probeSamples(1)));
+    FlowsModule module("f:" + dir.file("flows.trap"), env.helper());
+    Context context = env.context();
+    context.config.options["scan_ports"] = {"1"};
+    context.config.options["scan_hosts_outside"] = {"many"};
+    REQUIRE(module.start(context).has_value());
+    REQUIRE(runUntil([&] { return module.status().counters["records"] == 1; }));
+    const std::string message = module.status().message;
+    CHECK(message.find("scan_ports") != std::string::npos);
+    CHECK(message.find("scan_hosts_outside") != std::string::npos);
+
+    // The reload brings valid ones and the message goes away.
+    ModuleConfig config = context.config;
+    config.options = {{"scan_ports", {"20"}}, {"scan_hosts_inside", {"5"}}};
+    module.reload(config);
+    CHECK(module.status().message.find("scan_") == std::string::npos);
     module.stop();
 }
 

@@ -12,6 +12,9 @@ only. Every file starts one second after the previous one, the checksums are cor
   http.pcap              an open port 80 with a user agent and a refused port
   mdns.pcap              mDNS responses to the group over IPv4 and IPv6 and a unicast exchange
   tls.pcap               the start of a TLS connection with a server name
+  scan-vertical.pcap     a device that probes 60 ports of a host, which refuses all of them
+  scan-horizontal.pcap   a device that probes port 23 of 35 outside hosts, which do not answer
+  ecn.pcap               an SSH connection whose client SYN has the ECN flags
 """
 
 import os
@@ -30,8 +33,13 @@ PRINTER = ("02:00:00:00:00:30", "192.168.1.30")
 PRINTER_V6 = "fe80::30"
 QUERIER = ("02:00:00:00:00:50", "192.168.1.50")
 TLS_SERVER = ("02:00:00:00:00:60", "192.168.1.60")
+SCANNER = ("02:00:00:00:00:70", "192.168.1.70")
+ECN_CLIENT = ("02:00:00:00:00:51", "192.168.1.51")
+ECN_SERVER = ("02:00:00:00:00:52", "192.168.1.52")
+ROUTER = ("02:00:00:00:00:01", "192.168.1.1")
 
 SYN, FIN, RST, PSH, ACK = 0x02, 0x01, 0x04, 0x08, 0x10
+ECE, CWR = 0x40, 0x80
 START = 1700000000
 
 
@@ -76,7 +84,7 @@ SYN_OPTIONS = (
 
 
 def tcp_segment(src, dst, sport, dport, seq, ack, flags, payload=b""):
-    options = SYN_OPTIONS if flags == SYN else b""
+    options = SYN_OPTIONS if flags & (SYN | ACK) == SYN else b""
     offset = (20 + len(options)) // 4
     header = struct.pack("!HHIIBBHHH", sport, dport, seq, ack, offset << 4, flags, 64240, 0, 0)
     segment = header + options + payload
@@ -248,6 +256,35 @@ def make_tls():
     capture.write("tls.pcap")
 
 
+def make_scan_vertical():
+    capture = Capture(6)
+    for i in range(60):
+        probe = Connection(capture, SCANNER, REFUSING, 50000 + i, 1000 + i)
+        probe.send("c", SYN)
+        probe.send("s", RST | ACK)
+    capture.write("scan-vertical.pcap")
+
+
+def make_scan_horizontal():
+    capture = Capture(7)
+    for i in range(1, 36):
+        # The hosts are outside, so the frames go to the router. Nobody answers.
+        probe = Connection(capture, SCANNER, (ROUTER[0], "198.51.100.%d" % i), 50000 + i, 23)
+        probe.send("c", SYN)
+    capture.write("scan-horizontal.pcap")
+
+
+def make_ecn():
+    # The client asks for ECN, as clients of Apple do, so the flags of its SYN are 0xC2.
+    capture = Capture(8)
+    connection = Connection(capture, ECN_CLIENT, ECN_SERVER, 55000, 22)
+    connection.send("c", SYN | ECE | CWR)
+    connection.send("s", SYN | ACK | ECE)
+    connection.send("c", ACK)
+    ssh_banners(connection)
+    capture.write("ecn.pcap")
+
+
 def dns_name(name):
     out = b""
     for label in name.split("."):
@@ -316,3 +353,6 @@ if __name__ == "__main__":
     make_http()
     make_mdns()
     make_tls()
+    make_scan_vertical()
+    make_scan_horizontal()
+    make_ecn()

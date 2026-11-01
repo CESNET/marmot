@@ -46,6 +46,7 @@ matches when the daemon starts. The alert list shows the same reason.
   another port.
 - `resource_rules`: high CPU load, high memory use, high temperature, low flash space.
 - `load_rules`: WAN saturated, a device with a high traffic rate, overloaded Wi-Fi channel.
+- the module `flows` (see below): a device that scans ports or hosts.
 
 Time: a router has no real-time clock, so its wall time may be wrong for a while after the boot.
 The measurements and the holds of the rules run on monotonic time from the start of the daemon:
@@ -164,8 +165,25 @@ the section `module 'flows'` of `/etc/config/marmot` and `enabled '0'` in the pr
 package, which deletes the profile. Flow offloading hides most traffic from the capture, the status
 of the module warns about it. From the flows Marmot learns the open TCP ports (with the SSH banner)
 and the mDNS names of devices, and the `new_open_port` alert needs them. A port counts only for a
-connection that the capture saw from the SYN of the client on, `basicplus` provides that. A SYN with
-ECN flags (common from Apple clients) is skipped, so such services are missed.
+connection that the capture saw from the SYN of the client on, `basicplus` provides that. The
+`ipfixprobe` of the feed does it for a SYN with ECN flags (common from Apple clients) too, an
+unpatched one skips such a connection and its service is missed.
+
+The module also raises the alert `scan` for a device that probes many ports of one host or one
+port on many hosts, within 5 minutes. A probe is a TCP connection attempt that failed, refused
+with a RST or not answered, so a scan that only hits open ports is not found. Hosts inside and
+outside the monitored networks are counted apart. The options `scan_ports` (default 50),
+`scan_hosts_inside` (10) and `scan_hosts_outside` (30) of the section `module 'flows'` set the
+number of ports or hosts, each from 2 to 1000. A device has one alert for many ports of a host and
+one for many hosts inside and for many hosts outside, each for an hour. Every further finding of
+the scan within that time adds to the count of the alert and moves its last time, and the details
+are those of the first finding. Not every device that triggers it scans with an intent. A broken
+IPv6 uplink leaves many connections to port 443 of new servers unanswered, a firewall or the
+provider may block a port such as 25 or 853, peer to peer and game clients and WebRTC try peers
+that are gone, and the discovery of the local network (Windows network discovery on ports 445
+and 139, printer drivers on 9100 and 631, smart home hubs, apps that list the devices) is a real
+scan, though a harmless one. Raise the thresholds with the options above, or ignore the scan
+alerts of the device to silence it.
 
 `marmotd` cannot be installed together with `nlbwmon` (or `luci-app-nlbwmon`, which pulls it in):
 nlbwmon resets the conntrack byte counters that Marmot's per-device traffic is computed from. Remove

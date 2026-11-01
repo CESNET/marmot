@@ -7,4 +7,4 @@ The devices view lists the open TCP ports of a device (with their SSH banners) w
 runs. It also shows what the flows tell about the device: guesses of its operating system from
 three sources (marked experimental), its model, and the flow statistics of the last 24 hours with
 the top peers and services. The overview shows the counters of the module in its row of the module
-table.
+table, and the Advanced tab of the configuration has the thresholds of the scan detection.

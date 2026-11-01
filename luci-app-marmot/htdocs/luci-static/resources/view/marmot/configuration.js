@@ -169,6 +169,20 @@ function addAnalyzers(s, holdMin) {
     hold('load_rules', 'wifi_hold_min', _('Channel hold'));
 }
 
+/* Adds the options of the detection of scans of the module flows to the Advanced tab of @p s. */
+function addScanDetection(s) {
+    addHeading(s, 'flows', _('Scan detection'));
+    addModuleNumber(s, 'flows', 'scan_ports', _('Ports of one host'),
+        _('Alert when a device fails to connect to this many ports of one host within 5 minutes.'),
+        2, 1000, 50);
+    addModuleNumber(s, 'flows', 'scan_hosts_inside', _('Hosts inside'),
+        _('Alert when a device fails to connect to the same port on this many hosts of the monitored networks within 5 minutes.'),
+        2, 1000, 10);
+    addModuleNumber(s, 'flows', 'scan_hosts_outside', _('Hosts outside'),
+        _('Alert when a device fails to connect to the same port on this many hosts outside the monitored networks within 5 minutes.'),
+        2, 1000, 30);
+}
+
 return view.extend({
     load() {
         return Promise.all([ L.resolveDefault(common.callStatus(), {}), uci.load('marmot') ]);
@@ -350,6 +364,10 @@ return view.extend({
             0, 3600, 120);
 
         addAnalyzers(s, uci.get('marmot', 'main', 'hold_min') || '15');
+
+        // The options of the module are shown while marmotd lists it.
+        if (this.modules.flows)
+            addScanDetection(s);
 
         poll.add(() => common.callStatus().then(next => {
             this.channels = channelsOf(next);

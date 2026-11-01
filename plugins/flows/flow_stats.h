@@ -140,6 +140,8 @@ class FlowStats {
 
     /// Returns the merged statistics of @p mac for the hours after @p now minus 24 hours, or
     /// std::nullopt if there are none.
+    ///
+    /// A name of a peer is left out unless it was observed within those hours too.
     std::optional<Summary> summary(const MacAddr& mac, TimePoint now) const;
 
   private:
@@ -154,11 +156,17 @@ class FlowStats {
         std::vector<ServiceEntry> services;  ///< The tracked services.
     };
 
+    /// A server name with the time it was last observed.
+    struct SeenName {
+        std::string text;  ///< The name, empty for an unused place.
+        TimePoint seen;    ///< When a flow last carried the name.
+    };
+
     /// The server names that a device used for a peer.
     struct PeerNames {
-        IpAddr ip;                                ///< The peer.
-        TimePoint updated;                        ///< When a name was last added or moved.
-        std::array<std::string, kMaxSnis> names;  ///< Latest first, unused ones are empty.
+        IpAddr ip;                             ///< The peer.
+        TimePoint updated;                     ///< When a name was last added or moved.
+        std::array<SeenName, kMaxSnis> names;  ///< Latest first, unused ones are empty.
     };
 
     /// What is kept for a device.

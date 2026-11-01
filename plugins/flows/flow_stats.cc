@@ -179,13 +179,14 @@ void FlowStats::count(const MacAddr& mac, const FlowRecord& flow, bool source, b
         }
     }
     named->updated = now;
-    // A name that is there moves to the front, a new one pushes the oldest out.
-    auto* at = std::ranges::find(named->names, flow.tls_sni);
+    // A name that is there moves to the front, a new one pushes the oldest out. Only the name
+    // that was observed gets the time, so that traffic without it keeps no name alive.
+    auto* at = std::ranges::find(named->names, flow.tls_sni, &SeenName::text);
     if (at == named->names.end()) {
         at = named->names.end() - 1;
     }
     std::rotate(named->names.begin(), at, at + 1);
-    named->names.front() = flow.tls_sni;
+    named->names.front() = SeenName{.text = flow.tls_sni, .seen = now};
 }
 
 void FlowStats::forget(const MacAddr& mac) { devices_.erase(mac); }
@@ -223,8 +224,13 @@ std::optional<FlowStats::Summary> FlowStats::summary(const MacAddr& mac, TimePoi
         PeerSummary peer{.row = row, .names = {}};
         const auto named = std::ranges::find(found->second.names, row.key, &PeerNames::ip);
         if (named != found->second.names.end()) {
-            std::ranges::copy_if(named->names, std::back_inserter(peer.names),
-                                 [](const std::string& name) { return !name.empty(); });
+            // A name leaves the summary with the hours that it covers.
+            for (const SeenName& name : named->names) {
+                if (!name.text.empty() &&
+                    hourOf(name.seen) > now_hour - static_cast<int64_t>(kHours)) {
+                    peer.names.push_back(name.text);
+                }
+            }
         }
         result.peers.push_back(std::move(peer));
     }

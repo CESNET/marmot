@@ -321,6 +321,33 @@ TEST_CASE("a name is attached only by a flow that starts with a client SYN", "[f
     CHECK(summary.peers[0].names.empty());
 }
 
+TEST_CASE("a name leaves the summary 24 hours after it was last observed", "[flow_stats]") {
+    Env env;
+    const auto send = [&](std::string_view sni, int64_t hour) {
+        FlowRecord record = flow(12, 0, "10.0.0.1", 1, 0);
+        record.tls_sni = sni;
+        env.add(record, at(hour));
+    };
+    // The name "a" is seen in hour 1 only, and the peer has traffic without a name in hour 20.
+    send("a", 1);
+    send("", 20);
+    CHECK(env.summary(12, at(24)).peers[0].names == std::vector<std::string>{"a"});
+    const FlowStats::Summary later = env.summary(12, at(30));
+    REQUIRE(later.peers.size() == 1);
+    CHECK(later.peers[0].names.empty());
+
+    // Another name for the peer does not prolong the first one.
+    send("b", 20);
+    CHECK(env.summary(12, at(30)).peers[0].names == std::vector<std::string>{"b"});
+
+    // A name that is observed again is refreshed, and the order is still latest first.
+    send("a", 25);
+    CHECK(env.summary(12, at(30)).peers[0].names == std::vector<std::string>{"a", "b"});
+    CHECK(env.summary(12, at(44)).peers[0].names == std::vector<std::string>{"a"});
+    // The last observation is 24 hours old at hour 49, so the names are gone with the traffic.
+    CHECK_FALSE(env.stats.summary(deviceMac(12), at(49)).has_value());
+}
+
 TEST_CASE("the names of 32 peers are kept and the least recent one is replaced", "[flow_stats]") {
     Env env;
     const auto send = [&](uint8_t peer, uint64_t bytes, TimePoint now) {

@@ -25,6 +25,11 @@ void enrichInventory(Inventory& inventory, std::span<const FlowRecord> flows) {
         if (!flow.http_agent.empty() && owns(inventory, flow.src_mac, flow.src_ip)) {
             inventory.osObserved(flow.src_mac, OsSource::kHttp, httpAgentLabel(flow.http_agent));
         }
+        // And the banner of a server, which belongs to the destination like the service, with the
+        // check that the service has.
+        if (!flow.server_banner.empty() && owns(inventory, flow.dst_mac, flow.dst_ip)) {
+            inventory.osObserved(flow.dst_mac, OsSource::kSsh, sshBannerLabel(flow.server_banner));
+        }
         for (const std::string& name : flow.mdns_names) {
             inventory.nameSeen(flow.src_mac, Name{.source = NameSource::kMdns, .text = name});
         }

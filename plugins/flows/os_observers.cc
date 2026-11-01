@@ -82,6 +82,17 @@ constexpr std::array<TextRule, 13> kAgentRules = {{
 }};
 static_assert(distinctLabels(kAgentRules) <= kMaxOsLabels);
 
+/// The rules for the SSH banner in the order that they apply, see sshBannerLabel().
+constexpr std::array<TextRule, 6> kBannerRules = {{
+    {.token = "Raspbian", .label = "raspbian"},
+    {.token = "Debian", .label = "debian"},
+    {.token = "Ubuntu", .label = "ubuntu"},
+    {.token = "FreeBSD", .label = "freebsd"},
+    {.token = "OpenSSH_for_Windows", .label = "windows"},
+    {.token = "dropbear", .label = "dropbear"},
+}};
+static_assert(distinctLabels(kBannerRules) <= kMaxOsLabels);
+
 /// Returns the initial TTL that @p ttl is rounded up to.
 uint8_t ttlBucket(uint8_t ttl) {
     if (ttl <= 64) {
@@ -110,6 +121,10 @@ std::optional<std::string_view> tcpSynLabel(const FlowRecord& flow) {
 
 std::optional<std::string_view> httpAgentLabel(std::string_view agent) {
     return firstLabel(kAgentRules, agent);
+}
+
+std::optional<std::string_view> sshBannerLabel(std::string_view banner) {
+    return firstLabel(kBannerRules, banner);
 }
 
 }  // namespace marmot::flows

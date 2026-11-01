@@ -156,6 +156,11 @@ TEST_CASE("an SSH connection gives the server an open port with the banner", "[r
     CHECK(service->banner == "SSH-2.0-OpenSSH_9.2p1 Debian-2+deb12u3");
     CHECK(env.device(0x20).services.size() == 1);
     CHECK(env.device(0x10).services.size() == 0);
+    // The banner is the one of a Debian package, and is about the server.
+    const auto& ssh = env.device(0x20).os[static_cast<size_t>(OsSource::kSsh)];
+    const OsFindings* server = ssh ? &*ssh : nullptr;
+    REQUIRE(server != nullptr);
+    CHECK(server->labels.find("debian") != nullptr);
 }
 
 TEST_CASE("a connection that is seen from the answer on gives no service", "[replay]") {

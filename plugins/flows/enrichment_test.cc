@@ -207,6 +207,36 @@ TEST_CASE("a user agent is an observation of the client that sent it", "[enrichm
     CHECK(env.scenario.core->inventory.device(mac(99)) == nullptr);
 }
 
+TEST_CASE("a routed connection gives no banner observation to the next hop", "[enrichment]") {
+    TwoDevices env;
+    // The destination MAC is the one of the device 11, the address is a remote server.
+    FlowRecord flow = tcpFlow(kSynSize, kSynAck);
+    flow.server_banner = "SSH-2.0-OpenSSH_10.0p2 Debian-7";
+    flow.dst_ip = ip("93.184.216.34");
+    enrichInventory(env.scenario.core->inventory, std::vector{flow});
+    CHECK(osOf(env, 11, OsSource::kSsh) == nullptr);
+}
+
+TEST_CASE("an SSH banner is an observation of the server", "[enrichment]") {
+    TwoDevices env;
+    FlowRecord flow = tcpFlow(kSynSize, kSynAck);
+    flow.server_banner = "SSH-2.0-OpenSSH_10.0p2 Debian-7";
+    FlowRecord plain = flow;
+    plain.server_banner = "SSH-2.0-OpenSSH_9.6";
+    FlowRecord none = flow;
+    none.server_banner = "";
+    FlowRecord unknown = flow;
+    unknown.dst_mac = mac(99);
+    enrichInventory(env.scenario.core->inventory, std::vector{flow, plain, none, unknown});
+
+    const OsFindings* server = osOf(env, 11, OsSource::kSsh);
+    REQUIRE(server != nullptr);
+    CHECK(server->labels.find("debian") != nullptr);
+    CHECK(server->unmatched == 1);
+    CHECK(osOf(env, 12, OsSource::kSsh) == nullptr);
+    CHECK(env.scenario.core->inventory.device(mac(99)) == nullptr);
+}
+
 TEST_CASE("the names of an mDNS announcement belong to its source", "[enrichment]") {
     TwoDevices env;
     FlowRecord flow;

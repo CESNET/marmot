@@ -111,5 +111,21 @@ TEST_CASE("other user agents match nothing and the match is case-sensitive", "[o
     CHECK_FALSE(httpAgentLabel("Microsoft Edge").has_value());
 }
 
+TEST_CASE("an SSH banner gives the label of the first rule that matches", "[os]") {
+    CHECK(sshBannerLabel("SSH-2.0-OpenSSH_10.0p2 Debian-7") == "debian");
+    CHECK(sshBannerLabel("SSH-2.0-OpenSSH_10.2p1 Ubuntu-2ubuntu3.2") == "ubuntu");
+    CHECK(sshBannerLabel("SSH-2.0-dropbear") == "dropbear");
+    CHECK(sshBannerLabel("SSH-2.0-OpenSSH_9.2p1 FreeBSD-20230316") == "freebsd");
+    CHECK(sshBannerLabel("SSH-2.0-OpenSSH_for_Windows_9.5") == "windows");
+    CHECK(sshBannerLabel("SSH-2.0-OpenSSH_9.2p1 Raspbian-2+deb12u3") == "raspbian");
+    CHECK(sshBannerLabel("SSH-2.0-dropbear_2022.83") == "dropbear");
+}
+
+TEST_CASE("an SSH banner without a distribution matches nothing", "[os]") {
+    CHECK_FALSE(sshBannerLabel("SSH-2.0-OpenSSH_9.6").has_value());
+    CHECK_FALSE(sshBannerLabel("SSH-2.0-Dropbear").has_value());
+    CHECK_FALSE(sshBannerLabel("").has_value());
+}
+
 }  // namespace
 }  // namespace marmot::flows

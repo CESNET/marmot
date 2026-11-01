@@ -57,4 +57,17 @@ std::optional<std::string_view> tcpSynLabel(const FlowRecord& flow);
 /// about itself, so it is a hint and not proof.
 std::optional<std::string_view> httpAgentLabel(std::string_view agent);
 
+/// Returns the label that the SSH banner @p banner of a server matches, or std::nullopt if it
+/// matches none. A banner is an observation of the server, the destination of the flow.
+///
+/// The rules are case-sensitive substrings, the first one that matches counts: `Raspbian` is
+/// `raspbian`, `Debian` is `debian`, `Ubuntu` is `ubuntu`, `FreeBSD` is `freebsd`,
+/// `OpenSSH_for_Windows` is `windows` and `dropbear` is `dropbear`. The banner of Raspbian is
+/// `SSH-2.0-OpenSSH_9.2p1 Raspbian-2+deb12u3`, and Raspberry Pi OS from bookworm on sends a
+/// plain Debian banner, which reads as `debian`. Dropbear is SSH software and not an operating
+/// system, because it runs on several Unix systems, so a user interface shows it as software. A
+/// plain `SSH-2.0-OpenSSH_9.6` matches nothing. A distribution adds its name to the banner of its
+/// own OpenSSH package only.
+std::optional<std::string_view> sshBannerLabel(std::string_view banner);
+
 }  // namespace marmot::flows

@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
-#include <cstdint>
 #include <expected>
 #include <map>
 #include <memory>
@@ -30,6 +29,7 @@
 #include "flows/flow_record.h"
 #include "flows/flow_stats.h"
 #include "flows/scan_detector.h"
+#include "flows/stats_reply.h"
 #include "flows/unirec.h"
 #include "openwrt/blob.h"
 #include "openwrt/child_process.h"
@@ -41,24 +41,6 @@ namespace {
 
 /// Ends the summary of a scan: the alert folds the further findings of the scan into itself.
 constexpr const char* kFurther = ", further findings add to the count";
-
-/// Adds the table @p key with the totals @p total.
-void addTotal(BlobBuilder& out, std::string_view key, const FlowStats::Total& total) {
-    const auto table = out.openTable(key);
-    out.addInt64("records", static_cast<int64_t>(total.records));
-    out.addInt64("sent", static_cast<int64_t>(total.sent));
-    out.addInt64("received", static_cast<int64_t>(total.received));
-}
-
-/// Adds the counters of @p row, which are the same for a peer and a service.
-template <typename Row>
-void addCounters(BlobBuilder& out, const Row& row) {
-    out.addInt64("estimate", static_cast<int64_t>(row.estimate()));
-    out.addInt64("error", static_cast<int64_t>(row.error));
-    out.addInt64("sent", static_cast<int64_t>(row.sent));
-    out.addInt64("received", static_cast<int64_t>(row.received));
-    out.addInt64("records", static_cast<int64_t>(row.records));
-}
 
 }  // namespace
 
@@ -277,34 +259,8 @@ void FlowsModule::deviceDetail(const MacAddr& mac, BlobBuilder& reply) const {
         return;
     }
     const Clock& clock = context_->clock;
-    const auto summary = stats_.summary(mac, clock.monotonicNow());
-    if (!summary) {
-        return;
-    }
-    const auto stats = reply.openTable("stats");
-    reply.addInt64("since", wallEpochSeconds(clock.toWall(summary->since)));
-    addTotal(reply, "inside", summary->inside);
-    addTotal(reply, "outside", summary->outside);
-    {
-        const auto peers = reply.openArray("peers");
-        for (const FlowStats::PeerSummary& peer : summary->peers) {
-            const auto item = reply.openTable("");
-            reply.addString("ip", peer.row.key.toString());
-            {
-                const auto names = reply.openArray("names");
-                for (const std::string& name : peer.names) {
-                    reply.addString("", name);
-                }
-            }
-            addCounters(reply, peer.row);
-        }
-    }
-    const auto services = reply.openArray("services");
-    for (const FlowStats::ServiceRow& service : summary->services) {
-        const auto item = reply.openTable("");
-        reply.addString("protocol", service.key.protocol == kTcp ? "tcp" : "udp");
-        reply.addInt64("port", service.key.port);
-        addCounters(reply, service);
+    if (const auto summary = stats_.summary(mac, clock.monotonicNow())) {
+        addStatsSummary(reply, *summary, clock);
     }
 }
 

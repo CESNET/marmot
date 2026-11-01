@@ -357,13 +357,14 @@ std::expected<std::unique_ptr<MarmotApi>, std::string> MarmotApi::create(UbusCon
 
 std::vector<UbusObject::Method> MarmotApi::methods() {
     using Handler = UbusStatus (MarmotApi::*)(const BlobView&, BlobBuilder&) const;
-    const std::array<std::pair<const char*, Handler>, 14> table = {{
+    const std::array<std::pair<const char*, Handler>, 15> table = {{
         {"status", &MarmotApi::status},
         {"devices", &MarmotApi::devices},
         {"device", &MarmotApi::device},
         {"ports", &MarmotApi::ports},
         {"alerts", &MarmotApi::alerts},
         {"metrics", &MarmotApi::metrics},
+        {"module_device", &MarmotApi::moduleDevice},
         {"reload", &MarmotApi::reload},
         {"device_set", &MarmotApi::deviceSet},
         {"ignore_list", &MarmotApi::ignoreList},
@@ -432,6 +433,24 @@ UbusStatus MarmotApi::device(const BlobView& request, BlobBuilder& reply) const 
         reply.addString("mac", mac->toString());
     }
     addAnnotation(reply, inventory, *mac);
+    return UbusStatus::kOk;
+}
+
+UbusStatus MarmotApi::moduleDevice(const BlobView& request, BlobBuilder& reply) const {
+    std::optional<std::string> name;
+    const auto mac = readMac(request);
+    if (!readString(request, "module", name) || !name || !mac) {
+        return fail(reply, UbusStatus::kInvalidArgument,
+                    "module must be a name, mac an address aa:bb:cc:dd:ee:ff");
+    }
+    const Module* module = services_.module(*name);
+    if (module == nullptr) {
+        return fail(reply, UbusStatus::kNotFound, "no such running module");
+    }
+    if (services_.core.inventory.device(*mac) == nullptr) {
+        return fail(reply, UbusStatus::kNotFound, "no such device");
+    }
+    module->deviceQuery(*mac, reply);
     return UbusStatus::kOk;
 }
 

@@ -116,6 +116,9 @@ class SeriesModule final : public Module {
     void deviceDetail(const MacAddr& mac, BlobBuilder& reply) const override {
         reply.addString("fake_mac", mac.toString());
     }
+    void deviceQuery(const MacAddr& mac, BlobBuilder& reply) const override {
+        reply.addString("query_mac", mac.toString());
+    }
     std::vector<std::string> seriesIds() const override { return {"cpu", "idle"}; }
     const Series* series(std::string_view id) const override {
         if (id == "cpu") {
@@ -1064,6 +1067,50 @@ TEST_CASE("metrics refuses bad arguments", "[api]") {
     }
     CHECK(env->callWith("metrics", R"({"module":"fake","series":"cpu","period":60,"points":1})")
               .status == UBUS_STATUS_OK);
+}
+
+/// Lets the Inventory of @p env know the device 1 on a monitored network.
+void addDevice(Env& env) {
+    Inventory& inventory = env.core.inventory;
+    inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
+    inventory.interfaceState(InterfaceState{
+        .network = "lan", .device = "br-lan", .up = true, .prefixes = {}, .members = {}});
+    inventory.neighborSeen(mac(1), IpAddr::parse("192.168.1.20").value_or(IpAddr{}), "br-lan");
+}
+
+TEST_CASE("module_device returns what the module answers about a device", "[api]") {
+    const auto env = startEnv();
+    addDevice(*env);
+    const Reply reply =
+        env->callWith("module_device", R"({"module":"fake","mac":"02:00:00:00:00:01"})");
+    CHECK(reply.status == UBUS_STATUS_OK);
+    CHECK(stringAt(reply.view(), {"query_mac"}) == "02:00:00:00:00:01");
+}
+
+TEST_CASE("module_device answers an unknown module or device", "[api]") {
+    const auto env = startEnv();
+    addDevice(*env);
+    const Reply module =
+        env->callWith("module_device", R"({"module":"nope","mac":"02:00:00:00:00:01"})");
+    CHECK(module.status == UBUS_STATUS_NOT_FOUND);
+    CHECK(hasAt(module.view(), {"error"}));
+    const Reply device =
+        env->callWith("module_device", R"({"module":"fake","mac":"02:00:00:00:00:09"})");
+    CHECK(device.status == UBUS_STATUS_NOT_FOUND);
+    CHECK(hasAt(device.view(), {"error"}));
+    CHECK_FALSE(hasAt(device.view(), {"query_mac"}));
+}
+
+TEST_CASE("module_device refuses bad arguments", "[api]") {
+    const auto env = startEnv();
+    for (const char* arguments :
+         {R"({})", R"({"module":"fake"})", R"({"mac":"02:00:00:00:00:01"})",
+          R"({"module":5,"mac":"02:00:00:00:00:01"})", R"({"module":"fake","mac":"nope"})",
+          R"({"module":"fake","mac":5})"}) {
+        const Reply reply = env->callWith("module_device", arguments);
+        CHECK(reply.status == UBUS_STATUS_INVALID_ARGUMENT);
+        CHECK(hasAt(reply.view(), {"error"}));
+    }
 }
 
 /// Replaces the API of @p env with one on @p idle, a persistence that was never started and so

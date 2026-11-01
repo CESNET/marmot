@@ -100,7 +100,8 @@ class Module {
         return nullptr;
     }
 
-    /// Adds members of its own to the reply of the `device` call for @p mac.
+    /// Adds members of its own to the reply of the `device` call for @p mac, a light summary that
+    /// every reply of a device carries. Details that are too large for it go to deviceQuery().
     ///
     /// The reply has a table of the module, named like it, open. The tables of the modules are
     /// inside the table `modules`, so the members of a module cannot collide with those of the
@@ -108,6 +109,20 @@ class Module {
     /// knows, and does nothing by default. Only a reference of the builder is used here, so the
     /// core does not link the OpenWrt wrappers.
     virtual void deviceDetail(const MacAddr& mac, BlobBuilder& reply) const {
+        static_cast<void>(mac);
+        static_cast<void>(reply);
+    }
+
+    /// Answers the call `module_device` for the device @p mac with the members of @p reply.
+    ///
+    /// Unlike deviceDetail(), which adds a light summary to every `device` reply, this is a
+    /// separate call that a client makes when it wants details that are too large for that
+    /// summary. The reply is empty and open at the top level. It is called from the main loop for
+    /// a device that the Inventory knows, and does nothing by default.
+    ///
+    /// The call can be made with the read access of the dashboard, so the reply must not contain
+    /// credentials or other secrets.
+    virtual void deviceQuery(const MacAddr& mac, BlobBuilder& reply) const {
         static_cast<void>(mac);
         static_cast<void>(reply);
     }

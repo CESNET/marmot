@@ -33,6 +33,14 @@ const callDevice = rpc.declare({
     expect: { '': {} }
 });
 
+const callModuleDevice = rpc.declare({
+    object: 'marmot',
+    method: 'module_device',
+    params: [ 'module', 'mac' ],
+    expect: { '': {} },
+    reject: true
+});
+
 const callPorts = rpc.declare({
     object: 'marmot',
     method: 'ports',
@@ -85,6 +93,7 @@ return baseclass.extend({
     callStatus,
     callDevices,
     callDevice,
+    callModuleDevice,
     callAlerts,
     callPorts,
     callIgnoreAdd,

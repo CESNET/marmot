@@ -49,8 +49,9 @@ struct ApiServices {
 };
 
 /// The `marmot` object on ubus: the read calls `status`, `devices`, `device`, `ports`, `alerts`,
-/// `ignore_list` and `metrics`, and the calls that change something: `reload`, `device_set`,
-/// `ignore_add`, `ignore_del`, `forget_device`, `test_notification` and `notifications_mute`.
+/// `ignore_list`, `metrics` and `module_device`, and the calls that change something: `reload`,
+/// `device_set`, `ignore_add`, `ignore_del`, `forget_device`, `test_notification` and
+/// `notifications_mute`.
 ///
 /// The handlers check their arguments and answer a bad one with `invalid argument` and an `error`
 /// member that says what is wrong. A failed call replies with that member and nothing else, so
@@ -108,6 +109,11 @@ struct ApiServices {
 /// seconds and the values rounded to two decimals. `period` is in seconds, from 60 to 86400
 /// (default 3600), and `points` is from 1 to 360 (default 120). An unknown or stopped module and
 /// an unknown series answer `not found`.
+///
+/// `module_device` takes the `module` and the `mac` of a device, and returns what the running
+/// module answers about that device (see Module::deviceQuery()), which is more than the module
+/// adds to `device`. A bad argument answers `invalid argument`, and a module that does not run or
+/// a device that the Inventory does not know answers `not found`.
 class MarmotApi {
   public:
     /// Registers the object on @p connection, or returns why ubusd refused it.
@@ -137,6 +143,8 @@ class MarmotApi {
     UbusStatus alerts(const BlobView& request, BlobBuilder& reply) const;
     /// Handles `metrics`.
     UbusStatus metrics(const BlobView& request, BlobBuilder& reply) const;
+    /// Handles `module_device`.
+    UbusStatus moduleDevice(const BlobView& request, BlobBuilder& reply) const;
     /// Handles `reload`.
     UbusStatus reload(const BlobView& request, BlobBuilder& reply) const;
     /// Handles `test_notification`.

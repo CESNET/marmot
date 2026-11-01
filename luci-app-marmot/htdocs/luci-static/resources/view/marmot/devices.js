@@ -158,18 +158,26 @@ function dialogOpen() {
 return view.extend({
     offset: 0,
 
-    /* How many dialogs were asked for, so that a late reply can tell that it is outdated. */
+    /* The generation of the dialogs: asking for a dialog and showing one each start a new one,
+     * so that a late reply can tell that it is outdated. */
     dialogs: 0,
 
     /* Starts loading a dialog and returns a function that tells whether its reply still counts:
-     * no other dialog was asked for since, and the dialog it was asked from, if any, is still
-     * open. Without that, a reply that comes after the dialog was closed would open it again,
-     * or replace the dialog of another device. */
+     * no dialog was asked for or shown since, and the dialog it was asked from, if any, is still
+     * open. Without that, a reply that comes after the dialog was closed would open it again, or
+     * replace another dialog, such as a confirmation. */
     startDialog() {
         const ticket = ++this.dialogs;
         const fromDialog = dialogOpen();
 
         return () => ticket === this.dialogs && (!fromDialog || dialogOpen());
+    },
+
+    /* Shows the dialog @p content with the title @p title. Every dialog of the view goes through
+     * here, so that it makes the replies that are still on their way outdated. */
+    showDialog(title, content) {
+        ++this.dialogs;
+        ui.showModal(title, content);
     },
 
     load() {
@@ -351,7 +359,7 @@ return view.extend({
         ]));
 
         if (current())
-            ui.showModal([ device.name || mac ], content);
+            this.showDialog([ device.name || mac ], content);
     },
 
     /* Replaces the dialog of the device of the list row @p row with the details of its flows of
@@ -378,7 +386,7 @@ return view.extend({
             E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, [ _('Close') ])
         ]);
 
-        ui.showModal([ _('Flows of %s').format(row.name || row.mac) ],
+        this.showDialog([ _('Flows of %s').format(row.name || row.mac) ],
             flows.hoursContent(reply.hours || [], reply.current, buttons));
     },
 
@@ -403,7 +411,7 @@ return view.extend({
 
     /* Asks before all alerts of the device @p mac are ignored. */
     confirmIgnore(mac) {
-        ui.showModal([ _('Ignore alerts') ], [
+        this.showDialog([ _('Ignore alerts') ], [
             E('p', {}, [ _('Ignore all alerts of %s? The rule can be deleted in the alerts view.')
                 .format(mac) ]),
             E('div', { 'class': 'right' }, [
@@ -432,7 +440,7 @@ return view.extend({
 
     /* Asks before the device @p mac is forgotten. */
     confirmForget(mac) {
-        ui.showModal([ _('Forget device') ], [
+        this.showDialog([ _('Forget device') ], [
             E('p', {}, [ _('Remove %s with its name and notes? It is added again when it is seen.')
                 .format(mac) ]),
             E('div', { 'class': 'right' }, [

@@ -8,6 +8,7 @@ add_library(marmot_core STATIC
     core.cc
     inventory.cc
     module.cc
+    option_reader.cc
     random_id.cc
     series.cc
     timer.cc
@@ -28,6 +29,7 @@ if(NOT MARMOT_FLOWS_TESTS_ONLY)
             event_bus_test.cc
             history_test.cc
             inventory_test.cc
+            option_reader_test.cc
             random_id_test.cc
             series_test.cc
             subject_test.cc

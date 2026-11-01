@@ -15,8 +15,8 @@
 #include "core/event_bus.h"
 #include "core/events.h"
 #include "core/module.h"
+#include "core/option_reader.h"
 #include "modules/analyzers/open_alerts.h"
-#include "modules/analyzers/option_reader.h"
 #include "modules/analyzers/sustained.h"
 
 namespace marmot {

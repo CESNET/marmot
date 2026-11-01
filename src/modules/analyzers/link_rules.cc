@@ -19,9 +19,9 @@
 #include "core/inventory_types.h"
 #include "core/link_state.h"
 #include "core/module.h"
+#include "core/option_reader.h"
 #include "core/subject.h"
 #include "modules/analyzers/open_alerts.h"
-#include "modules/analyzers/option_reader.h"
 
 namespace marmot {
 

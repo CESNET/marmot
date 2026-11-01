@@ -10,7 +10,7 @@
 
 namespace marmot {
 
-/// Reads the options of an analyzer from its ModuleConfig, with a default for each.
+/// Reads the options of a module from its ModuleConfig, with a default for each.
 ///
 /// An option that is not set gives the default. One that is not a plain number, is out of
 /// bounds or has several values gives the default too, and its name is remembered for message().

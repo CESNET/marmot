@@ -19,6 +19,40 @@ const TRAFFIC_FIELDS = [
     [ 'upload_critical_mbps', _('Upload critical') ]
 ];
 
+/* What a label of the observations of the operating system stands for, in words. */
+const OS_LABELS = {
+    windows_like: _('Windows'),
+    linux_android_like: _('Linux or Android'),
+    macos_ios_like: _('macOS or iOS'),
+    windows: _('Windows'),
+    linux: _('Linux'),
+    android: _('Android'),
+    ios: _('iOS'),
+    macos: _('macOS'),
+    debian: _('Debian'),
+    ubuntu: _('Ubuntu'),
+    raspbian: _('Raspbian'),
+    freebsd: _('FreeBSD'),
+    dropbear: _('Dropbear SSH (software)')
+};
+
+/* The sources of the observations of the operating system: the name in the daemon, the words
+ * and the short words. */
+const OS_SOURCES = [
+    [ 'tcp', _('TCP/IP fingerprint'), _('TCP/IP') ],
+    [ 'http', _('HTTP user agent'), _('HTTP') ],
+    [ 'ssh', _('SSH banner'), _('SSH') ]
+];
+
+/* What a service type of a model of a device stands for, in words, for the key @p key. */
+const MODEL_CONTEXTS = {
+    '_device-info._tcp.local': _('device information'),
+    '_airplay._tcp.local': _('AirPlay'),
+    '_ipp._tcp.local': _('printer'),
+    '_ipps._tcp.local': _('printer'),
+    '_printer._tcp.local': _('printer')
+};
+
 const callDeviceSet = rpc.declare({
     object: 'marmot',
     method: 'device_set',
@@ -158,6 +192,132 @@ function section(title, content) {
     return E('div', { 'class': 'cbi-section' }, [ E('h4', {}, [ title ]), content ]);
 }
 
+/* Returns the label @p label of an observation as words. */
+function osLabelText(label) {
+    return OS_LABELS[label] || label;
+}
+
+/* Returns the labels of the findings @p findings of a source, the most frequent first. */
+function osLabels(findings) {
+    return (findings.labels || []).slice().sort((a, b) => b.count - a.count);
+}
+
+/* Returns the details of the observations @p os of the operating system: a table over all the
+ * sources, and the observations that matched nothing. */
+function osDetails(os) {
+    const table = common.makeTable([ _('What it looks like'), _('Seen by'), _('Matches'),
+        _('Since'), _('Last seen') ]);
+    const rows = [];
+    const unmatched = [];
+
+    for (const [ source, title, short ] of OS_SOURCES) {
+        const findings = os[source];
+
+        if (!findings)
+            continue;
+
+        for (const item of osLabels(findings))
+            rows.push([ osLabelText(item.label), title, String(item.count),
+                common.formatTime(item.first), common.formatTime(item.last) ]);
+        if (findings.unmatched > 0)
+            unmatched.push(_('%s %d since %s').format(short, findings.unmatched,
+                common.formatTime(findings.since)));
+    }
+
+    common.fillTable(table, rows, _('None'));
+
+    return E('div', { 'style': 'display:none' }, [
+        table,
+        unmatched.length ? E('p', {}, [ _('Not recognised: %s').format(unmatched.join(', ')) ])
+            : '',
+        E('p', {}, [ _('Guesses from network traffic. The sources can disagree.') ])
+    ]);
+}
+
+/* Returns the cell of the operating system of a device from the observations @p os: the most
+ * frequent label of every source, and a button that shows the details. */
+function osCell(os) {
+    const summary = [];
+
+    for (const [ source, , short ] of OS_SOURCES) {
+        const labels = os[source] ? osLabels(os[source]) : [];
+
+        if (labels.length > 0)
+            summary.push('%s (%s)'.format(osLabelText(labels[0].label), short));
+    }
+
+    const details = osDetails(os);
+    const button = E('button', { 'class': 'cbi-button' }, [ _('Details') ]);
+
+    button.addEventListener('click', () => {
+        const hidden = details.style.display === 'none';
+
+        details.style.display = hidden ? '' : 'none';
+        button.textContent = hidden ? _('Hide details') : _('Details');
+    });
+
+    return E('div', {}, [
+        E('span', {}, [ summary.length ? summary.join(' \u00b7 ') : _('Not recognised') ]),
+        ' ',
+        E('span', { 'class': 'label' }, [ _('experimental') ]),
+        ' ',
+        button,
+        details
+    ]);
+}
+
+/* Returns the model @p model of a device as text, with what it was announced for. */
+function modelText(model) {
+    const context = MODEL_CONTEXTS[model.service];
+
+    return context ? '%s (%s)'.format(model.text, context) : '%s (%s)'.format(model.text,
+        model.service);
+}
+
+/* Returns the cell of the peer @p peer in the statistics: its address, and below it the names
+ * that the device used for it. */
+function peerCell(peer) {
+    return E('div', {}, [ peer.ip ].concat((peer.names || []).length > 0 ?
+        [ E('br'), E('small', {}, [ peer.names.join(', ') ]) ] : []));
+}
+
+/* Returns the cells of the bytes and records of @p item of the statistics. */
+function trafficCells(item) {
+    return [ common.formatBytes(item.sent), common.formatBytes(item.received),
+        String(item.records) ];
+}
+
+/* Returns the content of the section of the flow statistics @p stats, which may be missing. */
+function flowStatsContent(stats) {
+    if (!stats)
+        return E('p', {}, [ _('No flow statistics are kept for this device.') ]);
+
+    const titles = [ _('Sent'), _('Received'), _('Flow records') ];
+    const totals = (title, item) => {
+        const total = item || {};
+
+        return [ title, String(total.records || 0), common.formatBytes(total.sent),
+            common.formatBytes(total.received) ];
+    };
+
+    return E('div', {}, [
+        E('p', {}, [ _('Last 24 hours, since %s. Approximate.').format(
+            common.formatTime(stats.since)) ]),
+        listTable([ _('Where the peer is'), _('Flow records'), _('Sent'), _('Received') ],
+            [ [ _('Inside the monitored networks'), stats.inside ],
+                [ _('Outside the monitored networks'), stats.outside ] ],
+            ([ title, total ]) => totals(title, total)),
+        E('h5', {}, [ _('Peers') ]),
+        listTable([ _('Peer') ].concat(titles), stats.peers || [],
+            peer => [ peerCell(peer) ].concat(trafficCells(peer))),
+        E('h5', {}, [ _('Services') ]),
+        listTable([ _('Service') ].concat(titles), stats.services || [],
+            item => [ '%s %d'.format(String(item.protocol).toUpperCase(), item.port) ]
+                .concat(trafficCells(item))),
+        E('p', {}, [ _('Sent and received count only while the peer or service was tracked. A flow record is not one connection.') ])
+    ]);
+}
+
 return view.extend({
     offset: 0,
 
@@ -238,6 +398,7 @@ return view.extend({
 
         const traffic = trafficInputs(annotation, this.readonly);
 
+        const flows = (status.modules || []).some(module => module.name === 'flows');
         const rows = [
             [ _('Name'), common.orDash(device.name) ],
             [ _('MAC address'), vendor ? '%s (%s)'.format(mac, vendor) : mac ],
@@ -254,6 +415,13 @@ return view.extend({
             rows.push([ _('Wi-Fi'), _('%s, %d dBm, %d Mbit/s').format(
                 common.orDash(device.wifi.ssid), device.wifi.signal_dbm,
                 Math.round(device.wifi.rate_kbps / 1000)) ]);
+
+        if (flows) {
+            if (device.os)
+                rows.push([ _('Operating system'), osCell(device.os) ]);
+            for (const model of device.models || [])
+                rows.push([ _('Model'), modelText(model) ]);
+        }
 
         const identity = E('table', { 'class': 'table' }, rows.map(([ title, value ]) =>
             E('tr', { 'class': 'tr' }, [
@@ -275,11 +443,14 @@ return view.extend({
                     common.formatTime(item.since) ]))
         ];
 
-        if ((status.modules || []).some(module => module.name === 'flows'))
+        if (flows) {
             content.push(section(_('Services'), listTable(
                 [ _('Port'), _('Banner'), _('First seen'), _('Last seen') ], device.services || [],
                 item => [ String(item.port), common.orDash(item.banner),
                     common.formatTime(item.first), common.formatTime(item.last) ])));
+            content.push(section(_('Flow statistics'), flowStatsContent(
+                ((device.modules || {}).flows || {}).stats)));
+        }
 
         content.push(section(_('Recent alerts'),
             alertTable(open.alerts || [], recent.alerts || [], mac)));

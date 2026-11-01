@@ -215,6 +215,11 @@ return baseclass.extend({
         return '%1024.1mB/s'.format(value || 0);
     },
 
+    /* Formats @p value (bytes) with a binary prefix, such as "1.50 MiB". */
+    formatBytes(value) {
+        return '%1024.2mB'.format(value || 0);
+    },
+
     /* Formats @p value (percent) without decimals. */
     formatPercent(value) {
         return '%d %%'.format(Math.round(value || 0));

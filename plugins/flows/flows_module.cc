@@ -47,10 +47,6 @@ constexpr const char* kFurther = ", further findings add to the count";
 std::expected<void, std::string> FlowsModule::start(Context& context) {
     start_error_.clear();
     last_data_.reset();
-    // The statistics and the scans are RAM only, and a device that left the Inventory while the
-    // module was stopped must not bring its old figures back.
-    stats_ = FlowStats{};
-    scans_ = ScanDetector{};
     // The check uses libunirec, which is not thread safe, so it comes before the thread starts.
     if (const auto table = checkUnirecTable(); !table) {
         state_ = ModuleState::kError;
@@ -125,6 +121,11 @@ void FlowsModule::stop() {
     reader_.reset();
     // The thread of the reader is gone, nothing uses libunirec now.
     releaseUnirecTable();
+    // The statistics and the scans are RAM only and take up to a few MiB, which a stopped
+    // module does not need. Nobody hears of removed devices while it is stopped either, so
+    // keeping them would bring old figures back at the next start.
+    stats_ = FlowStats{};
+    scans_ = ScanDetector{};
     state_ = ModuleState::kStopped;
 }
 

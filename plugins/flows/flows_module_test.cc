@@ -306,7 +306,7 @@ TEST_CASE("a device that leaves the Inventory loses its flow statistics", "[modu
     module.stop();
 }
 
-TEST_CASE("a device that left while the module was stopped starts empty at the next start",
+TEST_CASE("a stopped module keeps no statistics, a device that left meanwhile starts empty",
           "[module]") {
     Env env;
     const ScopedDir dir;
@@ -323,8 +323,15 @@ TEST_CASE("a device that left while the module was stopped starts empty at the n
     REQUIRE(runUntil([&] { return records() == 3; }));
     module.stop();
 
-    // Nobody listens for the removal now. The file is read again at the start, so the old
-    // figures would add up to 6 if they came back.
+    // The file is read again at each start, so the old figures would add up to 6 if they were
+    // kept over the stop.
+    REQUIRE(module.start(context).has_value());
+    REQUIRE(runUntil([&] { return module.status().counters["records"] == 3; }));
+    runFor(milliseconds{200});
+    CHECK(records() == 3);
+    module.stop();
+
+    // Nobody listens for the removal while the module is stopped.
     REQUIRE(env.scenario.core->inventory.forgetDevice(server));
     env.scenario.core->inventory.neighborSeen(server, ip("192.168.1.11"), "br-lan");
     REQUIRE(module.start(context).has_value());

@@ -35,8 +35,11 @@ struct FakeSwitch {
     std::vector<FakePort> ports;      ///< The Ethernet ports.
     /// The learned addresses with the bridge port (equal to the ifIndex) they are on.
     std::vector<std::pair<MacAddr, uint32_t>> fdb;
-    bool qbridge = true;  ///< Whether the FDB is the Q-BRIDGE one, else the BRIDGE-MIB one.
-    bool lldp = true;     ///< Whether the switch has the LLDP-MIB.
+    /// The addresses of fdb that have the status invalid (2) instead of learned (3).
+    std::vector<MacAddr> invalid;
+    bool fdb_status = true;  ///< Whether the FDB has the status column.
+    bool qbridge = true;     ///< Whether the FDB is the Q-BRIDGE one, else the BRIDGE-MIB one.
+    bool lldp = true;        ///< Whether the switch has the LLDP-MIB.
 };
 
 /// Returns a switch with the ports named Gi1 to Gi@p count, the ifIndex 1 to @p count.

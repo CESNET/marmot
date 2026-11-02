@@ -68,6 +68,14 @@ Snapshot basic() {
     return snapshot;
 }
 
+/// Adds an FDB entry of the table of the Q-BRIDGE-MIB or the BRIDGE-MIB: its port and its status.
+void addFdb(Snapshot& snapshot, bool qbridge, const std::vector<uint32_t>& suffix, Value port,
+            int32_t status = 3) {
+    add(snapshot, qbridge ? Column::kFdbQBridge : Column::kFdbBridge, suffix, std::move(port));
+    add(snapshot, qbridge ? Column::kFdbQBridgeStatus : Column::kFdbBridgeStatus, suffix,
+        integerValue(status));
+}
+
 /// Finds the port with the ifIndex @p index.
 const PortData* port(const PollResult& result, uint32_t index) {
     const auto found = std::ranges::find(result.ports, index, &PortData::if_index);
@@ -191,16 +199,16 @@ TEST_CASE("the scalars of another type are left out", "[snmp_snapshot]") {
 TEST_CASE("the Q-BRIDGE FDB maps the bridge ports to interfaces and skips what it cannot",
           "[snmp_snapshot]") {
     Snapshot snapshot = basic();
-    add(snapshot, Column::kFdbQBridge, {1, 2, 0, 0, 0, 0, 1}, integerValue(11));
-    add(snapshot, Column::kFdbQBridge, {1, 2, 0, 0, 0, 0, 2}, integerValue(12));
+    addFdb(snapshot, true, {1, 2, 0, 0, 0, 0, 1}, integerValue(11));
+    addFdb(snapshot, true, {1, 2, 0, 0, 0, 0, 2}, integerValue(12));
     // On the CPU port, which has no bridge port, on an unmapped port, of a wrong index.
-    add(snapshot, Column::kFdbQBridge, {1, 2, 0, 0, 0, 0, 3}, integerValue(0));
-    add(snapshot, Column::kFdbQBridge, {1, 2, 0, 0, 0, 0, 4}, integerValue(99));
-    add(snapshot, Column::kFdbQBridge, {1, 2, 0, 0, 0, 300, 5}, integerValue(11));
-    add(snapshot, Column::kFdbQBridge, {2, 0, 0, 0, 0, 6}, integerValue(11));
-    add(snapshot, Column::kFdbQBridge, {1, 2, 0, 0, 0, 0, 7}, textValue("x"));
+    addFdb(snapshot, true, {1, 2, 0, 0, 0, 0, 3}, integerValue(0));
+    addFdb(snapshot, true, {1, 2, 0, 0, 0, 0, 4}, integerValue(99));
+    addFdb(snapshot, true, {1, 2, 0, 0, 0, 300, 5}, integerValue(11));
+    addFdb(snapshot, true, {2, 0, 0, 0, 0, 6}, integerValue(11));
+    addFdb(snapshot, true, {1, 2, 0, 0, 0, 0, 7}, textValue("x"));
     // The BRIDGE-MIB table is not read when there are Q-BRIDGE rows.
-    add(snapshot, Column::kFdbBridge, {2, 0, 0, 0, 0, 8}, integerValue(11));
+    addFdb(snapshot, false, {2, 0, 0, 0, 0, 8}, integerValue(11));
     const PollResult result = buildResult(snapshot);
     CHECK(result.fdb_usable);
     REQUIRE(result.fdb.size() == 2);
@@ -210,9 +218,50 @@ TEST_CASE("the Q-BRIDGE FDB maps the bridge ports to interfaces and skips what i
     CHECK(result.fdb[1].if_index == 2);
 }
 
+TEST_CASE("only the learned entries of the FDB count, joined by the whole index",
+          "[snmp_snapshot]") {
+    Snapshot snapshot = basic();
+    addFdb(snapshot, true, {1, 2, 0, 0, 0, 0, 1}, integerValue(11), 3);
+    // Invalid, self, mgmt and other are not learned.
+    addFdb(snapshot, true, {1, 2, 0, 0, 0, 0, 2}, integerValue(11), 2);
+    addFdb(snapshot, true, {1, 2, 0, 0, 0, 0, 3}, integerValue(11), 4);
+    addFdb(snapshot, true, {1, 2, 0, 0, 0, 0, 4}, integerValue(11), 5);
+    addFdb(snapshot, true, {1, 2, 0, 0, 0, 0, 5}, integerValue(11), 1);
+    // The same address in another FDB is another entry: learned there, invalid here.
+    add(snapshot, Column::kFdbQBridge, {7, 2, 0, 0, 0, 0, 6}, integerValue(12));
+    add(snapshot, Column::kFdbQBridgeStatus, {8, 2, 0, 0, 0, 0, 6}, integerValue(3));
+    const PollResult result = buildResult(snapshot);
+    REQUIRE(result.fdb.size() == 1);
+    CHECK(result.fdb[0].mac.bytes == mac(1).bytes);
+    CHECK(result.warnings.empty());
+}
+
+TEST_CASE("an FDB with ports and no status gives no entries and a note", "[snmp_snapshot]") {
+    Snapshot snapshot = basic();
+    add(snapshot, Column::kFdbQBridge, {1, 2, 0, 0, 0, 0, 1}, integerValue(11));
+    PollResult result = buildResult(snapshot);
+    CHECK(result.fdb.empty());
+    REQUIRE(result.warnings.size() == 1);
+    CHECK(result.warnings[0].find("dot1qTpFdbStatus") != std::string::npos);
+    CHECK(result.ports.size() == 2);
+    // The status of the other table does not count.
+    snapshot = basic();
+    add(snapshot, Column::kFdbBridge, {2, 0, 0, 0, 0, 1}, integerValue(11));
+    add(snapshot, Column::kFdbQBridgeStatus, {1, 2, 0, 0, 0, 0, 1}, integerValue(3));
+    result = buildResult(snapshot);
+    CHECK(result.fdb.empty());
+    CHECK(result.warnings.size() == 1);
+}
+
+TEST_CASE("an empty FDB gives no note", "[snmp_snapshot]") {
+    const PollResult result = buildResult(basic());
+    CHECK(result.fdb.empty());
+    CHECK(result.warnings.empty());
+}
+
 TEST_CASE("the BRIDGE-MIB FDB is read when there are no Q-BRIDGE rows", "[snmp_snapshot]") {
     Snapshot snapshot = basic();
-    add(snapshot, Column::kFdbBridge, {2, 0, 0, 0, 0, 8}, integerValue(12));
+    addFdb(snapshot, false, {2, 0, 0, 0, 0, 8}, integerValue(12));
     const PollResult result = buildResult(snapshot);
     REQUIRE(result.fdb.size() == 1);
     CHECK(result.fdb[0].mac.bytes == mac(8).bytes);
@@ -221,7 +270,7 @@ TEST_CASE("the BRIDGE-MIB FDB is read when there are no Q-BRIDGE rows", "[snmp_s
 
 TEST_CASE("a cut or failed FDB gives no rows, but the ports stay", "[snmp_snapshot]") {
     Snapshot snapshot = basic();
-    add(snapshot, Column::kFdbQBridge, {1, 2, 0, 0, 0, 0, 1}, integerValue(11));
+    addFdb(snapshot, true, {1, 2, 0, 0, 0, 0, 1}, integerValue(11));
     snapshot.fdb_capped = true;
     PollResult result = buildResult(snapshot);
     CHECK_FALSE(result.fdb_usable);
@@ -238,7 +287,7 @@ TEST_CASE("a cut or failed FDB gives no rows, but the ports stay", "[snmp_snapsh
 TEST_CASE("an FDB without a bridge port table gives no rows", "[snmp_snapshot]") {
     Snapshot snapshot = basic();
     snapshot.rows[static_cast<size_t>(Column::kBasePortIfIndex)].clear();
-    add(snapshot, Column::kFdbBridge, {2, 0, 0, 0, 0, 8}, integerValue(12));
+    addFdb(snapshot, false, {2, 0, 0, 0, 0, 8}, integerValue(12));
     const PollResult result = buildResult(snapshot);
     CHECK(result.fdb_usable);
     CHECK(result.fdb.empty());

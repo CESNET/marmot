@@ -113,11 +113,26 @@ void Poller::onScalars(std::expected<std::vector<VarBind>, Error> reply) {
     nextColumn();
 }
 
+bool Poller::skipped(Column column) const {
+    const auto has = [this](Column other) {
+        return !snapshot_.rows[static_cast<size_t>(other)].empty();
+    };
+    switch (column) {
+        // A status is read for the FDB that has ports, if the ports could be read.
+        case Column::kFdbQBridgeStatus:
+            return !has(Column::kFdbQBridge) || snapshot_.fdb_failed || snapshot_.fdb_capped;
+        case Column::kFdbBridgeStatus:
+            return !has(Column::kFdbBridge) || snapshot_.fdb_failed || snapshot_.fdb_capped;
+        // The BRIDGE-MIB table is the fallback of the Q-BRIDGE one.
+        case Column::kFdbBridge:
+            return has(Column::kFdbQBridge) || snapshot_.fdb_failed || snapshot_.fdb_capped;
+        default:
+            return false;
+    }
+}
+
 void Poller::nextColumn() {
-    // The BRIDGE-MIB table is the fallback of the Q-BRIDGE one.
-    if (column_ < kColumnCount && columnInfos()[column_].column == Column::kFdbBridge &&
-        (!snapshot_.rows[static_cast<size_t>(Column::kFdbQBridge)].empty() ||
-         snapshot_.fdb_failed)) {
+    while (column_ < kColumnCount && skipped(columnInfos()[column_].column)) {
         ++column_;
     }
     if (column_ == kColumnCount) {
@@ -137,7 +152,8 @@ void Poller::nextColumn() {
 
 void Poller::onWalk(Column column, std::expected<WalkResult, Error> reply) {
     const ColumnInfo& info = columnInfos()[column_];
-    const bool fdb = column == Column::kFdbQBridge || column == Column::kFdbBridge;
+    const bool fdb = column == Column::kFdbQBridge || column == Column::kFdbBridge ||
+                     column == Column::kFdbQBridgeStatus || column == Column::kFdbBridgeStatus;
     if (!reply) {
         if (reply.error().kind == ErrorKind::kTimeout || info.required) {
             fail(reply.error());

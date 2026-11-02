@@ -1,5 +1,6 @@
 #include "snmp/fake_switch.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -78,12 +79,16 @@ void serve(TestAgent& agent, const FakeSwitch& description) {
         }
     }
     for (const auto& [mac, bridge_port] : description.fdb) {
-        if (description.qbridge) {
-            mib[rowOid(Column::kFdbQBridge, macIndex({1}, mac))] =
-                integerValue(static_cast<int32_t>(bridge_port));
-        } else {
-            mib[rowOid(Column::kFdbBridge, macIndex({}, mac))] =
-                integerValue(static_cast<int32_t>(bridge_port));
+        const auto status = integerValue(
+            std::ranges::find(description.invalid, mac) != description.invalid.end() ? 2 : 3);
+        const Column ports = description.qbridge ? Column::kFdbQBridge : Column::kFdbBridge;
+        const Column states =
+            description.qbridge ? Column::kFdbQBridgeStatus : Column::kFdbBridgeStatus;
+        const auto index =
+            macIndex(description.qbridge ? std::vector<uint32_t>{1} : std::vector<uint32_t>{}, mac);
+        mib[rowOid(ports, index)] = integerValue(static_cast<int32_t>(bridge_port));
+        if (description.fdb_status) {
+            mib[rowOid(states, index)] = status;
         }
     }
 }

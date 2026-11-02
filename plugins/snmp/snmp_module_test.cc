@@ -153,6 +153,10 @@ struct Env {
     }
 
     /// Moves the time by @p step and waits until each switch was polled once more.
+    ///
+    /// The poll is due at the start of the step, and the timers of its requests fire inside the
+    /// step too, so a step longer than kRequestTimeout lets the first request time out before the
+    /// loop has answered it. The first round of a test therefore takes a short step.
     void round(Duration step = seconds{60}) {
         for (Fake& item : fakes) {
             if (auto_uptime) {
@@ -274,6 +278,37 @@ TEST_CASE("a port that carries the bridge address of another switch is an uplink
     CHECK_FALSE(env.attachedTo(5).has_value());
     REQUIRE(env.attachedTo(6).has_value());
     CHECK(env.attachment(6).switch_id == "sw1");
+}
+
+TEST_CASE("an entry that is not learned neither attaches nor refreshes a device", "[snmp_module]") {
+    Env env;
+    Fake& sw = env.addFake("sw1");
+    sw.description.fdb = {{mac(5), 2}, {mac(6), 3}};
+    sw.description.invalid = {mac(5)};
+    Env::publish(sw);
+    env.knowDevice(5);
+    env.knowDevice(6);
+    const TimePoint seen = env.inventory().device(mac(5))->last_seen;
+    env.start();
+    env.round(milliseconds{1});
+    CHECK_FALSE(env.attachedTo(5).has_value());
+    CHECK(env.inventory().device(mac(5))->last_seen == seen);
+    CHECK(env.attachedTo(6).has_value());
+}
+
+TEST_CASE("a switch without the FDB status shows a note and attaches nothing", "[snmp_module]") {
+    Env env;
+    Fake& sw = env.addFake("sw1");
+    sw.description.fdb = {{mac(5), 2}};
+    sw.description.fdb_status = false;
+    Env::publish(sw);
+    env.knowDevice(5);
+    env.start();
+    env.round(milliseconds{1});
+    CHECK_FALSE(env.attachedTo(5).has_value());
+    CHECK(env.module.status().message.find("sw1: the switch has no dot1qTpFdbStatus") !=
+          std::string::npos);
+    CHECK(env.port("sw1", "Gi1") != nullptr);
 }
 
 TEST_CASE("the BRIDGE-MIB FDB attaches devices too", "[snmp_module]") {

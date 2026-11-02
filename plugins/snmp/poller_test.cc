@@ -30,7 +30,7 @@ using std::chrono::seconds;
 
 /// The requests of a poll that finds the Q-BRIDGE table: the scalars and each column but the
 /// BRIDGE-MIB FDB.
-constexpr size_t kRequestsWithQBridge = 1 + kColumnCount - 1;
+constexpr size_t kRequestsWithQBridge = 1 + kColumnCount - 2;
 
 MacAddr mac(uint8_t last) {
     MacAddr out;
@@ -193,6 +193,34 @@ TEST_CASE("a column that fails is a warning when it is optional and a failed pol
     }
 }
 
+TEST_CASE("an FDB whose status cannot be read gives no attachments", "[snmp_poller]") {
+    for (const bool qbridge : {true, false}) {
+        Env env;
+        env.description.qbridge = qbridge;
+        fake::serve(*env.agent, env.description);
+        env.agent->failing = {
+            columnOid(qbridge ? Column::kFdbQBridgeStatus : Column::kFdbBridgeStatus)};
+        env.start();
+        REQUIRE(env.waitFor(1));
+        CHECK(env.outcomes[0].kind == PollKind::kOk);
+        CHECK_FALSE(env.outcomes[0].result.fdb_usable);
+        CHECK(env.outcomes[0].result.fdb.empty());
+        CHECK(env.outcomes[0].result.warnings.size() == 1);
+        CHECK(env.outcomes[0].result.ports.size() == 3);
+    }
+}
+
+TEST_CASE("a switch without the FDB status gives a note and no attachments", "[snmp_poller]") {
+    Env env;
+    env.description.fdb_status = false;
+    fake::serve(*env.agent, env.description);
+    env.start();
+    REQUIRE(env.waitFor(1));
+    CHECK(env.outcomes[0].kind == PollKind::kOk);
+    CHECK(env.outcomes[0].result.fdb.empty());
+    CHECK(env.outcomes[0].result.warnings.size() == 1);
+}
+
 TEST_CASE("a poll over its deadline is dropped and the next one starts over", "[snmp_poller]") {
     Env env;
     env.agent->silent = true;
@@ -293,7 +321,8 @@ TEST_CASE("a failed Q-BRIDGE walk is not followed by the BRIDGE-MIB one", "[snmp
     REQUIRE(env.waitFor(1));
     CHECK(env.outcomes[0].kind == PollKind::kOk);
     CHECK_FALSE(env.outcomes[0].result.fdb_usable);
-    CHECK(env.agent->requests.size() == kRequestsWithQBridge);
+    // The status of the FDB is not read either.
+    CHECK(env.agent->requests.size() == kRequestsWithQBridge - 1);
 }
 
 TEST_CASE("a poller that is destroyed in the middle of a poll calls nothing", "[snmp_poller]") {

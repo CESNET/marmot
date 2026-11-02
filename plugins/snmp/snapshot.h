@@ -22,29 +22,31 @@ inline constexpr size_t kMaxRows = 2048;
 
 /// The columns that a poll walks, in the order that it walks them.
 enum class Column : uint8_t {
-    kIfType,           ///< IF-MIB ifType, the type of the interface.
-    kIfOperStatus,     ///< IF-MIB ifOperStatus, 1 for up.
-    kIfInErrors,       ///< IF-MIB ifInErrors.
-    kIfOutErrors,      ///< IF-MIB ifOutErrors.
-    kIfName,           ///< IF-MIB ifName.
-    kHcInOctets,       ///< IF-MIB ifHCInOctets.
-    kHcInUcastPkts,    ///< IF-MIB ifHCInUcastPkts.
-    kHcInMulticast,    ///< IF-MIB ifHCInMulticastPkts.
-    kHcInBroadcast,    ///< IF-MIB ifHCInBroadcastPkts.
-    kHcOutOctets,      ///< IF-MIB ifHCOutOctets.
-    kHcOutUcastPkts,   ///< IF-MIB ifHCOutUcastPkts.
-    kHcOutMulticast,   ///< IF-MIB ifHCOutMulticastPkts.
-    kHcOutBroadcast,   ///< IF-MIB ifHCOutBroadcastPkts.
-    kIfHighSpeed,      ///< IF-MIB ifHighSpeed in Mbit/s.
-    kDuplex,           ///< EtherLike-MIB dot3StatsDuplexStatus, 1 unknown, 2 half, 3 full.
-    kBasePortIfIndex,  ///< BRIDGE-MIB dot1dBasePortIfIndex, the ifIndex of a bridge port.
-    kFdbQBridge,       ///< Q-BRIDGE-MIB dot1qTpFdbPort, index fdbId and MAC.
+    kIfType,            ///< IF-MIB ifType, the type of the interface.
+    kIfOperStatus,      ///< IF-MIB ifOperStatus, 1 for up.
+    kIfInErrors,        ///< IF-MIB ifInErrors.
+    kIfOutErrors,       ///< IF-MIB ifOutErrors.
+    kIfName,            ///< IF-MIB ifName.
+    kHcInOctets,        ///< IF-MIB ifHCInOctets.
+    kHcInUcastPkts,     ///< IF-MIB ifHCInUcastPkts.
+    kHcInMulticast,     ///< IF-MIB ifHCInMulticastPkts.
+    kHcInBroadcast,     ///< IF-MIB ifHCInBroadcastPkts.
+    kHcOutOctets,       ///< IF-MIB ifHCOutOctets.
+    kHcOutUcastPkts,    ///< IF-MIB ifHCOutUcastPkts.
+    kHcOutMulticast,    ///< IF-MIB ifHCOutMulticastPkts.
+    kHcOutBroadcast,    ///< IF-MIB ifHCOutBroadcastPkts.
+    kIfHighSpeed,       ///< IF-MIB ifHighSpeed in Mbit/s.
+    kDuplex,            ///< EtherLike-MIB dot3StatsDuplexStatus, 1 unknown, 2 half, 3 full.
+    kBasePortIfIndex,   ///< BRIDGE-MIB dot1dBasePortIfIndex, the ifIndex of a bridge port.
+    kFdbQBridge,        ///< Q-BRIDGE-MIB dot1qTpFdbPort, index fdbId and MAC.
+    kFdbQBridgeStatus,  ///< Q-BRIDGE-MIB dot1qTpFdbStatus, the same index, 3 for learned.
     kFdbBridge,  ///< BRIDGE-MIB dot1dTpFdbPort, index MAC, read if there are no Q-BRIDGE rows.
-    kLldpName,   ///< LLDP-MIB lldpRemSysName, index timeMark, port and index.
+    kFdbBridgeStatus,  ///< BRIDGE-MIB dot1dTpFdbStatus, the same index, 3 for learned.
+    kLldpName,         ///< LLDP-MIB lldpRemSysName, index timeMark, port and index.
 };
 
 /// The number of columns.
-inline constexpr size_t kColumnCount = 19;
+inline constexpr size_t kColumnCount = 21;
 
 /// What a poll knows about a column.
 struct ColumnInfo {
@@ -69,8 +71,8 @@ struct Snapshot {
     std::vector<VarBind> scalars;  ///< The reply to scalarOids().
     TimePoint uptime_at;  ///< When the reply to scalarOids() arrived, the time of sysUpTime.
     std::array<std::vector<VarBind>, kColumnCount> rows;  ///< The rows of each column.
-    bool fdb_capped = false;            ///< Whether the walk of the FDB stopped at kMaxRows.
-    bool fdb_failed = false;            ///< Whether the walk of the FDB failed.
+    bool fdb_capped = false;  ///< Whether the walk of the FDB or its status stopped at kMaxRows.
+    bool fdb_failed = false;  ///< Whether the walk of the FDB or its status failed.
     std::vector<std::string> warnings;  ///< Optional columns that failed or were cut.
 };
 
@@ -96,7 +98,7 @@ struct PollResult {
     TimePoint uptime_at;                   ///< When the switch told its uptime.
     std::optional<MacAddr> bridge_mac;     ///< dot1dBaseBridgeAddress.0.
     std::vector<PortData> ports;           ///< The Ethernet ports with all their data.
-    std::vector<FdbRow> fdb;               ///< Learned addresses, only on mapped ports.
+    std::vector<FdbRow> fdb;               ///< Learned addresses (status 3), on mapped ports.
     bool fdb_usable = false;               ///< False if the FDB was cut or could not be read.
     std::vector<std::string> warnings;     ///< Compatibility problems and failed columns.
 };
@@ -105,7 +107,9 @@ struct PollResult {
 ///
 /// Only ports with ifType 6 (ethernetCsmacd) are reported, and only those that have a value of
 /// the right type in every required column, because a missing value is never taken for zero. A
-/// switch that lacks a required column altogether has no ports and a warning that names it.
+/// switch that lacks a required column altogether has no ports and a warning that names it. Of the
+/// FDB only the entries with the status learned (3) count, joined to their port by the whole
+/// index. An FDB with ports but no usable status gives no entries and a warning.
 PollResult buildResult(const Snapshot& snapshot);
 
 }  // namespace marmot::snmp

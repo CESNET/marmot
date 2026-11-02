@@ -231,6 +231,12 @@ Snmpd& agent() {
             "override 1.3.6.1.2.1.17.7.1.2.2.1.2.1." +
             kUnknownMac +
             " integer 5\n"
+            "override 1.3.6.1.2.1.17.7.1.2.2.1.3.1." +
+            kKnownMac +
+            " integer 3\n"
+            "override 1.3.6.1.2.1.17.7.1.2.2.1.3.1." +
+            kUnknownMac +
+            " integer 3\n"
             "override 1.0.8802.1.1.2.1.4.1.1.9.0.5.1 octet_str \"ap-1\"\n");
     }
     REQUIRE(instance != nullptr);

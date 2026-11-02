@@ -95,6 +95,9 @@ class Poller {
     /// Handles the reply to the first request.
     void onScalars(std::expected<std::vector<VarBind>, Error> reply);
 
+    /// Tells whether the walk of @p column is left out, by what the poll has read so far.
+    bool skipped(Column column) const;
+
     /// Starts the walk of the next column, or completes the poll when there is none.
     void nextColumn();
 

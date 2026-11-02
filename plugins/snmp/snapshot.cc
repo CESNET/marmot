@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <utility>
@@ -110,17 +111,39 @@ std::map<uint32_t, std::string> neighborsOf(const Snapshot& snapshot,
     return out;
 }
 
-/// Returns the learned addresses on the ports that map to an ifIndex.
-std::vector<FdbRow> fdbRows(const Snapshot& snapshot, const std::map<uint32_t, uint32_t>& ports) {
+/// The value of dot1qTpFdbStatus and dot1dTpFdbStatus of an address that was learned.
+constexpr int32_t kFdbLearned = 3;
+
+/// Returns the learned addresses on the ports that map to an ifIndex, and adds a warning to
+/// @p warnings if there are ports but no status to tell which of them are learned.
+std::vector<FdbRow> fdbRows(const Snapshot& snapshot, const std::map<uint32_t, uint32_t>& ports,
+                            std::vector<std::string>& warnings) {
     const bool qbridge = !snapshot.rows[static_cast<size_t>(Column::kFdbQBridge)].empty();
     const Column column = qbridge ? Column::kFdbQBridge : Column::kFdbBridge;
+    const Column status_column = qbridge ? Column::kFdbQBridgeStatus : Column::kFdbBridgeStatus;
     // The index is the MAC, behind the FDB id in the Q-BRIDGE table.
     const size_t index_size = qbridge ? 7 : 6;
+    std::set<std::vector<uint32_t>> learned;
+    for (const VarBind& row : snapshot.rows[static_cast<size_t>(status_column)]) {
+        const auto index = indexOf(row, status_column);
+        if (index.size() == index_size && row.value.type == ValueType::kInteger &&
+            row.value.integer == kFdbLearned) {
+            learned.emplace(index.begin(), index.end());
+        }
+    }
+    const auto& rows = snapshot.rows[static_cast<size_t>(column)];
+    if (snapshot.rows[static_cast<size_t>(status_column)].empty() && !rows.empty()) {
+        warnings.push_back(std::string("the switch has no ") +
+                           std::string(columnInfos()[static_cast<size_t>(status_column)].name) +
+                           ", so no device is attached");
+        return {};
+    }
     std::vector<FdbRow> out;
-    for (const VarBind& row : snapshot.rows[static_cast<size_t>(column)]) {
+    for (const VarBind& row : rows) {
         const auto index = indexOf(row, column);
         if (index.size() != index_size || row.value.type != ValueType::kInteger ||
-            row.value.integer <= 0) {
+            row.value.integer <= 0 ||
+            !learned.contains(std::vector<uint32_t>(index.begin(), index.end()))) {
             continue;
         }
         const auto mac = macOf(index);
@@ -204,9 +227,17 @@ const std::array<ColumnInfo, kColumnCount>& columnInfos() {
          .oid = "1.3.6.1.2.1.17.7.1.2.2.1.2",
          .name = "dot1qTpFdbPort",
          .required = false},
+        {.column = Column::kFdbQBridgeStatus,
+         .oid = "1.3.6.1.2.1.17.7.1.2.2.1.3",
+         .name = "dot1qTpFdbStatus",
+         .required = false},
         {.column = Column::kFdbBridge,
          .oid = "1.3.6.1.2.1.17.4.3.1.2",
          .name = "dot1dTpFdbPort",
+         .required = false},
+        {.column = Column::kFdbBridgeStatus,
+         .oid = "1.3.6.1.2.1.17.4.3.1.3",
+         .name = "dot1dTpFdbStatus",
          .required = false},
         {.column = Column::kLldpName,
          .oid = "1.0.8802.1.1.2.1.4.1.1.9",
@@ -362,7 +393,7 @@ PollResult buildResult(const Snapshot& snapshot) {
     }
     result.fdb_usable = !snapshot.fdb_capped && !snapshot.fdb_failed;
     if (result.fdb_usable) {
-        result.fdb = fdbRows(snapshot, tables.bridge_ports);
+        result.fdb = fdbRows(snapshot, tables.bridge_ports, result.warnings);
     }
     return result;
 }

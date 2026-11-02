@@ -573,6 +573,39 @@ TEST_CASE("a target whose socket cannot be set up is retried and polled once it 
     CHECK(sw.agent->requests.size() > 1);
 }
 
+TEST_CASE("a port that is away at a restart has no spike when it comes back", "[snmp_module]") {
+    Env env;
+    Fake& sw = env.addFake("sw1");
+    sw.description.ports[0].rx_bytes = 1000;
+    Env::publish(sw);
+    env.start();
+    env.round(milliseconds{1});
+    env.round();
+    CHECK(hasPoint(env.module, "sw1/Gi1/rx"));
+    const TimePoint point = lastTime(env.module, "sw1/Gi1/rx");
+    // The switch restarts and Gi1 is not in the poll that finds it.
+    const fake::FakePort gone = sw.description.ports[0];
+    sw.description.ports.erase(sw.description.ports.begin());
+    env.auto_uptime = false;
+    sw.description.uptime_ticks = 100;
+    Env::publish(sw);
+    env.round();
+    CHECK(env.port("sw1", "Gi2")->counters.epoch == 1);
+    // It is back, with counters of the new run that are above the old ones.
+    sw.description.ports.insert(sw.description.ports.begin(), gone);
+    sw.description.ports[0].rx_bytes = 900000;
+    sw.description.uptime_ticks = 6100;
+    Env::publish(sw);
+    env.round();
+    CHECK(lastTime(env.module, "sw1/Gi1/rx") == point);
+    // The next poll has a rate again.
+    sw.description.ports[0].rx_bytes = 900600;
+    sw.description.uptime_ticks = 12100;
+    Env::publish(sw);
+    env.round();
+    CHECK(lastValue(env.module, "sw1/Gi1/rx") == 10.0);
+}
+
 TEST_CASE("the ids of the series are those of the ports", "[snmp_module]") {
     Env env;
     env.addFake("sw1", 2);

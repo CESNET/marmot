@@ -95,6 +95,7 @@ class SnmpModule final : public Module {
     /// The bytes of a port at one poll.
     struct Traffic {
         TimePoint time;         ///< When the poll was applied.
+        uint32_t epoch = 0;     ///< The epoch of the counters of the switch then.
         uint64_t rx_bytes = 0;  ///< Received bytes.
         uint64_t tx_bytes = 0;  ///< Sent bytes.
     };
@@ -138,10 +139,10 @@ class SnmpModule final : public Module {
     void applyResult(Managed& managed, const PollResult& result);
 
     /// Reports the ports of @p result, and adds their rates to the series.
-    void reportPorts(Managed& managed, const PollResult& result, bool restarted);
+    void reportPorts(Managed& managed, const PollResult& result);
 
     /// Adds the bytes per second of @p port since the previous poll to its series.
-    void addRates(Managed& managed, const PortData& port, bool restarted);
+    void addRates(Managed& managed, const PortData& port);
 
     /// Attaches the known devices of the FDB of @p result to the ports of @p managed.
     void attachDevices(const Managed& managed, const PollResult& result);

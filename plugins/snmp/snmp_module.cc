@@ -249,7 +249,6 @@ void SnmpModule::onPoll(const std::string& id, const PollOutcome& outcome) {
 void SnmpModule::applyResult(Managed& managed, const PollResult& result) {
     const TimePoint now = context_->clock.monotonicNow();
     last_data_ = now;
-    bool restarted = false;
     if (result.uptime_ticks) {
         // The ticks are hundredths of a second.
         // The uptime is that of the moment that it arrived, which may be long after the poll began.
@@ -258,7 +257,6 @@ void SnmpModule::applyResult(Managed& managed, const PollResult& result) {
             std::chrono::milliseconds(static_cast<int64_t>(*result.uptime_ticks) * 10);
         if (managed.boot && boot > *managed.boot + kRestartSlack) {
             ++managed.epoch;
-            restarted = true;
         }
         managed.boot = boot;
     }
@@ -268,11 +266,11 @@ void SnmpModule::applyResult(Managed& managed, const PollResult& result) {
     }
     context_->core.inventory.switchState(Switch{
         .id = managed.target.id, .addr = managed.target.address, .sys_name = managed.sys_name});
-    reportPorts(managed, result, restarted);
+    reportPorts(managed, result);
     attachDevices(managed, result);
 }
 
-void SnmpModule::reportPorts(Managed& managed, const PollResult& result, bool restarted) {
+void SnmpModule::reportPorts(Managed& managed, const PollResult& result) {
     bool cut = false;
     for (const PortData& port : result.ports) {
         Counters64 counters = port.counters;
@@ -281,7 +279,7 @@ void SnmpModule::reportPorts(Managed& managed, const PollResult& result, bool re
             PortRef{.switch_id = managed.target.id, .name = port.name}, port.link, counters,
             port.neighbor);
         if (managed.ports.contains(port.name) || managed.ports.size() < kMaxSeriesPorts) {
-            addRates(managed, port, restarted);
+            addRates(managed, port);
         } else {
             cut = true;
         }
@@ -292,7 +290,7 @@ void SnmpModule::reportPorts(Managed& managed, const PollResult& result, bool re
     }
 }
 
-void SnmpModule::addRates(Managed& managed, const PortData& port, bool restarted) {
+void SnmpModule::addRates(Managed& managed, const PortData& port) {
     const TimePoint now = context_->clock.monotonicNow();
     auto found = managed.ports.find(port.name);
     if (found == managed.ports.end()) {
@@ -303,16 +301,15 @@ void SnmpModule::addRates(Managed& managed, const PortData& port, bool restarted
                     .first;
     }
     PortSeries& series = found->second;
-    if (restarted) {
-        series.last.reset();
-    }
     const std::optional<Traffic> before =
         std::exchange(series.last, Traffic{.time = now,
+                                           .epoch = managed.epoch,
                                            .rx_bytes = port.counters.rx_bytes,
                                            .tx_bytes = port.counters.tx_bytes});
-    // The first look, a restart, a counter that went back and a long gap only set the reference.
-    if (!before || now <= before->time || port.counters.rx_bytes < before->rx_bytes ||
-        port.counters.tx_bytes < before->tx_bytes ||
+    // The first look, a restart (another epoch, also for a port that was away meanwhile), a
+    // counter that went back and a long gap only set the reference.
+    if (!before || before->epoch != managed.epoch || now <= before->time ||
+        port.counters.rx_bytes < before->rx_bytes || port.counters.tx_bytes < before->tx_bytes ||
         now - before->time > 3 * managed.target.interval) {
         return;
     }

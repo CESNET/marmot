@@ -1,8 +1,10 @@
 # marmot-mod-snmp: SNMPv2c polling of managed switches.
 
-# The code of the plugin, apart from its entry. It needs no library of OpenWrt and no core
-# function yet, so its tests run under qemu-user too (scripts/cross-test.sh).
+# The code of the plugin, apart from its entry. The codec needs no library of OpenWrt, so its
+# tests run under qemu-user too (scripts/cross-test.sh). The client calls the loop and the core
+# that marmotd exports, so only the host tests link them.
 add_library(marmot_snmp STATIC
+    client.cc
     message.cc
     oid.cc
 )
@@ -22,4 +24,19 @@ marmot_add_unit_tests(marmot_snmp_test
         oid_test.cc
     LIBRARIES
         marmot_snmp
+)
+
+# The tests below need the loop and the test support, so they are for the host only. The ones above
+# are free of them, so that they can run on the target (scripts/cross-test.sh).
+if(MARMOT_TARGET_TESTS_ONLY)
+    return()
+endif()
+
+marmot_add_unit_tests(marmot_snmp_host_test
+    TIMEOUT 60
+    SOURCES
+        client_test.cc
+    LIBRARIES
+        marmot_snmp
+        marmot_test_support
 )

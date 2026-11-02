@@ -55,3 +55,19 @@ marmot_add_unit_tests(marmot_snmp_host_test
         marmot_snmp
         marmot_test_support
 )
+
+# The interop tests run against a private snmpd of net-snmp, and exist only where there is one.
+# The variable can be set to the path of the program.
+if(MARMOT_BUILD_TESTS)
+    find_program(MARMOT_SNMPD snmpd PATHS /usr/sbin /usr/local/sbin)
+    if(MARMOT_SNMPD)
+        add_executable(marmot_snmp_interop_test snmp_interop_test.cc)
+        target_link_libraries(marmot_snmp_interop_test
+            PRIVATE marmot_snmp marmot_test_support marmot_warnings Catch2::Catch2WithMain)
+        target_compile_definitions(marmot_snmp_interop_test PRIVATE MARMOT_SNMPD="${MARMOT_SNMPD}")
+        add_test(NAME snmp_interop COMMAND marmot_snmp_interop_test)
+        set_tests_properties(snmp_interop PROPERTIES TIMEOUT 120)
+    else()
+        message(STATUS "snmpd not found, the interop tests of the snmp plugin are skipped")
+    endif()
+endif()

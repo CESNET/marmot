@@ -216,6 +216,36 @@ TEST_CASE("few errors, a low share or a counter reset make no error rate", "[lin
     CHECK(sent(s, AlertType::kErrorRate).empty());
 }
 
+/// Reports clean minutes, a jump of the errors in the counter epoch @p epoch, and bad minutes
+/// after it. Returns how many error_rate alerts are open after them.
+size_t openAfterJump(uint32_t epoch) {
+    Scenario s;
+    Rules rules(s, ModuleConfig{.options = {{"error_hold_min", {"3"}}}});
+    Counters64 now = counters(0, 1000);
+    for (int i = 0; i < 3; ++i) {
+        report(s, "lan1", kUp1000, now);
+        s.advance(minutes{1});
+    }
+    // The errors jump, which is the whole first minute of a new epoch or a minute of bad errors.
+    now = counters(1000, 2000);
+    now.epoch = epoch;
+    report(s, "lan1", kUp1000, now);
+    s.advance(minutes{1});
+    for (int i = 0; i < 3; ++i) {
+        now.rx_errors += 20;
+        now.rx_packets += 1000;
+        report(s, "lan1", kUp1000, now);
+        s.advance(minutes{1});
+    }
+    return openCount(s, AlertType::kErrorRate);
+}
+
+TEST_CASE("a new counter epoch only sets the baseline", "[link_rules]") {
+    // The same jump counts when the epoch stays, so the hold has run out by the end.
+    CHECK(openAfterJump(0) == 1);
+    CHECK(openAfterJump(1) == 0);
+}
+
 TEST_CASE("the error share and the hold are options", "[link_rules]") {
     Scenario s;
     Rules rules(s, ModuleConfig{.options = {{"error_percent", {"50"}}, {"error_hold_min", {"2"}}}});

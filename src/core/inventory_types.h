@@ -131,6 +131,10 @@ struct Counters64 {
     uint64_t tx_packets = 0;  ///< Sent packets.
     uint64_t rx_errors = 0;   ///< Receive errors.
     uint64_t tx_errors = 0;   ///< Send errors.
+    /// Which run of the counters they belong to (RAM only). A source increments it when the
+    /// counters started again from zero, such as after a restart of a switch, so that a reader
+    /// does not compare counters of two runs. Router ports keep 0.
+    uint32_t epoch = 0;
 };
 
 /// Everything known about one MAC address.

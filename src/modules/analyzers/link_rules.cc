@@ -267,8 +267,10 @@ void LinkRules::tick() {
         const std::optional<Counters64> before = gap ? std::nullopt : state.last;
         state.last = port.counters;
         state.seen = port.last_seen;
-        // The first look at a port, a gap and a counter that went back only set the baseline.
-        if (!before || errorsOf(port.counters) < errorsOf(*before) ||
+        // The first look at a port, a gap, a new epoch and a counter that went back only set the
+        // baseline.
+        if (!before || port.counters.epoch != before->epoch ||
+            errorsOf(port.counters) < errorsOf(*before) ||
             packetsOf(port.counters) < packetsOf(*before)) {
             return;
         }

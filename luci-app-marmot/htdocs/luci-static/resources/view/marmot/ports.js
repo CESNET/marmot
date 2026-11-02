@@ -51,6 +51,39 @@ function portAlerts(open, recent) {
     return marks;
 }
 
+/* Returns the ids of the switches that an open alert of @p open says do not answer. */
+function unreachableSwitches(open) {
+    const ids = new Set();
+
+    for (const alert of open)
+        if (alert.alert_type === 'switch_unreachable' && alert.subject &&
+            alert.subject.kind === 'switch')
+            ids.add(alert.subject.switch);
+
+    return ids;
+}
+
+/* Returns the heading of the switch @p info ({ id, address, name }) with the label that tells
+ * whether it is @p unreachable, and a line of its address and of the newest report of its ports
+ * @p ports. The name, like the address, is what the switch said, so it is only set as text. */
+function switchHeading(info, unreachable, ports) {
+    const title = info.name ? '%s (%s)'.format(info.name, info.id) : info.id;
+    const last = Math.max(0, ...ports.map(port => port.last_seen || 0));
+
+    return [
+        E('h3', {}, [
+            _('Switch %s').format(title),
+            unreachable ? ' ' : '',
+            unreachable ? E('span', { 'class': 'label' }, [ _('Unreachable') ]) : ''
+        ]),
+        E('p', {}, [
+            _('Address %s').format(info.address),
+            ', ',
+            last ? _('last report %s').format(common.formatTime(last)) : _('no report yet')
+        ])
+    ];
+}
+
 /* Returns the cell of the port @p port, with a mark for each of its alerts @p alerts. The
  * summary comes from the network, so it is only set as text. */
 function portCell(port, alerts) {
@@ -66,7 +99,7 @@ function portCell(port, alerts) {
 return view.extend({
     load() {
         return Promise.all([
-            common.callPorts(0, PAGE_SIZE).then(reply => reply.ports || []),
+            common.callPorts(0, PAGE_SIZE),
             L.resolveDefault(common.callAlerts('open', 0, 100), {}),
             L.resolveDefault(common.callAlerts('all', 0, 100), {})
         ]);
@@ -82,18 +115,32 @@ return view.extend({
     },
 
     /* Shows the ports, by switch, with the alerts that mark them. */
-    update([ ports, open, recent ]) {
+    update([ reply, open, recent ]) {
         const marks = portAlerts(open.alerts || [], recent.alerts || []);
+        const unreachable = unreachableSwitches(open.alerts || []);
+        const switches = {};
         const groups = {};
 
-        for (const port of ports)
+        for (const info of reply.switches || [])
+            switches[info.id] = info;
+
+        for (const port of reply.ports || [])
             (groups[port.switch] = groups[port.switch] || []).push(port);
+
+        // A switch has its section as soon as it is known, before it reported a port.
+        for (const id of Object.keys(switches))
+            groups[id] = groups[id] || [];
 
         const sections = [];
 
         for (const switchId of Object.keys(groups).sort()) {
-            const table = common.makeTable([ _('Port'), _('Link'), _('Speed'), _('Duplex'),
-                _('Errors'), _('Devices') ]);
+            const titles = [ _('Port'), _('Link'), _('Speed'), _('Duplex'), _('Errors'),
+                _('Devices') ];
+
+            if (switchId)
+                titles.push(_('Neighbor'));
+
+            const table = common.makeTable(titles);
 
             common.fillTable(table, groups[switchId].map(port => ({
                 cells: [
@@ -103,14 +150,16 @@ return view.extend({
                     common.orDash(port.link_now ? port.link_now.duplex : ''),
                     '%d / %d'.format(port.counters.rx_errors, port.counters.tx_errors),
                     devicesText(port.devices)
-                ],
+                ].concat(switchId ? [ common.orDash(port.neighbor) ] : []),
                 onclick: () => this.showPort(port)
             })), _('No ports'));
 
-            sections.push(E('div', { 'class': 'cbi-section' }, [
-                E('h3', {}, [ switchId ? _('Switch %s').format(switchId) : _('Router ports') ]),
-                table
-            ]));
+            const title = switchId ? _('Switch %s').format(switchId) : _('Router ports');
+            const heading = switchId && switches[switchId]
+                ? switchHeading(switches[switchId], unreachable.has(switchId), groups[switchId])
+                : [ E('h3', {}, [ title ]) ];
+
+            sections.push(E('div', { 'class': 'cbi-section' }, heading.concat([ table ])));
         }
 
         if (sections.length === 0)
@@ -131,9 +180,12 @@ return view.extend({
 
         const periods = [ [ 3600, _('Traffic of the last hour') ],
             [ 86400, _('Traffic of the last 24 hours') ] ];
+        // The router ports are series of the module links, the ones of a switch of snmp.
+        const module = port.switch ? 'snmp' : 'links';
+        const id = port.switch ? port.switch + '/' + port.port : port.port;
         const series = await Promise.all(periods.flatMap(([ period ]) => [
-            common.getSeries('links', port.port + '/rx', period, 120),
-            common.getSeries('links', port.port + '/tx', period, 120)
+            common.getSeries(module, id + '/rx', period, 120),
+            common.getSeries(module, id + '/tx', period, 120)
         ]));
 
         periods.forEach(([ , title ], i) => {

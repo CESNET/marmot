@@ -504,7 +504,7 @@ bool Inventory::interfaceState(const InterfaceState& state) {
 }
 
 void Inventory::portState(const PortRef& reported, const LinkState& link,
-                          const Counters64& counters) {
+                          const Counters64& counters, std::string_view neighbor) {
     const PortRef port = cutPort(reported);
     const TimePoint now = clock_.monotonicNow();
     Port* stored = ports_.find(port);
@@ -523,6 +523,7 @@ void Inventory::portState(const PortRef& reported, const LinkState& link,
         }
     }
     stored->counters = counters;
+    stored->neighbor = cutUtf8(neighbor, kMaxTextBytes);
     stored->last_seen = now;
     const std::optional<LinkState> before = stored->link.current();
     if (stored->link.report(link, now)) {
@@ -735,6 +736,7 @@ bool Inventory::restorePort(Port port) {
     }
     port.link.setUnknown();
     port.counters = Counters64{};
+    port.neighbor.clear();
     ports_.insert(ref, std::move(port));
     return true;
 }

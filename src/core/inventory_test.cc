@@ -958,6 +958,23 @@ TEST_CASE("interface and port state changes are reported from unknown", "[invent
     CHECK(f.events.link[1].before == gigabit);
 }
 
+TEST_CASE("a port keeps the LLDP neighbor that the last report gave", "[inventory]") {
+    Fixture f;
+    const LinkState up_link = link(true);
+    f.inventory.portState(switchPort("Gi1/0/1"), up_link, Counters64{}, "ap-1");
+    const PortRef ref = switchPort("Gi1/0/1");
+    CHECK(f.inventory.ports().find(ref)->neighbor == "ap-1");
+    // A change of the neighbor is no link change.
+    f.inventory.portState(ref, up_link, Counters64{}, "ap-2");
+    CHECK(f.inventory.ports().find(ref)->neighbor == "ap-2");
+    CHECK(f.events.link.size() == 1);
+    // A report without one clears it, and a long one is cut.
+    f.inventory.portState(ref, up_link, Counters64{});
+    CHECK(f.inventory.ports().find(ref)->neighbor.empty());
+    f.inventory.portState(ref, up_link, Counters64{}, std::string(100, 'n'));
+    CHECK(f.inventory.ports().find(ref)->neighbor == std::string(kMaxTextBytes, 'n'));
+}
+
 TEST_CASE("an interface name of 64 bytes is kept, a longer or empty one is refused",
           "[inventory]") {
     Fixture f;
@@ -1324,10 +1341,12 @@ TEST_CASE("restored ports and interfaces start unknown without RAM-only state", 
     Port port(routerPort("lan1"));
     port.link.report(link(true), f.clock.monotonicNow());
     port.counters.rx_bytes = 7;
+    port.neighbor = "core-switch";
     CHECK(f.inventory.restorePort(port));
     const Port* stored = f.inventory.ports().find(routerPort("lan1"));
     CHECK_FALSE(stored->link.current().has_value());
     CHECK(stored->counters.rx_bytes == 0);
+    CHECK(stored->neighbor.empty());
 
     Interface wan("wan");
     wan.up.report(true, f.clock.monotonicNow());

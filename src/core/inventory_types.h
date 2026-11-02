@@ -169,6 +169,7 @@ struct Port {
     TimePoint last_seen;                         ///< Latest state report.
     ChangeLog<LinkState> link{kMaxLinkEntries};  ///< Link state timeline.
     Counters64 counters;                         ///< Latest counters (RAM only).
+    std::string neighbor;  ///< Name of the LLDP neighbor, cut to a safe length (RAM only).
 };
 
 /// A managed switch.

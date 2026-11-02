@@ -174,7 +174,12 @@ class Inventory {
     bool interfaceState(const InterfaceState& state);
 
     /// Creates or updates a port, reports its link state and replaces its counters.
-    void portState(const PortRef& reported, const LinkState& link, const Counters64& counters);
+    ///
+    /// @p neighbor is the name of the LLDP neighbor of the port, empty if there is none. It is
+    /// cut to kMaxTextBytes and replaces the stored one. It is only shown, so a change of it
+    /// publishes nothing.
+    void portState(const PortRef& reported, const LinkState& link, const Counters64& counters,
+                   std::string_view neighbor = {});
 
     /// Creates or updates a switch.
     void switchState(const Switch& sw);
@@ -222,7 +227,7 @@ class Inventory {
     /// are given, so a file cannot hold more than the live state could.
     /// @return False, with no change, if the MAC address is known or the limit is reached.
     bool restoreDevice(Device dev);
-    /// Adds a loaded port with unknown link state and no counters.
+    /// Adds a loaded port with unknown link state, no counters and no LLDP neighbor.
     /// @return False, with no change, if the port is known or the limit is reached.
     bool restorePort(Port port);
     /// Adds a loaded interface with unknown state and no current prefixes.

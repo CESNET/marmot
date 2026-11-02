@@ -31,7 +31,7 @@ target_include_directories(marmot_flows SYSTEM PUBLIC "${TRAP_INCLUDE_DIR}" "${U
 target_link_libraries(marmot_flows PUBLIC
     marmot_defaults "${UNIREC_LIBRARY}" "${TRAP_LIBRARY}" atomic)
 
-if(NOT MARMOT_FLOWS_TESTS_ONLY)
+if(NOT MARMOT_TARGET_TESTS_ONLY)
     marmot_add_plugin(flows SOURCES flows_plugin.cc)
     target_link_libraries(flows PRIVATE marmot_flows)
 
@@ -65,7 +65,7 @@ endif()
 
 # The tests below need the loop, the Core or the test support, so they are for the host only. The
 # ones above are free of them, so that they can run on the target (scripts/cross-test.sh).
-if(MARMOT_FLOWS_TESTS_ONLY)
+if(MARMOT_TARGET_TESTS_ONLY)
     return()
 endif()
 

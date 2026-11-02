@@ -19,9 +19,9 @@ if(CMAKE_CROSSCOMPILING)
 endif()
 option(MARMOT_BUILD_TESTS "Build the Catch2 tests" ${tests_default})
 option(MARMOT_WERROR "Treat compiler warnings as errors" OFF)
-# Only the tests of the flows plugin that need neither the loop nor ubus, for a cross build that runs
-# them in qemu-user (scripts/cross-test.sh).
-option(MARMOT_FLOWS_TESTS_ONLY "Build only the flows tests that are free of OpenWrt libraries" OFF)
+# Only the plugin tests that need neither the loop nor ubus, for a cross build that runs them in
+# qemu-user (scripts/cross-test.sh).
+option(MARMOT_TARGET_TESTS_ONLY "Build only the plugin tests that are free of OpenWrt libraries" OFF)
 option(MARMOT_MOD_FLOWS "Build the marmot-mod-flows plugin" ON)
 option(MARMOT_MOD_SNMP "Build the marmot-mod-snmp plugin" ON)
 option(MARMOT_MOD_EMAIL "Build the marmot-mod-email plugin" ON)
@@ -98,7 +98,7 @@ if(DOXYGEN_FOUND)
 endif()
 
 # Each layer links only the ones before it (unit tests may also use tests/support).
-if(MARMOT_FLOWS_TESTS_ONLY)
+if(MARMOT_TARGET_TESTS_ONLY)
     add_subdirectory(src/core)
     add_subdirectory(plugins/flows)
 else()

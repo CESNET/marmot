@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the flows tests that need no OpenWrt libraries with the toolchain of an OpenWrt SDK and
+# Builds the plugin tests that need no OpenWrt libraries with the toolchain of an OpenWrt SDK and
 # runs them with qemu-user. Usage: scripts/cross-test.sh <sdk-dir> [build-dir]
 #
 # The SDK must have libtrap and libunirec built, for example with
@@ -44,7 +44,7 @@ cmake -S "$src" -B "$build" -G Ninja \
     -DCMAKE_BUILD_TYPE=MinSizeRel \
     -DCMAKE_CROSSCOMPILING_EMULATOR="$emulator" \
     -DMARMOT_BUILD_TESTS=ON \
-    -DMARMOT_FLOWS_TESTS_ONLY=ON \
+    -DMARMOT_TARGET_TESTS_ONLY=ON \
     -DMARMOT_WERROR=ON
 cmake --build "$build"
 ctest --test-dir "$build" --output-on-failure

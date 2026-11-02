@@ -14,7 +14,7 @@ env:
   OPENWRT_VERSION: 25.12.5
 
 jobs:
-  # Builds libtrap and libunirec in the official SDK of a target and runs the flows tests that are
+  # Builds libtrap and libunirec in the official SDK of a target and runs the plugin tests that are
   # free of OpenWrt libraries under qemu-user, which finds unaligned reads and byte order bugs.
   flows:
     name: flows (${{ matrix.target }})

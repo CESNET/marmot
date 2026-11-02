@@ -17,7 +17,7 @@ add_library(marmot_core STATIC
 target_include_directories(marmot_core PUBLIC "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(marmot_core PRIVATE marmot_defaults)
 
-if(NOT MARMOT_FLOWS_TESTS_ONLY)
+if(NOT MARMOT_TARGET_TESTS_ONLY)
     marmot_add_unit_tests(marmot_core_test
         SOURCES
             address_test.cc

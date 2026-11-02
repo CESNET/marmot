@@ -89,6 +89,8 @@ class Client {
     /// Opens a socket to @p address and @p port and registers it on the loop.
     ///
     /// @param timers Makes the timer of the timeout.
+    /// @param address The IPv4 or IPv6 address of the switch.
+    /// @param port The UDP port of its agent.
     /// @param community Sent with every request, never logged.
     /// @param timeout How long to wait for a reply, a parameter for the tests.
     /// @return The client, or the reason why the socket could not be set up.
@@ -118,7 +120,9 @@ class Client {
     /// last OID. It is a failure if a Response has no varbind (no progress), or an OID that is
     /// in the column and does not come after the one before it. The walk stops with `capped` set
     /// when it saw a row in the column beyond the @p max_rows that it returns.
+    /// @param column The OID of the column, without an index.
     /// @param max_rows The cap of rows, at least 1.
+    /// @param callback Called once with the rows or the error.
     /// @return The reason why the first request cannot be encoded, see get().
     std::expected<void, std::string> walk(Oid column, size_t max_rows, WalkCallback callback);
 

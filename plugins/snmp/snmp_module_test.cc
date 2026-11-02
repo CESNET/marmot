@@ -311,6 +311,34 @@ TEST_CASE("a switch without the FDB status shows a note and attaches nothing", "
     CHECK(env.port("sw1", "Gi1") != nullptr);
 }
 
+TEST_CASE("an address on several ports is left where it is", "[snmp_module]") {
+    Env env;
+    Fake& sw = env.addFake("sw1");
+    // The address 5 is on two ports in two FDBs, the address 6 twice on the same port.
+    sw.description.fdb = {{mac(5), 2}, {mac(6), 3}};
+    sw.description.fdb2 = {{mac(5), 3}, {mac(6), 3}};
+    Env::publish(sw);
+    env.knowDevice(5);
+    env.knowDevice(6);
+    env.start();
+    env.scenario.events->clear();
+    env.round(milliseconds{1});
+    CHECK_FALSE(env.attachedTo(5).has_value());
+    REQUIRE(env.attachedTo(6).has_value());
+    CHECK(env.attachment(6).name == "Gi3");
+    CHECK(env.scenario.events->attachment.size() == 1);
+    env.round();
+    env.round();
+    CHECK_FALSE(env.attachedTo(5).has_value());
+    CHECK(env.scenario.events->attachment.size() == 1);
+    // The device keeps its place once the address is on one port only.
+    sw.description.fdb2.clear();
+    Env::publish(sw);
+    env.round();
+    REQUIRE(env.attachedTo(5).has_value());
+    CHECK(env.attachment(5).name == "Gi2");
+}
+
 TEST_CASE("the BRIDGE-MIB FDB attaches devices too", "[snmp_module]") {
     Env env;
     Fake& sw = env.addFake("sw1");

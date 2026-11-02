@@ -333,15 +333,22 @@ void SnmpModule::attachDevices(const Managed& managed, const PollResult& result)
         }
     }
     Inventory& inventory = context_->core.inventory;
+    // The ports that a known device is on, apart from the uplinks. An address on several of them
+    // (in several FDBs, or a loop) has no port to say, so it is left as it is.
+    std::map<MacAddr, std::set<uint32_t>> candidates;
     for (const FdbRow& row : result.fdb) {
-        if (uplinks.contains(row.if_index) || inventory.device(row.mac) == nullptr) {
+        if (!uplinks.contains(row.if_index) && inventory.device(row.mac) != nullptr &&
+            std::ranges::find(result.ports, row.if_index, &PortData::if_index) !=
+                result.ports.end()) {
+            candidates[row.mac].insert(row.if_index);
+        }
+    }
+    for (const auto& [mac, ports] : candidates) {
+        if (ports.size() != 1) {
             continue;
         }
-        const auto port = std::ranges::find(result.ports, row.if_index, &PortData::if_index);
-        if (port != result.ports.end()) {
-            inventory.fdbEntry(row.mac,
-                               PortRef{.switch_id = managed.target.id, .name = port->name});
-        }
+        const auto port = std::ranges::find(result.ports, *ports.begin(), &PortData::if_index);
+        inventory.fdbEntry(mac, PortRef{.switch_id = managed.target.id, .name = port->name});
     }
 }
 

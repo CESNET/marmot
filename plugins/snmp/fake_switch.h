@@ -37,6 +37,8 @@ struct FakeSwitch {
     std::vector<std::pair<MacAddr, uint32_t>> fdb;
     /// The addresses of fdb that have the status invalid (2) instead of learned (3).
     std::vector<MacAddr> invalid;
+    /// The addresses of the second FDB (id 2) of a Q-BRIDGE switch, with their bridge ports.
+    std::vector<std::pair<MacAddr, uint32_t>> fdb2;
     bool fdb_status = true;  ///< Whether the FDB has the status column.
     bool qbridge = true;     ///< Whether the FDB is the Q-BRIDGE one, else the BRIDGE-MIB one.
     bool lldp = true;        ///< Whether the switch has the LLDP-MIB.

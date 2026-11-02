@@ -91,6 +91,11 @@ void serve(TestAgent& agent, const FakeSwitch& description) {
             mib[rowOid(states, index)] = status;
         }
     }
+    for (const auto& [mac, bridge_port] : description.fdb2) {
+        const auto index = macIndex({2}, mac);
+        mib[rowOid(Column::kFdbQBridge, index)] = integerValue(static_cast<int32_t>(bridge_port));
+        mib[rowOid(Column::kFdbQBridgeStatus, index)] = integerValue(3);
+    }
 }
 
 }  // namespace marmot::snmp::fake

@@ -250,7 +250,8 @@ The FDB is read from the Q-BRIDGE-MIB (`dot1qTpFdbPort`) and, when that has no r
 BRIDGE-MIB (`dot1dTpFdbPort`), at most 2048 entries, and its bridge ports are mapped to interfaces
 with `dot1dBasePortIfIndex`. Only the entries with the status learned (3) in `dot1qTpFdbStatus` or
 `dot1dTpFdbStatus` attach a device. A table with ports but no status column gives a note and no
-attachments, and so does a table, or a status walk, with more entries or one that fails.
+attachments, and so does a table, or a status walk, with more entries or one that fails. An
+address that the switch lists on several ports that are no uplink is not attached in that poll.
 
 A port that carries the MAC address of the router (of a monitored network) or the bridge address of
 another polled switch is an uplink, and no device is attached to it. Until the other switch had its

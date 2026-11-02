@@ -89,6 +89,28 @@ function niceCeil(value) {
     return 10 * power;
 }
 
+/* Splits @p points ([[time, value], ...], oldest first) where two neighbours are further apart
+ * than 3 times @p step seconds, the step that the series reports, but at least 360 seconds, so
+ * that a gap is not drawn as a line. Without a step the points stay in one piece. */
+function splitGaps(points, step) {
+    const limit = 3 * Math.max(step || 0, 120);
+    const parts = [];
+    let part = [];
+
+    for (const point of points) {
+        if (step > 0 && part.length > 0 && point[0] - part[part.length - 1][0] > limit) {
+            parts.push(part);
+            part = [];
+        }
+        part.push(point);
+    }
+
+    if (part.length > 0)
+        parts.push(part);
+
+    return parts;
+}
+
 return baseclass.extend({
     callStatus,
     callDevices,
@@ -301,8 +323,9 @@ return baseclass.extend({
     },
 
     /* Returns a line chart of the series @p lines, which are { points: [[time, value], ...],
-     * color } and share the time axis and the scale from 0 to a round maximum. @p unit formats
-     * a value for the axis. The text takes the color of the theme. */
+     * color, step } and share the time axis and the scale from 0 to a round maximum. @p unit
+     * formats a value for the axis. The text takes the color of the theme. A line with a step
+     * (the one that the series reports) is broken where a gap is over 3 steps, see splitGaps(). */
     chart(lines, unit) {
         const width = 600;
         const height = 160;
@@ -335,18 +358,20 @@ return baseclass.extend({
         ];
 
         for (const line of lines) {
-            // A line of one point draws nothing, so its value shows as a dot.
-            if (line.points.length === 1) {
-                parts.push(svg('circle', { cx: x(line.points[0][0]), cy: y(line.points[0][1]),
-                    r: '3', fill: line.color }));
-                continue;
+            for (const part of splitGaps(line.points, line.step)) {
+                // A piece of one point draws nothing as a line, so its value shows as a dot.
+                if (part.length === 1) {
+                    parts.push(svg('circle', { cx: x(part[0][0]), cy: y(part[0][1]),
+                        r: '3', fill: line.color }));
+                    continue;
+                }
+                parts.push(svg('polyline', {
+                    points: part.map(p => '%.1f,%.1f'.format(x(p[0]), y(p[1]))).join(' '),
+                    fill: 'none',
+                    stroke: line.color,
+                    'stroke-width': '1.5'
+                }));
             }
-            parts.push(svg('polyline', {
-                points: line.points.map(p => '%.1f,%.1f'.format(x(p[0]), y(p[1]))).join(' '),
-                fill: 'none',
-                stroke: line.color,
-                'stroke-width': '1.5'
-            }));
         }
 
         return svg('svg', {
@@ -390,8 +415,8 @@ return baseclass.extend({
 
         return E('div', {}, [
             this.chart([
-                { points: rx ? rx.points : [], color: blue },
-                { points: tx ? tx.points : [], color: green }
+                { points: rx ? rx.points : [], color: blue, step: rx ? rx.step : 0 },
+                { points: tx ? tx.points : [], color: green, step: tx ? tx.step : 0 }
             ], v => this.formatRate(v)),
             E('div', {}, [
                 E('strong', { 'style': 'border-bottom:2px solid ' + blue }, [ _('Received') ]),

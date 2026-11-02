@@ -318,7 +318,8 @@ return view.extend({
             alertTable(open.alerts || [], recent.alerts || [], mac)));
 
         if (rx || tx)
-            content.push(section(_('Traffic of the last 24 hours'), common.trafficChart(rx, tx)));
+            content.push(section(_('Traffic of the last 24 hours'),
+                common.trafficChart(rx, tx)));
 
         content.push(section(_('Notes'), E('div', {}, [
             E('div', {}, [ E('label', {}, [ _('Name') ]), ' ', name ]),

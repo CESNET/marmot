@@ -96,10 +96,25 @@ function portCell(port, alerts) {
     return E('span', {}, cell);
 }
 
+/* Returns the reply of the first page of the ports, with the ports of all the pages. The
+ * switches and the interfaces are those of the first page. */
+async function loadPorts() {
+    const reply = await common.callPorts(0, PAGE_SIZE);
+    const pages = [];
+
+    for (let offset = PAGE_SIZE; offset < (reply.total || 0); offset += PAGE_SIZE)
+        pages.push(common.callPorts(offset, PAGE_SIZE));
+
+    for (const next of await Promise.all(pages))
+        reply.ports = (reply.ports || []).concat(next.ports || []);
+
+    return reply;
+}
+
 return view.extend({
     load() {
         return Promise.all([
-            common.callPorts(0, PAGE_SIZE),
+            loadPorts(),
             L.resolveDefault(common.callAlerts('open', 0, 100), {}),
             L.resolveDefault(common.callAlerts('all', 0, 100), {})
         ]);

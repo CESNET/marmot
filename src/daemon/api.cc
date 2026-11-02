@@ -273,6 +273,9 @@ void addPortState(BlobBuilder& out, const Inventory& inventory, const Port& port
             out.addString("name", inventory.displayName(device->mac));
         }
     }
+    if (!port.neighbor.empty()) {
+        out.addString("neighbor", port.neighbor);
+    }
     const auto table = out.openTable("counters");
     out.addInt64("rx_bytes", static_cast<int64_t>(port.counters.rx_bytes));
     out.addInt64("tx_bytes", static_cast<int64_t>(port.counters.tx_bytes));
@@ -477,6 +480,15 @@ UbusStatus MarmotApi::ports(const BlobView& request, BlobBuilder& reply) const {
             const auto found = attached.find(item->ref);
             addPortState(reply, inventory, *item,
                          found == attached.end() ? std::vector<const Device*>{} : found->second);
+        }
+    }
+    {
+        const auto list = reply.openArray("switches");
+        for (const auto& [id, item] : inventory.switches()) {
+            const auto entry = reply.openTable("");
+            reply.addString("id", id);
+            reply.addString("address", item.addr.toString());
+            reply.addString("name", item.sys_name);
         }
     }
     const auto interfaces = reply.openArray("interfaces");

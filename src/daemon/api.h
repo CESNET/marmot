@@ -75,8 +75,10 @@ struct ApiServices {
 /// that the device announced, each with `service`, `key`, `text`, `first` and `last`. Each running
 /// module may add members to a table of its own, named like the module, inside the table
 /// `modules` of the reply of a device that is known (see Module::deviceDetail()).
-/// `ports` lists the ports with the current link (`link_now`, with `duplex`) and the counters, and
-/// the `devices` (`mac` and `name`) whose current attachment is the port and that are online now.
+/// `ports` lists the ports with the current link (`link_now`, with `duplex`) and the counters, the
+/// `neighbor` (the LLDP name) when one is known, and the `devices` (`mac` and `name`) whose current
+/// attachment is the port and that are online now. It also lists the managed `switches` (not
+/// paged): the `id`, the `address` and the `name` that the switch reports, empty while unknown.
 /// `ports` also lists the logical `interfaces` (not paged): the `network`, `up_now` while the state
 /// is known, whether it is `monitored`, the change log `up` (`up` and `since` of each entry) and
 /// the prefixes in `addrs`. Filtering and sorting of the lists are not implemented yet. Every

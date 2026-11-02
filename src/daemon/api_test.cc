@@ -495,6 +495,19 @@ TEST_CASE("ports shows the current link and the counters", "[api]") {
     CHECK(numberAt(items[0], {"counters", "rx_bytes"}) == 42);
 }
 
+TEST_CASE("ports shows the LLDP neighbor of a port that has one", "[api]") {
+    const auto env = startEnv();
+    const LinkState up_link{.carrier = true};
+    env->core.inventory.portState(PortRef{.switch_id = "sw", .name = "p1"}, up_link, Counters64{},
+                                  "ap-1");
+    env->core.inventory.portState(PortRef{.switch_id = "sw", .name = "p2"}, up_link, Counters64{});
+    const Reply reply = env->call("ports");
+    const auto items = itemsAt(reply.view(), {"ports"});
+    REQUIRE(items.size() == 2);
+    CHECK(stringAt(items[0], {"neighbor"}) == "ap-1");
+    CHECK_FALSE(hasAt(items[1], {"neighbor"}));
+}
+
 TEST_CASE("ports lists the ports with their counters", "[api]") {
     const auto env = startEnv();
     Port port(PortRef{.switch_id = "sw", .name = "p1"});
@@ -537,6 +550,30 @@ TEST_CASE("ports lists the online devices that are attached now", "[api]") {
     REQUIRE(first.size() == 1);
     CHECK(stringAt(first[0], {"mac"}) == "02:00:00:00:00:01");
     CHECK(itemsAt(items[1], {"devices"}).size() == 1);
+}
+
+TEST_CASE("ports lists the switches with their address and name", "[api]") {
+    const auto env = startEnv();
+    Inventory& inventory = env->core.inventory;
+    inventory.switchState(Switch{
+        .id = "sw2", .addr = IpAddr::parse("2001:db8::2").value_or(IpAddr{}), .sys_name = ""});
+    inventory.switchState(Switch{
+        .id = "sw1", .addr = IpAddr::parse("192.0.2.1").value_or(IpAddr{}), .sys_name = "core"});
+    const Reply reply = env->call("ports");
+    const auto items = itemsAt(reply.view(), {"switches"});
+    REQUIRE(items.size() == 2);
+    CHECK(stringAt(items[0], {"id"}) == "sw1");
+    CHECK(stringAt(items[0], {"address"}) == "192.0.2.1");
+    CHECK(stringAt(items[0], {"name"}) == "core");
+    CHECK(stringAt(items[1], {"id"}) == "sw2");
+    CHECK(stringAt(items[1], {"address"}) == "2001:db8::2");
+    CHECK(stringAt(items[1], {"name"}).empty());
+}
+
+TEST_CASE("ports has no switches when there are none", "[api]") {
+    const auto env = startEnv();
+    const Reply reply = env->call("ports");
+    CHECK(itemsAt(reply.view(), {"switches"}).empty());
 }
 
 TEST_CASE("ports lists the interfaces with their state and change log", "[api]") {

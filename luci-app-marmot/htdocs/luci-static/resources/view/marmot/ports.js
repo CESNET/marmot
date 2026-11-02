@@ -133,8 +133,8 @@ return view.extend({
     update([ reply, open, recent ]) {
         const marks = portAlerts(open.alerts || [], recent.alerts || []);
         const unreachable = unreachableSwitches(open.alerts || []);
-        const switches = {};
-        const groups = {};
+        const switches = Object.create(null);
+        const groups = Object.create(null);
 
         for (const info of reply.switches || [])
             switches[info.id] = info;

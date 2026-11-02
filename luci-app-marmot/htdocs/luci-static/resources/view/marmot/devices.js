@@ -61,9 +61,12 @@ function sourceText(source) {
     return source === 'mdns' ? _('mDNS') : source;
 }
 
-/* Returns the text of the port or Wi-Fi network of a device in the list. */
+/* Returns the text of the port or Wi-Fi network of a device in the list. The port of a switch
+ * comes with the switch. */
 function portText(device) {
-    const port = device.attached ? device.attached.port : '';
+    const attached = device.attached || {};
+    const port = attached.switch ? '%s / %s'.format(attached.switch, attached.port)
+        : attached.port || '';
 
     if (device.ssid)
         return port ? '%s (%s)'.format(device.ssid, port) : device.ssid;

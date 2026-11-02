@@ -9,6 +9,7 @@ add_library(marmot_snmp STATIC
     oid.cc
     poller.cc
     snapshot.cc
+    snmp_module.cc
     targets.cc
 )
 set_target_properties(marmot_snmp PROPERTIES
@@ -19,6 +20,11 @@ set_target_properties(marmot_snmp PROPERTIES
 target_include_directories(marmot_snmp PUBLIC
     "${PROJECT_SOURCE_DIR}/src" "${PROJECT_SOURCE_DIR}/plugins")
 target_link_libraries(marmot_snmp PUBLIC marmot_defaults)
+
+if(NOT MARMOT_TARGET_TESTS_ONLY)
+    marmot_add_plugin(snmp SOURCES snmp_plugin.cc)
+    target_link_libraries(snmp PRIVATE marmot_snmp)
+endif()
 
 marmot_add_unit_tests(marmot_snmp_test
     TIMEOUT 60
@@ -42,6 +48,7 @@ marmot_add_unit_tests(marmot_snmp_host_test
         fake_switch.cc
         poller_test.cc
         snapshot_test.cc
+        snmp_module_test.cc
         targets_test.cc
         test_agent.cc
     LIBRARIES

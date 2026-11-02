@@ -339,6 +339,50 @@ TEST_CASE("an address on several ports is left where it is", "[snmp_module]") {
     CHECK(env.attachment(5).name == "Gi2");
 }
 
+TEST_CASE("a static entry of the router marks an uplink, one of a device attaches nothing",
+          "[snmp_module]") {
+    for (const int32_t status : {5, 1}) {
+        Env env;
+        Fake& sw = env.addFake("sw1");
+        const MacAddr router{.bytes = {0x02, 0xaa, 0, 0, 0, 1}};
+        env.routerAddress("br-lan", router);
+        // The router is a static entry on Gi1, where a device is learned. The device 7 has only
+        // a static entry on Gi3.
+        sw.description.fdb = {{router, 1}, {mac(5), 1}, {mac(6), 2}, {mac(7), 3}};
+        sw.description.status = {{router, status}, {mac(7), 5}};
+        Env::publish(sw);
+        env.knowDevice(5);
+        env.knowDevice(6);
+        env.knowDevice(7);
+        const TimePoint seen = env.inventory().device(mac(7))->last_seen;
+        env.start();
+        env.round(milliseconds{1});
+        CHECK_FALSE(env.attachedTo(5).has_value());
+        CHECK(env.attachment(6).name == "Gi2");
+        CHECK_FALSE(env.attachedTo(7).has_value());
+        CHECK(env.inventory().device(mac(7))->last_seen == seen);
+    }
+}
+
+TEST_CASE("an invalid or unknown status gives no entry", "[snmp_module]") {
+    Env env;
+    Fake& sw = env.addFake("sw1");
+    const MacAddr router{.bytes = {0x02, 0xaa, 0, 0, 0, 1}};
+    env.routerAddress("br-lan", router);
+    // An invalid or out of range status of the router marks nothing, so Gi1 is no uplink.
+    sw.description.fdb = {{router, 1}, {mac(5), 1}, {mac(6), 2}, {mac(7), 3}};
+    sw.description.status = {{router, 7}, {mac(6), 2}, {mac(7), 7}};
+    Env::publish(sw);
+    env.knowDevice(5);
+    env.knowDevice(6);
+    env.knowDevice(7);
+    env.start();
+    env.round(milliseconds{1});
+    CHECK(env.attachment(5).name == "Gi1");
+    CHECK_FALSE(env.attachedTo(6).has_value());
+    CHECK_FALSE(env.attachedTo(7).has_value());
+}
+
 TEST_CASE("the BRIDGE-MIB FDB attaches devices too", "[snmp_module]") {
     Env env;
     Fake& sw = env.addFake("sw1");

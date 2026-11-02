@@ -6,7 +6,6 @@
 #include <cstdint>
 #include <map>
 #include <optional>
-#include <set>
 #include <span>
 #include <string>
 #include <utility>
@@ -114,8 +113,12 @@ std::map<uint32_t, std::string> neighborsOf(const Snapshot& snapshot,
 /// The value of dot1qTpFdbStatus and dot1dTpFdbStatus of an address that was learned.
 constexpr int32_t kFdbLearned = 3;
 
-/// Returns the learned addresses on the ports that map to an ifIndex, and adds a warning to
-/// @p warnings if there are ports but no status to tell which of them are learned.
+/// Tells whether @p status is a defined value other (1), learned (3), self (4) or mgmt (5), and
+/// not invalid (2) or something else.
+bool validFdbStatus(int32_t status) { return status == 1 || (status >= 3 && status <= 5); }
+
+/// Returns the addresses of the FDB with a valid status on the ports that map to an ifIndex, and
+/// adds a warning to @p warnings if there are ports but no status column.
 std::vector<FdbRow> fdbRows(const Snapshot& snapshot, const std::map<uint32_t, uint32_t>& ports,
                             std::vector<std::string>& warnings) {
     const bool qbridge = !snapshot.rows[static_cast<size_t>(Column::kFdbQBridge)].empty();
@@ -123,12 +126,12 @@ std::vector<FdbRow> fdbRows(const Snapshot& snapshot, const std::map<uint32_t, u
     const Column status_column = qbridge ? Column::kFdbQBridgeStatus : Column::kFdbBridgeStatus;
     // The index is the MAC, behind the FDB id in the Q-BRIDGE table.
     const size_t index_size = qbridge ? 7 : 6;
-    std::set<std::vector<uint32_t>> learned;
+    std::map<std::vector<uint32_t>, int32_t> statuses;
     for (const VarBind& row : snapshot.rows[static_cast<size_t>(status_column)]) {
         const auto index = indexOf(row, status_column);
         if (index.size() == index_size && row.value.type == ValueType::kInteger &&
-            row.value.integer == kFdbLearned) {
-            learned.emplace(index.begin(), index.end());
+            validFdbStatus(row.value.integer)) {
+            statuses.emplace(std::vector<uint32_t>(index.begin(), index.end()), row.value.integer);
         }
     }
     const auto& rows = snapshot.rows[static_cast<size_t>(column)];
@@ -142,14 +145,15 @@ std::vector<FdbRow> fdbRows(const Snapshot& snapshot, const std::map<uint32_t, u
     for (const VarBind& row : rows) {
         const auto index = indexOf(row, column);
         if (index.size() != index_size || row.value.type != ValueType::kInteger ||
-            row.value.integer <= 0 ||
-            !learned.contains(std::vector<uint32_t>(index.begin(), index.end()))) {
+            row.value.integer <= 0) {
             continue;
         }
+        const auto status = statuses.find(std::vector<uint32_t>(index.begin(), index.end()));
         const auto mac = macOf(index);
         const auto port = ports.find(static_cast<uint32_t>(row.value.integer));
-        if (mac && port != ports.end()) {
-            out.push_back(FdbRow{.mac = *mac, .if_index = port->second});
+        if (status != statuses.end() && mac && port != ports.end()) {
+            out.push_back(FdbRow{
+                .mac = *mac, .if_index = port->second, .learned = status->second == kFdbLearned});
         }
     }
     return out;

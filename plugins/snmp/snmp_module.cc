@@ -333,17 +333,19 @@ void SnmpModule::attachDevices(const Managed& managed, const PollResult& result)
     }
     const std::set<MacAddr> uplink_macs = uplinkMacs(managed.target.id);
     std::set<uint32_t> uplinks;
+    // Static entries (the router, a switch) mark an uplink too, though they attach nothing.
     for (const FdbRow& row : result.fdb) {
         if (uplink_macs.contains(row.mac)) {
             uplinks.insert(row.if_index);
         }
     }
     Inventory& inventory = context_->core.inventory;
-    // The ports that a known device is on, apart from the uplinks. An address on several of them
-    // (in several FDBs, or a loop) has no port to say, so it is left as it is.
+    // The ports that a known device was learned on, apart from the uplinks. An address on several
+    // of them (in several FDBs, or a loop) has no port to say, so it is left as it is.
     std::map<MacAddr, std::set<uint32_t>> candidates;
     for (const FdbRow& row : result.fdb) {
-        if (!uplinks.contains(row.if_index) && inventory.device(row.mac) != nullptr &&
+        if (row.learned && !uplinks.contains(row.if_index) &&
+            inventory.device(row.mac) != nullptr &&
             std::ranges::find(result.ports, row.if_index, &PortData::if_index) !=
                 result.ports.end()) {
             candidates[row.mac].insert(row.if_index);

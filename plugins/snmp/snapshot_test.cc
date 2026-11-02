@@ -218,11 +218,11 @@ TEST_CASE("the Q-BRIDGE FDB maps the bridge ports to interfaces and skips what i
     CHECK(result.fdb[1].if_index == 2);
 }
 
-TEST_CASE("only the learned entries of the FDB count, joined by the whole index",
+TEST_CASE("the entries of the FDB with a valid status count, joined by the whole index",
           "[snmp_snapshot]") {
     Snapshot snapshot = basic();
     addFdb(snapshot, true, {1, 2, 0, 0, 0, 0, 1}, integerValue(11), 3);
-    // Invalid, self, mgmt and other are not learned.
+    // Invalid is dropped, self, mgmt and other are kept as static entries.
     addFdb(snapshot, true, {1, 2, 0, 0, 0, 0, 2}, integerValue(11), 2);
     addFdb(snapshot, true, {1, 2, 0, 0, 0, 0, 3}, integerValue(11), 4);
     addFdb(snapshot, true, {1, 2, 0, 0, 0, 0, 4}, integerValue(11), 5);
@@ -230,9 +230,23 @@ TEST_CASE("only the learned entries of the FDB count, joined by the whole index"
     // The same address in another FDB is another entry: learned there, invalid here.
     add(snapshot, Column::kFdbQBridge, {7, 2, 0, 0, 0, 0, 6}, integerValue(12));
     add(snapshot, Column::kFdbQBridgeStatus, {8, 2, 0, 0, 0, 0, 6}, integerValue(3));
+    // An out of range status and a missing one give no row.
+    addFdb(snapshot, true, {1, 2, 0, 0, 0, 0, 8}, integerValue(11), 7);
+    addFdb(snapshot, true, {1, 2, 0, 0, 0, 0, 9}, integerValue(11), 0);
+    add(snapshot, Column::kFdbQBridge, {1, 2, 0, 0, 0, 0, 10}, integerValue(11));
+    add(snapshot, Column::kFdbQBridge, {1, 2, 0, 0, 0, 0, 11}, integerValue(11));
+    add(snapshot, Column::kFdbQBridgeStatus, {1, 2, 0, 0, 0, 0, 11}, textValue("3"));
     const PollResult result = buildResult(snapshot);
-    REQUIRE(result.fdb.size() == 1);
+    // The learned one, and the static ones (self, mgmt, other) that are marked so.
+    REQUIRE(result.fdb.size() == 4);
     CHECK(result.fdb[0].mac.bytes == mac(1).bytes);
+    CHECK(result.fdb[0].learned);
+    for (size_t i = 1; i < 4; ++i) {
+        CHECK_FALSE(result.fdb[i].learned);
+    }
+    CHECK(result.fdb[1].mac.bytes == mac(3).bytes);
+    CHECK(result.fdb[2].mac.bytes == mac(4).bytes);
+    CHECK(result.fdb[3].mac.bytes == mac(5).bytes);
     CHECK(result.warnings.empty());
 }
 

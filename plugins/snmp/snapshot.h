@@ -89,6 +89,9 @@ struct PortData {
 struct FdbRow {
     MacAddr mac;            ///< The address.
     uint32_t if_index = 0;  ///< The ifIndex of the port, mapped from the bridge port.
+    /// Whether the entry was learned (status 3). The others (other, self, mgmt) are static, they
+    /// still tell what is behind a port but are no sighting of a device.
+    bool learned = false;
 };
 
 /// What a poll of a switch tells.
@@ -98,9 +101,9 @@ struct PollResult {
     TimePoint uptime_at;                   ///< When the switch told its uptime.
     std::optional<MacAddr> bridge_mac;     ///< dot1dBaseBridgeAddress.0.
     std::vector<PortData> ports;           ///< The Ethernet ports with all their data.
-    std::vector<FdbRow> fdb;               ///< Learned addresses (status 3), on mapped ports.
-    bool fdb_usable = false;               ///< False if the FDB was cut or could not be read.
-    std::vector<std::string> warnings;     ///< Compatibility problems and failed columns.
+    std::vector<FdbRow> fdb;  ///< Addresses of the FDB with a valid status, on mapped ports.
+    bool fdb_usable = false;  ///< False if the FDB was cut or could not be read.
+    std::vector<std::string> warnings;  ///< Compatibility problems and failed columns.
 };
 
 /// Interprets @p snapshot.
@@ -108,8 +111,9 @@ struct PollResult {
 /// Only ports with ifType 6 (ethernetCsmacd) are reported, and only those that have a value of
 /// the right type in every required column, because a missing value is never taken for zero. A
 /// switch that lacks a required column altogether has no ports and a warning that names it. Of the
-/// FDB only the entries with the status learned (3) count, joined to their port by the whole
-/// index. An FDB with ports but no usable status gives no entries and a warning.
+/// FDB only the entries with a defined status (other 1, learned 3, self 4, mgmt 5) count, joined
+/// to their port by the whole index, and only the learned ones are marked so. An FDB with ports
+/// but no status column gives no entries and a warning.
 PollResult buildResult(const Snapshot& snapshot);
 
 }  // namespace marmot::snmp

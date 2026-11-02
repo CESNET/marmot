@@ -79,8 +79,14 @@ void serve(TestAgent& agent, const FakeSwitch& description) {
         }
     }
     for (const auto& [mac, bridge_port] : description.fdb) {
-        const auto status = integerValue(
-            std::ranges::find(description.invalid, mac) != description.invalid.end() ? 2 : 3);
+        int32_t code = 3;
+        if (const auto given = description.status.find(mac); given != description.status.end()) {
+            code = given->second;
+        }
+        if (std::ranges::find(description.invalid, mac) != description.invalid.end()) {
+            code = 2;
+        }
+        const auto status = integerValue(code);
         const Column ports = description.qbridge ? Column::kFdbQBridge : Column::kFdbBridge;
         const Column states =
             description.qbridge ? Column::kFdbQBridgeStatus : Column::kFdbBridgeStatus;

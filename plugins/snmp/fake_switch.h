@@ -3,6 +3,7 @@
 // The MIB of a managed switch for the tests, to be served by a TestAgent.
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -37,6 +38,8 @@ struct FakeSwitch {
     std::vector<std::pair<MacAddr, uint32_t>> fdb;
     /// The addresses of fdb that have the status invalid (2) instead of learned (3).
     std::vector<MacAddr> invalid;
+    /// The status of the addresses of fdb that have another one than learned (3).
+    std::map<MacAddr, int32_t> status;
     /// The addresses of the second FDB (id 2) of a Q-BRIDGE switch, with their bridge ports.
     std::vector<std::pair<MacAddr, uint32_t>> fdb2;
     bool fdb_status = true;  ///< Whether the FDB has the status column.

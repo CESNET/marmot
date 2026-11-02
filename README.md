@@ -254,9 +254,10 @@ attachments, and so does a table, or a status walk, with more entries or one tha
 address that the switch lists on several ports that are no uplink is not attached in that poll.
 
 A port that carries the MAC address of the router (of a monitored network) or the bridge address of
-another polled switch is an uplink, and no device is attached to it. Until the other switch had its
-first poll that worked the uplink towards it cannot be told, so the first poll may attach the
-devices behind it to that port, and the next poll corrects it. So a tree of switches is told
+another polled switch is an uplink, also by a static entry (self, mgmt or other), and no device is
+attached to it. Static entries attach nothing and do not refresh a device. Until the other switch
+had its first poll that worked the uplink towards it cannot be told, so the first poll may attach
+the devices behind it to that port, and the next poll corrects it. So a tree of switches is told
 apart, a ring with several paths is not.
 
 A poll starts `interval_s` after the end of the previous one, and is dropped after 30 seconds

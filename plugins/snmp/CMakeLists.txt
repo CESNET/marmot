@@ -36,6 +36,7 @@ marmot_add_unit_tests(marmot_snmp_host_test
     TIMEOUT 60
     SOURCES
         client_test.cc
+        test_agent.cc
     LIBRARIES
         marmot_snmp
         marmot_test_support

@@ -1,10 +1,5 @@
 #include "snmp/client.h"
 
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <sys/types.h>
-#include <unistd.h>
-
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -20,16 +15,18 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include "core/address.h"
 #include "openwrt/uloop.h"
 #include "snmp/message.h"
 #include "snmp/oid.h"
+#include "snmp/test_agent.h"
 #include "tests/support/run_loop.h"
 
 namespace marmot::snmp {
 namespace {
 
-using Bytes = std::vector<uint8_t>;
+using fake::Bytes;
+using fake::requestIdOf;
+using fake::TestAgent;
 using std::chrono::milliseconds;
 
 /// The wait for a reply in the tests, instead of 2 seconds.
@@ -52,29 +49,6 @@ Oid row(uint32_t index) {
     Oid out = column();
     out.ids.push_back(index);
     return out;
-}
-
-/// Returns a TLV, the length is below 128 or 256 in these tests.
-Bytes tlv(uint8_t tag, const Bytes& content) {
-    Bytes out{tag};
-    if (content.size() < 0x80) {
-        out.push_back(static_cast<uint8_t>(content.size()));
-    } else {
-        out.insert(out.end(), {0x81, static_cast<uint8_t>(content.size())});
-    }
-    out.insert(out.end(), content.begin(), content.end());
-    return out;
-}
-
-void append(Bytes& out, const Bytes& more) { out.insert(out.end(), more.begin(), more.end()); }
-
-/// Returns the OBJECT IDENTIFIER of @p value, whose sub-identifiers are below 128.
-Bytes oidTlv(const Oid& value) {
-    Bytes content{static_cast<uint8_t>((value.ids[0] * 40) + value.ids[1])};
-    for (size_t i = 2; i < value.ids.size(); ++i) {
-        content.push_back(static_cast<uint8_t>(value.ids[i]));
-    }
-    return tlv(0x06, content);
 }
 
 /// Returns the varbind of an OCTET STRING.
@@ -103,155 +77,19 @@ VarBind integer(const Oid& name, int32_t value) {
     return out;
 }
 
-/// Returns the TLV of the value of @p varbind, of the types that these tests use.
-Bytes valueTlv(const Value& value) {
-    switch (value.type) {
-        case ValueType::kInteger:
-            return tlv(0x02, {static_cast<uint8_t>(value.integer)});
-        case ValueType::kOctetString:
-            return tlv(0x04, Bytes(value.bytes.begin(), value.bytes.end()));
-        case ValueType::kNoSuchObject:
-            return tlv(0x80, {});
-        case ValueType::kEndOfMibView:
-            return tlv(0x82, {});
-        default:
-            return tlv(0x05, {});
-    }
-}
-
-/// Returns a Response to the request with @p id.
-Bytes response(int32_t id, const std::vector<VarBind>& varbinds, uint8_t error_status = 0) {
-    Bytes list;
-    for (const VarBind& varbind : varbinds) {
-        Bytes content = oidTlv(varbind.oid);
-        append(content, valueTlv(varbind.value));
-        append(list, tlv(0x30, content));
-    }
-    Bytes pdu = tlv(0x02, {static_cast<uint8_t>(id >> 24), static_cast<uint8_t>(id >> 16),
-                           static_cast<uint8_t>(id >> 8), static_cast<uint8_t>(id)});
-    append(pdu, tlv(0x02, {error_status}));
-    append(pdu, tlv(0x02, {error_status == 0 ? uint8_t{0} : uint8_t{1}}));
-    append(pdu, tlv(0x30, list));
-    Bytes message = tlv(0x02, {1});
-    append(message, tlv(0x04, Bytes{'t', 'e', 's', 't'}));
-    append(message, tlv(0xA2, pdu));
-    return tlv(0x30, message);
-}
-
-/// Returns the size of the header of the TLV at @p data.
-size_t headerSize(const uint8_t* data) { return data[1] < 0x80 ? 2 : 2 + (data[1] & 0x7fU); }
-
-/// Returns the request id of a request that the client built, with a short community.
-int32_t requestIdOf(const Bytes& request) {
-    size_t pos = headerSize(request.data());
-    pos += 3;                             // The version.
-    pos += size_t{2} + request[pos + 1];  // The community.
-    pos += headerSize(&request[pos]);
-    int32_t id = 0;
-    for (size_t i = 0; i < request[pos + 1]; ++i) {
-        id = (id << 8) | request[pos + 2 + i];
-    }
-    return id;
-}
-
-/// A switch on the loopback address that answers as a script says.
-class Agent {
-  public:
-    /// What the agent sends for a request: the datagrams, in order.
-    using Script = std::function<std::vector<Bytes>(const Bytes& request, size_t index)>;
-
-    /// Binds a socket to the loopback address, or returns null if the host has no such address.
-    static std::unique_ptr<Agent> create(bool v6) {
-        const int fd = ::socket(v6 ? AF_INET6 : AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
-        if (fd < 0) {
-            return nullptr;
-        }
-        auto agent = std::unique_ptr<Agent>(new Agent(fd, v6));
-        sockaddr_storage storage{};
-        socklen_t length = 0;
-        if (v6) {
-            auto* sa = reinterpret_cast<sockaddr_in6*>(&storage);
-            sa->sin6_family = AF_INET6;
-            sa->sin6_addr = in6addr_loopback;
-            length = sizeof(*sa);
-        } else {
-            auto* sa = reinterpret_cast<sockaddr_in*>(&storage);
-            sa->sin_family = AF_INET;
-            sa->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-            length = sizeof(*sa);
-        }
-        if (::bind(fd, reinterpret_cast<sockaddr*>(&storage), length) != 0 ||
-            ::getsockname(fd, reinterpret_cast<sockaddr*>(&storage), &length) != 0) {
-            return nullptr;
-        }
-        agent->port = ntohs(v6 ? reinterpret_cast<sockaddr_in6*>(&storage)->sin6_port
-                               : reinterpret_cast<sockaddr_in*>(&storage)->sin_port);
-        agent->address = IpAddr::parse(v6 ? "::1" : "127.0.0.1").value_or(IpAddr{});
-        auto* raw = agent.get();
-        agent->watch_ = UloopFd::add(fd, [raw] { raw->onReadable(); }).value();
-        return agent;
-    }
-
-    Agent(const Agent&) = delete;
-    Agent& operator=(const Agent&) = delete;
-
-    ~Agent() {
-        watch_.reset();
-        ::close(fd_);
-    }
-
-    /// Closes the socket, so that a client that sends to the port is refused.
-    void closeSocket() {
-        watch_.reset();
-        ::close(fd_);
-        fd_ = ::socket(v6_ ? AF_INET6 : AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
-    }
-
-    IpAddr address;               ///< The loopback address.
-    uint16_t port = 0;            ///< The port that the agent listens on.
-    std::vector<Bytes> requests;  ///< Every datagram received.
-    Script script;                ///< Answers a request.
-
-  private:
-    Agent(int fd, bool v6) : fd_(fd), v6_(v6) {}
-
-    /// Answers one datagram.
-    void onReadable() {
-        Bytes buffer(2000);
-        sockaddr_storage from{};
-        socklen_t length = sizeof(from);
-        const ssize_t size = ::recvfrom(fd_, buffer.data(), buffer.size(), MSG_DONTWAIT,
-                                        reinterpret_cast<sockaddr*>(&from), &length);
-        if (size <= 0) {
-            return;
-        }
-        buffer.resize(static_cast<size_t>(size));
-        requests.push_back(buffer);
-        if (!script) {
-            return;
-        }
-        for (const Bytes& reply : script(buffer, requests.size() - 1)) {
-            ::sendto(fd_, reply.data(), reply.size(), 0, reinterpret_cast<sockaddr*>(&from),
-                     length);
-        }
-    }
-
-    int fd_;                          ///< The socket.
-    bool v6_;                         ///< Whether it is an IPv6 socket.
-    std::unique_ptr<UloopFd> watch_;  ///< Calls onReadable().
-};
-
 /// Everything a test needs: the loop, the agent and a client for it.
 struct Env {
     std::unique_ptr<Uloop> loop = Uloop::create().value();
     UloopTimerFactory timers;
-    std::unique_ptr<Agent> agent;
+    std::unique_ptr<TestAgent> agent;
     std::unique_ptr<Client> client;
 
     /// Starts the agent and the client on the IPv4 loopback address.
     Env() {
-        agent = Agent::create(false);
+        agent = TestAgent::create(false);
         REQUIRE(agent != nullptr);
+        // The tests that serve the MIB switch it on.
+        agent->silent = true;
         client =
             Client::create(timers, agent->address, agent->port, kCommunity, kTestTimeout).value();
     }
@@ -292,7 +130,7 @@ void startWalk(Client& client, size_t max_rows, WalkOutcome& result) {
 
 /// Returns a script that answers each request with the next of @p replies, a request after the
 /// last one gets no answer. An empty entry is no answer either.
-Agent::Script scripted(std::vector<std::function<std::vector<Bytes>(int32_t)>> replies) {
+TestAgent::Script scripted(std::vector<std::function<std::vector<Bytes>(int32_t)>> replies) {
     return [replies = std::move(replies)](const Bytes& request, size_t index) {
         if (index >= replies.size() || !replies[index]) {
             return std::vector<Bytes>{};
@@ -304,7 +142,7 @@ Agent::Script scripted(std::vector<std::function<std::vector<Bytes>(int32_t)>> r
 /// Returns a reply function with one Response of @p varbinds.
 std::function<std::vector<Bytes>(int32_t)> reply(std::vector<VarBind> varbinds) {
     return [varbinds = std::move(varbinds)](int32_t id) {
-        return std::vector<Bytes>{response(id, varbinds)};
+        return std::vector<Bytes>{fake::encodeResponse(id, varbinds)};
     };
 }
 
@@ -342,7 +180,7 @@ TEST_CASE("a get returns the varbinds in the order of the request", "[snmp_clien
 TEST_CASE("a get works over IPv6", "[snmp_client]") {
     auto loop = Uloop::create().value();
     UloopTimerFactory timers;
-    auto agent = Agent::create(true);
+    auto agent = TestAgent::create(true);
     if (agent == nullptr) {
         SKIP("no IPv6 loopback");
     }
@@ -388,8 +226,8 @@ TEST_CASE("a request starts from the callback of the one before", "[snmp_client]
 TEST_CASE("a reply with another request id is dropped and the wait goes on", "[snmp_client]") {
     Env env;
     env.agent->script = scripted({[](int32_t id) {
-        return std::vector<Bytes>{response(id + 1, {text(kSysName, "wrong")}),
-                                  response(id, {text(kSysName, "right")})};
+        return std::vector<Bytes>{fake::encodeResponse(id + 1, {text(kSysName, "wrong")}),
+                                  fake::encodeResponse(id, {text(kSysName, "right")})};
     }});
     GetResult result;
     startGet(*env.client, {kSysName}, result);
@@ -402,7 +240,8 @@ TEST_CASE("a reply with another request id is dropped and the wait goes on", "[s
 TEST_CASE("a reply that does not decode is dropped", "[snmp_client]") {
     Env env;
     env.agent->script = scripted({[](int32_t id) {
-        return std::vector<Bytes>{Bytes{0x30, 0x03, 0x02}, response(id, {text(kSysName, "ok")})};
+        return std::vector<Bytes>{Bytes{0x30, 0x03, 0x02},
+                                  fake::encodeResponse(id, {text(kSysName, "ok")})};
     }});
     GetResult result;
     startGet(*env.client, {kSysName}, result);
@@ -459,7 +298,7 @@ TEST_CASE("a refused connection is counted and ends as a timeout", "[snmp_client
 TEST_CASE("an error status is a failure", "[snmp_client]") {
     Env env;
     env.agent->script =
-        scripted({[](int32_t id) { return std::vector<Bytes>{response(id, {}, 1)}; }});
+        scripted({[](int32_t id) { return std::vector<Bytes>{fake::encodeResponse(id, {}, 1)}; }});
     GetResult result;
     startGet(*env.client, {kSysName}, result);
     REQUIRE(test::runUntil([&] { return result.done; }));
@@ -523,6 +362,62 @@ TEST_CASE("a walk continues after a short reply from its last OID", "[snmp_clien
     CHECK(env.agent->requests[0] == expectedBulk(env.agent->requests[0], 20, column()));
     CHECK(env.agent->requests[1] == expectedBulk(env.agent->requests[1], 20, row(2)));
     CHECK(requestIdOf(env.agent->requests[1]) == requestIdOf(env.agent->requests[0]) + 1);
+}
+
+TEST_CASE("a walk over the MIB of the fake agent follows cut replies to the end", "[snmp_client]") {
+    Env env;
+    env.agent->silent = false;
+    env.agent->community = kCommunity;
+    for (uint32_t i = 1; i <= 25; ++i) {
+        env.agent->mib[row(i)] = fake::textValue("r");
+    }
+    env.agent->mib[oid("1.3.6.1.2.1.2.2.1.3.1")] = fake::integerValue(0);
+    env.agent->max_varbinds = 7;
+    WalkOutcome result;
+    startWalk(*env.client, 100, result);
+    REQUIRE(test::runUntil([&] { return result.done; }));
+    REQUIRE(result.outcome.has_value());
+    CHECK(result.outcome->rows.size() == 25);
+    CHECK_FALSE(result.outcome->capped);
+    CHECK(env.agent->requests.size() == 4);
+}
+
+TEST_CASE("a get from the MIB of the fake agent tells the missing from the known",
+          "[snmp_client]") {
+    Env env;
+    env.agent->silent = false;
+    env.agent->mib[kSysName] = fake::textValue("sw");
+    env.agent->mib[oid("1.3.6.1.2.1.1.3.0")] = fake::numberValue(ValueType::kTimeTicks, 5);
+    GetResult result;
+    startGet(
+        *env.client,
+        {kSysName, oid("1.3.6.1.2.1.1.3.1"), oid("1.3.6.1.2.1.99.1.0"), oid("1.3.6.1.2.1.1.3.0")},
+        result);
+    REQUIRE(test::runUntil([&] { return result.done; }));
+    REQUIRE(result.outcome.has_value());
+    const auto& varbinds = *result.outcome;
+    CHECK(varbinds[0].value.bytes == "sw");
+    CHECK(varbinds[1].value.type == ValueType::kNoSuchInstance);
+    CHECK(varbinds[2].value.type == ValueType::kNoSuchObject);
+    CHECK(varbinds[3].value.number == 5);
+}
+
+TEST_CASE("the fake agent is silent for a wrong community and when told to", "[snmp_client]") {
+    Env env;
+    env.agent->mib[kSysName] = fake::textValue("sw");
+    env.agent->silent = false;
+    env.agent->community = "other";
+    GetResult wrong;
+    startGet(*env.client, {kSysName}, wrong);
+    REQUIRE(test::runUntil([&] { return wrong.done; }));
+    REQUIRE_FALSE(wrong.outcome.has_value());
+    CHECK(wrong.outcome.error().kind == ErrorKind::kTimeout);
+    env.agent->community = kCommunity;
+    env.agent->silent = true;
+    GetResult silent;
+    startGet(*env.client, {kSysName}, silent);
+    REQUIRE(test::runUntil([&] { return silent.done; }));
+    CHECK(silent.outcome.error().kind == ErrorKind::kTimeout);
 }
 
 TEST_CASE("a walk ends normally at an endOfMibView", "[snmp_client]") {
@@ -635,7 +530,7 @@ TEST_CASE("a reply without varbinds ends a walk as a failure", "[snmp_client]") 
 TEST_CASE("an error status ends a walk as a failure and a silence as a timeout", "[snmp_client]") {
     Env env;
     env.agent->script =
-        scripted({[](int32_t id) { return std::vector<Bytes>{response(id, {}, 1)}; }});
+        scripted({[](int32_t id) { return std::vector<Bytes>{fake::encodeResponse(id, {}, 1)}; }});
     WalkOutcome failed;
     startWalk(*env.client, 100, failed);
     REQUIRE(test::runUntil([&] { return failed.done; }));

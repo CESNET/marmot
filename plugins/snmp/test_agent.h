@@ -83,9 +83,11 @@ class TestAgent {
     bool silent = false;             ///< Answers nothing, like a switch that is gone.
     /// Answers nothing from the request with this index on, counted from 0 over all requests.
     size_t silent_from = SIZE_MAX;
-    size_t max_varbinds = 0;         ///< Cuts the reply of a GetBulk at this many, 0 for no cut.
-    std::vector<Bytes> requests;     ///< Every datagram received.
-    Script script;                   ///< Answers instead of the MIB, when set.
+    /// A request whose first OID starts with one of these gets the error status genErr.
+    std::vector<Oid> failing;
+    size_t max_varbinds = 0;      ///< Cuts the reply of a GetBulk at this many, 0 for no cut.
+    std::vector<Bytes> requests;  ///< Every datagram received.
+    Script script;                ///< Answers instead of the MIB, when set.
 
   private:
     /// Takes over the bound socket @p fd.

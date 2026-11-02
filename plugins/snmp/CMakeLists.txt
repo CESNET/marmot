@@ -7,6 +7,8 @@ add_library(marmot_snmp STATIC
     client.cc
     message.cc
     oid.cc
+    poller.cc
+    snapshot.cc
     targets.cc
 )
 set_target_properties(marmot_snmp PROPERTIES
@@ -37,6 +39,9 @@ marmot_add_unit_tests(marmot_snmp_host_test
     TIMEOUT 60
     SOURCES
         client_test.cc
+        fake_switch.cc
+        poller_test.cc
+        snapshot_test.cc
         targets_test.cc
         test_agent.cc
     LIBRARIES

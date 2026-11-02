@@ -5,6 +5,7 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -358,6 +359,11 @@ void TestAgent::onReadable() {
 }
 
 Bytes TestAgent::serve(const Request& request) const {
+    if (!request.oids.empty() && std::ranges::any_of(failing, [&](const Oid& prefix) {
+            return request.oids[0].startsWith(prefix);
+        })) {
+        return encodeResponse(request.request_id, {}, 5);
+    }
     std::vector<VarBind> answers;
     if (request.pdu_tag == 0xA0) {
         for (const Oid& oid : request.oids) {

@@ -45,7 +45,11 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            build-essential g++-14 clang cmake ninja-build git ca-certificates
+            build-essential g++-14 clang cmake ninja-build git ca-certificates snmpd
+
+      # The interop tests of the snmp plugin run against it, and exist only if it is there.
+      - name: Check snmpd
+        run: test -x /usr/sbin/snmpd
 
       - uses: actions/checkout@v7
 
@@ -60,4 +64,7 @@ jobs:
         run: cmake --build --preset ${{ matrix.preset }}
 
       - name: Test
-        run: ctest --preset ${{ matrix.preset }}
+        run: ctest --preset ${{ matrix.preset }} -E snmp_interop
+
+      - name: Test against snmpd
+        run: ctest --preset ${{ matrix.preset }} -R snmp_interop --no-tests=error

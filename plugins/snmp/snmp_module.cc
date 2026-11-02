@@ -236,6 +236,7 @@ void SnmpModule::onPoll(const std::string& id, const PollOutcome& outcome) {
         return;
     }
     ++poll_failures_;
+    dropOldSeries(managed);
     if (outcome.kind == PollKind::kUnreachable) {
         managed.unreachable = true;
         core.alerts.set(AlertType::kSwitchUnreachable, SwitchId{.id = id}, "", true,
@@ -270,7 +271,15 @@ void SnmpModule::applyResult(Managed& managed, const PollResult& result) {
     attachDevices(managed, result);
 }
 
+void SnmpModule::dropOldSeries(Managed& managed) {
+    const TimePoint now = context_->clock.monotonicNow();
+    std::erase_if(managed.ports, [now](const auto& entry) {
+        return entry.second.last && now - entry.second.last->time > kSeriesWindow;
+    });
+}
+
 void SnmpModule::reportPorts(Managed& managed, const PollResult& result) {
+    dropOldSeries(managed);
     bool cut = false;
     for (const PortData& port : result.ports) {
         Counters64 counters = port.counters;

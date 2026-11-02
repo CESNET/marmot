@@ -41,7 +41,8 @@ namespace marmot::snmp {
 ///  - The series `<switch>/<port>/rx` and `<switch>/<port>/tx` in bytes per second over the real
 ///    time between two polls, for at most kMaxSeriesPorts ports of a switch. The first poll, a
 ///    restart of the switch, a counter that went back and a gap of more than three intervals only
-///    set the baseline.
+///    set the baseline. The series of a port that did not report for a day (the window of the
+///    longest tier) is dropped, so that a port that is gone does not keep a place.
 ///
 /// A restart of the switch is found from its uptime: when the time of its boot (now minus the
 /// uptime) moves later by more than kRestartSlack since the previous poll that worked, the epoch
@@ -58,6 +59,10 @@ class SnmpModule final : public Module {
   public:
     /// The most ports of a switch that have series.
     static constexpr size_t kMaxSeriesPorts = 128;
+
+    /// How long a port may not report before its series is dropped, the span of the longest tier
+    /// of defaultTiers().
+    static constexpr std::chrono::hours kSeriesWindow{24};
 
     /// How far the boot time of a switch may move later before it counts as a restart.
     static constexpr std::chrono::seconds kRestartSlack{10};
@@ -137,6 +142,9 @@ class SnmpModule final : public Module {
 
     /// Reports what a poll that worked found.
     void applyResult(Managed& managed, const PollResult& result);
+
+    /// Drops the series of the ports of @p managed that did not report for kSeriesWindow.
+    void dropOldSeries(Managed& managed);
 
     /// Reports the ports of @p result, and adds their rates to the series.
     void reportPorts(Managed& managed, const PollResult& result);

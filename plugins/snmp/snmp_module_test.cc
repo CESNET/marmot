@@ -470,10 +470,10 @@ TEST_CASE("the series have the rate over the time between two polls", "[snmp_mod
 
 /// Lets a poll of @p item run into its timeout: the poll starts after the interval, and each of
 /// the three tries is two seconds.
-void failedPoll(Env& env, Fake& item) {
+void failedPoll(Env& env, Fake& item, Duration wait = seconds{60}) {
     const size_t before = item.agent->requests.size();
     ++env.expected_polls;
-    env.scenario.advance(seconds{60});
+    env.scenario.advance(wait);
     REQUIRE(test::runUntil([&] { return item.agent->requests.size() == before + 1; }));
     env.scenario.advance(kRequestTimeout);
     REQUIRE(test::runUntil([&] { return item.agent->requests.size() == before + 2; }));
@@ -604,6 +604,53 @@ TEST_CASE("a port that is away at a restart has no spike when it comes back", "[
     Env::publish(sw);
     env.round();
     CHECK(lastValue(env.module, "sw1/Gi1/rx") == 10.0);
+}
+
+TEST_CASE("the series of a port that is gone for a day makes room for another", "[snmp_module]") {
+    Env env;
+    Fake& sw = env.addFake("sw1", SnmpModule::kMaxSeriesPorts + 1);
+    env.auto_uptime = false;
+    env.start();
+    env.round(milliseconds{1});
+    CHECK(env.module.series("sw1/Gi1/rx") != nullptr);
+    CHECK(env.module.series("sw1/Gi129/rx") == nullptr);
+    // Gi1 is gone, the others report, and the day is not over yet. The clock is moved by hand,
+    // because the timers would fire on the way.
+    sw.description.ports.erase(sw.description.ports.begin());
+    Env::publish(sw);
+    env.scenario.clock.advance(std::chrono::hours{12});
+    env.round(milliseconds{1});
+    CHECK(env.module.series("sw1/Gi1/rx") != nullptr);
+    CHECK(env.module.series("sw1/Gi129/rx") == nullptr);
+    // Now it is more than a day, and the room is given in the same poll.
+    env.scenario.clock.advance(std::chrono::hours{13});
+    env.round(milliseconds{1});
+    CHECK(env.module.series("sw1/Gi1/rx") == nullptr);
+    CHECK(env.module.series("sw1/Gi129/rx") != nullptr);
+    CHECK(env.module.seriesIds().size() == 2 * SnmpModule::kMaxSeriesPorts);
+}
+
+TEST_CASE("a failed poll drops the series that are a day old and keeps the others",
+          "[snmp_module]") {
+    Env env;
+    Fake& sw = env.addFake("sw1", 2);
+    env.auto_uptime = false;
+    env.start();
+    env.round(milliseconds{1});
+    sw.agent->silent = true;
+    failedPoll(env, sw);
+    CHECK(env.module.series("sw1/Gi1/rx") != nullptr);
+    // Gi2 reports once more, a day after the first poll, and then the switch is silent again.
+    sw.agent->silent = false;
+    sw.description.ports.erase(sw.description.ports.begin());
+    Env::publish(sw);
+    env.scenario.clock.advance(std::chrono::hours{20});
+    env.round(milliseconds{1});
+    sw.agent->silent = true;
+    env.scenario.clock.advance(std::chrono::hours{5});
+    failedPoll(env, sw, milliseconds{1});
+    CHECK(env.module.series("sw1/Gi1/rx") == nullptr);
+    CHECK(env.module.series("sw1/Gi2/rx") != nullptr);
 }
 
 TEST_CASE("the ids of the series are those of the ports", "[snmp_module]") {

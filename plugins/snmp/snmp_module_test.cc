@@ -383,6 +383,34 @@ TEST_CASE("an invalid or unknown status gives no entry", "[snmp_module]") {
     CHECK_FALSE(env.attachedTo(7).has_value());
 }
 
+TEST_CASE("an address on a port that is not reported is not attached", "[snmp_module]") {
+    Env env;
+    Fake& sw = env.addFake("sw1");
+    // Gi3 lacks a counter, so the poll does not report it, though its FDB entries are read. The
+    // address 5 is on Gi2 and Gi3, the address 6 only on Gi3.
+    sw.description.ports[2].counters = false;
+    sw.description.fdb = {{mac(5), 2}, {mac(6), 3}, {mac(7), 2}};
+    sw.description.fdb2 = {{mac(5), 3}};
+    Env::publish(sw);
+    env.knowDevice(5);
+    env.knowDevice(6);
+    env.knowDevice(7);
+    env.start();
+    env.round(milliseconds{1});
+    CHECK(env.port("sw1", "Gi3") == nullptr);
+    CHECK_FALSE(env.attachedTo(5).has_value());
+    CHECK_FALSE(env.attachedTo(6).has_value());
+    CHECK(env.attachment(7).name == "Gi2");
+    // A device that was attached keeps its place while its only port is not reported.
+    sw.description.fdb = {{mac(5), 2}, {mac(7), 3}};
+    sw.description.fdb2.clear();
+    Env::publish(sw);
+    env.round();
+    CHECK(env.attachment(5).name == "Gi2");
+    CHECK(env.attachment(7).name == "Gi2");
+    CHECK(env.scenario.events->attachment.size() == 2);
+}
+
 TEST_CASE("the BRIDGE-MIB FDB attaches devices too", "[snmp_module]") {
     Env env;
     Fake& sw = env.addFake("sw1");

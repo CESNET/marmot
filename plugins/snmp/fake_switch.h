@@ -26,6 +26,7 @@ struct FakePort {
     uint32_t rx_errors = 0;      ///< ifInErrors.
     uint32_t tx_errors = 0;      ///< ifOutErrors.
     std::string neighbor;        ///< lldpRemSysName, none if empty.
+    bool counters = true;        ///< Whether it has the HC counters, else it is not reported.
 };
 
 /// A switch as the tests describe it.

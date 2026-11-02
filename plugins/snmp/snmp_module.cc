@@ -340,14 +340,13 @@ void SnmpModule::attachDevices(const Managed& managed, const PollResult& result)
         }
     }
     Inventory& inventory = context_->core.inventory;
-    // The ports that a known device was learned on, apart from the uplinks. An address on several
-    // of them (in several FDBs, or a loop) has no port to say, so it is left as it is.
+    // The ports that a known device was learned on, apart from the uplinks, whether the poll
+    // reports them or not. An address on several of them (in several FDBs, or a loop) has no port
+    // to say, so it is left as it is.
     std::map<MacAddr, std::set<uint32_t>> candidates;
     for (const FdbRow& row : result.fdb) {
         if (row.learned && !uplinks.contains(row.if_index) &&
-            inventory.device(row.mac) != nullptr &&
-            std::ranges::find(result.ports, row.if_index, &PortData::if_index) !=
-                result.ports.end()) {
+            inventory.device(row.mac) != nullptr) {
             candidates[row.mac].insert(row.if_index);
         }
     }
@@ -355,8 +354,11 @@ void SnmpModule::attachDevices(const Managed& managed, const PollResult& result)
         if (ports.size() != 1) {
             continue;
         }
+        // The one port may be one that the poll did not report, then the device stays as it is.
         const auto port = std::ranges::find(result.ports, *ports.begin(), &PortData::if_index);
-        inventory.fdbEntry(mac, PortRef{.switch_id = managed.target.id, .name = port->name});
+        if (port != result.ports.end()) {
+            inventory.fdbEntry(mac, PortRef{.switch_id = managed.target.id, .name = port->name});
+        }
     }
 }
 

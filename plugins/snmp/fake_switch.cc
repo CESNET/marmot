@@ -62,7 +62,9 @@ void serve(TestAgent& agent, const FakeSwitch& description) {
         mib[rowOid(Column::kIfInErrors, row)] = counter32(port.rx_errors);
         mib[rowOid(Column::kIfOutErrors, row)] = counter32(port.tx_errors);
         mib[rowOid(Column::kIfName, row)] = textValue(port.name);
-        mib[rowOid(Column::kHcInOctets, row)] = counter64(port.rx_bytes);
+        if (port.counters) {
+            mib[rowOid(Column::kHcInOctets, row)] = counter64(port.rx_bytes);
+        }
         mib[rowOid(Column::kHcInUcastPkts, row)] = counter64(port.rx_packets);
         mib[rowOid(Column::kHcInMulticast, row)] = counter64(0);
         mib[rowOid(Column::kHcInBroadcast, row)] = counter64(0);

@@ -47,6 +47,7 @@ matches when the daemon starts. The alert list shows the same reason.
 - `resource_rules`: high CPU load, high memory use, high temperature, low flash space.
 - `load_rules`: WAN saturated, a device with a high traffic rate, overloaded Wi-Fi channel.
 - the module `flows` (see below): a device that scans ports or hosts.
+- the module `snmp` (see below): a managed switch that does not answer (`switch_unreachable`).
 
 Time: a router has no real-time clock, so its wall time may be wrong for a while after the boot.
 The measurements and the holds of the rules run on monotonic time from the start of the daemon:
@@ -207,6 +208,60 @@ that are gone, and the discovery of the local network (Windows network discovery
 and 139, printer drivers on 9100 and 631, smart home hubs, apps that list the devices) is a real
 scan, though a harmless one. Raise the thresholds with the options above, or ignore the scan
 alerts of the device to silence it.
+
+`marmot-mod-snmp` polls managed switches with SNMPv2c and shows their ports next to those of the
+router. Add a section for each switch to `/etc/config/marmot`, or in LuCI under Services → Marmot →
+Configuration → Modules, and apply it with `ubus call marmot reload`:
+
+```
+config snmp_target 'switch1'
+	option address '192.0.2.10'
+	option community 'public'
+	option interval_s '60'
+```
+
+The name of the section is the id of the switch (at most 64 bytes), the address is an IPv4 or IPv6
+address and not a host name, the `port` is 161 by default and `interval_s` is 60, from 10 to 120.
+Only SNMPv2c is spoken, there is no SNMPv1 or SNMPv3, and the community travels in clear text, so
+use a read-only community on a management network that you trust. A section with a bad address,
+no community or an invalid `port` or `interval_s` is skipped and named in the status of the module.
+The module reports for each Ethernet port (`ifType` 6) of a switch:
+- the link (up or down, speed, duplex when the switch has the EtherLike-MIB) and the counters of
+  bytes, packets and errors, and the rates in the traffic graphs of the port dialog
+- the name that the LLDP table gives the neighbor of the port, only shown, it decides nothing
+- the attachment of the devices that Marmot knows already, from the forwarding table (FDB) of the
+  switch. SNMP only enriches devices, it never adds one.
+
+A switch needs these columns of the IF-MIB: `ifType`, `ifOperStatus`, `ifInErrors`,
+`ifOutErrors`, `ifName`, `ifHighSpeed` and the 64-bit counters of the octets and of the unicast,
+multicast and broadcast packets in both directions. A switch without one of them gets a warning in
+the status and no ports, and a port without a value in one of them is left out, never shown with
+zeros. These are optional:
+- `sysName` of the SNMPv2-MIB gives the switch its name, and `sysUpTime` lets Marmot find the
+  restarts of the switch (without it the counters of a restarted switch are compared with the old
+  ones).
+- `dot1dBaseBridgeAddress` of the BRIDGE-MIB lets the other switches tell the uplink towards this
+  one (see below).
+- The EtherLike-MIB duplex, the `dot1dBasePortIfIndex` table, the FDB and the LLDP-MIB
+  `lldpRemSysName` give the duplex, the mapping of bridge ports to interfaces, the attachments and
+  the neighbors.
+
+The FDB is read from the Q-BRIDGE-MIB (`dot1qTpFdbPort`) and, when that has no rows, from the
+BRIDGE-MIB (`dot1dTpFdbPort`), at most 2048 entries, and its bridge ports are mapped to interfaces
+with `dot1dBasePortIfIndex`. A table with more entries, or one that fails, gives no attachments in
+that poll.
+
+A port that carries the MAC address of the router (of a monitored network) or the bridge address of
+another polled switch is an uplink, and no device is attached to it. Until the other switch had its
+first poll that worked the uplink towards it cannot be told, so the first poll may attach the
+devices behind it to that port, and the next poll corrects it. So a tree of switches is told
+apart, a ring with several paths is not.
+
+A poll starts `interval_s` after the end of the previous one, and is dropped after 30 seconds
+(a warning in the status, the switch is not unreachable). A switch that does not answer three
+tries of a request raises the alert `switch_unreachable` until a poll works again. The ports keep
+their last state meanwhile. Restarts are found from `sysUpTime`: the counters of a restarted switch
+are not compared with the old ones, so it gives no false error rate or traffic peak.
 
 `marmotd` cannot be installed together with `nlbwmon` (or `luci-app-nlbwmon`, which pulls it in):
 nlbwmon resets the conntrack byte counters that Marmot's per-device traffic is computed from. Remove

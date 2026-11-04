@@ -44,7 +44,7 @@ class Daemon {
     /// Schedules the start-up on the loop.
     void start();
 
-    /// Writes the state, stops the modules and takes the ubus object down. Call it once, after
+    /// Takes the ubus object down, stops the modules and writes the state. Call it once, after
     /// the loop ended.
     void shutdown();
 

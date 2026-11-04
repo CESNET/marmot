@@ -238,9 +238,10 @@ void Daemon::fillStatus(BlobBuilder& out) {
 }
 
 void Daemon::shutdown() {
+    // The loop ended, so calls to the object go unanswered until ubusd drops it.
+    api_.reset();
     // The modules may have calls pending on the connection.
     modules_.stop();
-    api_.reset();
     connection_.reset();
     persistence_.flush();
     logInfo("stopped");

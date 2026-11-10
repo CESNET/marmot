@@ -5,7 +5,7 @@ PROJECT_NAME           = Marmot
 # The headers and sources of the daemon and the test support, without the unit tests.
 INPUT                  = src plugins tests/support
 RECURSIVE              = YES
-EXCLUDE_PATTERNS       = *_test.cc */pcap/*
+EXCLUDE_PATTERNS       = *_test.cc */pcap/* *.py
 
 # The first sentence of a `///` block is its brief, so there is no @brief tag.
 JAVADOC_AUTOBRIEF      = YES

@@ -22,7 +22,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            build-essential cmake ninja-build git ca-certificates python3 python3-venv snmpd
+            build-essential cmake ninja-build git ca-certificates python3 python3-venv snmpd openssl
 
       - uses: actions/checkout@v7
 

@@ -11,7 +11,9 @@ sudo apt install build-essential g++-14 clang cmake ninja-build git python3-venv
 ```
 
 `snmpd` is optional: when `/usr/sbin/snmpd` exists, the SNMP interop tests (`ctest -R snmp_interop`)
-run against a private instance that they start and kill, and CI fails without it.
+run against a private instance that they start and kill, and CI fails without it. The same goes for
+the SMTP interop tests (`ctest -R smtp_interop`), which need `python3` and the `openssl` tool and
+start a server of their own.
 
 On Ubuntu 26.04, GCC is 15.2 by default, but OpenWrt toolchain uses GCC 14, so both are used here.
 Strictly speaking, GCC 14 or newer is required.

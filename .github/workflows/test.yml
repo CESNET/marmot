@@ -45,11 +45,13 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            build-essential g++-14 clang cmake ninja-build git ca-certificates snmpd
+            build-essential g++-14 clang cmake ninja-build git ca-certificates snmpd \
+            python3 openssl
 
-      # The interop tests of the snmp plugin run against it, and exist only if it is there.
-      - name: Check snmpd
-        run: test -x /usr/sbin/snmpd
+      # The interop tests of the snmp plugin run against it, and exist only if it is there. The
+      # ones of the e-mail plugin need python3 and the openssl tool the same way.
+      - name: Check snmpd, python3 and openssl
+        run: test -x /usr/sbin/snmpd && command -v python3 openssl
 
       - uses: actions/checkout@v7
 
@@ -64,7 +66,10 @@ jobs:
         run: cmake --build --preset ${{ matrix.preset }}
 
       - name: Test
-        run: ctest --preset ${{ matrix.preset }} -E snmp_interop
+        run: ctest --preset ${{ matrix.preset }} -E 'snmp_interop|smtp_interop'
 
       - name: Test against snmpd
         run: ctest --preset ${{ matrix.preset }} -R snmp_interop --no-tests=error
+
+      - name: Test against the SMTP server
+        run: ctest --preset ${{ matrix.preset }} -R smtp_interop --no-tests=error

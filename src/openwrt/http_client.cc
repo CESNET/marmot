@@ -8,8 +8,6 @@ extern "C" {
 #include <libubox/ustream-ssl.h>
 }
 
-#include <glob.h>
-
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -21,6 +19,7 @@ extern "C" {
 #include <vector>
 
 #include "core/clock.h"
+#include "openwrt/tls.h"
 #include "openwrt/uloop.h"
 
 namespace marmot {
@@ -28,47 +27,6 @@ namespace marmot {
 HttpRequest::~HttpRequest() = default;
 
 HttpTransport::~HttpTransport() = default;
-
-/// The TLS context of libustream-ssl, or the reason why there is none.
-///
-/// It is created once by the first https request. A failed setup is kept as long as the client
-/// lives, so the library or the certificates have to be there before then. The helper process of
-/// the daemon has a client of its own for each request, which sees them as soon as they exist.
-struct HttpClient::Tls {
-    Tls() {
-        ctx = uclient_new_ssl_context(&ops);
-        if (ctx == nullptr) {
-            error = "https is not available, libustream-ssl is missing";
-            return;
-        }
-        glob_t found{};
-        if (glob("/etc/ssl/certs/*.crt", 0, nullptr, &found) == 0) {
-            for (size_t i = 0; i < found.gl_pathc; ++i) {
-                if (ops->context_add_ca_crt_file(ctx, found.gl_pathv[i]) == 0) {
-                    ++certificate_files;
-                }
-            }
-        }
-        globfree(&found);
-        if (certificate_files == 0) {
-            error = "https is not available, there are no trusted CA certificates";
-        }
-    }
-
-    Tls(const Tls&) = delete;
-    Tls& operator=(const Tls&) = delete;
-
-    ~Tls() {
-        if (ctx != nullptr) {
-            ops->context_free(ctx);
-        }
-    }
-
-    const struct ustream_ssl_ops* ops = nullptr;  ///< Functions of the library.
-    ustream_ssl_ctx* ctx = nullptr;  ///< Shared by the requests, null without the library.
-    size_t certificate_files = 0;    ///< How many files of CA certificates were loaded.
-    std::string error;               ///< Why https cannot be used, empty if it can.
-};
 
 namespace {
 
@@ -306,10 +264,10 @@ std::unique_ptr<HttpRequest> HttpClient::post(const std::string& url,
     if (url.starts_with("https:") && !tls_) {
         tls_ = std::make_unique<Tls>();
     }
-    if (tls_ && tls_->error.empty()) {
-        request->start(url, headers, body, timeout_, tls_->ops, tls_->ctx, "");
+    if (tls_ && tls_->error().empty()) {
+        request->start(url, headers, body, timeout_, tls_->ops(), tls_->context(), "");
     } else {
-        request->start(url, headers, body, timeout_, nullptr, nullptr, tls_ ? tls_->error : "");
+        request->start(url, headers, body, timeout_, nullptr, nullptr, tls_ ? tls_->error() : "");
     }
     return request;
 }

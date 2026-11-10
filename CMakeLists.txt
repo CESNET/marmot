@@ -54,13 +54,22 @@ endif()
 # One Catch2 executable per layer. Does nothing when tests are off. A TIMEOUT in seconds fails a
 # test that hangs, which a test with a thread or a socket may do.
 function(marmot_add_unit_tests name)
-    cmake_parse_arguments(PARSE_ARGV 1 arg "" "TIMEOUT" "SOURCES;LIBRARIES")
+    cmake_parse_arguments(PARSE_ARGV 1 arg "" "TIMEOUT;LIBRARY_PATH" "SOURCES;LIBRARIES")
     if(MARMOT_BUILD_TESTS)
         add_executable(${name} ${arg_SOURCES})
         target_link_libraries(${name}
             PRIVATE ${arg_LIBRARIES} marmot_warnings Catch2::Catch2WithMain)
+        set(properties)
         if(arg_TIMEOUT)
-            catch_discover_tests(${name} DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT ${arg_TIMEOUT})
+            list(APPEND properties TIMEOUT ${arg_TIMEOUT})
+        endif()
+        # For a test that loads a library at run time (libustream-ssl), which the loader finds
+        # only on its library path.
+        if(arg_LIBRARY_PATH)
+            list(APPEND properties ENVIRONMENT "LD_LIBRARY_PATH=${arg_LIBRARY_PATH}")
+        endif()
+        if(properties)
+            catch_discover_tests(${name} DISCOVERY_MODE PRE_TEST PROPERTIES ${properties})
         else()
             catch_discover_tests(${name} DISCOVERY_MODE PRE_TEST)
         endif()

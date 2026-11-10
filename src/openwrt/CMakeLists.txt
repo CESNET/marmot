@@ -49,6 +49,7 @@ add_library(marmot_openwrt STATIC
     http_client.cc
     helper_process.cc
     http_helper.cc
+    tls.cc
     uci.cc
     ubus.cc
     netlink.cc
@@ -59,7 +60,12 @@ target_link_libraries(marmot_openwrt
     PRIVATE marmot_defaults owrt_ubox owrt_blobmsg_json owrt_ubus owrt_uci owrt_uclient
             ${CMAKE_DL_LIBS})
 
+# libustream-ssl is loaded by libuclient with dlopen, which looks on the library path and not in
+# the RUNPATH of the test. It is installed next to libuclient.
+get_filename_component(UCLIENT_LIBRARY_DIR "${UCLIENT_LIBRARY}" DIRECTORY)
+
 marmot_add_unit_tests(marmot_openwrt_test
+    LIBRARY_PATH "${UCLIENT_LIBRARY_DIR}"
     SOURCES
         blob_test.cc
         child_process_test.cc
@@ -67,6 +73,7 @@ marmot_add_unit_tests(marmot_openwrt_test
         file_test.cc
         helper_process_test.cc
         http_client_test.cc
+        tls_test.cc
         uci_test.cc
         netlink_test.cc
         ubus_test.cc

@@ -13,6 +13,8 @@
 
 namespace marmot {
 
+class Tls;
+
 /// What a server answered.
 struct HttpResponse {
     int status = 0;           ///< The status code, such as 204.
@@ -90,8 +92,6 @@ class HttpClient final : public HttpTransport {
                                       Callback callback) override;
 
   private:
-    struct Tls;
-
     Duration timeout_;          ///< The wait for the connection and the data.
     std::unique_ptr<Tls> tls_;  ///< The TLS context, created by the first https request.
 };

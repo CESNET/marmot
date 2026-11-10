@@ -47,6 +47,7 @@ add_library(marmot_openwrt STATIC
     file.cc
     dynamic_library.cc
     http_client.cc
+    helper_process.cc
     http_helper.cc
     uci.cc
     ubus.cc
@@ -64,6 +65,7 @@ marmot_add_unit_tests(marmot_openwrt_test
         child_process_test.cc
         dynamic_library_test.cc
         file_test.cc
+        helper_process_test.cc
         http_client_test.cc
         uci_test.cc
         netlink_test.cc

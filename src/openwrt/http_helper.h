@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "core/clock.h"
+#include "openwrt/helper_process.h"
 #include "openwrt/http_client.h"
 
 namespace marmot {
@@ -24,18 +25,11 @@ namespace marmot {
 /// killed and fails. The Uloop must exist while the client and its requests do.
 class HelperHttpClient final : public HttpTransport {
   public:
-    /// The most bytes of a request (the URL, headers and body), far below the socket buffer.
-    static constexpr size_t kMaxRequestBytes = size_t{48} * 1024;
-    /// The most bytes of an answer that are read from the helper.
-    static constexpr size_t kMaxAnswerBytes = size_t{64} * 1024;
-    /// The time for the name lookup, which the timeout of the helper does not cover.
-    static constexpr Duration kLookupMargin = std::chrono::seconds{5};
-
     /// Creates a client that starts @p program for each request, which gives up after
     /// @p timeout (at least a millisecond) and is killed @p margin after that.
     // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
     explicit HelperHttpClient(std::string program, Duration timeout = HttpClient::kDefaultTimeout,
-                              Duration margin = kLookupMargin);
+                              Duration margin = HelperProcess::kLookupMargin);
 
     HelperHttpClient(const HelperHttpClient&) = delete;
     HelperHttpClient& operator=(const HelperHttpClient&) = delete;

@@ -16,6 +16,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "core/clock.h"
+#include "openwrt/helper_process.h"
 #include "openwrt/http_client.h"
 #include "openwrt/uloop.h"
 #include "tests/support/http_test_server.h"
@@ -116,7 +117,7 @@ TEST_CASE("the helper reports a refused connection without the URL", "[helper]")
 TEST_CASE("a request that is too large fails without a helper", "[helper]") {
     Env env;
     const HttpResult result =
-        env.post(env.server->url(), std::string(HelperHttpClient::kMaxRequestBytes, 'x'));
+        env.post(env.server->url(), std::string(HelperProcess::kMaxRequestBytes, 'x'));
     REQUIRE_FALSE(result.has_value());
     CHECK(result.error() == "the request is too large");
     CHECK(env.server->requests().empty());

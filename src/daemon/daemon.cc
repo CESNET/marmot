@@ -121,7 +121,7 @@ Daemon::Daemon(DaemonOptions options)
       persistence_(core_, clock_, timers_, persistenceConfig(options_, config_)),
       device_added_(core_.bus.subscribe<DeviceAdded>(
           [this](const DeviceAdded&) { persistence_.importantChange(); })),
-      modules_(core_, timers_, clock_),
+      modules_(core_, timers_, clock_, &notifier_),
       time_sync_(core_, clock_, SyncMarker(options_.run_dir + "/time-synced"), persistence_) {
     core_.inventory.setMonitoredNetworks(networksOf(config_));
     applyTuning(core_, config_);

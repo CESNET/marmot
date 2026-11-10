@@ -39,8 +39,10 @@ struct ManagerStatus {
 /// stops them, so those must outlive the manager. The daemon declares the manager after them.
 class ModuleManager {
   public:
-    /// Creates a manager whose modules work on @p core.
-    ModuleManager(Core& core, TimerFactory& timers, const Clock& clock);
+    /// Creates a manager whose modules work on @p core. @p notifier is handed to them in their
+    /// Context, null if there is none.
+    ModuleManager(Core& core, TimerFactory& timers, const Clock& clock,
+                  Notifier* notifier = nullptr);
 
     ModuleManager(const ModuleManager&) = delete;
     ModuleManager& operator=(const ModuleManager&) = delete;
@@ -102,6 +104,7 @@ class ModuleManager {
     Core& core_;            ///< Where the modules report to.
     TimerFactory& timers_;  ///< Creates the timers of the modules.
     const Clock& clock_;    ///< Time for the modules.
+    Notifier* notifier_;    ///< Where modules add channel types, may be null.
     /// The plugins. Declared before the entries, so that they are unloaded after the modules.
     std::vector<std::unique_ptr<DynamicLibrary>> libraries_;
     std::vector<std::unique_ptr<Entry>> entries_;  ///< The modules in registration order.

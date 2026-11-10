@@ -19,6 +19,7 @@
 namespace marmot {
 
 class BlobBuilder;
+class Notifier;
 
 /// The settings of a module from its `module` section of the configuration.
 struct ModuleConfig {
@@ -43,6 +44,10 @@ struct Context {
     TimerFactory& timers;  ///< Creates the timers of the module.
     const Clock& clock;    ///< Time for the observations.
     ModuleConfig config;   ///< The settings at start, reload() brings changes.
+    /// Where a module adds its channel types. The daemon sets it, it is null where there is no
+    /// notifier (such as in tests), and a module that registers a channel type fails its start()
+    /// without it. Only a pointer is held here, so the core does not link the sinks.
+    Notifier* notifier = nullptr;
 };
 
 /// Where a module stands.

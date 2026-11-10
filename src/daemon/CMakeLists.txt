@@ -18,8 +18,8 @@ target_compile_definitions(marmot_daemon PRIVATE MARMOT_VERSION="${PROJECT_VERSI
 target_link_libraries(marmot_daemon
     PUBLIC marmot_sinks marmot_openwrt marmot_core
     PRIVATE marmot_sources marmot_analyzers marmot_defaults)
-# What plugins call is the core and the OpenWrt wrappers, so only they are exported by marmotd.
-# The daemon's own symbols stay hidden, which keeps the dynamic symbol table small.
+# What plugins call is the core, the sinks and the OpenWrt wrappers, so only they are exported by
+# marmotd. The daemon's own symbols stay hidden, which keeps the dynamic symbol table small.
 set_target_properties(marmot_daemon PROPERTIES
     CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN ON)
@@ -44,12 +44,14 @@ marmot_add_unit_tests(marmot_daemon_test
         owrt_ubus
 )
 
-# marmotd links the core and the OpenWrt wrappers completely and exports them (ENABLE_EXPORTS),
-# so that the plugins, which link none of it, call the functions of the process that loads them.
+# marmotd links the core, the sinks and the OpenWrt wrappers completely and exports them
+# (ENABLE_EXPORTS), so that the plugins, which link none of it, call the functions of the process
+# that loads them.
 add_executable(marmotd main.cc)
 target_compile_definitions(marmotd PRIVATE MARMOT_VERSION="${PROJECT_VERSION}")
 target_link_libraries(marmotd PRIVATE
     marmot_daemon marmot_defaults
+    "$<LINK_LIBRARY:WHOLE_ARCHIVE,marmot_sinks>"
     "$<LINK_LIBRARY:WHOLE_ARCHIVE,marmot_openwrt>"
     "$<LINK_LIBRARY:WHOLE_ARCHIVE,marmot_core>")
 set_target_properties(marmotd PROPERTIES

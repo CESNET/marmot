@@ -17,6 +17,8 @@
 #include "core/inventory.h"
 #include "core/module.h"
 #include "daemon/config.h"
+#include "modules/sinks/notifier.h"
+#include "openwrt/http_client.h"
 #include "tests/support/counting_ids.h"
 #include "tests/support/manual_clock.h"
 #include "tests/support/manual_timer.h"
@@ -37,6 +39,7 @@ class RecordingModule final : public Module {
     std::expected<void, std::string> start(Context& context) override {
         ++starts;
         config = context.config;
+        notifier = context.notifier;
         if (fail_start) {
             return std::unexpected("cannot start");
         }
@@ -63,12 +66,13 @@ class RecordingModule final : public Module {
 
     std::vector<AlertType> alertTypes() const override { return types_; }
 
-    int starts = 0;           ///< Calls of start().
-    int reloads = 0;          ///< Calls of reload().
-    int stops = 0;            ///< Calls of stop().
-    bool running = false;     ///< Between a successful start() and stop().
-    bool fail_start = false;  ///< Makes start() fail.
-    ModuleConfig config;      ///< The settings of the last start() or reload().
+    int starts = 0;                ///< Calls of start().
+    int reloads = 0;               ///< Calls of reload().
+    int stops = 0;                 ///< Calls of stop().
+    bool running = false;          ///< Between a successful start() and stop().
+    bool fail_start = false;       ///< Makes start() fail.
+    ModuleConfig config;           ///< The settings of the last start() or reload().
+    Notifier* notifier = nullptr;  ///< The notifier of the last start().
 
   private:
     std::string name_;              ///< The module name.
@@ -125,6 +129,21 @@ TEST_CASE("the WAN interface reaches the modules at the start and at a reload", 
     CHECK(f.alpha->config.wan_interface == "wan");
     f.manager.apply({}, std::chrono::minutes{15}, "wan2");
     CHECK(f.alpha->config.wan_interface == "wan2");
+}
+
+TEST_CASE("the notifier reaches the modules, null if there is none", "[modules]") {
+    Fixture f;
+    f.manager.apply({});
+    CHECK(f.alpha->notifier == nullptr);
+
+    HttpClient http;
+    Notifier notifier(f.clock, f.timers, http, [](int, const std::string&) {});
+    ModuleManager manager(f.core, f.timers, f.clock, &notifier);
+    auto module = std::make_unique<RecordingModule>("gamma", std::vector<AlertType>{});
+    const RecordingModule* gamma = module.get();
+    manager.add(std::move(module));
+    manager.apply({});
+    CHECK(gamma->notifier == &notifier);
 }
 
 TEST_CASE("the UCI directory reaches the modules", "[modules]") {

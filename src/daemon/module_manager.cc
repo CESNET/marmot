@@ -82,8 +82,9 @@ std::optional<std::vector<std::string>> sharedObjectsIn(const std::string& dir) 
 
 }  // namespace
 
-ModuleManager::ModuleManager(Core& core, TimerFactory& timers, const Clock& clock)
-    : core_(core), timers_(timers), clock_(clock) {}
+ModuleManager::ModuleManager(Core& core, TimerFactory& timers, const Clock& clock,
+                             Notifier* notifier)
+    : core_(core), timers_(timers), clock_(clock), notifier_(notifier) {}
 
 ModuleManager::~ModuleManager() { stop(); }
 
@@ -95,9 +96,11 @@ void ModuleManager::add(std::unique_ptr<Module> module) {
         errors_.push_back("module " + name + " is registered twice, the first one is used");
         return;
     }
-    entries_.push_back(std::make_unique<Entry>(
-        std::move(module),
-        Context{.core = core_, .timers = timers_, .clock = clock_, .config = ModuleConfig{}}));
+    entries_.push_back(std::make_unique<Entry>(std::move(module), Context{.core = core_,
+                                                                          .timers = timers_,
+                                                                          .clock = clock_,
+                                                                          .config = ModuleConfig{},
+                                                                          .notifier = notifier_}));
 }
 
 void ModuleManager::loadPlugins(const std::string& dir) {

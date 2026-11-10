@@ -92,6 +92,7 @@ it, for chat services that must not get the data of people:
 - `webhook`: the JSON below as a POST to any receiver, such as a Home Assistant webhook trigger,
   Node-RED or n8n. The URL may use plain `http://` for a receiver in the local network, the
   message then crosses the network unencrypted.
+- `email`: a message to up to ten addresses through an SMTP server, see below.
 
 ```json
 {
@@ -114,6 +115,27 @@ severity of an open alert changed), `resolved` or `test`. `severity` is the curr
 the highest the alert reached, both `info`, `warning` or `critical`. `subject` is empty when the
 alert is about the whole router, `details` holds keys that depend on the alert type, and `time` is
 missing while the wall time of the router is not usable yet.
+
+The channel type `email` comes with the package `marmot-mod-email`, which sends each message with
+the helper `/usr/libexec/marmot-smtp`. LuCI offers the type while the module is installed. A channel
+has these options (see [docs/marmot.uci.example](docs/marmot.uci.example)):
+- `server`: the host name of the SMTP server. It cannot be an address, because the certificate of
+  the server is matched by name.
+- `security`: `starttls` (the default, port 587) or `tls` (TLS from the start, port 465). A plain
+  connection is not supported, so use a webhook to deliver in a local network without encryption.
+- `port`: optional, 1 to 65535, by default the port of the security.
+- `username` and `password`: required, the login is always PLAIN (the server must offer it after
+  TLS).
+- `from`: the address of the sender, and `to`: a list of 1 to 10 recipients.
+
+The certificate must be valid for the name of the server and come from the CA certificates of the
+router (`ca-bundle`), otherwise nothing is sent, and the password never goes out before that. A
+message is plain text in UTF-8 with the title of the alert as the subject. It has no `Date` header
+until the clock of the router is set, and the submission server may add one. A message that
+cannot be delivered because of a failure that may pass is tried again as for the webhooks. A
+connection that is lost after the end of the message but before the answer of the server is tried
+again too, so that an e-mail may then arrive twice. The status of a channel tells why a message
+failed by the step and the code of the SMTP reply, and never by what the server said.
 
 The notifications can be muted on the Overview, for a time or until they are turned back on (`ubus
 call marmot notifications_mute '{"mute":true,"minutes":60}'`, `{"mute":false}` lifts it). A mute
@@ -152,7 +174,8 @@ apk add --allow-untrusted ./marmotd-*.apk ./luci-app-marmot-*.apk ./marmot-mod-f
 ```
 
 `marmotd` alone (with `luci-app-marmot`) fits devices with 16 MB of flash. A plugin is enabled just
-by installing its package, for example `marmot-mod-snmp` for managed switches.
+by installing its package, for example `marmot-mod-snmp` for managed switches or
+`marmot-mod-email` for the e-mail channel.
 
 `marmot-mod-flows` pulls `ipfixprobe` with its UniRec output (`ipfixprobe-output-unirec`, `libtrap`,
 `libunirec`). The module creates and maintains the profile `marmot` in `/etc/config/ipfixprobe`: it

@@ -63,7 +63,15 @@ gcovr --txt --html-details build-coverage/html/
 Unit tests sit next to the code as `<name>_test.cc`. `tests/` holds the shared test support and
 the scenario tests, the plugin loader test and the test of `marmotd` as a process. Each layer
 (`src/core`, `src/openwrt`, `src/modules`, `src/daemon`) links only the layers before it. A plugin
-links none of them and includes only headers, because `marmotd` exports the core.
+links none of them and includes only headers, because `marmotd` exports the core, the sinks and
+the OpenWrt wrappers.
+
+A plugin may add a channel type to the notifications. A module implements `ChannelType`
+(`modules/sinks/channel.h`), which checks the options of a channel, renders a message and delivers
+it asynchronously, and registers it with `context.notifier->addType()` in `start()`, which fails
+when there is no notifier. It calls `removeType()` in `stop()`, which destroys the channels of the
+type, so that no code of the plugin runs afterwards. The configuration reads the options of a
+`notifier` section as they are, and the type checks them. `marmot-mod-email` is the example.
 
 ## Host prefix
 

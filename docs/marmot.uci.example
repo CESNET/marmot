@@ -87,8 +87,9 @@
 # channels with their health, and `ubus call marmot test_notification '{"channel":"<name>"}'`
 # sends a test message to one.
 #config notifier 'chat'
-	# Where the messages go: `discord`, `slack` or `mattermost` (a webhook of that service), or
-	# `webhook` (the JSON of Marmot to any receiver, described in the README).
+	# Where the messages go: `discord`, `slack` or `mattermost` (a webhook of that service),
+	# `webhook` (the JSON of Marmot to any receiver, described in the README) or `email` (the
+	# plugin marmot-mod-email, see the next section).
 	#option type 'discord'
 	# 1 (the default) sends, 0 stops the channel.
 	#option enabled '1'
@@ -105,6 +106,26 @@
 	# contains a token, which is a credential: it stays in this file (mode 0600) and is never
 	# returned by a call.
 	#option url 'https://discord.com/api/webhooks/<id>/<token>'
+
+# A channel of the type `email` sends each message to the addresses of `to` through an SMTP server.
+# It needs the plugin marmot-mod-email. The options below are required unless it says otherwise,
+# and each is given once, except `to`. The common options (`enabled`, `min_severity` and
+# `detail_level`) are those above. The connection is always encrypted, the certificate of the
+# server must be valid for its name, and the login is PLAIN.
+#config notifier 'mail'
+	#option type 'email'
+	# The host name of the server, not its address.
+	#option server 'smtp.example.com'
+	# `starttls` (the default, port 587) or `tls` (TLS from the start, port 465).
+	#option security 'starttls'
+	# Optional, from 1 to 65535. Default: 587 for `starttls`, 465 for `tls`.
+	#option port '587'
+	# The login, which is a credential: it stays in this file (mode 0600).
+	#option username 'router@example.com'
+	#option password '<password>'
+	# The address of the sender, and the recipients, 1 to 10.
+	#option from 'router@example.com'
+	#list to 'admin@example.com'
 
 # One section per module, named after the module. A module that is installed but has no
 # section runs with its defaults. A section of a module that is not installed is ignored.

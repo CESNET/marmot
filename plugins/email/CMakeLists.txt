@@ -5,6 +5,9 @@
 add_library(marmot_email STATIC
     address.cc
     base64.cc
+    email_module.cc
+    email_type.cc
+    mime.cc
     smtp_request.cc
     smtp_session.cc
     smtp_timeouts.cc
@@ -17,6 +20,11 @@ set_target_properties(marmot_email PROPERTIES
 target_include_directories(marmot_email PUBLIC
     "${PROJECT_SOURCE_DIR}/src" "${PROJECT_SOURCE_DIR}/plugins")
 target_link_libraries(marmot_email PUBLIC marmot_defaults)
+
+if(NOT MARMOT_TARGET_TESTS_ONLY)
+    marmot_add_plugin(email SOURCES email_plugin.cc)
+    target_link_libraries(email PRIVATE marmot_email)
+endif()
 
 # The connection of the helper. It is apart from the plugin, which has no use for libubox.
 add_library(marmot_email_transport STATIC ustream_transport.cc)
@@ -34,10 +42,14 @@ marmot_add_unit_tests(marmot_email_test
     SOURCES
         address_test.cc
         base64_test.cc
+        email_module_test.cc
+        email_type_test.cc
+        mime_test.cc
         smtp_request_test.cc
         smtp_session_test.cc
     LIBRARIES
         marmot_email
+        marmot_sinks
         marmot_openwrt
         marmot_test_support
 )

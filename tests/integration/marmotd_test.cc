@@ -680,6 +680,45 @@ TEST_CASE("marmotd runs the flows plugin and frees what it allocated at shutdown
 }
 #endif
 
+#ifdef MARMOT_EMAIL_SO
+TEST_CASE("the e-mail plugin adds its channel type, which the configuration then uses",
+          "[marmotd]") {
+    const auto bus = startBus();
+    const std::string config =
+        std::string(kConfig) +
+        "config notifier 'mail'\n\toption type 'email'\n\toption server 'smtp.example.com'\n"
+        "\toption username 'u@example.com'\n\toption password 'pw-secret'\n"
+        "\toption from 'u@example.com'\n\tlist to 'a@example.com'\n"
+        "config notifier 'bad'\n\toption type 'email'\n\toption server 'smtp.example.com'\n";
+    Marmotd daemon(*bus, config);
+    std::filesystem::create_directories(daemon.file("plugins"));
+    std::filesystem::copy_file(MARMOT_EMAIL_SO, daemon.file("plugins/email.so"));
+    REQUIRE(daemon.start());
+    REQUIRE(pollUntil(
+        [&] { return itemNamed(daemon.call("status").view(), "modules", "email").has_value(); }));
+    const BlobBuilder status = daemon.call("status");
+    const auto module = itemNamed(status.view(), "modules", "email");
+    CHECK((module && stringAt(*module, {"state"}) == "running"));
+    // The first channel exists, the second one lacks options and is ignored with a warning.
+    const auto channels = test::itemsAt(status.view(), {"channels"});
+    REQUIRE(channels.size() == 1);
+    CHECK(stringAt(channels[0], {"name"}) == "mail");
+    CHECK(stringAt(channels[0], {"type"}) == "email");
+    const std::string json = status.toJson();
+    CHECK(json.find("notifier bad: option username is required, channel ignored") !=
+          std::string::npos);
+    CHECK(json.find("pw-secret") == std::string::npos);
+
+    // Without the module the type is gone, and the channel with it.
+    daemon.write("conf/marmot", config + "config module 'email'\n\toption enabled '0'\n");
+    const std::string reloaded = daemon.call("reload").toJson();
+    CHECK(reloaded.find("notifier mail: option type must be one of") != std::string::npos);
+    CHECK(test::itemsAt(daemon.call("status").view(), {"channels"}).empty());
+    // LeakSanitizer makes the exit code non-zero when something leaked.
+    CHECK(daemon.stop() == 0);
+}
+#endif
+
 TEST_CASE("marmotd refuses a bad command line and prints its usage", "[marmotd]") {
     const Output bad = run(std::string(kMarmotd) + " --bogus");
     CHECK(bad.status == 2);

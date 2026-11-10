@@ -370,13 +370,32 @@ TEST_CASE("the status lists the channels and never their URL", "[marmotd]") {
     const auto channels = test::itemsAt(status.view(), {"channels"});
     REQUIRE(channels.size() == 1);
     CHECK(stringAt(channels[0], {"type"}) == "discord");
-    CHECK(test::flagAt(channels[0], {"credential_set"}));
     // The test message is no alert: it is not queued, and the error is the one of the test.
     CHECK(numberAt(channels[0], {"queued"}) == 0);
     CHECK(stringAt(channels[0], {"test_state"}) == "failed");
     CHECK_FALSE(stringAt(channels[0], {"test_error"}).empty());
     CHECK(stringAt(channels[0], {"last_error"}).empty());
     CHECK(status.toJson().find("secret-token") == std::string::npos);
+}
+
+TEST_CASE("a notifier that the channels refuse is a warning at the start and on a reload",
+          "[marmotd]") {
+    const auto bus = startBus();
+    const std::string pager =
+        std::string(kConfig) + "config notifier 'pager'\n\toption type 'pager'\n";
+    Marmotd daemon(*bus, pager);
+    REQUIRE(daemon.start());
+    const std::string expected = "notifier pager: option type must be one of discord";
+    CHECK(daemon.call("status").toJson().find(expected) != std::string::npos);
+    CHECK(test::itemsAt(daemon.call("status").view(), {"channels"}).empty());
+
+    daemon.write("conf/marmot", std::string(kConfig) +
+                                    "config notifier 'chat'\n\toption type 'discord'\n"
+                                    "\toption url 'http://secret-token'\n");
+    const std::string reloaded = daemon.call("reload").toJson();
+    CHECK(reloaded.find("notifier chat: option url must be an https:// address") !=
+          std::string::npos);
+    CHECK(reloaded.find("secret-token") == std::string::npos);
 }
 
 /// The mock of the ubus services, started with a scenario. It is killed with the object.
@@ -591,6 +610,20 @@ TEST_CASE("marmotd serves the object while it waits for the storage", "[marmotd]
     const std::string failed =
         daemon.callRaw("device_set", R"({"mac":"02:00:00:00:00:01","name":"x"})");
     CHECK(failed.find("storage unavailable") != std::string::npos);
+    CHECK(daemon.stop() == 0);
+}
+
+TEST_CASE("a reload during the wait for the storage leaves the channels to the start",
+          "[marmotd]") {
+    const auto bus = startBus();
+    Marmotd daemon(*bus, kConfig);
+    daemon.write("conf/fstab", "config mount\n\toption target '" + daemon.stateDir() + "'\n");
+    REQUIRE(daemon.start());
+    daemon.write("conf/marmot",
+                 std::string(kConfig) + "config notifier 'pager'\n\toption type 'pager'\n");
+    // The plugins are not loaded yet, so the type cannot be judged and nothing is configured.
+    CHECK(daemon.call("reload").toJson().find("notifier pager") == std::string::npos);
+    CHECK(test::itemsAt(daemon.call("status").view(), {"channels"}).empty());
     CHECK(daemon.stop() == 0);
 }
 

@@ -184,17 +184,16 @@ void addModules(BlobBuilder& out, const ManagerStatus& status, const Clock& cloc
     }
 }
 
-/// Adds the array `channels`, without the URLs, which are credentials.
+/// Adds the array `channels`, without the options, which may be credentials.
 void addChannels(BlobBuilder& out, const StatusInput& input, const Clock& clock) {
     const auto seconds = [&](TimePoint time) { return wallEpochSeconds(clock.toWall(time)); };
     const auto array = out.openArray("channels");
     for (const ChannelStatus& channel : input.channels) {
         const auto item = out.openTable("");
         out.addString("name", channel.name);
-        out.addString("type", channelTypeName(channel.type));
+        out.addString("type", channel.type);
         out.addBool("enabled", channel.enabled);
         out.addString("min_severity", severityName(channel.min_severity));
-        out.addBool("credential_set", channel.credential_set);
         out.addInt64("queued", static_cast<int64_t>(channel.queued));
         out.addInt64("sent", static_cast<int64_t>(channel.sent));
         out.addInt64("dropped", static_cast<int64_t>(channel.dropped));

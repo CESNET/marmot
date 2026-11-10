@@ -6,9 +6,11 @@
 #include <chrono>
 #include <cstddef>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -16,6 +18,8 @@
 
 #include "core/alert_type.h"
 #include "core/clock.h"
+#include "core/timer.h"
+#include "modules/sinks/channel.h"
 #include "modules/sinks/notification.h"
 #include "openwrt/http_client.h"
 #include "tests/support/manual_clock.h"
@@ -89,11 +93,11 @@ struct Fixture {
     /// Sets one Discord channel.
     void discord(Severity min = Severity::kInfo, const std::string& url = "https://hook/1") {
         notifier.configure({ChannelConfig{.name = "chat",
-                                          .type = ChannelType::kDiscord,
+                                          .type = "discord",
                                           .enabled = true,
                                           .min_severity = min,
                                           .detail_level = DetailLevel::kFull,
-                                          .url = url}});
+                                          .options = {{"url", {url}}}}});
     }
 
     /// Returns the status of the first channel.
@@ -175,17 +179,16 @@ TEST_CASE("a Discord channel sends the messages that reach its minimum, one at a
 
 TEST_CASE("a channel sends the payload of its type", "[notifier]") {
     Fixture f;
-    const auto channel = [](const std::string& name, ChannelType type) {
+    const auto channel = [](const std::string& name, const std::string& type) {
         return ChannelConfig{.name = name,
                              .type = type,
                              .enabled = true,
                              .min_severity = Severity::kInfo,
                              .detail_level = DetailLevel::kFull,
-                             .url = "https://hook/" + name};
+                             .options = {{"url", {"https://hook/" + name}}}};
     };
-    f.notifier.configure(
-        {channel("discord", ChannelType::kDiscord), channel("webhook", ChannelType::kWebhook),
-         channel("slack", ChannelType::kSlack), channel("mattermost", ChannelType::kMattermost)});
+    f.notifier.configure({channel("discord", "discord"), channel("webhook", "webhook"),
+                          channel("slack", "slack"), channel("mattermost", "mattermost")});
     f.notifier.send(message(Severity::kInfo, "x-y"));
     REQUIRE(f.transport.calls.size() == 4);
     CHECK(f.transport.calls[0].body.find(R"("embeds")") != std::string::npos);
@@ -197,11 +200,11 @@ TEST_CASE("a channel sends the payload of its type", "[notifier]") {
 TEST_CASE("a minimal channel sends no addresses, and the level changes in place", "[notifier]") {
     Fixture f;
     ChannelConfig config{.name = "chat",
-                         .type = ChannelType::kWebhook,
+                         .type = "webhook",
                          .enabled = true,
                          .min_severity = Severity::kInfo,
                          .detail_level = DetailLevel::kMinimal,
-                         .url = "https://hook/1"};
+                         .options = {{"url", {"https://hook/1"}}}};
     f.notifier.configure({config});
     Notification secret = message(Severity::kInfo, "New device 192.168.1.9");
     secret.details = {{"ip", "192.168.1.9"}};
@@ -229,11 +232,11 @@ TEST_CASE("a minimal channel sends no addresses, and the level changes in place"
 TEST_CASE("a new detail level drops what was rendered with the old one", "[notifier]") {
     Fixture f;
     ChannelConfig config{.name = "chat",
-                         .type = ChannelType::kWebhook,
+                         .type = "webhook",
                          .enabled = true,
                          .min_severity = Severity::kInfo,
                          .detail_level = DetailLevel::kFull,
-                         .url = "https://hook/1"};
+                         .options = {{"url", {"https://hook/1"}}}};
     f.notifier.configure({config});
     Notification secret = message(Severity::kInfo, "New device 192.168.1.9");
     secret.details = {{"ip", "192.168.1.9"}};
@@ -281,11 +284,11 @@ TEST_CASE("a mute keeps the log and the tests and stops the channels", "[notifie
     Notifier notifier(
         clock, timers, transport, [&](int, const std::string&) { ++lines; }, [&] { return muted; });
     notifier.configure({ChannelConfig{.name = "chat",
-                                      .type = ChannelType::kDiscord,
+                                      .type = "discord",
                                       .enabled = true,
                                       .min_severity = Severity::kInfo,
                                       .detail_level = DetailLevel::kFull,
-                                      .url = "https://hook/1"}});
+                                      .options = {{"url", {"https://hook/1"}}}}});
     notifier.send(message(Severity::kCritical, "muted"));
     CHECK(lines == 1);
     CHECK(transport.calls.empty());
@@ -296,17 +299,6 @@ TEST_CASE("a mute keeps the log and the tests and stops the channels", "[notifie
     notifier.send(message(Severity::kInfo, "after"));
     REQUIRE(transport.calls.size() == 2);
     CHECK(transport.calls[1].body.find("after") != std::string::npos);
-}
-
-TEST_CASE("the URL of a channel must be https, or http for a self-hosted type", "[notifier]") {
-    CHECK(validChannelUrl(ChannelType::kDiscord, "https://discord.com/api/webhooks/1/x"));
-    CHECK_FALSE(validChannelUrl(ChannelType::kDiscord, "http://discord.com/api/webhooks/1/x"));
-    CHECK_FALSE(validChannelUrl(ChannelType::kDiscord, "https://"));
-    CHECK(validChannelUrl(ChannelType::kWebhook, "http://192.168.1.10:8123/api/webhook/x"));
-    CHECK_FALSE(validChannelUrl(ChannelType::kWebhook, "http://"));
-    CHECK_FALSE(validChannelUrl(ChannelType::kWebhook, "ftp://host/x"));
-    CHECK(validChannelUrl(ChannelType::kMattermost, "http://chat.lan/hooks/x"));
-    CHECK_FALSE(validChannelUrl(ChannelType::kSlack, "http://hooks.slack.com/services/x"));
 }
 
 TEST_CASE("every message about an incident passes when its peak reaches the minimum",
@@ -510,11 +502,11 @@ TEST_CASE("a test message goes to one channel whatever its minimum", "[notifier]
     CHECK(f.transport.calls.size() == 1);
 
     f.notifier.configure({ChannelConfig{.name = "chat",
-                                        .type = ChannelType::kDiscord,
+                                        .type = "discord",
                                         .enabled = false,
                                         .min_severity = Severity::kInfo,
                                         .detail_level = DetailLevel::kFull,
-                                        .url = "https://hook/1"}});
+                                        .options = {{"url", {"https://hook/1"}}}}});
     CHECK(f.notifier.test("chat", testMessage()) == TestStart::kNoChannel);
 }
 
@@ -594,11 +586,11 @@ TEST_CASE("disabling a channel cancels its test, a reconfiguration keeps it", "[
     CHECK_FALSE(*f.transport.calls[0].cancelled);
 
     f.notifier.configure({ChannelConfig{.name = "chat",
-                                        .type = ChannelType::kDiscord,
+                                        .type = "discord",
                                         .enabled = false,
                                         .min_severity = Severity::kInfo,
                                         .detail_level = DetailLevel::kFull,
-                                        .url = "https://hook/1"}});
+                                        .options = {{"url", {"https://hook/1"}}}}});
     CHECK(*f.transport.calls[0].cancelled);
     CHECK(f.first().test_state == TestState::kNone);
 
@@ -628,7 +620,6 @@ TEST_CASE("a new configuration keeps a channel that did not change", "[notifier]
     CHECK(*f.transport.calls[1].cancelled);
     CHECK(f.first().sent == 0);
     CHECK(f.first().queued == 0);
-    CHECK(f.first().credential_set);
 }
 
 TEST_CASE("a new URL starts a fresh channel and cancels the old request", "[notifier]") {
@@ -651,11 +642,11 @@ TEST_CASE("a removed or disabled channel cancels its request", "[notifier]") {
     f.notifier.send(message());
     REQUIRE(f.transport.calls.size() == 1);
     f.notifier.configure({ChannelConfig{.name = "chat",
-                                        .type = ChannelType::kDiscord,
+                                        .type = "discord",
                                         .enabled = false,
                                         .min_severity = Severity::kInfo,
                                         .detail_level = DetailLevel::kFull,
-                                        .url = "https://hook/1"}});
+                                        .options = {{"url", {"https://hook/1"}}}}});
     CHECK(*f.transport.calls[0].cancelled);
     CHECK(f.first().queued == 0);
     f.notifier.send(message());
@@ -669,15 +660,402 @@ TEST_CASE("a removed or disabled channel cancels its request", "[notifier]") {
     CHECK(f.notifier.status().empty());
 }
 
-TEST_CASE("the channel types have names", "[notifier]") {
-    CHECK(channelTypeFromName("discord") == ChannelType::kDiscord);
-    CHECK_FALSE(channelTypeFromName("syslog").has_value());
-    CHECK_FALSE(channelTypeFromName("mail").has_value());
-    for (const ChannelType type : {ChannelType::kDiscord, ChannelType::kWebhook,
-                                   ChannelType::kSlack, ChannelType::kMattermost}) {
-        CHECK(channelTypeFromName(channelTypeName(type)) == type);
+/// A delivery of the fake type. It may complete on its own on a timer, and notes when it is gone.
+class FakeDelivery final : public Delivery {
+  public:
+    /// Notes in @p cancelled when the delivery is gone.
+    explicit FakeDelivery(std::shared_ptr<bool> cancelled) : cancelled_(std::move(cancelled)) {}
+
+    FakeDelivery(const FakeDelivery&) = delete;
+    FakeDelivery& operator=(const FakeDelivery&) = delete;
+    ~FakeDelivery() override { *cancelled_ = true; }
+
+    std::unique_ptr<Timer> timer;  ///< Completes the delivery, if it is set.
+
+  private:
+    std::shared_ptr<bool> cancelled_;  ///< Set when the delivery is destroyed.
+};
+
+/// A channel type that records the deliveries and lets the test complete them.
+class FakeType final : public ChannelType {
+  public:
+    /// A delivery that was started.
+    struct Call {
+        ChannelOptions options;           ///< What the channel was configured with.
+        std::string message;              ///< What was to be sent.
+        Callback callback;                ///< Receives the end.
+        std::shared_ptr<bool> cancelled;  ///< Whether the delivery was destroyed.
+    };
+
+    /// Creates a type called @p type_name, which completes a delivery by itself on a timer of
+    /// @p timers if there is one.
+    explicit FakeType(std::string type_name = "fake", TimerFactory* timers = nullptr)
+        : name_(std::move(type_name)), timers_(timers) {}
+
+    std::string_view name() const override { return name_; }
+
+    std::expected<void, std::string> check(const ChannelOptions& options) const override {
+        if (options.contains("bad")) {
+            return std::unexpected("option bad is not allowed");
+        }
+        return {};
     }
-    CHECK(channelTypeName(ChannelType::kMattermost) == "mattermost");
+
+    std::string render(const ChannelOptions& /*options*/, const Notification& n) override {
+        return "fake:" + n.summary;
+    }
+
+    std::unique_ptr<Delivery> deliver(const ChannelOptions& options, const std::string& message,
+                                      Callback callback) override {
+        auto cancelled = std::make_shared<bool>(false);
+        auto delivery = std::make_unique<FakeDelivery>(cancelled);
+        if (timers_ != nullptr) {
+            // The end is scheduled, and the destruction of the delivery cancels it.
+            delivery->timer = timers_->create([this, cb = std::move(callback)]() mutable {
+                ++completed;
+                cb(DeliveryResult{});
+            });
+            delivery->timer->start(seconds{1});
+            calls.push_back(Call{
+                .options = options, .message = message, .callback = {}, .cancelled = cancelled});
+        } else {
+            calls.push_back(Call{.options = options,
+                                 .message = message,
+                                 .callback = std::move(callback),
+                                 .cancelled = cancelled});
+        }
+        return delivery;
+    }
+
+    /// Ends the delivery @p index with @p result.
+    void complete(size_t index, DeliveryResult result) {
+        Callback callback = std::move(calls[index].callback);
+        callback(std::move(result));
+    }
+
+    std::vector<Call> calls;  ///< Every delivery so far.
+    int completed = 0;        ///< How many deliveries completed by themselves.
+
+  private:
+    std::string name_;      ///< The name of the type.
+    TimerFactory* timers_;  ///< Completes the deliveries, or null if the test does.
+};
+
+/// The result of a delivery that failed with @p outcome.
+DeliveryResult failure(DeliveryResult::Outcome outcome, std::string error = "boom",
+                       Duration wait = {}) {
+    return DeliveryResult{.outcome = outcome, .error = std::move(error), .wait = wait};
+}
+
+/// The configuration of a channel of the fake type with @p options.
+ChannelConfig fakeChannel(ChannelOptions options = {}, const std::string& name = "mail") {
+    return ChannelConfig{.name = name,
+                         .type = "fake",
+                         .enabled = true,
+                         .min_severity = Severity::kInfo,
+                         .detail_level = DetailLevel::kFull,
+                         .options = std::move(options)};
+}
+
+TEST_CASE("a type that is added is used by its channels, a name is taken once", "[notifier]") {
+    Fixture f;
+    FakeType fake;
+    CHECK(f.notifier.addType(fake));
+    FakeType same;
+    CHECK_FALSE(f.notifier.addType(same));
+    FakeType builtin("discord");
+    CHECK_FALSE(f.notifier.addType(builtin));
+
+    CHECK(f.notifier.configure({fakeChannel({{"to", {"a", "b"}}})}).empty());
+    f.notifier.send(message(Severity::kInfo, "hello"));
+    REQUIRE(fake.calls.size() == 1);
+    // The message is rendered by the type, and the options come as they were configured.
+    CHECK(fake.calls[0].message == "fake:hello");
+    CHECK(fake.calls[0].options == ChannelOptions{{"to", {"a", "b"}}});
+    CHECK(same.calls.empty());
+    CHECK(f.first().type == "fake");
+}
+
+TEST_CASE("a channel of an unknown type is ignored with a warning that lists the types",
+          "[notifier]") {
+    Fixture f;
+    FakeType fake("email");
+    f.notifier.addType(fake);
+    ChannelConfig config = fakeChannel();
+    config.type = "pager";
+    const auto warnings = f.notifier.configure({config});
+    REQUIRE(warnings.size() == 1);
+    CHECK(warnings[0] ==
+          "notifier mail: option type must be one of discord, email, mattermost, slack, webhook, "
+          "ignored");
+    CHECK(f.notifier.status().empty());
+}
+
+TEST_CASE("a channel whose options the type refuses is ignored without the values", "[notifier]") {
+    Fixture f;
+    FakeType fake;
+    f.notifier.addType(fake);
+    ChannelConfig refused = fakeChannel({{"bad", {"secret-value"}}}, "one");
+    ChannelConfig fine = fakeChannel({}, "two");
+    ChannelConfig url = fakeChannel({{"url", {"http://secret-token"}}}, "three");
+    url.type = "discord";
+    const auto warnings = f.notifier.configure({refused, fine, url});
+    REQUIRE(warnings.size() == 2);
+    CHECK(warnings[0] == "notifier one: option bad is not allowed, channel ignored");
+    CHECK(warnings[1].starts_with("notifier three: option url must be an https:// address"));
+    CHECK(warnings[1].ends_with(", channel ignored"));
+    CHECK(warnings[0].find("secret") == std::string::npos);
+    CHECK(warnings[1].find("secret") == std::string::npos);
+    REQUIRE(f.notifier.status().size() == 1);
+    CHECK(f.first().name == "two");
+}
+
+TEST_CASE("a channel keeps its health only while name, type and all options are equal",
+          "[notifier]") {
+    Fixture f;
+    FakeType fake;
+    f.notifier.addType(fake);
+    f.notifier.configure({fakeChannel({{"a", {"1"}}, {"to", {"x", "y"}}})});
+    f.notifier.send(message());
+    f.notifier.send(message());
+    fake.complete(0, DeliveryResult{});
+    REQUIRE(f.first().sent == 1);
+
+    // The same options and another severity: the channel goes on.
+    ChannelConfig same = fakeChannel({{"a", {"1"}}, {"to", {"x", "y"}}});
+    same.min_severity = Severity::kCritical;
+    f.notifier.configure({same});
+    CHECK(f.first().sent == 1);
+    CHECK(f.first().queued == 1);
+
+    // The order of a list counts, as does every other value.
+    f.notifier.configure({fakeChannel({{"a", {"1"}}, {"to", {"y", "x"}}})});
+    CHECK(f.first().sent == 0);
+    CHECK(*fake.calls[1].cancelled);
+    f.notifier.send(message());
+    f.notifier.configure({fakeChannel({{"a", {"1"}}, {"to", {"y", "x"}}, {"b", {}}})});
+    CHECK(f.first().queued == 0);
+}
+
+TEST_CASE("removing a type destroys its channels and no code of it runs afterwards", "[notifier]") {
+    Fixture f;
+    FakeType fake;
+    f.notifier.addType(fake);
+    ChannelConfig chat = ChannelConfig{.name = "chat",
+                                       .type = "discord",
+                                       .enabled = true,
+                                       .min_severity = Severity::kInfo,
+                                       .detail_level = DetailLevel::kFull,
+                                       .options = {{"url", {"https://hook/1"}}}};
+    f.notifier.configure({fakeChannel({}, "mail"), chat});
+    f.notifier.send(message());
+    REQUIRE(fake.calls.size() == 1);
+    REQUIRE(f.transport.calls.size() == 1);
+    CHECK(f.notifier.test("mail", message()) == TestStart::kStarted);
+    REQUIRE(fake.calls.size() == 2);
+
+    f.notifier.removeType("fake");
+    CHECK(*fake.calls[0].cancelled);
+    CHECK(*fake.calls[1].cancelled);
+    // Only the channel of the other type is left, with its request.
+    REQUIRE(f.notifier.status().size() == 1);
+    CHECK(f.first().name == "chat");
+    CHECK_FALSE(*f.transport.calls[0].cancelled);
+    f.notifier.send(message());
+    CHECK(fake.calls.size() == 2);
+    CHECK(f.notifier.test("mail", message()) == TestStart::kNoChannel);
+
+    // The type is gone for the configuration too, and a removed name can be added again.
+    CHECK(f.notifier.configure({fakeChannel()}).size() == 1);
+    f.notifier.removeType("nothing");
+    CHECK(f.notifier.addType(fake));
+    CHECK(f.notifier.configure({fakeChannel()}).empty());
+    CHECK(f.notifier.status().size() == 1);
+}
+
+TEST_CASE("removing a type cancels a completion that is already scheduled", "[notifier]") {
+    test::ManualClock clock;
+    test::ManualTimerFactory timers{clock};
+    FakeTransport transport;
+    Notifier notifier(clock, timers, transport, [](int, const std::string&) {});
+    FakeType fake("fake", &timers);
+    notifier.addType(fake);
+    notifier.configure({fakeChannel()});
+    notifier.send(message());
+    REQUIRE(notifier.test("mail", message()) == TestStart::kStarted);
+    REQUIRE(fake.calls.size() == 2);
+
+    notifier.removeType("fake");
+    timers.advance(seconds{5});
+    CHECK(fake.completed == 0);
+    CHECK(*fake.calls[0].cancelled);
+    CHECK(*fake.calls[1].cancelled);
+
+    // The same without the removal: the completion arrives.
+    notifier.addType(fake);
+    notifier.configure({fakeChannel()});
+    notifier.send(message());
+    timers.advance(seconds{5});
+    CHECK(fake.completed == 1);
+    CHECK(notifier.status().front().sent == 1);
+}
+
+TEST_CASE("the outcomes of a delivery decide what happens to the message", "[notifier]") {
+    using Outcome = DeliveryResult::Outcome;
+    Fixture f;
+    FakeType fake;
+    f.notifier.addType(fake);
+    f.notifier.configure({fakeChannel()});
+    f.notifier.send(message(Severity::kInfo, "one"));
+    f.notifier.send(message(Severity::kInfo, "two"));
+
+    // A retry waits, with the backoff doubled, and sends the same text again.
+    fake.complete(0, failure(Outcome::kRetry, "HTTP 503"));
+    CHECK(f.first().last_error == "HTTP 503");
+    CHECK(f.first().queued == 2);
+    f.timers.advance(Notifier::kInitialBackoff);
+    REQUIRE(fake.calls.size() == 2);
+    CHECK(fake.calls[1].message == "fake:one");
+    fake.complete(1, failure(Outcome::kRetry));
+    f.timers.advance(Notifier::kInitialBackoff);
+    CHECK(fake.calls.size() == 2);
+    f.timers.advance(Notifier::kInitialBackoff);
+    REQUIRE(fake.calls.size() == 3);
+
+    // A rate limit waits for what it says, cut to an hour, and leaves the backoff alone.
+    fake.complete(2, failure(Outcome::kRateLimited, "HTTP 429", seconds{7}));
+    f.timers.advance(seconds{6});
+    CHECK(fake.calls.size() == 3);
+    f.timers.advance(seconds{1});
+    REQUIRE(fake.calls.size() == 4);
+    fake.complete(3, failure(Outcome::kRateLimited, "", std::chrono::hours{100}));
+    f.timers.advance(Notifier::kMaxRateLimitWait);
+    REQUIRE(fake.calls.size() == 5);
+
+    // A drop records why and goes on with the next message at once.
+    fake.complete(4, failure(Outcome::kDropped, "no such mailbox"));
+    CHECK(f.first().last_error == "no such mailbox, the message was dropped");
+    CHECK(f.first().dropped == 1);
+    REQUIRE(fake.calls.size() == 6);
+    CHECK(fake.calls[5].message == "fake:two");
+
+    fake.complete(5, DeliveryResult{});
+    CHECK(f.first().sent == 1);
+    CHECK(f.first().queued == 0);
+}
+
+TEST_CASE("removing a type destroys the timer of a channel that waits for a retry", "[notifier]") {
+    using Outcome = DeliveryResult::Outcome;
+    Fixture f;
+    FakeType fake;
+    f.notifier.addType(fake);
+    f.notifier.configure({fakeChannel()});
+    f.notifier.send(message());
+    fake.complete(0, failure(Outcome::kRetry));
+    REQUIRE(f.first().queued == 1);
+
+    f.notifier.removeType("fake");
+    f.timers.advance(Notifier::kMaxBackoff);
+    CHECK(fake.calls.size() == 1);
+    CHECK(f.notifier.status().empty());
+}
+
+TEST_CASE("a rate limit that asks for no wait still waits a little", "[notifier]") {
+    using Outcome = DeliveryResult::Outcome;
+    Fixture f;
+    FakeType fake;
+    f.notifier.addType(fake);
+    f.notifier.configure({fakeChannel()});
+    f.notifier.send(message());
+    fake.complete(0, failure(Outcome::kRateLimited, "slow", Duration{}));
+    f.timers.advance(Notifier::kMinRateLimitWait - std::chrono::milliseconds{1});
+    CHECK(fake.calls.size() == 1);
+    f.timers.advance(std::chrono::milliseconds{1});
+    CHECK(fake.calls.size() == 2);
+}
+
+TEST_CASE("a test of a channel of a type says why it failed", "[notifier]") {
+    using Outcome = DeliveryResult::Outcome;
+    Fixture f;
+    FakeType fake;
+    f.notifier.addType(fake);
+    f.notifier.configure({fakeChannel()});
+    f.notifier.test("mail", testMessage());
+    REQUIRE(fake.calls.size() == 1);
+    CHECK(fake.calls[0].message == "fake:test");
+    fake.complete(0, failure(Outcome::kDropped, "no such mailbox"));
+    CHECK(f.first().test_state == TestState::kFailed);
+    CHECK(f.first().test_error == "no such mailbox");
+
+    f.notifier.test("mail", testMessage());
+    fake.complete(1, failure(Outcome::kRateLimited, "slow", seconds{3}));
+    CHECK(f.first().test_error == "slow, rate limited");
+    f.notifier.test("mail", testMessage());
+    fake.complete(2, DeliveryResult{});
+    CHECK(f.first().test_state == TestState::kSent);
+}
+
+TEST_CASE("notifications before the first configuration are kept and then delivered",
+          "[notifier]") {
+    Fixture f;
+    f.notifier.send(message(Severity::kInfo, "early"));
+    f.notifier.send(message(Severity::kCritical, "serious"));
+    // The log has them, the channels do not exist yet.
+    CHECK(f.lines.size() == 2);
+    ChannelConfig config = fakeChannel();
+    config.min_severity = Severity::kWarning;
+    FakeType fake;
+    f.notifier.addType(fake);
+    f.notifier.configure({config});
+    // The filter of the channel applies, and the log is not written twice.
+    REQUIRE(fake.calls.size() == 1);
+    CHECK(fake.calls[0].message == "fake:serious");
+    CHECK(f.lines.size() == 2);
+
+    // After the first call nothing is kept, a new configuration hands out nothing.
+    f.notifier.configure({config});
+    CHECK(fake.calls.size() == 1);
+}
+
+TEST_CASE("a mute keeps notifications out of the buffer, and discard empties it", "[notifier]") {
+    bool muted = true;
+    test::ManualClock clock;
+    test::ManualTimerFactory timers{clock};
+    FakeTransport transport;
+    Notifier notifier(
+        clock, timers, transport, [](int, const std::string&) {}, [&] { return muted; });
+    FakeType fake;
+    notifier.addType(fake);
+    notifier.send(message(Severity::kInfo, "muted"));
+    muted = false;
+    notifier.send(message(Severity::kInfo, "kept"));
+    notifier.send(message(Severity::kInfo, "discarded"));
+    notifier.discard();
+    notifier.send(message(Severity::kInfo, "after"));
+    notifier.configure({fakeChannel()});
+    REQUIRE(fake.calls.size() == 1);
+    CHECK(fake.calls[0].message == "fake:after");
+}
+
+TEST_CASE("a full buffer drops the oldest notification and the first configuration says so",
+          "[notifier]") {
+    Fixture f;
+    for (size_t i = 0; i < Notifier::kMaxQueue + 5; ++i) {
+        f.notifier.send(message(Severity::kInfo, "m" + std::to_string(i)));
+    }
+    const size_t logged = f.lines.size();
+    CHECK(logged == Notifier::kMaxQueue + 5);
+    FakeType fake;
+    f.notifier.addType(fake);
+    f.notifier.configure({fakeChannel()});
+    // The channel holds the 100 that were kept, the first one in flight.
+    REQUIRE(fake.calls.size() == 1);
+    CHECK(fake.calls[0].message == "fake:m5");
+    CHECK(f.first().queued == Notifier::kMaxQueue);
+    REQUIRE(f.lines.size() == logged + 1);
+    CHECK(f.lines.back() ==
+          std::make_pair(LOG_WARNING, std::string("5 notifications were dropped before the "
+                                                  "channels were configured")));
 }
 
 }  // namespace

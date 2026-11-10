@@ -238,17 +238,17 @@ void checkTestStates(const std::vector<BlobView>& items) {
 
 TEST_CASE("the status reports the channels and never their URL", "[status]") {
     Fixture f;
-    f.config.notifiers = {ChannelConfig{.name = "chat",
-                                        .type = ChannelType::kDiscord,
-                                        .enabled = true,
-                                        .min_severity = Severity::kWarning,
-                                        .detail_level = DetailLevel::kFull,
-                                        .url = "https://hook.example/secret-token"}};
+    f.config.notifiers = {
+        ChannelConfig{.name = "chat",
+                      .type = "discord",
+                      .enabled = true,
+                      .min_severity = Severity::kWarning,
+                      .detail_level = DetailLevel::kFull,
+                      .options = {{"url", {"https://hook.example/secret-token"}}}}};
     f.channels = {ChannelStatus{.name = "chat",
-                                .type = ChannelType::kDiscord,
+                                .type = "discord",
                                 .enabled = true,
                                 .min_severity = Severity::kWarning,
-                                .credential_set = true,
                                 .queued = 2,
                                 .sent = 5,
                                 .dropped = 1,
@@ -258,10 +258,9 @@ TEST_CASE("the status reports the channels and never their URL", "[status]") {
                                 .test_state = TestState::kFailed,
                                 .test_error = "HTTP 404"},
                   ChannelStatus{.name = "log",
-                                .type = ChannelType::kDiscord,
+                                .type = "discord",
                                 .enabled = false,
                                 .min_severity = Severity::kInfo,
-                                .credential_set = false,
                                 .queued = 0,
                                 .sent = 0,
                                 .dropped = 0,
@@ -277,7 +276,6 @@ TEST_CASE("the status reports the channels and never their URL", "[status]") {
     CHECK(stringAt(items[0], {"name"}) == "chat");
     CHECK(stringAt(items[0], {"type"}) == "discord");
     CHECK(stringAt(items[0], {"min_severity"}) == "warning");
-    CHECK(flagAt(items[0], {"credential_set"}));
     CHECK(numberAt(items[0], {"queued"}) == 2);
     CHECK(numberAt(items[0], {"sent"}) == 5);
     CHECK(numberAt(items[0], {"dropped"}) == 1);

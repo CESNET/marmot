@@ -220,7 +220,9 @@ void readModule(const UciSection& section, Config& config) {
     config.modules.push_back(std::move(module));
 }
 
-/// Reads a `notifier` section, which has to be named, because the name is the channel.
+/// Reads a `notifier` section, which has to be named, because the name is the channel. Besides
+/// the options that every channel has, the options are the ones of its type, which checks them
+/// when the channels are configured.
 void readNotifier(const UciSection& section, Config& config) {
     if (section.anonymous()) {
         config.warnings.emplace_back(
@@ -229,19 +231,17 @@ void readNotifier(const UciSection& section, Config& config) {
     }
     const std::string name(section.name());
     const std::string prefix = "notifier " + name + ": ";
-    const auto type = channelTypeFromName(section.option("type").value_or(""));
-    if (!type) {
-        config.warnings.push_back(prefix +
-                                  "option type must be discord, webhook, slack or mattermost, "
-                                  "ignored");
+    const std::string type(section.option("type").value_or(""));
+    if (type.empty()) {
+        config.warnings.push_back(prefix + "option type is required, ignored");
         return;
     }
     ChannelConfig channel{.name = name,
-                          .type = *type,
+                          .type = type,
                           .enabled = true,
                           .min_severity = Severity::kInfo,
                           .detail_level = DetailLevel::kFull,
-                          .url = ""};
+                          .options = {}};
     if (const auto enabled = section.option("enabled")) {
         if (const auto value = parseBool(*enabled)) {
             channel.enabled = *value;
@@ -266,15 +266,14 @@ void readNotifier(const UciSection& section, Config& config) {
                                       "option detail_level must be full or minimal, ignored");
         }
     }
-    // The warning must not repeat the URL, which holds the token.
-    const auto url = section.option("url");
-    if (!url || !validChannelUrl(*type, *url)) {
-        config.warnings.push_back(prefix +
-                                  "option url must be an https:// address (or http:// for "
-                                  "webhook and mattermost), channel ignored");
-        return;
+    for (const std::string_view option : section.optionNames()) {
+        if (option != "type" && option != "enabled" && option != "min_severity" &&
+            option != "detail_level") {
+            const auto values = section.list(option);
+            channel.options[std::string(option)] =
+                std::vector<std::string>(values.begin(), values.end());
+        }
     }
-    channel.url = *url;
     config.notifiers.push_back(std::move(channel));
 }
 

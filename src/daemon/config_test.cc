@@ -315,18 +315,34 @@ TEST_CASE("notifier sections give the channels", "[config]") {
               "\toption url 'http://chat.lan/hooks/x'\n\toption detail_level 'minimal'\n");
     const Config config = loadConfig(dir.path());
     REQUIRE(config.notifiers.size() == 4);
-    CHECK(config.notifiers[2].type == ChannelType::kSlack);
-    CHECK(config.notifiers[3].type == ChannelType::kMattermost);
+    CHECK(config.notifiers[2].type == "slack");
+    CHECK(config.notifiers[3].type == "mattermost");
     CHECK(config.notifiers[3].detail_level == DetailLevel::kMinimal);
     CHECK(config.notifiers[0].detail_level == DetailLevel::kFull);
     CHECK(config.notifiers[0].name == "alarm");
-    CHECK(config.notifiers[0].type == ChannelType::kDiscord);
+    CHECK(config.notifiers[0].type == "discord");
     CHECK(config.notifiers[0].enabled);
     CHECK(config.notifiers[0].min_severity == Severity::kWarning);
-    CHECK(config.notifiers[1].type == ChannelType::kWebhook);
+    CHECK(config.notifiers[1].type == "webhook");
     CHECK_FALSE(config.notifiers[1].enabled);
     CHECK(config.notifiers[1].min_severity == Severity::kInfo);
-    CHECK(config.notifiers[1].url == "http://192.168.1.10:8123/api/webhook/token");
+    CHECK(config.notifiers[1].options ==
+          ChannelOptions{{"url", {"http://192.168.1.10:8123/api/webhook/token"}}});
+    CHECK(config.warnings.empty());
+}
+
+TEST_CASE("the other options of a notifier are read as they are, lists too", "[config]") {
+    const test::TempDir dir;
+    dir.write("marmot",
+              "config notifier 'mail'\n\toption type 'email'\n\toption server 'smtp.example.com'\n"
+              "\toption port 'x'\n\tlist to 'a@example.com'\n\tlist to 'b@example.com'\n");
+    const Config config = loadConfig(dir.path());
+    REQUIRE(config.notifiers.size() == 1);
+    CHECK(config.notifiers[0].type == "email");
+    const ChannelOptions expected{{"server", {"smtp.example.com"}},
+                                  {"port", {"x"}},
+                                  {"to", {"a@example.com", "b@example.com"}}};
+    CHECK(config.notifiers[0].options == expected);
     CHECK(config.warnings.empty());
 }
 
@@ -341,26 +357,24 @@ TEST_CASE("a syntax error in a notifier does not put the line in a warning", "[c
     CHECK_FALSE(warned(config, "secret-token"));
 }
 
-TEST_CASE("an invalid notifier is skipped with a warning that has no URL", "[config]") {
+TEST_CASE("a notifier without a name or a type is skipped, bad common options are not",
+          "[config]") {
     const test::TempDir dir;
     dir.write("marmot",
               "config notifier\n\toption type 'discord'\n"
-              "config notifier 'a'\n\toption type 'mail'\n"
-              "config notifier 'b'\n\toption type 'discord'\n"
-              "config notifier 'c'\n\toption type 'discord'\n\toption url 'http://secret-token'\n"
-              "config notifier 'd'\n\toption type 'discord'\n\toption url 'https://'\n"
+              "config notifier 'a'\n\toption url 'https://secret-token'\n"
+              "config notifier 'b'\n\toption type ''\n"
               "config notifier 'e'\n\toption type 'discord'\n"
               "\toption url 'https://hook.example/token'\n\toption min_severity 'loud'\n"
               "\toption enabled 'maybe'\n\toption detail_level 'some'\n");
     const Config config = loadConfig(dir.path());
-    // Only the last one is valid, and its bad options are ignored.
     REQUIRE(config.notifiers.size() == 1);
     CHECK(config.notifiers[0].name == "e");
     CHECK(config.notifiers[0].enabled);
     CHECK(config.notifiers[0].min_severity == Severity::kInfo);
     CHECK(config.notifiers[0].detail_level == DetailLevel::kFull);
-    CHECK(config.warnings.size() == 8);
-    CHECK(warned(config, "option type must be discord, webhook, slack or mattermost"));
+    CHECK(config.warnings.size() == 6);
+    CHECK(warned(config, "option type is required"));
     CHECK_FALSE(warned(config, "secret-token"));
 }
 

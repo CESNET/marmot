@@ -29,12 +29,13 @@ struct Env {
           server(test::HttpTestServer::start().value()),
           client(seconds{2}),
           notifier(clock, timers, client, [](int, const std::string&) {}) {
-        notifier.configure({ChannelConfig{.name = "chat",
-                                          .type = ChannelType::kDiscord,
-                                          .enabled = true,
-                                          .min_severity = Severity::kInfo,
-                                          .detail_level = DetailLevel::kFull,
-                                          .url = server->url("/webhook/secret-token")}});
+        notifier.configure(
+            {ChannelConfig{.name = "chat",
+                           .type = "webhook",
+                           .enabled = true,
+                           .min_severity = Severity::kInfo,
+                           .detail_level = DetailLevel::kFull,
+                           .options = {{"url", {server->url("/webhook/secret-token")}}}}});
     }
 
     ~Env() {
@@ -86,7 +87,7 @@ TEST_CASE("a rate limit is waited out and the message goes through", "[notifier-
     REQUIRE(env.server->requests().size() == 2);
     CHECK(env.server->requests()[0].path == "/webhook/secret-token");
     CHECK(env.server->requests()[0].body == env.server->requests()[1].body);
-    CHECK(env.server->requests()[0].body.find(R"("username":"Marmot")") != std::string::npos);
+    CHECK(env.server->requests()[0].body.find(R"("schema":"marmot-alert/1")") != std::string::npos);
 }
 
 TEST_CASE("a 404 drops the message and is not tried again", "[notifier-http]") {
@@ -103,6 +104,24 @@ TEST_CASE("a 404 drops the message and is not tried again", "[notifier-http]") {
     // Nothing else comes.
     test::runFor(milliseconds{300});
     CHECK(env.server->requests().size() == 1);
+}
+
+TEST_CASE("a delivery that fails at once reports on a later turn of the loop", "[notifier-http]") {
+    Env env;
+    const std::string url = env.server->url("/webhook/secret-token");
+    env.server.reset();
+    env.notifier.configure({ChannelConfig{.name = "chat",
+                                          .type = "webhook",
+                                          .enabled = true,
+                                          .min_severity = Severity::kInfo,
+                                          .detail_level = DetailLevel::kFull,
+                                          .options = {{"url", {url}}}}});
+    env.notifier.send(message());
+    // Nothing is known inside send().
+    CHECK(env.notifier.status().front().last_error.empty());
+    REQUIRE(test::runUntil([&] { return !env.notifier.status().front().last_error.empty(); }));
+    CHECK(env.notifier.status().front().last_error.find("secret-token") == std::string::npos);
+    CHECK(env.notifier.status().front().queued == 1);
 }
 
 }  // namespace

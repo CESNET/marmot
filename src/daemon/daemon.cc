@@ -125,7 +125,6 @@ Daemon::Daemon(DaemonOptions options)
       time_sync_(core_, clock_, SyncMarker(options_.run_dir + "/time-synced"), persistence_) {
     core_.inventory.setMonitoredNetworks(networksOf(config_));
     applyTuning(core_, config_);
-    notifier_.configure(config_.notifiers);
 }
 
 void Daemon::start() {
@@ -176,6 +175,10 @@ void Daemon::onStorageReady() {
     modules_.loadPlugins(options_.plugin_dir);
     persistence_.resolveOrphans(modules_.alertTypes(config_.modules));
     modules_.apply(config_.modules, config_.hold, config_.wan_interface, options_.uci_confdir);
+    // After the modules started, so that the types that plugins add are there. A reload during
+    // the wait for the storage left the notifiers to this call, with the configuration of then.
+    modules_started_ = true;
+    std::ranges::move(notifier_.configure(config_.notifiers), std::back_inserter(config_.warnings));
 
     logInfo("started");
 }
@@ -211,7 +214,9 @@ void Daemon::applyConfig(Config& next) {
     const PersistenceConfig settings = persistenceConfig(options_, next);
     persistence_.setIntervals(settings.snapshot_interval, settings.important_interval);
     modules_.apply(next.modules, next.hold, next.wan_interface, options_.uci_confdir);
-    notifier_.configure(next.notifiers);
+    if (modules_started_) {
+        std::ranges::move(notifier_.configure(next.notifiers), std::back_inserter(next.warnings));
+    }
     // Nothing can close the alerts of a module that is no longer enabled, so they are closed as
     // untracked.
     const auto types = modules_.alertTypes(next.modules);

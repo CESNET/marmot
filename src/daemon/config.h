@@ -60,8 +60,8 @@ struct Config {
     /// Advanced: wait for the storage to be mounted.
     Duration mount_wait = PersistenceConfig{}.mount_wait;
     std::vector<ModuleSetting> modules;  ///< The `module` sections, in file order.
-    /// The `notifier` sections that are valid, in file order. The URLs are credentials and never
-    /// leave the daemon.
+    /// The `notifier` sections, in file order. Their options are not checked here, the Notifier
+    /// does that. They may hold credentials, which never leave the daemon.
     std::vector<ChannelConfig> notifiers;
     std::vector<std::string> fstab_targets;  ///< Mount points from the `fstab` package.
     std::vector<std::string> warnings;       ///< What was ignored and why.

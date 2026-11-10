@@ -183,6 +183,36 @@ function addScanDetection(s) {
         2, 1000, 30);
 }
 
+/* Whether @p name is a host name, by the rule of marmotd: labels of 1 to 63 letters, digits and
+ * hyphens with no hyphen at either end, at most 253 characters in all. */
+function validHostName(name) {
+    return name.length >= 1 && name.length <= 253 &&
+        name.split('.').every(label => /^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/.test(label));
+}
+
+/* Whether @p name is the name of an e-mail server: a host name whose last label is not a number,
+ * which rules out every form of an address (127.1 and 2130706433 too). The certificate of the
+ * server is matched by name. */
+function validServer(name) {
+    return validHostName(name) && !/^[0-9]+$/.test(name.slice(name.lastIndexOf('.') + 1));
+}
+
+/* Whether @p address is an e-mail address, by the rule of marmotd: at most 254 characters, a
+ * local part of at most 64 characters that is a dot-atom, an at sign and a host name. */
+function validAddress(address) {
+    const at = address.indexOf('@');
+    const atom = "[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+";
+
+    if (at < 0 || address.length > 254 || at > 64)
+        return false;
+
+    return new RegExp('^' + atom + '(\\.' + atom + ')*$').test(address.slice(0, at)) &&
+        validHostName(address.slice(at + 1));
+}
+
+/* The most recipients of an e-mail channel. */
+const MAX_RECIPIENTS = 10;
+
 /* The longest name of a switch, which is the name of its section. */
 const MAX_SWITCH_NAME = 64;
 
@@ -326,6 +356,9 @@ return view.extend({
         o.value('slack', _('Slack'));
         o.value('mattermost', _('Mattermost'));
         o.value('webhook', _('Generic webhook'));
+        // The type is there while marmotd lists the module, also when it is off or has failed.
+        if (this.modules.email)
+            o.value('email', _('E-mail'));
         o.default = 'discord';
         o.rmempty = false;
         // The type decides whether http:// is allowed, so the URL is checked again.
@@ -342,6 +375,8 @@ return view.extend({
                 'unencrypted.'));
         o.rmempty = false;
         o.modalonly = true;
+        for (const type of [ 'discord', 'slack', 'mattermost', 'webhook' ])
+            o.depends('type', type);
         // A function, so that this is the option of the dialog, whose section holds the type.
         o.validate = function(section_id, value) {
             const type = this.section.formvalue(section_id, 'type');
@@ -351,6 +386,64 @@ return view.extend({
 
             return /^https:\/\/\S+$/.test(value) ||
                 _('Expecting: %s').format(_('an address starting with https://'));
+        };
+
+        o = n.option(form.Value, 'server', _('SMTP server'),
+            _('The host name of the server, not its address. Its certificate must be valid for it.'));
+        o.depends('type', 'email');
+        o.rmempty = false;
+        o.modalonly = true;
+        o.validate = (section_id, value) => validServer(value) ||
+            _('Expecting: %s').format(_('a host name'));
+
+        o = n.option(form.ListValue, 'security', _('Security'),
+            _('Both encrypt the connection and check the certificate of the server.'));
+        o.depends('type', 'email');
+        o.value('starttls', _('STARTTLS, port 587'));
+        o.value('tls', _('TLS, port 465'));
+        o.default = 'starttls';
+        o.rmempty = false;
+        o.modalonly = true;
+
+        o = n.option(form.Value, 'port', _('Port'),
+            _('Optional. The default is 587 for STARTTLS and 465 for TLS.'));
+        o.depends('type', 'email');
+        o.datatype = 'range(1,65535)';
+        o.optional = true;
+        o.modalonly = true;
+
+        o = n.option(form.Value, 'username', _('Username'));
+        o.depends('type', 'email');
+        o.rmempty = false;
+        o.maxlength = 255;
+        o.modalonly = true;
+
+        o = n.option(form.Value, 'password', _('Password'));
+        o.depends('type', 'email');
+        o.password = true;
+        o.rmempty = false;
+        o.maxlength = 255;
+        o.modalonly = true;
+
+        o = n.option(form.Value, 'from', _('Sender'), _('The address that the messages come from.'));
+        o.depends('type', 'email');
+        o.rmempty = false;
+        o.modalonly = true;
+        o.validate = (section_id, value) => validAddress(value) ||
+            _('Expecting: %s').format(_('an e-mail address'));
+
+        o = n.option(form.DynamicList, 'to', _('Recipients'),
+            _('The addresses that get the messages, 1 to 10.'));
+        o.depends('type', 'email');
+        o.rmempty = false;
+        o.modalonly = true;
+        o.validate = function(section_id, value) {
+            const others = (this.formvalue(section_id) || []).filter(v => v !== value);
+
+            if (others.length >= MAX_RECIPIENTS)
+                return _('Expecting: %s').format(_('at most 10 addresses'));
+
+            return validAddress(value) || _('Expecting: %s').format(_('an e-mail address'));
         };
 
         o = n.option(form.ListValue, 'min_severity', _('Least serious alert'));

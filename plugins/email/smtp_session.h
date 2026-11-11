@@ -52,7 +52,8 @@ class SmtpTransport {
     /// kOverflow.
     virtual std::expected<std::string, TransportError> read(Duration timeout) = 0;
 
-    /// Sends @p data and returns when it is written, at most after @p timeout.
+    /// Sends @p data and returns when it is written, at most after @p timeout. It fails with
+    /// kOverflow once the server has sent more than a reply can have, as read() does.
     virtual std::expected<void, TransportError> write(std::string_view data, Duration timeout) = 0;
 
     /// Runs the TLS handshake on the connection, within @p timeout, which must validate the

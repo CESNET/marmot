@@ -47,11 +47,14 @@ marmot_add_unit_tests(marmot_email_test
         mime_test.cc
         smtp_request_test.cc
         smtp_session_test.cc
+        ustream_transport_test.cc
     LIBRARIES
         marmot_email
+        marmot_email_transport
         marmot_sinks
         marmot_openwrt
         marmot_test_support
+        owrt_ubox
 )
 
 # The test of the helper against a server that speaks SMTP, which is written in Python and needs the

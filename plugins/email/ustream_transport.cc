@@ -175,13 +175,13 @@ struct UstreamTransport::Impl {
         wake();
     }
 
-    /// Runs the loop until @p done is true, the connection ends or @p deadline passes. Returns
-    /// whether @p done is true.
+    /// Runs the loop until @p done is true, the connection ends, the server sends more than a reply
+    /// can have or @p deadline passes. Returns whether @p done is true.
     template <typename Done>
     bool waitFor(SteadyClock::time_point deadline, Done done) {
         while (!done()) {
             const int left = millisecondsUntil(deadline);
-            if (left == 0 || closed) {
+            if (left == 0 || closed || overflow) {
                 return false;
             }
             // One pass of the loop, bounded by the wait.
@@ -199,6 +199,9 @@ struct UstreamTransport::Impl {
     /// Writes what is queued, within @p deadline.
     std::expected<void, TransportError> flush(SteadyClock::time_point deadline) {
         const bool done = waitFor(deadline, [&] { return pendingWrite() == 0; });
+        if (overflow) {
+            return std::unexpected(TransportError::kOverflow);
+        }
         if (done) {
             return {};
         }
@@ -277,6 +280,9 @@ struct UstreamTransport::Impl {
         secure.stream.notify_state = &Impl::onSecureState;
         active = &secure.stream;
         waitFor(deadline, [&] { return tls_state != TlsState::kHandshaking; });
+        if (overflow) {
+            return std::unexpected(TransportError::kOverflow);
+        }
         switch (tls_state) {
             case TlsState::kReady:
                 return {};
@@ -349,6 +355,9 @@ std::expected<std::string, TransportError> UstreamTransport::read(Duration timeo
 std::expected<void, TransportError> UstreamTransport::write(std::string_view data,
                                                             Duration timeout) {
     Impl& self = *impl_;
+    if (self.overflow) {
+        return std::unexpected(TransportError::kOverflow);
+    }
     if (self.closed || self.tls_state == Impl::TlsState::kBadCert ||
         self.tls_state == Impl::TlsState::kUntrusted || self.tls_state == Impl::TlsState::kFailed) {
         return std::unexpected(TransportError::kNetwork);

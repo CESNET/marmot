@@ -55,6 +55,13 @@ const callIgnoreAdd = rpc.declare({
     reject: true
 });
 
+const callAlertDisregard = rpc.declare({
+    object: 'marmot',
+    method: 'alert_disregard',
+    params: [ 'id' ],
+    reject: true
+});
+
 const callAlerts = rpc.declare({
     object: 'marmot',
     method: 'alerts',
@@ -125,6 +132,54 @@ return baseclass.extend({
         ui.addNotification(null, E('p', {}, [ text ]), type);
     },
 
+    /* Returns the button that disregards the open alert @p alert, or an empty text if it cannot be
+     * disregarded. @p readonly disables it, and @p done is called after the alert was
+     * disregarded. */
+    disregardButton(alert, readonly, done) {
+        if (!alert.disregardable)
+            return '';
+
+        return E('button', {
+            'class': 'cbi-button',
+            'disabled': readonly ? true : null,
+            'click': ev => {
+                ev.stopPropagation();
+                this.showDisregard(alert, done);
+            }
+        }, [ _('Disregard') ]);
+    },
+
+    /* Asks before the alert @p alert is disregarded. */
+    showDisregard(alert, done) {
+        const text = alert.alert_type === 'speed_changed'
+            ? _('Accept the current speed of this port as its expected speed? A later change, also back to the former speed, alerts again.')
+            : _('Accept that this port stays disconnected? Its next disconnection after the link comes back alerts again.');
+
+        ui.showModal(_('Disregard alert'), [
+            E('p', {}, [ text ]),
+            E('div', { 'class': 'right' }, [
+                E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, [ _('Cancel') ]),
+                ' ',
+                E('button', {
+                    'class': 'cbi-button cbi-button-positive',
+                    'click': ui.createHandlerFn(this, 'handleDisregard', alert.id, done)
+                }, [ _('Disregard') ])
+            ])
+        ]);
+    },
+
+    /* Disregards the alert @p id and calls @p done. */
+    handleDisregard(id, done) {
+        return callAlertDisregard(id).then(() => {
+            ui.hideModal();
+            return done();
+        }).catch(e => {
+            ui.hideModal();
+            this.notify(_('The alert could not be disregarded: %s').format(e.message || e),
+                'danger');
+        });
+    },
+
     /* Returns the state of @p alert as text. */
     stateText(alert) {
         if (alert.open) {
@@ -134,6 +189,9 @@ return baseclass.extend({
         if (alert.resolved) {
             if (alert.closure == 'ignored')
                 return _('ignored');
+
+            if (alert.closure == 'disregarded')
+                return _('disregarded');
 
             return alert.closure == 'untracked' ? _('no longer monitored') : _('resolved');
         }

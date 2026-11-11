@@ -43,9 +43,9 @@ module was turned off) and its last state is unknown. Every closing is sent, exc
 alert that an ignore rule already matches when the daemon starts. The alert list shows the same
 reason.
 
-An open `port_down` or `speed_changed` alert can be disregarded with `ubus call marmot
-alert_disregard '{"id":<id>}'` (the `id` comes from `alerts`, which marks such alerts with
-`disregardable`). It closes the alert now and accepts the state of the port: a disregarded
+An open `port_down` or `speed_changed` alert can be disregarded, with the button in LuCI or `ubus
+call marmot alert_disregard '{"id":<id>}'` (the `id` comes from `alerts`, which marks such alerts
+with `disregardable`). It closes the alert now and accepts the state of the port: a disregarded
 `port_down` stays quiet until the link has come back and goes down again, and a disregarded
 `speed_changed` makes the current speed of the port its expected one, so a later change, also back
 to the former speed, alerts again. If the link is down at that moment, the next valid speed

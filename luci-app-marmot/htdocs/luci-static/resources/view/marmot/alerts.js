@@ -105,11 +105,16 @@ return view.extend({
             common.formatTime(alert.last),
             String(alert.count || 1),
             common.stateText(alert),
-            E('button', {
-                'class': 'cbi-button',
-                'disabled': this.readonly ? true : null,
-                'click': () => this.showIgnore(alert)
-            }, [ _('Ignore') ])
+            E('span', {}, [
+                common.disregardButton(alert, this.readonly,
+                    () => this.goTo(this.state, this.offset)),
+                ' ',
+                E('button', {
+                    'class': 'cbi-button',
+                    'disabled': this.readonly ? true : null,
+                    'click': () => this.showIgnore(alert)
+                }, [ _('Ignore') ])
+            ])
         ]), _('No alerts'));
 
         common.fillTable(this.rules_table, rules.map(rule => [

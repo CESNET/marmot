@@ -155,7 +155,7 @@ return view.extend({
         this.tiles = E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:1em' });
         this.summary = E('table', { 'class': 'table' });
         this.problem_table = common.makeTable([ _('Severity'), _('Type'), _('Summary'),
-            _('Since') ]);
+            _('Since'), '' ]);
         this.problem_note = E('p');
         this.outage_table = common.makeTable([ _('Down since'), _('Duration') ]);
         this.outages = E('div', { 'class': 'cbi-section' }, [ E('h3', {}, [ _('WAN outages') ]),
@@ -183,11 +183,16 @@ return view.extend({
         this.update(status, open, recent, ports);
         this.updateTiles(tiles);
 
-        poll.add(() => this.loadLists().then(([ s, o, r, p ]) => this.update(s, o, r, p)), 10);
+        poll.add(() => this.refresh(), 10);
         // The series change once a minute.
         poll.add(() => this.loadTiles(this.status).then(t => this.updateTiles(t)), 60);
 
         return root;
+    },
+
+    /* Reads and shows what the daemon reports. */
+    refresh() {
+        return this.loadLists().then(([ s, o, r, p ]) => this.update(s, o, r, p));
     },
 
     /* Shows what the daemon reports, in the parts that change. */
@@ -219,7 +224,9 @@ return view.extend({
                 [ _('Alerts') ]));
         common.fillTable(this.problem_table,
             problems.slice(0, PROBLEMS_SHOWN).map(alert => ({
-                cells: alertCells(alert, false),
+                cells: alertCells(alert, false).concat([
+                    common.disregardButton(alert, this.readonly, () => this.refresh())
+                ]),
                 onclick: () => location.assign(L.url('admin/services/marmot/alerts') +
                     '?state=open')
             })), _('No current problems'));

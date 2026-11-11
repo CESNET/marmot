@@ -61,21 +61,24 @@ class SmtpTransport {
     virtual std::expected<void, TransportError> startTls(const std::string& host,
                                                          Duration timeout) = 0;
 
+    /// Returns the local address of the connection as the address literal that EHLO takes (RFC
+    /// 5321): `[192.0.2.1]` or `[IPv6:2001:db8::1]`. It is called after connect().
+    virtual std::expected<std::string, TransportError> localAddress() = 0;
+
   protected:
     SmtpTransport() = default;
 };
 
 /// What to send, and where.
 struct SmtpRequest {
-    std::string server;                     ///< The host name of the server.
-    uint16_t port = 587;                    ///< Its port.
-    bool implicit_tls = false;              ///< TLS from the start, else STARTTLS.
-    std::string username;                   ///< For AUTH PLAIN.
-    std::string password;                   ///< For AUTH PLAIN, never in an error or a log.
-    std::string from;                       ///< The address of the sender.
-    std::vector<std::string> to;            ///< The addresses of the recipients.
-    std::string message;                    ///< The message with CRLF line ends, headers included.
-    std::string ehlo_name = "[127.0.0.1]";  ///< What the client calls itself in EHLO.
+    std::string server;           ///< The host name of the server.
+    uint16_t port = 587;          ///< Its port.
+    bool implicit_tls = false;    ///< TLS from the start, else STARTTLS.
+    std::string username;         ///< For AUTH PLAIN.
+    std::string password;         ///< For AUTH PLAIN, never in an error or a log.
+    std::string from;             ///< The address of the sender.
+    std::vector<std::string> to;  ///< The addresses of the recipients.
+    std::string message;          ///< The message with CRLF line ends, headers included.
 };
 
 /// How a conversation ended.

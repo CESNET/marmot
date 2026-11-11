@@ -11,6 +11,7 @@ import asyncio
 import base64
 import json
 import os
+import re
 import shutil
 import socket
 import ssl
@@ -28,6 +29,8 @@ CERTS = ""  # The directory of the certificates.
 
 USER = "router@example.com"
 PASSWORD = "s3cret"
+# What RFC 5321 gives as the name of a client that has no domain: an address literal.
+LITERAL = re.compile(r"^\[(\d{1,3}(\.\d{1,3}){3}|IPv6:[0-9A-Fa-f:.]+)\]$")
 MESSAGE = "Subject: test\r\n\r\n.a line that starts with a dot\r\nbody\r\n"
 
 
@@ -115,7 +118,9 @@ class Server:
                 word = line.split(" ")[0].upper()
                 if not line:
                     break
-                if word == "EHLO":
+                if word == "EHLO" and not LITERAL.match(line[5:]):
+                    say("501 5.5.4 the name must be an address literal")
+                elif word == "EHLO":
                     say("250-test server")
                     if self.starttls and not secure:
                         say("250-STARTTLS")

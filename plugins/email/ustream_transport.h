@@ -34,6 +34,7 @@ class UstreamTransport final : public SmtpTransport {
     std::expected<void, TransportError> write(std::string_view data, Duration timeout) override;
     std::expected<void, TransportError> startTls(const std::string& host,
                                                  Duration timeout) override;
+    std::expected<std::string, TransportError> localAddress() override;
 
   private:
     struct Impl;

@@ -1,5 +1,6 @@
 #include "email/smtp_session.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -105,6 +106,13 @@ class FakeServer final : public SmtpTransport {
         return {};
     }
 
+    std::expected<std::string, TransportError> localAddress() override {
+        if (local_address_error) {
+            return std::unexpected(*local_address_error);
+        }
+        return "[192.0.2.7]";
+    }
+
     std::expected<void, TransportError> startTls(const std::string& host,
                                                  Duration timeout) override {
         log.push_back("tls " + host);
@@ -115,11 +123,12 @@ class FakeServer final : public SmtpTransport {
         return {};
     }
 
-    std::vector<std::string> log;                 ///< What happened, in order.
-    std::string message;                          ///< The body that was sent after DATA.
-    std::optional<TransportError> connect_error;  ///< Makes connect() fail.
-    std::optional<TransportError> tls_error;      ///< Makes startTls() fail.
-    std::string write_error_on;                   ///< A command whose write fails.
+    std::vector<std::string> log;                       ///< What happened, in order.
+    std::string message;                                ///< The body that was sent after DATA.
+    std::optional<TransportError> connect_error;        ///< Makes connect() fail.
+    std::optional<TransportError> local_address_error;  ///< Makes localAddress() fail.
+    std::optional<TransportError> tls_error;            ///< Makes startTls() fail.
+    std::string write_error_on;                         ///< A command whose write fails.
     Duration budget{};  ///< The waits that the session asked for, a step counted once.
 
   private:
@@ -191,7 +200,6 @@ SmtpRequest request(bool implicit_tls = false) {
     r.from = "router@example.com";
     r.to = {"a@example.com", "b@example.com"};
     r.message = "Subject: x\r\n\r\n.dot\r\nbody\r\n";
-    r.ehlo_name = "router.lan";
     return r;
 }
 
@@ -209,8 +217,8 @@ TEST_CASE("a message is delivered over STARTTLS, step by step", "[smtp]") {
     const std::string auth =
         "AUTH PLAIN " + base64Encode(std::string("\0router@example.com\0s3cret", 26));
     CHECK(server.log ==
-          std::vector<std::string>{"connect smtp.example.com:587", "EHLO router.lan", "STARTTLS",
-                                   "tls smtp.example.com", "EHLO router.lan", auth,
+          std::vector<std::string>{"connect smtp.example.com:587", "EHLO [192.0.2.7]", "STARTTLS",
+                                   "tls smtp.example.com", "EHLO [192.0.2.7]", auth,
                                    "MAIL FROM:<router@example.com>", "RCPT TO:<a@example.com>",
                                    "RCPT TO:<b@example.com>", "DATA", ".", "QUIT"});
     // The line that starts with a dot got another one, and the end is the line with one dot.
@@ -233,13 +241,27 @@ TEST_CASE("the AUTH command of the longest login is within the limit of a comman
     CHECK(seen);
 }
 
+TEST_CASE("the client calls itself by the address of its connection", "[smtp]") {
+    FakeServer server;
+    happy(server);
+    CHECK(run(server).outcome == Outcome::kDelivered);
+    CHECK(std::ranges::count(server.log, "EHLO [192.0.2.7]") == 2);
+
+    FakeServer failing;
+    happy(failing);
+    failing.local_address_error = TransportError::kNetwork;
+    const SmtpResult result = run(failing);
+    CHECK(result.outcome == Outcome::kRetry);
+    CHECK(result.error == "network error while talking to the SMTP server");
+}
+
 TEST_CASE("implicit TLS has no STARTTLS and checks AUTH in the first EHLO", "[smtp]") {
     FakeServer server;
     happy(server, Script{.starttls = false, .fail_command = "-", .fail_answer = ""});
     const SmtpResult result = run(server, request(true));
     CHECK(result.outcome == Outcome::kDelivered);
     CHECK(server.log.front() == "connect smtp.example.com:465 tls");
-    CHECK(server.log[1] == "EHLO router.lan");
+    CHECK(server.log[1] == "EHLO [192.0.2.7]");
     CHECK(server.log[2].starts_with("AUTH PLAIN "));
 }
 
@@ -306,7 +328,7 @@ TEST_CASE("a server without STARTTLS or without AUTH PLAIN is a drop", "[smtp]")
         const SmtpResult result = run(server);
         CHECK(result.outcome == Outcome::kDropped);
         CHECK(result.error == "the SMTP server does not offer STARTTLS");
-        CHECK(server.log.back() == "EHLO router.lan");
+        CHECK(server.log.back() == "EHLO [192.0.2.7]");
     }
     SECTION("no AUTH PLAIN after TLS") {
         FakeServer server;

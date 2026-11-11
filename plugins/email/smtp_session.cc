@@ -239,7 +239,12 @@ class Conversation {
 
     /// Sends EHLO and returns the reply.
     Step<Reply> ehlo() {
-        return exchange("EHLO " + request_.ehlo_name, timeouts_.reply, {250}, "EHLO rejected");
+        // The client calls itself by the address of its connection, which is always valid.
+        const auto self = transport_.localAddress();
+        if (!self) {
+            return failureOf(self.error());
+        }
+        return exchange("EHLO " + *self, timeouts_.reply, {250}, "EHLO rejected");
     }
 
     /// Reads a reply within @p timeout, whose code must be one of @p accepted. Another code is
@@ -351,11 +356,11 @@ SmtpSession::SmtpSession(SmtpTransport& transport, SmtpTimeouts timeouts)
     : transport_(transport), timeouts_(timeouts) {}
 
 SmtpResult SmtpSession::run(const SmtpRequest& request) {
-    const bool valid =
-        !request.server.empty() && !request.to.empty() && !unsafeInCommand(request.from) &&
-        !request.from.empty() && !unsafeInCommand(request.ehlo_name) &&
-        std::ranges::none_of(
-            request.to, [](const std::string& to) { return to.empty() || unsafeInCommand(to); });
+    const bool valid = !request.server.empty() && !request.to.empty() &&
+                       !unsafeInCommand(request.from) && !request.from.empty() &&
+                       std::ranges::none_of(request.to, [](const std::string& to) {
+                           return to.empty() || unsafeInCommand(to);
+                       });
     if (!valid) {
         return SmtpResult{.outcome = Outcome::kDropped, .error = "the SMTP request is not valid"};
     }

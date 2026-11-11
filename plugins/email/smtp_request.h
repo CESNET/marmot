@@ -10,7 +10,7 @@ namespace marmot::email {
 
 /// Returns @p request as the JSON object that the helper reads from its standard input, with the
 /// members `server`, `port`, `security` (`starttls` or `tls`), `username`, `password`, `from`,
-/// `to` (an array) and `message`. The name for EHLO is the helper's own business.
+/// `to` (an array) and `message`.
 std::string smtpRequestJson(const SmtpRequest& request);
 
 /// Reads the request that smtpRequestJson() wrote, or returns std::nullopt if @p json is not one.

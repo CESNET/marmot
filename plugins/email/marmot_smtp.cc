@@ -14,7 +14,6 @@
 #include <string>
 #include <string_view>
 
-#include "email/address.h"
 #include "email/smtp_request.h"
 #include "email/smtp_session.h"
 #include "email/ustream_transport.h"
@@ -46,17 +45,6 @@ bool readRequest(std::string& text) {
     }
 }
 
-/// Returns what the client calls itself in EHLO: the host name, or an address literal if it is
-/// not a valid host name.
-std::string ehloName() {
-    std::array<char, 256> name{};
-    if (gethostname(name.data(), name.size() - 1) == 0 &&
-        marmot::email::validHostName(name.data())) {
-        return name.data();
-    }
-    return "[127.0.0.1]";
-}
-
 /// Writes @p text to the standard output. Returns whether it went out.
 bool writeAnswer(const std::string& text) {
     const std::string line = text + "\n";
@@ -82,7 +70,6 @@ int main(int argc, char** argv) {
     if (request) {
         const auto loop = marmot::Uloop::create();
         if (loop) {
-            request->ehlo_name = ehloName();
             marmot::email::UstreamTransport transport(ca_glob);
             result = marmot::email::SmtpSession(transport).run(*request);
         } else {

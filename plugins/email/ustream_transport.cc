@@ -6,12 +6,15 @@ extern "C" {
 #include <libubox/ustream.h>
 }
 
+#include <arpa/inet.h>
 #include <netdb.h>
+#include <netinet/in.h>
 #include <poll.h>  // NOLINT(misc-include-cleaner)
 #include <sys/socket.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <chrono>
 #include <climits>
@@ -371,6 +374,28 @@ std::expected<void, TransportError> UstreamTransport::startTls(const std::string
     }
     self.host = host;
     return self.handshake(deadline);
+}
+
+std::expected<std::string, TransportError> UstreamTransport::localAddress() {
+    sockaddr_storage address{};
+    socklen_t size = sizeof(address);
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+    if (getsockname(impl_->plain.fd.fd, reinterpret_cast<sockaddr*>(&address), &size) != 0) {
+        return std::unexpected(TransportError::kNetwork);
+    }
+    std::array<char, INET6_ADDRSTRLEN> text{};
+    if (address.ss_family == AF_INET) {
+        const auto& v4 = reinterpret_cast<const sockaddr_in&>(address);  // NOLINT
+        if (inet_ntop(AF_INET, &v4.sin_addr, text.data(), text.size()) != nullptr) {
+            return "[" + std::string(text.data()) + "]";
+        }
+    } else if (address.ss_family == AF_INET6) {
+        const auto& v6 = reinterpret_cast<const sockaddr_in6&>(address);  // NOLINT
+        if (inet_ntop(AF_INET6, &v6.sin6_addr, text.data(), text.size()) != nullptr) {
+            return "[IPv6:" + std::string(text.data()) + "]";
+        }
+    }
+    return std::unexpected(TransportError::kNetwork);
 }
 
 }  // namespace marmot::email

@@ -519,6 +519,58 @@ TEST_CASE("an alert closed while its resolution is on hold recovered at the star
     }
 }
 
+TEST_CASE("disregarding closes an open alert now as disregarded and notifies", "[alerts]") {
+    Fixture f;
+    f.manager.set(AlertType::kPortDown, device(1), "", true);
+    f.clock.advance(minutes{1});
+    f.notified.clear();
+
+    CHECK(f.manager.disregard(1));
+    REQUIRE(f.notified.size() == 1);
+    CHECK(f.notified[0].closure == Closure::kDisregarded);
+    CHECK(f.notified[0].resolved == f.clock.monotonicNow());
+    CHECK_FALSE(isOpen(test::storedAlert(f.manager, 1)));
+    // A new alert opens for the same condition.
+    f.manager.set(AlertType::kPortDown, device(1), "", true);
+    CHECK(f.notified.size() == 2);
+}
+
+TEST_CASE("disregarding while the resolution is on hold closes now and drops the hold",
+          "[alerts]") {
+    Fixture f;
+    f.manager.set(AlertType::kPortDown, device(1), "", true);
+    f.clock.advance(minutes{1});
+    f.manager.set(AlertType::kPortDown, device(1), "", false);
+    f.clock.advance(minutes{1});
+    f.notified.clear();
+
+    CHECK(f.manager.disregard(1));
+    REQUIRE(f.notified.size() == 1);
+    CHECK(f.notified[0].closure == Closure::kDisregarded);
+    CHECK(f.notified[0].resolved == f.clock.monotonicNow());
+    CHECK_FALSE(f.notified[0].resolving_since.has_value());
+}
+
+TEST_CASE("disregarding refuses an unknown alert, a closed one and a type that cannot be",
+          "[alerts]") {
+    Fixture f;
+    f.manager.set(AlertType::kDeviceGone, device(1), "", true);
+    f.manager.fire(AlertType::kScan, device(2), "", "", {});
+    f.manager.set(AlertType::kPortDown, device(3), "", true);
+    f.manager.set(AlertType::kPortDown, device(4), "", true);
+    f.manager.resolveSubject(device(4));
+    f.notified.clear();
+
+    CHECK_FALSE(f.manager.disregard(99));
+    CHECK_FALSE(f.manager.disregard(1));
+    CHECK_FALSE(f.manager.disregard(2));
+    CHECK_FALSE(f.manager.disregard(4));
+    CHECK(f.manager.disregard(3));
+    CHECK_FALSE(f.manager.disregard(3));
+    CHECK(f.notified.size() == 1);
+    CHECK(test::storedAlert(f.manager, 4).closure == Closure::kUntracked);
+}
+
 TEST_CASE("resolving as untracked closes the alerts the predicate accepts and notifies",
           "[alerts]") {
     Fixture f;

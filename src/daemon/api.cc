@@ -21,6 +21,7 @@
 #include "core/alert_type.h"
 #include "core/clock.h"
 #include "core/core.h"
+#include "core/events.h"
 #include "core/inventory.h"
 #include "core/inventory_types.h"
 #include "core/module.h"
@@ -360,7 +361,7 @@ std::expected<std::unique_ptr<MarmotApi>, std::string> MarmotApi::create(UbusCon
 
 std::vector<UbusObject::Method> MarmotApi::methods() {
     using Handler = UbusStatus (MarmotApi::*)(const BlobView&, BlobBuilder&) const;
-    const std::array<std::pair<const char*, Handler>, 15> table = {{
+    const std::array<std::pair<const char*, Handler>, 16> table = {{
         {"status", &MarmotApi::status},
         {"devices", &MarmotApi::devices},
         {"device", &MarmotApi::device},
@@ -370,6 +371,7 @@ std::vector<UbusObject::Method> MarmotApi::methods() {
         {"module_device", &MarmotApi::moduleDevice},
         {"reload", &MarmotApi::reload},
         {"device_set", &MarmotApi::deviceSet},
+        {"alert_disregard", &MarmotApi::alertDisregard},
         {"ignore_list", &MarmotApi::ignoreList},
         {"ignore_add", &MarmotApi::ignoreAdd},
         {"ignore_del", &MarmotApi::ignoreDel},
@@ -528,6 +530,7 @@ UbusStatus MarmotApi::alerts(const BlobView& request, BlobBuilder& reply) const 
         const auto entry = reply.openTable("");
         toBlob(*alert, services_.clock, reply);
         reply.addBool("open", isOpen(*alert));
+        reply.addBool("disregardable", isOpen(*alert) && alertTypeInfo(alert->type).disregardable);
         reply.addBool("resolution_pending", alert->resolving_since.has_value());
     }
     return UbusStatus::kOk;
@@ -705,6 +708,27 @@ UbusStatus MarmotApi::deviceSet(const BlobView& request, BlobBuilder& reply) con
     if (const auto saved = services_.persistence.userChanged(); !saved) {
         return notSaved(reply, saved.error());
     }
+    reply.addBool("ok", true);
+    return UbusStatus::kOk;
+}
+
+UbusStatus MarmotApi::alertDisregard(const BlobView& request, BlobBuilder& reply) const {
+    std::optional<uint64_t> id;
+    if (!readCount(request, "id", id) || !id) {
+        return fail(reply, UbusStatus::kInvalidArgument, "id must be an alert id");
+    }
+    const Alert* alert = services_.core.alerts.find(*id);
+    if (alert == nullptr) {
+        return fail(reply, UbusStatus::kNotFound, "no such alert");
+    }
+    const AlertType type = alert->type;
+    const Subject subject = alert->subject;
+    if (!services_.core.alerts.disregard(*id)) {
+        return fail(reply, UbusStatus::kInvalidArgument,
+                    "the alert is not open or cannot be disregarded");
+    }
+    services_.core.bus.publish(AlertDisregarded{.type = type, .subject = subject});
+    services_.persistence.importantChange();
     reply.addBool("ok", true);
     return UbusStatus::kOk;
 }

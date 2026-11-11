@@ -50,8 +50,8 @@ struct ApiServices {
 
 /// The `marmot` object on ubus: the read calls `status`, `devices`, `device`, `ports`, `alerts`,
 /// `ignore_list`, `metrics` and `module_device`, and the calls that change something: `reload`,
-/// `device_set`, `ignore_add`, `ignore_del`, `forget_device`, `test_notification` and
-/// `notifications_mute`.
+/// `device_set`, `alert_disregard`, `ignore_add`, `ignore_del`, `forget_device`,
+/// `test_notification` and `notifications_mute`.
 ///
 /// The handlers check their arguments and answer a bad one with `invalid argument` and an `error`
 /// member that says what is wrong. A failed call replies with that member and nothing else, so
@@ -96,6 +96,13 @@ struct ApiServices {
 /// else, also the one-off events) or `all`, the default. `ignore_list` lists the ignore rules as
 /// `{"rules":[{"id","alert_type","subject"}]}`, where `alert_type` and `subject` are left out when
 /// the rule does not match on them. There are at most 1000 rules, so the list is not paged.
+///
+/// `alert_disregard` takes the `id` of an open alert whose type can be disregarded (the entries
+/// of `alerts` say so with `disregardable`). It closes the alert as `disregarded`, tells the
+/// analyzer to accept the current state, and replies `{"ok":true}`. An unknown id answers
+/// `not found`, an alert that is not open or whose type cannot be disregarded answers `invalid
+/// argument`. Nothing is written right away, so it does not need the storage: the change is saved
+/// with the next important snapshot, and a crash before that can bring the alert back.
 ///
 /// `notifications_mute` takes `mute`: true mutes the notification channels, for `minutes` (1 to
 /// 1440) or until it is called with false, and drops what waits to be sent. The system log, the
@@ -155,6 +162,8 @@ class MarmotApi {
     UbusStatus notificationsMute(const BlobView& request, BlobBuilder& reply) const;
     /// Handles `device_set`.
     UbusStatus deviceSet(const BlobView& request, BlobBuilder& reply) const;
+    /// Handles `alert_disregard`.
+    UbusStatus alertDisregard(const BlobView& request, BlobBuilder& reply) const;
     /// Handles `ignore_list`.
     UbusStatus ignoreList(const BlobView& request, BlobBuilder& reply) const;
     /// Handles `ignore_add`.

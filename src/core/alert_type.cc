@@ -12,13 +12,14 @@ namespace {
 
 constexpr Duration kOneOffWindow = std::chrono::hours{1};
 
-constexpr AlertTypeInfo condition(std::string_view name, Severity severity,
-                                  bool sustained = false) {
+constexpr AlertTypeInfo condition(std::string_view name, Severity severity, bool sustained = false,
+                                  bool disregardable = false) {
     return {.name = name,
             .kind = AlertKind::kCondition,
             .severity = severity,
             .window = Duration::zero(),
-            .sustained = sustained};
+            .sustained = sustained,
+            .disregardable = disregardable};
 }
 
 constexpr AlertTypeInfo oneOff(std::string_view name, Severity severity) {
@@ -26,14 +27,15 @@ constexpr AlertTypeInfo oneOff(std::string_view name, Severity severity) {
             .kind = AlertKind::kOneOff,
             .severity = severity,
             .window = kOneOffWindow,
-            .sustained = false};
+            .sustained = false,
+            .disregardable = false};
 }
 
 constexpr AlertTypeInfo kNewDevice = oneOff("new_device", Severity::kInfo);
 constexpr AlertTypeInfo kDeviceGone = condition("device_gone", Severity::kWarning);
 constexpr AlertTypeInfo kIpWithoutLease = condition("ip_without_lease", Severity::kWarning);
 constexpr AlertTypeInfo kNewOpenPort = oneOff("new_open_port", Severity::kWarning);
-constexpr AlertTypeInfo kPortDown = condition("port_down", Severity::kWarning);
+constexpr AlertTypeInfo kPortDown = condition("port_down", Severity::kWarning, false, true);
 constexpr AlertTypeInfo kSpeedChanged = oneOff("speed_changed", Severity::kWarning);
 constexpr AlertTypeInfo kErrorRate = condition("error_rate", Severity::kWarning, true);
 constexpr AlertTypeInfo kWanDown = condition("wan_down", Severity::kCritical);

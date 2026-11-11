@@ -173,6 +173,8 @@ TEST_CASE("a resolution says how the alert closed and drops the old details", "[
           "Closed by an ignore rule after 14 min");
     CHECK(resolutionOf(f, minutes{14}, Closure::kUntracked).summary ==
           "No longer monitored, last state unknown");
+    CHECK(resolutionOf(f, minutes{14}, Closure::kDisregarded).summary ==
+          "Disregarded by the operator after 14 min");
 }
 
 TEST_CASE("the duration of a resolution is in seconds below a minute, else in minutes and hours",

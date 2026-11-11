@@ -104,6 +104,8 @@ std::string resolutionSummary(const Alert& alert) {
             return "Closed by an ignore rule after " + lasted;
         case Closure::kUntracked:
             return "No longer monitored, last state unknown";
+        case Closure::kDisregarded:
+            return "Disregarded by the operator after " + lasted;
     }
     std::unreachable();
 }

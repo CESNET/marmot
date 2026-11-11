@@ -58,6 +58,12 @@ TEST_CASE("the conditions that an analyzer settles with its hold are sustained",
         [&](AlertType type) { CHECK(alertTypeInfo(type).sustained == sustained.contains(type)); });
 }
 
+TEST_CASE("only port_down can be disregarded", "[alert_type]") {
+    forEachType([](AlertType type) {
+        CHECK(alertTypeInfo(type).disregardable == (type == AlertType::kPortDown));
+    });
+}
+
 TEST_CASE("alert type properties follow the catalogue", "[alert_type]") {
     CHECK(alertTypeInfo(AlertType::kNewDevice).kind == AlertKind::kOneOff);
     CHECK(alertTypeInfo(AlertType::kNewDevice).severity == Severity::kInfo);

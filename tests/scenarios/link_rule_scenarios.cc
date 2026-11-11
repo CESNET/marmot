@@ -11,6 +11,7 @@
 #include "core/alert_type.h"
 #include "core/clock.h"
 #include "core/core.h"
+#include "core/events.h"
 #include "core/inventory.h"
 #include "core/inventory_types.h"
 #include "core/link_state.h"
@@ -152,6 +153,55 @@ TEST_CASE("a restart never raises a speed change", "[link_rules]") {
     Rules rules(s);
     report(s, "lan1", kUp100);
     CHECK(sent(s, AlertType::kSpeedChanged).empty());
+}
+
+/// Disregards the open alert of @p type about @p port, as the API does.
+void disregard(Scenario& s, AlertType type, const PortRef& port) {
+    uint64_t id = 0;
+    s.core->alerts.alerts().forEach([&](uint64_t key, const Alert& alert) {
+        if (alert.type == type && isOpen(alert)) {
+            id = key;
+        }
+    });
+    REQUIRE(s.core->alerts.disregard(id));
+    s.core->bus.publish(AlertDisregarded{.type = type, .subject = port});
+}
+
+TEST_CASE("a disregarded port_down stays closed until the port comes back and goes down again",
+          "[link_rules]") {
+    Scenario s;
+    Rules rules(s);
+    report(s, "lan1", kUp1000);
+    report(s, "lan1", kDown);
+    REQUIRE(openCount(s, AlertType::kPortDown) == 1);
+
+    disregard(s, AlertType::kPortDown, routerPort("lan1"));
+    CHECK(openCount(s, AlertType::kPortDown) == 0);
+    s.advance(minutes{5});
+    CHECK(openCount(s, AlertType::kPortDown) == 0);
+
+    s.notified.clear();
+    report(s, "lan1", kUp1000);
+    s.advance(minutes{6});
+    CHECK(s.notified.empty());
+    report(s, "lan1", kDown);
+    CHECK(openCount(s, AlertType::kPortDown) == 1);
+}
+
+TEST_CASE("a disregarded port_down is not rebuilt by a restart", "[link_rules]") {
+    Scenario s;
+    {
+        Rules rules(s);
+        report(s, "lan1", kUp1000);
+        report(s, "lan1", kDown);
+        disregard(s, AlertType::kPortDown, routerPort("lan1"));
+    }
+
+    s.restart();
+    Rules rules(s);
+    report(s, "lan1", kDown);
+    s.advance(minutes{5});
+    CHECK(openCount(s, AlertType::kPortDown) == 0);
 }
 
 /// Counters with @p errors errors in @p packets packets.

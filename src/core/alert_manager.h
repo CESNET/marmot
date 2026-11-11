@@ -38,9 +38,10 @@ bool subjectWithinBounds(const Subject& subject);
 
 /// How a condition alert was closed.
 enum class Closure : uint8_t {
-    kRecovered,  ///< The condition ended.
-    kIgnored,    ///< An ignore rule closed it.
-    kUntracked,  ///< Nothing can tell the state any more (the subject or the rule is gone).
+    kRecovered,    ///< The condition ended.
+    kIgnored,      ///< An ignore rule closed it.
+    kUntracked,    ///< Nothing can tell the state any more (the subject or the rule is gone).
+    kDisregarded,  ///< The user accepted the state with disregard().
 };
 
 /// Why the AlertManager hands an alert to the sinks.
@@ -184,6 +185,15 @@ class AlertManager {
     /// @return The number of alerts closed.
     size_t resolveUntracked(std::move_only_function<bool(const Alert&)> matches);
 
+    /// Closes an open alert as disregarded now, without a hold, and notifies the sinks with the
+    /// resolution message. A held resolution is dropped, the user decided before it ended.
+    ///
+    /// The manager only closes the alert. The analyzer that owns the type learns of it from the
+    /// event AlertDisregarded, which the caller publishes.
+    /// @return False if there is no alert with the id, it is not open or its type is not
+    /// AlertTypeInfo::disregardable.
+    bool disregard(uint64_t id);
+
     /// Adds an ignore rule and closes the open alerts it matches as ignored, with the message. A
     /// rule with the same type and subject is not added again (its id is returned), so a retry is
     /// safe.
@@ -232,7 +242,7 @@ class AlertManager {
                    std::string summary, Details details, std::optional<Severity> severity);
     /// Closes @p alert at @p when with @p closure and notifies the sinks. An alert whose
     /// resolution is on hold closes as recovered at the start of the hold, because its condition
-    /// had already ended.
+    /// had already ended, unless the closure is Closure::kDisregarded.
     void close(Alert& alert, TimePoint when, Closure closure);
     /// Closes the open alerts that @p matches accepts with @p closure and notifies the sinks.
     /// @return The number of alerts closed.

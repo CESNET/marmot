@@ -76,6 +76,8 @@ std::expected<void, std::string> LinkRules::start(Context& context) {
     applyConfig(context.config);
     link_changed_ = context.core.bus.subscribe<LinkChanged>(
         [this](const LinkChanged& change) { onLinkChanged(change); });
+    alert_disregarded_ = context.core.bus.subscribe<AlertDisregarded>(
+        [this](const AlertDisregarded& change) { onAlertDisregarded(change); });
     interface_changed_ = context.core.bus.subscribe<InterfaceChanged>(
         [this](const InterfaceChanged& change) { onInterfaceChanged(change); });
     attachment_changed_ = context.core.bus.subscribe<AttachmentChanged>(
@@ -91,6 +93,7 @@ void LinkRules::stop() {
     timer_.reset();
     attachment_changed_.reset();
     interface_changed_.reset();
+    alert_disregarded_.reset();
     link_changed_.reset();
     context_ = nullptr;
     status_.state = ModuleState::kStopped;
@@ -182,6 +185,13 @@ void LinkRules::onLinkChanged(const LinkChanged& change) {
     // The WAN may be down with its interface still up, when its device lost the carrier.
     if (wan_down_enabled_ && port.switch_id.empty()) {
         checkWan();
+    }
+}
+
+void LinkRules::onAlertDisregarded(const AlertDisregarded& change) {
+    const auto* port = std::get_if<PortRef>(&change.subject);
+    if (port != nullptr && change.type == AlertType::kPortDown) {
+        down_.erase(*port);
     }
 }
 

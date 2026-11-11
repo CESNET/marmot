@@ -6,13 +6,15 @@
 #include <vector>
 
 #include "core/address.h"
+#include "core/alert_type.h"
 #include "core/link_state.h"
 #include "core/subject.h"
 
 namespace marmot {
 
-// Domain events are raised when the Inventory observes a change. A `before` of nullopt means
-// the previous state is unknown, as for the first report after a start.
+// Domain events are raised when the Inventory observes a change, or by the API after the user
+// acted (AlertDisregarded). A `before` of nullopt means the previous state is unknown, as for the
+// first report after a start.
 
 /// A MAC address was observed for the first time. The first observation is already recorded,
 /// so a subscriber reading the Inventory sees the address, the name or the attachment.
@@ -58,6 +60,14 @@ struct LinkChanged {
     PortRef port;                     ///< The port.
     std::optional<LinkState> before;  ///< Previous state.
     LinkState after;                  ///< Current state.
+};
+
+/// The user disregarded an open alert, which closed it (AlertManager::disregard()).
+///
+/// The analyzer of the type accepts the current state of the subject.
+struct AlertDisregarded {
+    AlertType type = AlertType::kNewDevice;  ///< The type of the alert.
+    Subject subject;                         ///< What the alert was about.
 };
 
 /// A logical interface went up or down.

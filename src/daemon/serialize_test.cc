@@ -627,7 +627,8 @@ TEST_CASE("the closure of a resolved alert survives, and a missing one is recove
     alert.id = 1;
     alert.subject = Subject{};
     alert.resolved = f.at(-100);
-    for (const Closure closure : {Closure::kRecovered, Closure::kIgnored, Closure::kUntracked}) {
+    for (const Closure closure :
+         {Closure::kRecovered, Closure::kIgnored, Closure::kUntracked, Closure::kDisregarded}) {
         alert.closure = closure;
         BlobBuilder out;
         toBlob(alert, f.clock, out);
@@ -638,6 +639,10 @@ TEST_CASE("the closure of a resolved alert survives, and a missing one is recove
     BlobBuilder out;
     toBlob(alert, f.clock, out);
     CHECK(out.toJson().find(R"("closure":"ignored")") != std::string::npos);
+    alert.closure = Closure::kDisregarded;
+    BlobBuilder disregarded;
+    toBlob(alert, f.clock, disregarded);
+    CHECK(disregarded.toJson().find(R"("closure":"disregarded")") != std::string::npos);
     const BlobBuilder without = json(R"({"id":1,"alert_type":"scan","subject":{"kind":"none"},)"
                                      R"("resolved":5})");
     CHECK(alertOf(without, f).closure == Closure::kRecovered);

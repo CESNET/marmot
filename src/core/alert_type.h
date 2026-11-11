@@ -50,6 +50,8 @@ struct AlertTypeInfo {
     /// Tells whether the analyzer settles the condition with its hold, so that it resolves
     /// without the flap window.
     bool sustained;
+    /// Tells whether the user can disregard an open alert of the type (AlertManager::disregard()).
+    bool disregardable;
 };
 
 /// Returns the name of @p severity: `info`, `warning` or `critical`.

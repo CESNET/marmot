@@ -36,10 +36,23 @@ still open stays open and is not sent again. A condition that holds is reported 
 sample or every minute, so an ignore rule that is added or deleted applies at the next report. The
 count of a condition grows only when it returns inside the flap window.
 
-The closing message says how the alert closed: it recovered, an ignore rule closed it, or it is no
-longer monitored (its device or port is gone, or its rule or module was turned off) and its last
-state is unknown. Every closing is sent, except that of a saved alert that an ignore rule already
-matches when the daemon starts. The alert list shows the same reason.
+The closing message says how the alert closed: it recovered, an ignore rule closed it, the
+operator disregarded it, or it is no longer monitored (its device or port is gone, or its rule or
+module was turned off) and its last state is unknown. Every closing is sent, except that of a saved
+alert that an ignore rule already matches when the daemon starts. The alert list shows the same
+reason.
+
+An open `port_down` alert can be disregarded with `ubus call marmot alert_disregard
+'{"id":<id>}'` (the `id` comes from `alerts`, which marks such alerts with `disregardable`). It
+closes the alert now and accepts the state of the port: a disregarded `port_down` stays quiet
+until the link has come back and goes down again. The call fails with `not found` for an unknown
+alert and with `invalid argument` for one that is not open or cannot be disregarded.
+
+A disregard is kept in memory and saved with the next important snapshot, with the default
+settings about 15 minutes later (the interval is configurable, the housekeeping adds some delay and
+a write can fail). A snapshot writes `inventory.jsonl` and then `alerts.jsonl`, two separate writes.
+A crash before successful persistence can lose the disregard or cause an alert to appear again
+after restart. Normal shutdown attempts to flush state.
 - `inventory_rules`: new device, important device gone, IP address without a DHCP lease, new open
   TCP port.
 - `link_rules`: port down, link speed changed, error rate on a port, WAN down, device moved to

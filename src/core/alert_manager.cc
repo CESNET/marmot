@@ -205,7 +205,7 @@ void AlertManager::fire(AlertType type, const Subject& subject, std::string_view
 
 void AlertManager::close(Alert& alert, TimePoint when, Closure closure) {
     // A resolution on hold means that the condition had already ended.
-    if (alert.resolving_since) {
+    if (alert.resolving_since && closure != Closure::kDisregarded) {
         when = *alert.resolving_since;
         closure = Closure::kRecovered;
     }
@@ -250,6 +250,15 @@ void AlertManager::resolveSubject(const Subject& subject) {
 
 size_t AlertManager::resolveUntracked(std::move_only_function<bool(const Alert&)> matches) {
     return resolveMatching([&](const Alert& alert) { return matches(alert); }, Closure::kUntracked);
+}
+
+bool AlertManager::disregard(uint64_t id) {
+    Alert* alert = alerts_.find(id);
+    if (alert == nullptr || !isOpen(*alert) || !alertTypeInfo(alert->type).disregardable) {
+        return false;
+    }
+    close(*alert, clock_.monotonicNow(), Closure::kDisregarded);
+    return true;
 }
 
 std::optional<uint32_t> AlertManager::addIgnore(std::optional<AlertType> type,

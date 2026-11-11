@@ -33,6 +33,8 @@ extern "C" {
 #include "core/alert_type.h"
 #include "core/clock.h"
 #include "core/core.h"
+#include "core/event_bus.h"
+#include "core/events.h"
 #include "core/inventory.h"
 #include "core/inventory_types.h"
 #include "core/link_state.h"
@@ -722,6 +724,78 @@ TEST_CASE("alerts filters by state", "[api]") {
     CHECK(numberAt(env->callWith("alerts", R"({"state":"resolved"})").view(), {"total"}) == 2);
     CHECK(numberAt(env->callWith("alerts", R"({"state":"all"})").view(), {"total"}) == 3);
     CHECK(env->callWith("alerts", R"({"state":"other"})").status == UBUS_STATUS_INVALID_ARGUMENT);
+}
+
+TEST_CASE("alert_disregard closes an alert and publishes the event", "[api]") {
+    const auto env = startEnv();
+    std::vector<AlertDisregarded> events;
+    bool closed = false;
+    const Subscription subscription =
+        env->core.bus.subscribe<AlertDisregarded>([&](const AlertDisregarded& event) {
+            // The alert is closed already when the analyzers hear of it.
+            closed = !isOpen(*env->core.alerts.find(1000));
+            events.push_back(event);
+        });
+    const PortRef port{.switch_id = "sw1", .name = "port1"};
+    env->core.alerts.set(AlertType::kPortDown, port, "", true);
+
+    CHECK(env->callWith("alert_disregard", R"({"id":1000})").status == UBUS_STATUS_OK);
+    CHECK_FALSE(isOpen(*env->core.alerts.find(1000)));
+    CHECK(env->core.alerts.find(1000)->closure == Closure::kDisregarded);
+    REQUIRE(events.size() == 1);
+    CHECK(closed);
+    CHECK(events[0].type == AlertType::kPortDown);
+    CHECK(events[0].subject == Subject{port});
+}
+
+TEST_CASE("alerts says which open alerts can be disregarded", "[api]") {
+    const auto env = startEnv();
+    env->core.alerts.set(AlertType::kPortDown, PortRef{.switch_id = "", .name = "lan1"}, "", true);
+    env->core.alerts.set(AlertType::kDeviceGone, mac(1), "", true);
+    env->core.alerts.set(AlertType::kPortDown, PortRef{.switch_id = "", .name = "lan2"}, "", true);
+    env->clock.advance(seconds{1});
+    REQUIRE(env->callWith("alert_disregard", R"({"id":998})").status == UBUS_STATUS_OK);
+
+    const Reply reply = env->call("alerts");
+    const auto items = itemsAt(reply.view(), {"alerts"});
+    REQUIRE(items.size() == 3);
+    // The disregarded alert closed last, the others opened together and the higher id is later.
+    CHECK(numberAt(items[0], {"id"}) == 998);
+    CHECK_FALSE(flagAt(items[0], {"disregardable"}));
+    CHECK(stringAt(items[0], {"closure"}) == "disregarded");
+    CHECK(numberAt(items[1], {"id"}) == 1000);
+    CHECK(flagAt(items[1], {"disregardable"}));
+    CHECK(numberAt(items[2], {"id"}) == 999);
+    CHECK_FALSE(flagAt(items[2], {"disregardable"}));
+}
+
+TEST_CASE(
+    "alert_disregard refuses an unknown alert, one that is not open and a type that cannot "
+    "be disregarded",
+    "[api]") {
+    const auto env = startEnv();
+    std::vector<AlertDisregarded> events;
+    const Subscription subscription = env->core.bus.subscribe<AlertDisregarded>(
+        [&](const AlertDisregarded& event) { events.push_back(event); });
+    env->core.alerts.set(AlertType::kDeviceGone, mac(1), "", true);
+    env->core.alerts.fire(AlertType::kScan, mac(2), "", "", {});
+    env->core.alerts.set(AlertType::kPortDown, PortRef{.switch_id = "", .name = "lan1"}, "", true);
+    env->core.alerts.set(AlertType::kPortDown, PortRef{.switch_id = "", .name = "lan1"}, "", false);
+    env->clock.advance(Tuning{}.flap_window + seconds{1});
+    env->core.alerts.expire();
+
+    CHECK(env->callWith("alert_disregard", R"({"id":5})").status == UBUS_STATUS_NOT_FOUND);
+    // The device alert, the one-off and the resolved port alert.
+    CHECK(env->callWith("alert_disregard", R"({"id":1000})").status ==
+          UBUS_STATUS_INVALID_ARGUMENT);
+    CHECK(env->callWith("alert_disregard", R"({"id":999})").status == UBUS_STATUS_INVALID_ARGUMENT);
+    CHECK(env->callWith("alert_disregard", R"({"id":998})").status == UBUS_STATUS_INVALID_ARGUMENT);
+    for (const char* bad : {"{}", R"({"id":"1"})", R"({"id":-1})"}) {
+        CAPTURE(bad);
+        CHECK(env->callWith("alert_disregard", bad).status == UBUS_STATUS_INVALID_ARGUMENT);
+    }
+    CHECK(events.empty());
+    CHECK(isOpen(*env->core.alerts.find(1000)));
 }
 
 TEST_CASE("device_set annotates a device and persists it at once", "[api]") {

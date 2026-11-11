@@ -33,7 +33,8 @@ namespace {
 constexpr std::array<std::string_view, 4> kNameSources = {"dhcp", "mdns", "netbios", "ssdp"};
 constexpr std::array<std::string_view, kOsSourceCount> kOsSources = {"tcp", "http", "ssh"};
 constexpr std::array<std::string_view, 3> kDuplexes = {"unknown", "half", "full"};
-constexpr std::array<std::string_view, 3> kClosures = {"recovered", "ignored", "untracked"};
+constexpr std::array<std::string_view, 4> kClosures = {"recovered", "ignored", "untracked",
+                                                       "disregarded"};
 
 /// Returns the name of the enumerator @p value of an enum with consecutive values from zero.
 template <typename Enum, size_t N>

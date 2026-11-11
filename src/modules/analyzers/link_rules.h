@@ -43,6 +43,9 @@ namespace marmot {
 /// level that holds as active and the one that does not as cleared, and nothing while the level
 /// is unknown. The tick reports the ports that are down and the WAN again every minute.
 ///
+/// The user can disregard an open `port_down` alert (the event AlertDisregarded). The port is
+/// then no longer reported until its link has come back and gone down again.
+///
 /// Each rule has an enable flag in the module options (`port_down_enabled`,
 /// `speed_changed_enabled`, `error_rate_enabled`, `wan_down_enabled`, `device_moved_enabled`,
 /// default 1). A disabled rule resolves what it reported.
@@ -74,6 +77,8 @@ class LinkRules final : public Module {
     void applyConfig(const ModuleConfig& config);
     /// Handles the change of the link of a port.
     void onLinkChanged(const LinkChanged& change);
+    /// Handles the disregard of an alert.
+    void onAlertDisregarded(const AlertDisregarded& change);
     /// Handles the change of an interface.
     void onInterfaceChanged(const InterfaceChanged& change);
     /// Handles the change of the port of a device.
@@ -90,6 +95,7 @@ class LinkRules final : public Module {
 
     Context* context_ = nullptr;         ///< Set while running.
     Subscription link_changed_;          ///< The subscription to LinkChanged, empty while stopped.
+    Subscription alert_disregarded_;     ///< The subscription to AlertDisregarded.
     Subscription interface_changed_;     ///< The subscription to InterfaceChanged.
     Subscription attachment_changed_;    ///< The subscription to AttachmentChanged.
     std::unique_ptr<Timer> timer_;       ///< The tick, empty while stopped.

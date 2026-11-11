@@ -1,7 +1,6 @@
 #include "email/smtp_session.h"
 
 #include <algorithm>
-#include <cctype>
 #include <chrono>
 #include <cstddef>
 #include <expected>
@@ -79,11 +78,12 @@ bool unsafeInCommand(std::string_view text) {
 /// Returns whether @p c is a digit of ASCII.
 bool isDigit(char c) { return c >= '0' && c <= '9'; }
 
-/// Returns @p text in upper case.
+/// Returns @p text with its ASCII letters in upper case, and any other byte as it is.
 std::string upper(std::string_view text) {
     std::string out(text);
-    std::ranges::transform(out, out.begin(),
-                           [](char c) { return static_cast<char>(std::toupper(c)); });
+    std::ranges::transform(out, out.begin(), [](char c) {
+        return c >= 'a' && c <= 'z' ? static_cast<char>(c - 'a' + 'A') : c;
+    });
     return out;
 }
 

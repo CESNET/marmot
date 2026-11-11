@@ -289,6 +289,22 @@ TEST_CASE("replies of several lines and in pieces are put together", "[smtp]") {
     CHECK(run(server).outcome == Outcome::kDelivered);
 }
 
+TEST_CASE("a capability line with bytes outside of ASCII does no harm", "[smtp]") {
+    FakeServer server;
+    server.say("", {"220 hi\r\n"});
+    server.say("EHLO", {"250-mail\r\n250-\xff\xfe\x80\r\n250-starttls\r\n250 SIZE 1\r\n"});
+    server.say("STARTTLS", {"220 go\r\n"});
+    server.say("EHLO", {"250-\xc3\xa9\r\n250-\xff auth\r\n250 auth \xff plain login\r\n"});
+    server.say("AUTH", {"235 ok\r\n"});
+    server.say("MAIL", {"250 ok\r\n"});
+    server.say("RCPT", {"250 ok\r\n"});
+    server.say("RCPT", {"250 ok\r\n"});
+    server.say("DATA", {"354 go\r\n"});
+    server.say(".", {"250 ok\r\n"});
+    // The capabilities are matched in any case, and the odd bytes are only ignored.
+    CHECK(run(server).outcome == Outcome::kDelivered);
+}
+
 TEST_CASE("a reply that is not valid is a retry", "[smtp]") {
     const std::string long_line = std::string(1001, 'x');
     std::string many;

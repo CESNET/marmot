@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import types
 import unittest
 
@@ -58,7 +59,7 @@ class Server:
     """An SMTP server that records what it is given, on a thread of its own."""
 
     def __init__(self, certificate="good", implicit=False, starttls=True, auth=True,
-                 password=PASSWORD, rcpt_reply="250 ok", injection=""):
+                 password=PASSWORD, rcpt_reply="250 ok", injection="", close_at=""):
         self.certificate = certificate
         self.implicit = implicit
         self.starttls = starttls
@@ -66,6 +67,7 @@ class Server:
         self.password = password
         self.rcpt_reply = rcpt_reply
         self.injection = injection  # Sent in the same write as the reply to STARTTLS.
+        self.close_at = close_at  # "greeting" or "data": closes the connection there, silently.
         self.messages = []  # (sender, recipients, text) of each accepted message.
         self.plain_auth = 0  # AUTH commands that came before TLS.
         self.auth_attempts = 0  # AUTH commands in all.
@@ -105,6 +107,8 @@ class Server:
             writer.write((text + "\r\n").encode())
 
         try:
+            if self.close_at == "greeting":
+                return
             say("220 test server")
             while True:
                 line = (await reader.readline()).decode(errors="replace").rstrip("\r\n")
@@ -142,6 +146,8 @@ class Server:
                         if data == ".\r\n":
                             break
                         text += data[1:] if data.startswith("..") else data
+                    if self.close_at == "data":
+                        return
                     self.messages.append((sender, recipients, text))
                     say("250 queued")
                 elif word == "QUIT":
@@ -237,6 +243,22 @@ class InteropTest(unittest.TestCase):
             taken.bind(("127.0.0.1", 0))
             answer = send(types.SimpleNamespace(port=taken.getsockname()[1]))
         self.assertEqual(answer, {"outcome": "retry", "error": "cannot connect to the SMTP server"})
+
+    def check_prompt_close(self, close_at):
+        with Server(close_at=close_at) as server:
+            started = time.monotonic()
+            answer = send(server)
+            elapsed = time.monotonic() - started
+        self.assertEqual(answer, {"outcome": "retry",
+                                  "error": "the SMTP server closed the connection"})
+        # The waits are a minute and five, so only an end that is noticed is this fast.
+        self.assertLess(elapsed, 5)
+
+    def test_close_before_the_greeting(self):
+        self.check_prompt_close("greeting")
+
+    def test_close_after_the_message_before_the_reply(self):
+        self.check_prompt_close("data")
 
     def test_garbage_request(self):
         done = subprocess.run([HELPER], input="not json", capture_output=True, text=True,

@@ -107,12 +107,19 @@ struct UstreamTransport::Impl {
             inbuf.append(data, static_cast<size_t>(length));
             ustream_consume(s, length);
         }
+        wake();
     }
+
+    /// Ends the pass of the loop that runs, so that waitFor() looks at what changed at once. The
+    /// loop would otherwise wait the rest of its time for an event, because the callbacks of
+    /// ustream run from timers that come before it waits.
+    static void wake() { uloop_end(); }
 
     /// Notes that @p s ended or broke.
     void noteState(const ustream* s) {
         if (s->eof || s->write_error) {
             closed = true;
+            wake();
         }
     }
 
@@ -132,10 +139,12 @@ struct UstreamTransport::Impl {
         Impl& self = *static_cast<Secure*>(us)->owner;
         if (!self.verify_failed && us->valid_cn) {
             self.tls_state = TlsState::kReady;
+            wake();
             return;
         }
         self.tls_state = self.verify_failed ? TlsState::kUntrusted : TlsState::kBadCert;
         us->stream.eof = true;
+        wake();
     }
 
     /// Callback: the certificate is not valid. Ending the stream keeps anything from being sent.
@@ -144,6 +153,7 @@ struct UstreamTransport::Impl {
         self.verify_failed = true;
         self.tls_state = TlsState::kUntrusted;
         us->stream.eof = true;
+        wake();
     }
 
     /// Callback: the handshake failed or the session broke. It arrives from a timer.
@@ -153,6 +163,7 @@ struct UstreamTransport::Impl {
             self.tls_state = TlsState::kFailed;
         }
         self.closed = true;
+        wake();
     }
 
     /// Runs the loop until @p done is true, the connection ends or @p deadline passes. Returns

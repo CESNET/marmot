@@ -36,8 +36,9 @@ namespace {
 
 /// The longest line of a header, which a list of addresses is folded to.
 constexpr size_t kHeaderLine = 78;
-/// The most bytes of the user name and of the password.
-constexpr size_t kMaxLogin = 255;
+/// The most bytes of the user name and of the password, which keep the command of AUTH PLAIN
+/// (with its initial response in Base64) within the 512 bytes that a command line may have.
+constexpr size_t kMaxLogin = 128;
 /// The most bytes of the subject, which are encoded.
 constexpr size_t kMaxSubjectBytes = 200;
 /// The domain of a Message-ID when the router has no name that is valid in one.
@@ -131,10 +132,10 @@ std::expected<Settings, std::string> settingsOf(const ChannelOptions& options) {
         return std::unexpected(password.error());
     }
     if (username->size() > kMaxLogin) {
-        return std::unexpected("option username must be at most 255 bytes");
+        return std::unexpected("option username must be at most 128 bytes");
     }
     if (password->size() > kMaxLogin) {
-        return std::unexpected("option password must be at most 255 bytes");
+        return std::unexpected("option password must be at most 128 bytes");
     }
     settings.username = *username;
     settings.password = *password;

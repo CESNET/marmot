@@ -210,6 +210,15 @@ function validAddress(address) {
         validHostName(address.slice(at + 1));
 }
 
+/* The most bytes of the username and of the password of an e-mail channel. */
+const MAX_LOGIN_BYTES = 128;
+
+/* Checks that @p value, a username or a password, is at most MAX_LOGIN_BYTES bytes in UTF-8. */
+function validLogin(section_id, value) {
+    return new TextEncoder().encode(value).length <= MAX_LOGIN_BYTES ||
+        _('Expecting: %s').format(_('at most %d bytes').format(MAX_LOGIN_BYTES));
+}
+
 /* The most recipients of an e-mail channel. */
 const MAX_RECIPIENTS = 10;
 
@@ -415,14 +424,16 @@ return view.extend({
         o = n.option(form.Value, 'username', _('Username'));
         o.depends('type', 'email');
         o.rmempty = false;
-        o.maxlength = 255;
+        o.maxlength = MAX_LOGIN_BYTES;
+        o.validate = validLogin;
         o.modalonly = true;
 
         o = n.option(form.Value, 'password', _('Password'));
         o.depends('type', 'email');
         o.password = true;
         o.rmempty = false;
-        o.maxlength = 255;
+        o.maxlength = MAX_LOGIN_BYTES;
+        o.validate = validLogin;
         o.modalonly = true;
 
         o = n.option(form.Value, 'from', _('Sender'), _('The address that the messages come from.'));

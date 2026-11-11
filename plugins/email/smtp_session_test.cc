@@ -217,6 +217,22 @@ TEST_CASE("a message is delivered over STARTTLS, step by step", "[smtp]") {
     CHECK(server.message == "Subject: x\r\n\r\n..dot\r\nbody\r\n.\r\n");
 }
 
+TEST_CASE("the AUTH command of the longest login is within the limit of a command line", "[smtp]") {
+    FakeServer server;
+    happy(server);
+    SmtpRequest r = request();
+    r.username = std::string(128, 'u');
+    r.password = std::string(128, 'p');
+    CHECK(run(server, r).outcome == Outcome::kDelivered);
+    bool seen = false;
+    for (const std::string& line : server.log) {
+        // RFC 5321 allows 512 bytes with the line end.
+        CHECK(line.size() + 2 <= 512);
+        seen = seen || (line.starts_with("AUTH PLAIN ") && line.size() > 300);
+    }
+    CHECK(seen);
+}
+
 TEST_CASE("implicit TLS has no STARTTLS and checks AUTH in the first EHLO", "[smtp]") {
     FakeServer server;
     happy(server, Script{.starttls = false, .fail_command = "-", .fail_answer = ""});

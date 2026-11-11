@@ -91,12 +91,12 @@ TEST_CASE("an option that is missing or wrong is refused with its name", "[email
 TEST_CASE("the login and the addresses are checked", "[email]") {
     CHECK(refusal(with("username", {})) == "option username is required");
     CHECK(refusal(with("password", {})) == "option password is required");
-    CHECK(refusal(with("username", {std::string(256, 'u')})) ==
-          "option username must be at most 255 bytes");
-    CHECK(refusal(with("password", {std::string(256, 'p')})) ==
-          "option password must be at most 255 bytes");
-    CHECK(refusal(with("username", {std::string(255, 'u')})).empty());
-    CHECK(refusal(with("password", {std::string(255, 'p')})).empty());
+    CHECK(refusal(with("username", {std::string(129, 'u')})) ==
+          "option username must be at most 128 bytes");
+    CHECK(refusal(with("password", {std::string(129, 'p')})) ==
+          "option password must be at most 128 bytes");
+    CHECK(refusal(with("username", {std::string(128, 'u')})).empty());
+    CHECK(refusal(with("password", {std::string(128, 'p')})).empty());
     CHECK(refusal(with("password", {"a", "b"})) == "option password must be given once");
     CHECK(refusal(with("from", {})) == "option from is required");
     CHECK(refusal(with("from", {"nobody"})) == "option from must be an e-mail address");

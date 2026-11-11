@@ -20,8 +20,8 @@ std::string quotedPrintable(std::string_view text);
 /// The text must be one line of valid UTF-8 of a length that the caller chose, with no control
 /// character, because it is not cleaned here. It is written as encoded words of RFC 2047 in UTF-8
 /// and Base64 (`=?UTF-8?B?...?=`), each at most 75 characters long and holding whole UTF-8
-/// characters, one for each line, folded with CRLF and a space. No line is longer than 78
-/// characters.
+/// characters, one for each line, folded with CRLF and a space. No line is longer than 76
+/// characters (RFC 2047), and the longest are 73, because the Base64 text goes by four.
 std::string subjectHeader(std::string_view text);
 
 }  // namespace marmot::email

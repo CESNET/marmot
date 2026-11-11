@@ -15,6 +15,8 @@ namespace {
 
 /// The longest line of the body in characters, with the equals sign of a soft line break.
 constexpr size_t kMaxLine = 76;
+/// The longest line of a header that has encoded words (RFC 2047), with the name of the header.
+constexpr size_t kMaxSubjectLine = 76;
 /// The longest encoded word in characters, with its delimiters.
 constexpr size_t kMaxWord = 75;
 /// The characters of an encoded word besides the Base64 text: `=?UTF-8?B?` and `?=`.
@@ -75,7 +77,7 @@ std::string subjectHeader(std::string_view text) {
     do {
         // The first word shares the line with the name of the header, a later one has a space.
         const size_t used = first ? kHeaderName : 1;
-        const size_t room = (std::min(kMaxWord, 78 - used) - kWordFrame) / 4 * 3;
+        const size_t room = (std::min(kMaxWord, kMaxSubjectLine - used) - kWordFrame) / 4 * 3;
         size_t length = std::min(room, rest.size());
         while (length > 0 && length < rest.size() && continuation(rest[length])) {
             --length;

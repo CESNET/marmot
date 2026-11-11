@@ -1,5 +1,6 @@
 #include "email/mime.h"
 
+#include <algorithm>
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
@@ -72,7 +73,7 @@ std::string decodedSubject(const std::string& header) {
     std::string decoded;
     bool first = true;
     for (const std::string& line : linesOf(header)) {
-        CHECK(line.size() <= 78);
+        CHECK(line.size() <= 76);
         const std::string word = line.substr(first ? 9 : 1);
         CHECK((first ? line.starts_with("Subject: =?") : line.starts_with(" =?")));
         CHECK(word.size() <= 75);
@@ -151,8 +152,14 @@ TEST_CASE("a long subject is folded between encoded words of at most 75 characte
     const std::string header = subjectHeader(text);
     CHECK(linesOf(header).size() == 4);
     CHECK(decodedSubject(header) == text);
-    // The first line has the name of the header, so it holds fewer bytes (42 of them).
-    CHECK(base64Decode(linesOf(header)[0].substr(19)).size() == 42);
+    // The first line has the name of the header, so it holds fewer bytes (39 of them).
+    CHECK(base64Decode(linesOf(header)[0].substr(19)).size() == 39);
+    // Base64 goes by four characters, so 73 is the longest that a line gets, and no more than 76.
+    size_t longest = 0;
+    for (const std::string& line : linesOf(header)) {
+        longest = std::max(longest, line.size());
+    }
+    CHECK(longest == 73);
 }
 
 TEST_CASE("an encoded word never splits a character", "[mime]") {
@@ -175,7 +182,7 @@ TEST_CASE("an encoded word never splits a character", "[mime]") {
 TEST_CASE("bytes that are no character still end and keep every line short", "[mime]") {
     const std::string stray = subjectHeader(std::string(100, '\x80'));
     for (const std::string& line : linesOf(stray)) {
-        CHECK(line.size() <= 78);
+        CHECK(line.size() <= 76);
     }
 }
 

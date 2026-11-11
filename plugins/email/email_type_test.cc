@@ -216,7 +216,7 @@ TEST_CASE("a subject is cut to 200 bytes without splitting a character", "[email
     n.subject_name.clear();
     n.title = std::string(199, 'a') + "\xc3\xa9";
     const std::string message = f.type.render(options(), n);
-    CHECK(message.find(base64Encode(std::string(199, 'a').substr(0, 42))) != std::string::npos);
+    CHECK(message.find(base64Encode(std::string(199, 'a').substr(0, 39))) != std::string::npos);
     CHECK(message.find(base64Encode("\xc3\xa9")) == std::string::npos);
     // A control character in the title becomes a space.
     n.title = "a\tb";

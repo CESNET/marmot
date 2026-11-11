@@ -27,7 +27,11 @@ namespace marmot {
 ///
 /// - `port_down`: a port lost its carrier (a port that was never connected does not alert, and
 ///   the device of the WAN interface is left to `wan_down`).
-/// - `speed_changed`: a link came up with another speed than the last time.
+/// - `speed_changed`: a link runs at another speed than the baseline of its port. The baseline is
+///   the first valid report (carrier and a speed above 0) of the port, and after a restart the
+///   `was` of an open alert, else the newest valid speed in the saved link log. Reports without a
+///   valid link are not judged. The alert follows the speed: it resolves when the baseline speed
+///   returns.
 /// - `error_rate`: a port counts errors on `error_percent` (default 1, from 1 to 100) of its
 ///   packets and at least 10 errors per minute, held for `error_hold_min` (default: the hold time
 ///   of the configuration).
@@ -39,12 +43,16 @@ namespace marmot {
 ///   option changes, the alert of the old interface is resolved.
 /// - `device_moved`: a device appeared on another wired port.
 ///
-/// The conditions (`port_down`, `error_rate`, `wan_down`) are reported on every evaluation, the
-/// level that holds as active and the one that does not as cleared, and nothing while the level
-/// is unknown. The tick reports the ports that are down and the WAN again every minute.
+/// The conditions (`port_down`, `speed_changed`, `error_rate`, `wan_down`) are reported on every
+/// evaluation, the level that holds as active and the one that does not as cleared, and nothing
+/// while the level is unknown. The tick reports the ports that are down, the ports whose link
+/// differs from the baseline and the WAN again every minute.
 ///
-/// The user can disregard an open `port_down` alert (the event AlertDisregarded). The port is
-/// then no longer reported until its link has come back and gone down again.
+/// The user can disregard an open `port_down` or `speed_changed` alert (the event
+/// AlertDisregarded). A disregarded `port_down` stays closed until the link has come back and
+/// goes down again. A disregarded `speed_changed` makes the current speed of the port its
+/// baseline, or, while the link is down, the next valid report does. The change is saved with the
+/// next important snapshot.
 ///
 /// Each rule has an enable flag in the module options (`port_down_enabled`,
 /// `speed_changed_enabled`, `error_rate_enabled`, `wan_down_enabled`, `device_moved_enabled`,
@@ -85,6 +93,10 @@ class LinkRules final : public Module {
     void onAttachmentChanged(const AttachmentChanged& change);
     /// Reports the state of the WAN, if it is known.
     void checkWan();
+    /// Sets the baseline of @p port to @p speed, unless that adds a port beyond the bound.
+    void setBaseline(const PortRef& port, uint32_t speed);
+    /// Reports that the link of @p port runs at @p speed, which differs from its baseline @p was.
+    void reportSpeed(const PortRef& port, uint32_t speed, uint32_t was);
     /// Reports that the port @p port is down.
     void reportPortDown(const PortRef& port);
     /// Looks at the error counters once a minute, reports again what is down, and arms the timer
@@ -106,8 +118,8 @@ class LinkRules final : public Module {
     bool device_moved_enabled_ = true;   ///< Option `device_moved_enabled`.
     uint64_t error_percent_ = 1;         ///< Option `error_percent`.
     Duration error_hold_ = std::chrono::minutes{15};  ///< Option `error_hold_min`.
-    /// The last speed of each port that was up, at most Inventory::kMaxPorts, pruned by the tick.
-    std::map<PortRef, uint32_t> speeds_;
+    /// The expected speed of each port, at most Inventory::kMaxPorts, pruned by the tick.
+    std::map<PortRef, uint32_t> baselines_;
     /// The counters and the raw level of each port, pruned by the tick.
     std::map<PortRef, ErrorState> errors_;
     /// The ports that lost their link and have not got it back, pruned by the tick.

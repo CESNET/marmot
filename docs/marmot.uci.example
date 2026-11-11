@@ -193,7 +193,7 @@
 #config module 'link_rules'
 	# A port lost its carrier.
 	#option port_down_enabled '1'
-	# A link came up with another speed than the last time.
+	# A link runs at another speed than the expected one of its port, its first valid speed.
 	#option speed_changed_enabled '1'
 	# A port counts errors on `error_percent` of its packets (default 1, from 1 to 100, and at
 	# least 10 errors per minute) for `error_hold_min` minutes.

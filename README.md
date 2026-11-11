@@ -28,8 +28,9 @@ that is down) is one alert that is sent when it opens and when it closes, a one-
 device) is sent once, and a repeat of it inside an hour only counts. Measured problems (CPU, memory,
 temperature, storage, WAN and device traffic, port errors, Wi-Fi channel) have to last `hold_min`
 minutes (15 by default) before they alert and be gone as long before they clear. The other
-conditions (WAN or port down, offline device, switch, DHCP lease) clear only after the problem has
-been gone for `flap_window_min` minutes (5 by default), so a short flap sends no messages. Each rule
+conditions (WAN or port down, speed change, offline device, switch, DHCP lease) clear only after
+the problem has been gone for `flap_window_min` minutes (5 by default), so a short flap sends no
+messages. Each rule
 can be turned off and tuned in the section of its module, see
 [docs/marmot.uci.example](docs/marmot.uci.example). The state survives a restart: an alert that is
 still open stays open and is not sent again. A condition that holds is reported again on every
@@ -42,21 +43,30 @@ module was turned off) and its last state is unknown. Every closing is sent, exc
 alert that an ignore rule already matches when the daemon starts. The alert list shows the same
 reason.
 
-An open `port_down` alert can be disregarded with `ubus call marmot alert_disregard
-'{"id":<id>}'` (the `id` comes from `alerts`, which marks such alerts with `disregardable`). It
-closes the alert now and accepts the state of the port: a disregarded `port_down` stays quiet
-until the link has come back and goes down again. The call fails with `not found` for an unknown
+An open `port_down` or `speed_changed` alert can be disregarded with `ubus call marmot
+alert_disregard '{"id":<id>}'` (the `id` comes from `alerts`, which marks such alerts with
+`disregardable`). It closes the alert now and accepts the state of the port: a disregarded
+`port_down` stays quiet until the link has come back and goes down again, and a disregarded
+`speed_changed` makes the current speed of the port its expected one, so a later change, also back
+to the former speed, alerts again. If the link is down at that moment, the next valid speed
+becomes the expected one. The call fails with `not found` for an unknown
 alert and with `invalid argument` for one that is not open or cannot be disregarded.
 
 A disregard is kept in memory and saved with the next important snapshot, with the default
 settings about 15 minutes later (the interval is configurable, the housekeeping adds some delay and
 a write can fail). A snapshot writes `inventory.jsonl` and then `alerts.jsonl`, two separate writes.
 A crash before successful persistence can lose the disregard or cause an alert to appear again
-after restart. Normal shutdown attempts to flush state.
+after restart. Normal shutdown attempts to flush state. After a restart the expected speed of a
+port is the one of its open alert, else its newest valid speed in the saved link log. So if an
+ignore rule hides a deviation during a restart, the current speed becomes the expected one and
+deleting the rule afterwards does not reopen the alert. A disregard while the link is down followed
+by a restart before the next valid report leaves the newest saved valid speed, the deviating one,
+as the expected speed, so a different speed alerts then.
 - `inventory_rules`: new device, important device gone, IP address without a DHCP lease, new open
   TCP port.
-- `link_rules`: port down, link speed changed, error rate on a port, WAN down, device moved to
-  another port.
+- `link_rules`: port down, link speed changed (a condition: the speed differs from the expected
+  one of the port, which is its first valid speed, and the alert ends when the expected speed
+  returns), error rate on a port, WAN down, device moved to another port.
 - `resource_rules`: high CPU load, high memory use, high temperature, low flash space.
 - `load_rules`: WAN saturated, a device with a high traffic rate, overloaded Wi-Fi channel.
 - the module `flows` (see below): a device that scans ports or hosts.

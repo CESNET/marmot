@@ -1,10 +1,12 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include "core/alert_manager.h"
@@ -42,6 +44,7 @@ struct Rules {
 
 constexpr LinkState kUp1000{.carrier = true, .speed_mbps = 1000, .duplex = Duplex::kFull};
 constexpr LinkState kUp100{.carrier = true, .speed_mbps = 100, .duplex = Duplex::kFull};
+constexpr LinkState kUp10{.carrier = true, .speed_mbps = 10, .duplex = Duplex::kFull};
 constexpr LinkState kDown{.carrier = false, .speed_mbps = 0, .duplex = Duplex::kUnknown};
 
 /// Reports the state of the router port @p name.
@@ -120,51 +123,268 @@ TEST_CASE("a loaded port_down alert stays open until the port is seen up", "[lin
     CHECK(s.notified.size() == 1);
 }
 
-TEST_CASE("a link that comes up at another speed alerts and the first report only stores",
-          "[link_rules]") {
-    Scenario s;
-    Rules rules(s);
-    report(s, "lan1", kUp1000);
-    CHECK(sent(s, AlertType::kSpeedChanged).empty());
-    report(s, "lan1", kDown);
-    report(s, "lan1", kUp1000);
-    CHECK(sent(s, AlertType::kSpeedChanged).empty());
-
-    report(s, "lan1", kDown);
-    report(s, "lan1", kUp100);
-    const std::vector<Alert> alerts = sent(s, AlertType::kSpeedChanged);
-    REQUIRE(alerts.size() == 1);
-    CHECK(alerts[0].summary == "lan1 runs at 100 Mbit/s, was 1000 Mbit/s");
-
-    // A renegotiation without a loss of the carrier counts too.
-    report(s, "lan2", kUp1000);
-    report(s, "lan2", kUp100);
-    CHECK(sent(s, AlertType::kSpeedChanged).size() == 2);
-}
-
-TEST_CASE("a restart never raises a speed change", "[link_rules]") {
-    Scenario s;
-    {
-        Rules rules(s);
-        report(s, "lan1", kUp1000);
-    }
-
-    s.restart();
-    Rules rules(s);
-    report(s, "lan1", kUp100);
-    CHECK(sent(s, AlertType::kSpeedChanged).empty());
-}
-
 /// Disregards the open alert of @p type about @p port, as the API does.
 void disregard(Scenario& s, AlertType type, const PortRef& port) {
     uint64_t id = 0;
     s.core->alerts.alerts().forEach([&](uint64_t key, const Alert& alert) {
-        if (alert.type == type && isOpen(alert)) {
+        if (alert.type == type && alert.subject == Subject(port) && isOpen(alert)) {
             id = key;
         }
     });
     REQUIRE(s.core->alerts.disregard(id));
     s.core->bus.publish(AlertDisregarded{.type = type, .subject = port});
+}
+
+TEST_CASE("a speed other than the baseline opens an alert and the baseline speed resolves it",
+          "[link_rules]") {
+    Scenario s;
+    Rules rules(s);
+    report(s, "lan1", kUp1000);
+    CHECK(s.notified.empty());
+    report(s, "lan1", kDown);
+    report(s, "lan1", kUp1000);
+    CHECK(openCount(s, AlertType::kSpeedChanged) == 0);
+
+    report(s, "lan1", kDown);
+    report(s, "lan1", kUp100);
+    REQUIRE(openCount(s, AlertType::kSpeedChanged) == 1);
+    const std::vector<Alert> alerts = sent(s, AlertType::kSpeedChanged);
+    REQUIRE(alerts.size() == 1);
+    CHECK(alerts[0].summary == "lan1 speed changed from 1000 Mbit/s to 100 Mbit/s");
+    REQUIRE(alerts[0].details.size() == 3);
+    CHECK(alerts[0].details[1].key == "speed");
+    CHECK(alerts[0].details[1].value == "100");
+    CHECK(alerts[0].details[2].key == "was");
+    CHECK(alerts[0].details[2].value == "1000");
+
+    // A renegotiation without a loss of the carrier counts too.
+    report(s, "lan2", kUp1000);
+    report(s, "lan2", kUp100);
+    CHECK(openCount(s, AlertType::kSpeedChanged) == 2);
+
+    report(s, "lan1", kUp1000);
+    s.advance(minutes{6});
+    CHECK(openCount(s, AlertType::kSpeedChanged) == 1);
+}
+
+TEST_CASE("a third speed stays part of the open incident", "[link_rules]") {
+    Scenario s;
+    Rules rules(s);
+    report(s, "lan1", kUp1000);
+    report(s, "lan1", kUp100);
+    report(s, "lan1", kUp10);
+    CHECK(openCount(s, AlertType::kSpeedChanged) == 1);
+    CHECK(sent(s, AlertType::kSpeedChanged).size() == 1);
+}
+
+TEST_CASE("a report without a valid link neither moves the baseline nor resolves", "[link_rules]") {
+    Scenario s;
+    Rules rules(s);
+    report(s, "lan1", kUp1000);
+    report(s, "lan1", kUp100);
+    REQUIRE(openCount(s, AlertType::kSpeedChanged) == 1);
+
+    report(s, "lan1", kDown);
+    report(s, "lan1", LinkState{.carrier = true, .speed_mbps = 0, .duplex = Duplex::kUnknown});
+    s.advance(minutes{10});
+    CHECK(openCount(s, AlertType::kSpeedChanged) == 1);
+    CHECK(sent(s, AlertType::kSpeedChanged).size() == 1);
+    // The baseline is still 1000.
+    report(s, "lan1", kUp1000);
+    s.advance(minutes{6});
+    CHECK(openCount(s, AlertType::kSpeedChanged) == 0);
+}
+
+TEST_CASE("speed_changed is reported on every tick for a valid link and follows the ignore rules",
+          "[link_rules]") {
+    Scenario s;
+    Rules rules(s);
+    report(s, "lan1", kUp1000);
+    report(s, "lan1", kUp100);
+    REQUIRE(openCount(s, AlertType::kSpeedChanged) == 1);
+
+    const auto rule = s.core->alerts.addIgnore(AlertType::kSpeedChanged, routerPort("lan1"));
+    REQUIRE(rule.has_value());
+    CHECK(openCount(s, AlertType::kSpeedChanged) == 0);
+    s.advance(minutes{3});
+    CHECK(openCount(s, AlertType::kSpeedChanged) == 0);
+    // The deleted rule lets the next tick open the alert for the lasting deviation.
+    s.core->alerts.removeIgnore(rule.value_or(0));
+    s.advance(minutes{1});
+    CHECK(openCount(s, AlertType::kSpeedChanged) == 1);
+
+    // A link that is down is not compared, and the tick does not resolve.
+    report(s, "lan1", kDown);
+    s.advance(minutes{10});
+    CHECK(openCount(s, AlertType::kSpeedChanged) == 1);
+}
+
+TEST_CASE("disregarding speed_changed accepts the speed and a change back alerts again",
+          "[link_rules]") {
+    Scenario s;
+    Rules rules(s);
+    report(s, "lan1", kUp1000);
+    report(s, "lan1", kUp100);
+    REQUIRE(openCount(s, AlertType::kSpeedChanged) == 1);
+
+    s.notified.clear();
+    disregard(s, AlertType::kSpeedChanged, routerPort("lan1"));
+    CHECK(openCount(s, AlertType::kSpeedChanged) == 0);
+    REQUIRE(s.notified.size() == 1);
+    CHECK(s.notified[0].closure == Closure::kDisregarded);
+    s.advance(minutes{3});
+    CHECK(openCount(s, AlertType::kSpeedChanged) == 0);
+
+    // The former speed is a deviation now.
+    report(s, "lan1", kUp1000);
+    CHECK(openCount(s, AlertType::kSpeedChanged) == 1);
+    CHECK(sent(s, AlertType::kSpeedChanged).back().summary ==
+          "lan1 speed changed from 100 Mbit/s to 1000 Mbit/s");
+}
+
+TEST_CASE(
+    "disregarding speed_changed while the link is down lets the next valid report set the "
+    "baseline",
+    "[link_rules]") {
+    Scenario s;
+    Rules rules(s);
+    report(s, "lan1", kUp1000);
+    report(s, "lan1", kUp100);
+    report(s, "lan1", kDown);
+    disregard(s, AlertType::kSpeedChanged, routerPort("lan1"));
+
+    report(s, "lan1", kUp1000);
+    CHECK(openCount(s, AlertType::kSpeedChanged) == 0);
+    s.advance(minutes{3});
+    CHECK(openCount(s, AlertType::kSpeedChanged) == 0);
+    report(s, "lan1", kUp100);
+    CHECK(openCount(s, AlertType::kSpeedChanged) == 1);
+}
+
+TEST_CASE("disregarding speed_changed of one port leaves the alert of another open",
+          "[link_rules]") {
+    Scenario s;
+    Rules rules(s);
+    report(s, "lan1", kUp1000);
+    report(s, "lan2", kUp1000);
+    report(s, "lan1", kUp100);
+    report(s, "lan2", kUp100);
+    REQUIRE(openCount(s, AlertType::kSpeedChanged) == 2);
+
+    disregard(s, AlertType::kSpeedChanged, routerPort("lan1"));
+    CHECK(openCount(s, AlertType::kSpeedChanged) == 1);
+
+    // The baseline of lan2 is unchanged, so its old speed resolves it.
+    report(s, "lan2", kUp1000);
+    s.advance(minutes{6});
+    CHECK(openCount(s, AlertType::kSpeedChanged) == 0);
+}
+
+TEST_CASE("disregarding speed_changed after a third speed accepts the third speed",
+          "[link_rules]") {
+    Scenario s;
+    Rules rules(s);
+    report(s, "lan1", kUp1000);
+    report(s, "lan1", kUp100);
+    report(s, "lan1", kUp10);
+    disregard(s, AlertType::kSpeedChanged, routerPort("lan1"));
+    CHECK(openCount(s, AlertType::kSpeedChanged) == 0);
+
+    s.advance(minutes{3});
+    CHECK(openCount(s, AlertType::kSpeedChanged) == 0);
+    report(s, "lan1", kUp100);
+    CHECK(openCount(s, AlertType::kSpeedChanged) == 1);
+}
+
+TEST_CASE("after a restart the baseline is the speed of an open alert", "[link_rules]") {
+    Scenario s;
+    {
+        Rules rules(s);
+        report(s, "lan1", kUp1000);
+        report(s, "lan1", kUp100);
+        REQUIRE(openCount(s, AlertType::kSpeedChanged) == 1);
+    }
+
+    s.restart();
+    Rules rules(s);
+    report(s, "lan1", kUp100);
+    CHECK(openCount(s, AlertType::kSpeedChanged) == 1);
+    report(s, "lan1", kUp1000);
+    s.advance(minutes{6});
+    CHECK(openCount(s, AlertType::kSpeedChanged) == 0);
+}
+
+TEST_CASE("after a restart only a whole number above zero in `was` is a baseline", "[link_rules]") {
+    struct Case {
+        std::optional<std::string> was;  ///< The detail `was` of the open alert.
+        size_t open;                     ///< The alerts open after lan1 reports 1000.
+    };
+    const std::vector<Case> cases = {
+        {std::nullopt, 1}, {"1000junk", 1}, {"99999999999", 1}, {"0", 1}, {"1000", 0}};
+    for (const auto& [was, open] : cases) {
+        INFO(was.value_or("missing"));
+        Scenario s;
+        Alert alert;
+        alert.id = 1;
+        alert.type = AlertType::kSpeedChanged;
+        alert.subject = routerPort("lan1");
+        if (was) {
+            alert.details.push_back({"was", *was});
+        }
+        REQUIRE(s.core->alerts.restore(alert));
+        Rules rules(s);
+        report(s, "lan1", kUp1000);
+        s.advance(minutes{6});
+        CHECK(openCount(s, AlertType::kSpeedChanged) == open);
+    }
+}
+
+TEST_CASE("after a restart the baseline is the newest valid speed of the saved link log",
+          "[link_rules]") {
+    Scenario s;
+    {
+        Rules rules(s);
+        report(s, "lan1", kUp1000);
+        report(s, "lan1", kUp100);
+        disregard(s, AlertType::kSpeedChanged, routerPort("lan1"));
+        report(s, "lan1", kDown);
+    }
+
+    s.restart();
+    Rules rules(s);
+    report(s, "lan1", kUp100);
+    CHECK(openCount(s, AlertType::kSpeedChanged) == 0);
+    report(s, "lan1", kUp1000);
+    CHECK(openCount(s, AlertType::kSpeedChanged) == 1);
+}
+
+TEST_CASE("a speed that changed while the daemon was down alerts", "[link_rules]") {
+    Scenario s;
+    {
+        Rules rules(s);
+        report(s, "lan1", kUp1000);
+        report(s, "lan1", kDown);
+    }
+
+    s.restart();
+    Rules rules(s);
+    report(s, "lan1", kUp100);
+    CHECK(openCount(s, AlertType::kSpeedChanged) == 1);
+}
+
+TEST_CASE("turning speed_changed off clears the baselines and resolves the alerts",
+          "[link_rules]") {
+    Scenario s;
+    Rules rules(s);
+    report(s, "lan1", kUp1000);
+    report(s, "lan1", kUp100);
+    REQUIRE(openCount(s, AlertType::kSpeedChanged) == 1);
+
+    rules.analyzer.reload(ModuleConfig{.options = {{"speed_changed_enabled", {"0"}}}});
+    CHECK(openCount(s, AlertType::kSpeedChanged) == 0);
+    rules.analyzer.reload(ModuleConfig{});
+    report(s, "lan1", kUp1000);
+    CHECK(openCount(s, AlertType::kSpeedChanged) == 0);
 }
 
 TEST_CASE("a disregarded port_down stays closed until the port comes back and goes down again",

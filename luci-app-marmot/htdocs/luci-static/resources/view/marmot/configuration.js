@@ -108,7 +108,7 @@ function addAnalyzers(s, holdMin) {
     addModuleFlag(s, 'link_rules', 'port_down_enabled', _('Port down'),
         _('Alert when a port loses its carrier.'));
     addModuleFlag(s, 'link_rules', 'speed_changed_enabled', _('Speed changed'),
-        _('Alert when a link comes up with another speed than the last time.'));
+        _('Alert when a link runs at another speed than the expected one of its port, its first valid speed.'));
     addModuleFlag(s, 'link_rules', 'error_rate_enabled', _('Error rate'),
         _('Alert when a port counts many errors.'));
     addModuleNumber(s, 'link_rules', 'error_percent', _('Errors'),

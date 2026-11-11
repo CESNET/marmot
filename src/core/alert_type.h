@@ -18,7 +18,7 @@ enum class AlertType : uint8_t {
     kIpWithoutLease,         ///< Condition: an address is in use without a DHCP lease.
     kNewOpenPort,            ///< One-off: a device opened a TCP port.
     kPortDown,               ///< Condition: a switch or router port has no carrier.
-    kSpeedChanged,           ///< One-off: a link negotiated another speed.
+    kSpeedChanged,           ///< Condition: a link runs at another speed than its baseline.
     kErrorRate,              ///< Condition: a port counts errors at a high rate.
     kWanDown,                ///< Condition: the WAN interface is down.
     kDeviceMoved,            ///< One-off: a device appeared on another port.

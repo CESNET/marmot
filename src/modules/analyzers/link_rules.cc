@@ -1,11 +1,14 @@
 #include "modules/analyzers/link_rules.h"
 
+#include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <cstdint>
 #include <expected>
 #include <map>
 #include <optional>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <variant>
 
@@ -56,14 +59,45 @@ uint64_t errorsOf(const Counters64& counters) { return counters.rx_errors + coun
 /// Returns the sum of the received and sent packets of @p counters.
 uint64_t packetsOf(const Counters64& counters) { return counters.rx_packets + counters.tx_packets; }
 
+/// Returns the speed in the detail `was` of the alert @p alert, or std::nullopt if there is none.
+std::optional<uint32_t> speedBefore(const Alert& alert) {
+    const auto was = std::ranges::find(alert.details, "was", &Detail::key);
+    if (was == alert.details.end()) {
+        return std::nullopt;
+    }
+    uint32_t speed = 0;
+    const char* end = was->value.data() + was->value.size();
+    const auto result = std::from_chars(was->value.data(), end, speed);
+    if (result.ec != std::errc() || result.ptr != end || speed == 0) {
+        return std::nullopt;
+    }
+    return speed;
+}
+
 }  // namespace
 
 std::expected<void, std::string> LinkRules::start(Context& context) {
     context_ = &context;
     status_ = ModuleStatus{};
     status_.state = ModuleState::kRunning;
-    speeds_.clear();
+    baselines_.clear();
     errors_.clear();
+    // The baseline of a port is its newest valid speed in the saved log, or the speed that an open
+    // alert says it was.
+    context.core.inventory.ports().forEach([&](const PortRef& ref, const Port& port) {
+        for (const auto& entry : port.link) {
+            if (entry.value.carrier && entry.value.speed_mbps > 0) {
+                setBaseline(ref, entry.value.speed_mbps);
+            }
+        }
+    });
+    for (const Alert& alert : openAlerts(context.core.alerts, AlertType::kSpeedChanged)) {
+        const auto* port = std::get_if<PortRef>(&alert.subject);
+        const std::optional<uint32_t> was = port == nullptr ? std::nullopt : speedBefore(alert);
+        if (was) {
+            setBaseline(*port, *was);
+        }
+    }
     // The ports that were down at the last run are reported again, or resolved by the link.
     down_.clear();
     for (const Alert& alert : openAlerts(context.core.alerts, AlertType::kPortDown)) {
@@ -126,7 +160,8 @@ void LinkRules::applyConfig(const ModuleConfig& config) {
         down_.clear();
     }
     if (!speed_changed_enabled_) {
-        speeds_.clear();
+        resolveOpen(alerts, AlertType::kSpeedChanged);
+        baselines_.clear();
     }
     if (!error_rate_enabled_) {
         resolveOpen(alerts, AlertType::kErrorRate);
@@ -167,19 +202,14 @@ void LinkRules::onLinkChanged(const LinkChanged& change) {
         }
     }
     if (speed_changed_enabled_ && change.after.carrier && change.after.speed_mbps > 0) {
-        const auto known = speeds_.find(port);
-        if (known != speeds_.end() && known->second != change.after.speed_mbps) {
-            Details details = portDetails(port);
-            details.push_back({"speed", std::to_string(change.after.speed_mbps)});
-            details.push_back({"was", std::to_string(known->second)});
-            alerts.fire(AlertType::kSpeedChanged, port, "",
-                        portText(port) + " runs at " + std::to_string(change.after.speed_mbps) +
-                            " Mbit/s, was " + std::to_string(known->second) + " Mbit/s",
-                        std::move(details));
+        const auto known = baselines_.find(port);
+        if (known == baselines_.end()) {
+            setBaseline(port, change.after.speed_mbps);
+        } else if (known->second != change.after.speed_mbps) {
+            reportSpeed(port, change.after.speed_mbps, known->second);
             countAlert();
-        }
-        if (known != speeds_.end() || speeds_.size() < Inventory::kMaxPorts) {
-            speeds_[port] = change.after.speed_mbps;
+        } else {
+            alerts.set(AlertType::kSpeedChanged, port, "", false);
         }
     }
     // The WAN may be down with its interface still up, when its device lost the carrier.
@@ -190,8 +220,22 @@ void LinkRules::onLinkChanged(const LinkChanged& change) {
 
 void LinkRules::onAlertDisregarded(const AlertDisregarded& change) {
     const auto* port = std::get_if<PortRef>(&change.subject);
-    if (port != nullptr && change.type == AlertType::kPortDown) {
+    if (port == nullptr) {
+        return;
+    }
+    if (change.type == AlertType::kPortDown) {
         down_.erase(*port);
+    } else if (change.type == AlertType::kSpeedChanged) {
+        // The current speed becomes the baseline, and a link that is down or unknown leaves none,
+        // so that the next valid report sets it.
+        const Port* known = context_->core.inventory.ports().find(*port);
+        const std::optional<LinkState> link =
+            known == nullptr ? std::nullopt : known->link.current();
+        if (link && link->carrier && link->speed_mbps > 0) {
+            setBaseline(*port, link->speed_mbps);
+        } else {
+            baselines_.erase(*port);
+        }
     }
 }
 
@@ -224,6 +268,22 @@ void LinkRules::checkWan() {
     wan_down_ = down;
 }
 
+void LinkRules::setBaseline(const PortRef& port, uint32_t speed) {
+    if (baselines_.contains(port) || baselines_.size() < Inventory::kMaxPorts) {
+        baselines_[port] = speed;
+    }
+}
+
+void LinkRules::reportSpeed(const PortRef& port, uint32_t speed, uint32_t was) {
+    Details details = portDetails(port);
+    details.push_back({"speed", std::to_string(speed)});
+    details.push_back({"was", std::to_string(was)});
+    context_->core.alerts.set(AlertType::kSpeedChanged, port, "", true,
+                              portText(port) + " speed changed from " + std::to_string(was) +
+                                  " Mbit/s to " + std::to_string(speed) + " Mbit/s",
+                              std::move(details));
+}
+
 void LinkRules::reportPortDown(const PortRef& port) {
     context_->core.alerts.set(AlertType::kPortDown, port, "", true,
                               portText(port) + " lost its link", portDetails(port));
@@ -253,12 +313,19 @@ void LinkRules::tick() {
     Core& core = context_->core;
     const TimePoint now = context_->clock.monotonicNow();
     const auto& ports = core.inventory.ports();
-    std::erase_if(speeds_, [&](const auto& entry) { return ports.find(entry.first) == nullptr; });
+    std::erase_if(baselines_,
+                  [&](const auto& entry) { return ports.find(entry.first) == nullptr; });
     std::erase_if(errors_, [&](const auto& entry) { return ports.find(entry.first) == nullptr; });
     std::erase_if(down_, [&](const PortRef& port) { return ports.find(port) == nullptr; });
     // The conditions that hold are reported again, so that they follow the ignore rules.
     for (const PortRef& port : down_) {
         reportPortDown(port);
+    }
+    for (const auto& [port, speed] : baselines_) {
+        const std::optional<LinkState> link = ports.find(port)->link.current();
+        if (link && link->carrier && link->speed_mbps > 0 && link->speed_mbps != speed) {
+            reportSpeed(port, link->speed_mbps, speed);
+        }
     }
     if (wan_down_enabled_) {
         checkWan();

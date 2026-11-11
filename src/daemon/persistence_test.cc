@@ -31,13 +31,16 @@
 #include "core/alert_type.h"
 #include "core/clock.h"
 #include "core/core.h"
+#include "core/events.h"
 #include "core/inventory.h"
 #include "core/inventory_types.h"
 #include "core/link_state.h"
+#include "core/module.h"
 #include "core/random_id.h"
 #include "core/subject.h"
 #include "daemon/jsonl.h"
 #include "daemon/serialize.h"
+#include "modules/analyzers/link_rules.h"
 #include "openwrt/blob.h"
 #include "openwrt/file.h"
 #include "tests/support/counting_ids.h"
@@ -1525,6 +1528,137 @@ TEST_CASE("an alert that a saved rule matches is resolved after the load", "[per
     node.core.alerts.set(AlertType::kDeviceGone, mac(1), "", true);
     CHECK(node.core.alerts.alerts().size() == 1);
     CHECK(test::storedAlert(node.core.alerts, 1).count == count);
+    CHECK_FALSE(isOpen(test::storedAlert(node.core.alerts, 1)));
+}
+
+constexpr LinkState kUp1000{.carrier = true, .speed_mbps = 1000, .duplex = Duplex::kFull};
+constexpr LinkState kUp100{.carrier = true, .speed_mbps = 100, .duplex = Duplex::kFull};
+constexpr LinkState kDown{.carrier = false, .speed_mbps = 0, .duplex = Duplex::kUnknown};
+
+/// The analyzer `link_rules` running on the Core of a node.
+struct Rules {
+    /// Starts the analyzer on the Core of @p node.
+    explicit Rules(Node& node)
+        : context{.core = node.core,
+                  .timers = node.timers,
+                  .clock = node.clock,
+                  .config = ModuleConfig{}} {
+        REQUIRE(analyzer.start(context).has_value());
+    }
+
+    Context context;     ///< What the analyzer runs with.
+    LinkRules analyzer;  ///< Under test.
+};
+
+/// Reports the link of the router port `lan1`.
+void report(Node& node, const LinkState& link) {
+    node.core.inventory.portState(PortRef{.switch_id = "", .name = "lan1"}, link, Counters64{});
+}
+
+/// Disregards alert 1, which is about `lan1`, as the API does.
+void disregardFirst(Node& node) {
+    REQUIRE(node.core.alerts.disregard(1));
+    node.core.bus.publish(AlertDisregarded{.type = AlertType::kSpeedChanged,
+                                           .subject = PortRef{.switch_id = "", .name = "lan1"}});
+    node.persistence.importantChange();
+}
+
+/// Returns how many speed_changed alerts the Core of @p node holds.
+size_t speedAlerts(const Node& node) {
+    size_t count = 0;
+    node.core.alerts.alerts().forEach([&](uint64_t, const Alert& alert) {
+        count += alert.type == AlertType::kSpeedChanged ? 1 : 0;
+    });
+    return count;
+}
+
+/// Returns a configuration of a later start than the save.
+Options laterStart() {
+    Options later;
+    later.wall_start = kWallStart + 3600;
+    return later;
+}
+
+TEST_CASE("a disregarded speed change is not an alert again after a restart", "[persistence]") {
+    const test::TempDir dir;
+    {
+        Node node(dir, Options());
+        REQUIRE(node.start());
+        const Rules rules(node);
+        report(node, kUp1000);
+        report(node, kUp100);
+        REQUIRE(isOpen(test::storedAlert(node.core.alerts, 1)));
+        disregardFirst(node);
+        // The snapshot follows the important change.
+        node.timers.advance(minutes{15});
+    }
+    Node node(dir, laterStart());
+    REQUIRE(node.start());
+    CHECK(test::storedAlert(node.core.alerts, 1).closure == Closure::kDisregarded);
+    const Rules rules(node);
+    report(node, kUp100);
+    CHECK(node.resolutions.empty());
+    CHECK(node.core.alerts.alerts().size() == 1);
+    // The accepted speed is the baseline, the former one alerts.
+    report(node, kUp1000);
+    CHECK(node.core.alerts.alerts().size() == 2);
+}
+
+TEST_CASE("a disregard while the link is down is a restart away from the deviating speed",
+          "[persistence]") {
+    const test::TempDir dir;
+    {
+        Node node(dir, Options());
+        REQUIRE(node.start());
+        const Rules rules(node);
+        report(node, kUp1000);
+        report(node, kUp100);
+        report(node, kDown);
+        disregardFirst(node);
+        node.timers.advance(minutes{15});
+    }
+    Node node(dir, laterStart());
+    REQUIRE(node.start());
+    const Rules rules(node);
+    // The newest valid saved speed is the baseline, which is the deviating one.
+    report(node, kUp100);
+    CHECK(speedAlerts(node) == 1);
+    report(node, kUp1000);
+    CHECK(speedAlerts(node) == 2);
+}
+
+TEST_CASE("a crash before the snapshot brings the disregarded alert back with its speed",
+          "[persistence]") {
+    const test::TempDir saved;
+    const test::TempDir dir;
+    {
+        Node node(dir, Options());
+        REQUIRE(node.start());
+        const Rules rules(node);
+        report(node, kUp1000);
+        report(node, kUp100);
+        node.persistence.flush();
+        // What the files hold before the disregard.
+        saved.write("inventory.jsonl", slurp(dir.file("inventory.jsonl")));
+        saved.write("alerts.jsonl", slurp(dir.file("alerts.jsonl")));
+        disregardFirst(node);
+        // A normal stop flushes the disregard.
+        node.persistence.flush();
+    }
+    {
+        Node node(dir, laterStart());
+        REQUIRE(node.start());
+        CHECK_FALSE(isOpen(test::storedAlert(node.core.alerts, 1)));
+    }
+    // A crash leaves the files of the earlier snapshot.
+    Node node(saved, laterStart());
+    REQUIRE(node.start());
+    CHECK(isOpen(test::storedAlert(node.core.alerts, 1)));
+    const Rules rules(node);
+    report(node, kUp100);
+    CHECK(isOpen(test::storedAlert(node.core.alerts, 1)));
+    report(node, kUp1000);
+    node.timers.advance(minutes{6});
     CHECK_FALSE(isOpen(test::storedAlert(node.core.alerts, 1)));
 }
 

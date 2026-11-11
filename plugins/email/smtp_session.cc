@@ -51,7 +51,10 @@ std::unexpected<SmtpResult> failureOf(TransportError error) {
         case TransportError::kNetwork:
             return failure(Outcome::kRetry, "network error while talking to the SMTP server");
         case TransportError::kTlsUnavailable:
-            return failure(Outcome::kRetry, "TLS is not available");
+            return failure(Outcome::kRetry, "TLS is not available, libustream-ssl is missing");
+        case TransportError::kNoCertificates:
+            return failure(Outcome::kRetry,
+                           "TLS is not available, there are no trusted CA certificates");
         case TransportError::kTlsHandshake:
             return failure(Outcome::kRetry, "TLS handshake failed");
         case TransportError::kCertificate:

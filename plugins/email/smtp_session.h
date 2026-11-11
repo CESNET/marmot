@@ -18,7 +18,8 @@ enum class TransportError : uint8_t {
     kTimeout,         ///< Nothing came in time.
     kClosed,          ///< The server closed the connection.
     kNetwork,         ///< Another error of the connection.
-    kTlsUnavailable,  ///< There is no TLS library or no trusted certificate.
+    kTlsUnavailable,  ///< There is no TLS library (libustream-ssl).
+    kNoCertificates,  ///< There is no trusted CA certificate.
     kTlsHandshake,    ///< The TLS handshake failed.
     kCertificate,     ///< The certificate is valid but not for the name of the server.
     kUntrusted,       ///< The certificate is not trusted, or has expired or been revoked.

@@ -252,7 +252,8 @@ struct UstreamTransport::Impl {
             tls = std::make_unique<Tls>(ca_glob);
         }
         if (!tls->error().empty()) {
-            return std::unexpected(TransportError::kTlsUnavailable);
+            return std::unexpected(tls->context() == nullptr ? TransportError::kTlsUnavailable
+                                                             : TransportError::kNoCertificates);
         }
         tls_state = TlsState::kHandshaking;
         secure.notify_connected = &Impl::onConnected;

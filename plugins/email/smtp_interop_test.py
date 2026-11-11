@@ -210,6 +210,11 @@ class InteropTest(unittest.TestCase):
             with Server("expired", implicit=implicit) as server:
                 self.check_refused(server, send(server, security), "TLS certificate not trusted")
 
+    def test_no_trusted_certificate(self):
+        with Server() as server:
+            self.check_refused(server, send(server, ca="missing"),
+                               "TLS is not available, there are no trusted CA certificates")
+
     def test_wrong_password_is_dropped(self):
         with Server(password="other") as server:
             answer = send(server)

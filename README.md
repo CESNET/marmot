@@ -137,6 +137,11 @@ connection that is lost after the end of the message but before the answer of th
 again too, so that an e-mail may then arrive twice. The status of a channel tells why a message
 failed by the step and the code of the SMTP reply, and never by what the server said.
 
+The channel needs a libustream-ssl backend, which the standard images have and a custom image can
+leave out. Without it, or without CA certificates, a message fails with "TLS is not available,
+libustream-ssl is missing" or "TLS is not available, there are no trusted CA certificates". The
+package has no dependency on it.
+
 The notifications can be muted on the Overview, for a time or until they are turned back on (`ubus
 call marmot notifications_mute '{"mute":true,"minutes":60}'`, `{"mute":false}` lifts it). A mute
 drops what waits to be sent and silences the channels, while the system log, the alert list and

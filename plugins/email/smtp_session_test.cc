@@ -350,7 +350,9 @@ TEST_CASE("a TLS session that is not valid ends the conversation before the pass
         {TransportError::kCertificate, "TLS certificate not valid for the server name"},
         {TransportError::kUntrusted, "TLS certificate not trusted"},
         {TransportError::kTlsHandshake, "TLS handshake failed"},
-        {TransportError::kTlsUnavailable, "TLS is not available"},
+        {TransportError::kTlsUnavailable, "TLS is not available, libustream-ssl is missing"},
+        {TransportError::kNoCertificates,
+         "TLS is not available, there are no trusted CA certificates"},
         {TransportError::kUnexpectedData, "unexpected data before TLS"}};
     for (const auto& [error, text] : cases) {
         FakeServer server;

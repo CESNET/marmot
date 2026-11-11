@@ -23,7 +23,15 @@ enum class TransportError : uint8_t {
     kCertificate,     ///< The certificate is valid but not for the name of the server.
     kUntrusted,       ///< The certificate is not trusted, or has expired or been revoked.
     kUnexpectedData,  ///< The server sent more than its reply before the TLS handshake.
+    kOverflow,        ///< The server sent more than the largest reply that is accepted.
 };
+
+/// The longest line of a reply in bytes, without its line end.
+inline constexpr size_t kMaxReplyLine = 1000;
+/// The most lines of a reply.
+inline constexpr size_t kMaxReplyLines = 100;
+/// The most bytes that the lines of a reply can have in all, with their line ends.
+inline constexpr size_t kMaxReplyBytes = kMaxReplyLines * (kMaxReplyLine + 2);
 
 /// The connection to the server, as far as the conversation needs it. A seam, so that the logic
 /// of the conversation is tested with a script. The real one is UstreamTransport.
@@ -38,7 +46,9 @@ class SmtpTransport {
     virtual std::expected<void, TransportError> connect(const std::string& host, uint16_t port,
                                                         bool tls, Duration timeout) = 0;
 
-    /// Returns what came in, at least a byte, waiting at most @p timeout.
+    /// Returns what came in, at least a byte, waiting at most @p timeout. What is waiting to be
+    /// taken never holds more than kMaxReplyBytes, a server that sends more fails with
+    /// kOverflow.
     virtual std::expected<std::string, TransportError> read(Duration timeout) = 0;
 
     /// Sends @p data and returns when it is written, at most after @p timeout.

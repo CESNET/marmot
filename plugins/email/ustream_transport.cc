@@ -100,8 +100,14 @@ struct UstreamTransport::Impl {
     /// Takes in what arrived on @p s.
     void take(ustream* s) {
         int length = 0;
-        while (char* data = ustream_get_read_buf(s, &length)) {
-            if (length <= 0) {
+        while (!overflow) {
+            char* data = ustream_get_read_buf(s, &length);
+            if (data == nullptr || length <= 0) {
+                break;
+            }
+            if (inbuf.size() + static_cast<size_t>(length) > kMaxReplyBytes) {
+                // Nothing is consumed from now on, so the stream holds what it holds and no more.
+                overflow = true;
                 break;
             }
             inbuf.append(data, static_cast<size_t>(length));
@@ -294,6 +300,7 @@ struct UstreamTransport::Impl {
     ustream* active = nullptr;   ///< The stream that is read and written.
     std::string inbuf;           ///< What was read and is not taken yet.
     bool verify_failed = false;  ///< The library reported a certificate that is not valid.
+    bool overflow = false;       ///< The server sent more than a reply can have.
     bool closed = false;         ///< The connection ended or broke.
     TlsState tls_state = TlsState::kNone;  ///< Where the TLS session stands.
 };
@@ -325,7 +332,10 @@ std::expected<std::string, TransportError> UstreamTransport::read(Duration timeo
     Impl& self = *impl_;
     const auto deadline = SteadyClock::now() + timeout;
     // Data that came before the end of the connection is still handed out.
-    self.waitFor(deadline, [&] { return !self.inbuf.empty(); });
+    self.waitFor(deadline, [&] { return !self.inbuf.empty() || self.overflow; });
+    if (self.overflow) {
+        return std::unexpected(TransportError::kOverflow);
+    }
     if (!self.inbuf.empty()) {
         return std::exchange(self.inbuf, std::string());
     }

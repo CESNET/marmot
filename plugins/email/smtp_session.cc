@@ -24,11 +24,6 @@ namespace {
 
 using Outcome = SmtpResult::Outcome;
 
-/// The longest line of a reply in bytes, without its line end.
-constexpr size_t kMaxReplyLine = 1000;
-/// The most lines of a reply.
-constexpr size_t kMaxReplyLines = 100;
-
 /// One reply of the server.
 struct Reply {
     int code = 0;                   ///< The three digit code.
@@ -63,6 +58,8 @@ std::unexpected<SmtpResult> failureOf(TransportError error) {
             return failure(Outcome::kRetry, "TLS certificate not valid for the server name");
         case TransportError::kUntrusted:
             return failure(Outcome::kRetry, "TLS certificate not trusted");
+        case TransportError::kOverflow:
+            return failure(Outcome::kRetry, "the SMTP server sent a reply that is not valid");
         case TransportError::kUnexpectedData:
             return failure(Outcome::kRetry, "unexpected data before TLS");
     }

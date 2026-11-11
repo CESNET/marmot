@@ -412,6 +412,7 @@ TEST_CASE("a failure of the transport is a retry with a text of its own", "[smtp
         {TransportError::kTimeout, "the SMTP server did not answer in time"},
         {TransportError::kClosed, "the SMTP server closed the connection"},
         {TransportError::kNetwork, "network error while talking to the SMTP server"},
+        {TransportError::kOverflow, "the SMTP server sent a reply that is not valid"},
         {TransportError::kCertificate, "TLS certificate not valid for the server name"}};
     for (const auto& [error, text] : cases) {
         FakeServer failing_connect;

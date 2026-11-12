@@ -8,7 +8,7 @@
 #include <string_view>
 
 #include "core/clock.h"
-#include "core/module.h"
+#include "core/options.h"
 #include "modules/sinks/notification.h"
 
 namespace marmot {

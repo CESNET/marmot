@@ -1,27 +1,24 @@
 #include "core/option_reader.h"
 
-#include <charconv>
 #include <chrono>
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
-#include <system_error>
+#include <utility>
 
 #include "core/clock.h"
+#include "core/options.h"
 
 namespace marmot {
 
-const std::string* OptionReader::single(std::string_view name) {
-    const auto found = config_.options.find(std::string(name));
-    if (found == config_.options.end()) {
-        return nullptr;
-    }
-    if (found->second.size() != 1) {
+template <typename T>
+std::optional<T> OptionReader::value(const OptionResult<T>& result, std::string_view name) {
+    if (!result) {
         ignore(name);
-        return nullptr;
+        return std::nullopt;
     }
-    return &found->second.front();
+    return *result;
 }
 
 void OptionReader::ignore(std::string_view name) {
@@ -33,35 +30,15 @@ void OptionReader::ignore(std::string_view name) {
 
 std::optional<uint64_t> OptionReader::parse(std::string_view name, uint64_t minimum,
                                             uint64_t maximum) {
-    const std::string* text = single(name);
-    if (text == nullptr) {
-        return std::nullopt;
-    }
-    uint64_t result = 0;
-    const char* end = text->data() + text->size();
-    const auto [stop, error] = std::from_chars(text->data(), end, result);
-    if (error == std::errc() && stop == end && result >= minimum && result <= maximum) {
-        return result;
-    }
-    ignore(name);
-    return std::nullopt;
+    return value(marmot::number(config_.options, name, minimum, maximum), name);
 }
 
 bool OptionReader::flag(std::string_view name, bool fallback) {
-    const std::string* text = single(name);
-    if (text == nullptr) {
-        return fallback;
-    }
-    // The spellings of the flags of the main configuration.
-    if (*text == "1" || *text == "true" || *text == "yes" || *text == "on" || *text == "enabled") {
-        return true;
-    }
-    if (*text == "0" || *text == "false" || *text == "no" || *text == "off" ||
-        *text == "disabled") {
-        return false;
-    }
-    ignore(name);
-    return fallback;
+    return value(marmot::flag(config_.options, name), name).value_or(fallback);
+}
+
+std::string OptionReader::text(std::string_view name, std::string fallback) {
+    return value(marmot::text(config_.options, name), name).value_or(std::move(fallback));
 }
 
 uint64_t OptionReader::number(std::string_view name, uint64_t minimum, uint64_t maximum,

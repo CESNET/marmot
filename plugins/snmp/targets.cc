@@ -1,55 +1,33 @@
 #include "snmp/targets.h"
 
-#include <charconv>
 #include <chrono>
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <vector>
 
 #include "core/address.h"
 #include "core/inventory_types.h"
 #include "core/module.h"
+#include "core/options.h"
 
 namespace marmot::snmp {
 namespace {
 
-/// Returns the only value of the option @p name, or nullptr if it is missing or has several.
-const std::string* valueOf(const Options& options, const std::string& name) {
-    const auto found = options.find(name);
-    return found == options.end() || found->second.size() != 1 ? nullptr : &found->second.front();
-}
-
-/// Parses the whole of @p text as a number in [@p low, @p high].
-std::optional<int> parseRange(std::string_view text, int low, int high) {
-    int value = 0;
-    const auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), value);
-    if (ec != std::errc() || end != text.data() + text.size() || value < low || value > high) {
-        return std::nullopt;
-    }
-    return value;
-}
-
 /// Reads an option that has a default. It is std::nullopt, with a warning, if it is there and not
 /// valid, because a switch with a setting that was meant to be something else is not polled.
-std::optional<int> numberOption(const ConfigSection& section, const std::string& name, int low,
-                                int high,  // NOLINT(bugprone-easily-swappable-parameters)
-                                int fallback, std::vector<std::string>& warnings) {
-    const auto found = section.options.find(name);
-    if (found == section.options.end()) {
-        return fallback;
+std::optional<uint64_t> numberOption(const ConfigSection& section, std::string_view name,
+                                     uint64_t low,
+                                     uint64_t high,  // NOLINT(bugprone-easily-swappable-parameters)
+                                     uint64_t fallback, std::vector<std::string>& warnings) {
+    const auto value = number(section.options, name, low, high);
+    if (!value) {
+        warnings.push_back("snmp_target '" + section.name + "': " + value.error() +
+                           ", switch skipped");
+        return std::nullopt;
     }
-    const std::string* text = valueOf(section.options, name);
-    if (text != nullptr) {
-        if (const auto value = parseRange(*text, low, high)) {
-            return value;
-        }
-    }
-    warnings.push_back("snmp_target '" + section.name + "': " + name + " must be " +
-                       std::to_string(low) + " to " + std::to_string(high) + ", switch skipped");
-    return std::nullopt;
+    return value->value_or(fallback);
 }
 
 }  // namespace
@@ -64,14 +42,22 @@ Targets readTargets(const std::vector<ConfigSection>& sections) {
             continue;
         }
         const std::string prefix = "snmp_target '" + id + "': ";
-        const std::string* address = valueOf(section.options, "address");
-        const auto parsed = address != nullptr ? IpAddr::parse(*address) : std::nullopt;
+        const auto address = text(section.options, "address");
+        if (!address) {
+            out.warnings.push_back(prefix + address.error() + ", skipped");
+            continue;
+        }
+        const auto parsed = *address ? IpAddr::parse(**address) : std::nullopt;
         if (!parsed) {
             out.warnings.push_back(prefix + "address must be an IPv4 or IPv6 address, skipped");
             continue;
         }
-        const std::string* community = valueOf(section.options, "community");
-        if (community == nullptr || community->empty()) {
+        const auto community = text(section.options, "community");
+        if (!community) {
+            out.warnings.push_back(prefix + community.error() + ", skipped");
+            continue;
+        }
+        if (!*community || (*community)->empty()) {
             out.warnings.push_back(prefix + "community is missing, skipped");
             continue;
         }
@@ -82,11 +68,12 @@ Targets readTargets(const std::vector<ConfigSection>& sections) {
         if (!port || !interval) {
             continue;
         }
-        out.targets.push_back(Target{.id = id,
-                                     .address = *parsed,
-                                     .port = static_cast<uint16_t>(*port),
-                                     .community = *community,
-                                     .interval = std::chrono::seconds{*interval}});
+        out.targets.push_back(
+            Target{.id = id,
+                   .address = *parsed,
+                   .port = static_cast<uint16_t>(*port),
+                   .community = **community,
+                   .interval = std::chrono::seconds{static_cast<int64_t>(*interval)}});
     }
     return out;
 }

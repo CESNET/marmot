@@ -20,6 +20,7 @@
 #include "core/core.h"
 #include "core/inventory.h"
 #include "core/module.h"
+#include "core/option_reader.h"
 #include "openwrt/blob.h"
 #include "openwrt/file.h"
 #include "openwrt/ubus.h"
@@ -177,10 +178,9 @@ std::vector<Dhcpv6Lease> parseIpv6Leases(const BlobView& reply, size_t max_lease
 }
 
 void DhcpSource::applyConfig(const ModuleConfig& config) {
-    const auto found = config.options.find("lease_file");
-    const std::string path = found != config.options.end() && !found->second.empty()
-                                 ? found->second.front()
-                                 : std::string(kDefaultLeaseFile);
+    OptionReader reader(config);
+    const std::string path = reader.text("lease_file", std::string(kDefaultLeaseFile));
+    option_message_ = reader.message();
     // Another file is read like the first one after the start.
     if (path != lease_file_) {
         lease_file_ = path;
@@ -220,6 +220,7 @@ void DhcpSource::stop() {
     ack_pending_ = false;
     first_read_ = true;
     expiries_.clear();
+    option_message_.clear();
     file_message_.clear();
     odhcpd_message_.clear();
     context_ = nullptr;
@@ -228,7 +229,13 @@ void DhcpSource::stop() {
 
 ModuleStatus DhcpSource::status() const {
     ModuleStatus status = status_;
-    status.message = file_message_.empty() ? odhcpd_message_ : file_message_;
+    status.message.clear();
+    for (const std::string* part : {&option_message_, &file_message_, &odhcpd_message_}) {
+        if (!part->empty()) {
+            status.message += status.message.empty() ? "" : ". ";
+            status.message += *part;
+        }
+    }
     status.counters["leases"] = expiries_.size();
     return status;
 }
@@ -302,8 +309,8 @@ void DhcpSource::onNotify(std::string_view type) {
 }
 
 void DhcpSource::readLeases() {
-    const auto text = readFile(lease_file_, kMaxSmallFileBytes);
-    if (!text) {
+    const auto content = readFile(lease_file_, kMaxSmallFileBytes);
+    if (!content) {
         ++status_.counters["read_failures"];
         file_message_ = "cannot read " + lease_file_;
         return;
@@ -314,7 +321,7 @@ void DhcpSource::readLeases() {
         now_epoch + std::chrono::duration_cast<std::chrono::seconds>(kInfiniteLease).count();
 
     std::map<LeaseKey, int64_t> read;
-    std::string_view rest = *text;
+    std::string_view rest = *content;
     while (!rest.empty() && read.size() < kMaxLeases) {
         const size_t end = rest.find('\n');
         const std::optional<LeaseLine> line = parseLeaseLine(rest.substr(0, end));

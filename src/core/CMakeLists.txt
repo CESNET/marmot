@@ -9,6 +9,7 @@ add_library(marmot_core STATIC
     inventory.cc
     module.cc
     option_reader.cc
+    options.cc
     random_id.cc
     series.cc
     timer.cc
@@ -30,6 +31,7 @@ if(NOT MARMOT_TARGET_TESTS_ONLY)
             history_test.cc
             inventory_test.cc
             option_reader_test.cc
+            options_test.cc
             random_id_test.cc
             series_test.cc
             subject_test.cc

@@ -593,5 +593,56 @@ TEST_CASE("an odhcpd that refuses the question is counted", "[dhcp]") {
     env.finish();
 }
 
+TEST_CASE("a lease file that is given several times is ignored", "[dhcp]") {
+    Env env;
+    env.lease(3600);
+    env.start();
+    REQUIRE(env.counter("leases") == 1);
+
+    // The default file is read again only at the next poll, so no lease of it is counted yet.
+    const std::string file = env.dir.file("dhcp.leases");
+    env.source.reload(ModuleConfig{.options = {{"lease_file", {file, file}}}});
+    CHECK(env.source.status().message == "ignored options: lease_file");
+    CHECK(env.counter("leases") == 0);
+
+    env.source.reload(ModuleConfig{.options = {{"lease_file", {env.dir.file("dhcp.leases")}}}});
+    env.timers.advance(DhcpSource::kPollInterval);
+    CHECK(env.source.status().message.empty());
+    CHECK(env.counter("leases") == 1);
+    env.finish();
+}
+
+TEST_CASE("the messages about the file and odhcpd are shown together", "[dhcp]") {
+    Env env;
+    std::vector<UbusObject::Method> methods;
+    methods.push_back({"ipv6leases", [](const BlobView&, BlobBuilder&) {
+                           return UbusStatus::kPermissionDenied;
+                       }});
+    env.odhcpd = UbusObject::add(*env.server, "dhcp", std::move(methods)).value_or(nullptr);
+    REQUIRE(env.odhcpd != nullptr);
+    env.start();
+    test::runFor(milliseconds{200});
+    CHECK(env.source.status().message ==
+          "cannot read " + env.dir.file("dhcp.leases") + ". odhcpd refused the question");
+    env.finish();
+}
+
+TEST_CASE("the message about the option comes first", "[dhcp]") {
+    Env env;
+    std::vector<UbusObject::Method> methods;
+    methods.push_back({"ipv6leases", [](const BlobView&, BlobBuilder&) {
+                           return UbusStatus::kPermissionDenied;
+                       }});
+    env.odhcpd = UbusObject::add(*env.server, "dhcp", std::move(methods)).value_or(nullptr);
+    REQUIRE(env.odhcpd != nullptr);
+    env.context.config = ModuleConfig{.options = {{"lease_file", {"/a", "/b"}}}};
+    env.start();
+    test::runFor(milliseconds{200});
+    const std::string message = env.source.status().message;
+    CHECK(message.starts_with("ignored options: lease_file"));
+    CHECK(message.ends_with("odhcpd refused the question"));
+    env.finish();
+}
+
 }  // namespace
 }  // namespace marmot

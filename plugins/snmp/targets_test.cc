@@ -10,6 +10,7 @@
 
 #include "core/address.h"
 #include "core/module.h"
+#include "core/options.h"
 
 namespace marmot::snmp {
 namespace {
@@ -66,15 +67,21 @@ TEST_CASE("a section without a valid address or a community is skipped", "[snmp_
          section("prefix", {{"address", {"192.0.2.0/24"}}, {"community", {"secret-3"}}}),
          section("nocommunity", {{"address", {"192.0.2.11"}}}),
          section("emptycommunity", {{"address", {"192.0.2.12"}}, {"community", {""}}}),
+         section("twoaddresses",
+                 {{"address", {"192.0.2.14", "192.0.2.15"}}, {"community", {"secret-5"}}}),
+         section("twocommunities",
+                 {{"address", {"192.0.2.16"}}, {"community", {"secret-6", "secret-7"}}}),
          section("good", {{"address", {"192.0.2.13"}}, {"community", {"secret-4"}}})});
     REQUIRE(targets.targets.size() == 1);
     CHECK(targets.targets[0].id == "good");
-    CHECK(targets.warnings.size() == 5);
+    CHECK(targets.warnings.size() == 7);
     CHECK(warned(targets, "'nohost'"));
     CHECK(warned(targets, "'byname'"));
     CHECK(warned(targets, "'prefix'"));
     CHECK(warned(targets, "'nocommunity'"));
     CHECK(warned(targets, "'emptycommunity'"));
+    CHECK(warned(targets, "'twoaddresses': option address must be given once, skipped"));
+    CHECK(warned(targets, "'twocommunities': option community must be given once, skipped"));
     // A warning never shows the community.
     CHECK_FALSE(warned(targets, "secret"));
 }
@@ -105,9 +112,10 @@ TEST_CASE("a bad port or interval skips the section with a warning", "[snmp_targ
     add("high", {{"port", {"65535"}}, {"interval_s", {"10"}}});
     const Targets targets = readTargets(sections);
     CHECK(targets.warnings.size() == 7);
-    CHECK(warned(targets, "'zero': port must be 1 to 65535, switch skipped"));
-    CHECK(warned(targets, "'slow': interval_s must be 10 to 120, switch skipped"));
-    CHECK(warned(targets, "'twice': port must be 1 to 65535, switch skipped"));
+    CHECK(warned(targets, "'zero': option port must be a number from 1 to 65535, switch skipped"));
+    CHECK(warned(targets,
+                 "'slow': option interval_s must be a number from 10 to 120, switch skipped"));
+    CHECK(warned(targets, "'twice': option port must be given once, switch skipped"));
     REQUIRE(targets.targets.size() == 2);
     CHECK(targets.targets[0].id == "low");
     CHECK(targets.targets[0].port == 1);

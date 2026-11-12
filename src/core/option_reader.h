@@ -7,6 +7,7 @@
 
 #include "core/clock.h"
 #include "core/module.h"
+#include "core/options.h"
 
 namespace marmot {
 
@@ -22,6 +23,9 @@ class OptionReader {
     /// Reads the flag @p name, which is 1, true, yes, on or enabled, or 0, false, no, off or
     /// disabled.
     bool flag(std::string_view name, bool fallback);
+
+    /// Reads the text option @p name, which may be empty.
+    std::string text(std::string_view name, std::string fallback);
 
     /// Reads the integer option @p name from @p minimum to @p maximum.
     uint64_t number(std::string_view name, uint64_t minimum, uint64_t maximum, uint64_t fallback);
@@ -40,9 +44,10 @@ class OptionReader {
     std::string message() const;
 
   private:
-    /// Returns the value of the option @p name, or nullptr if it is not set. An option with
-    /// several values is ignored.
-    const std::string* single(std::string_view name);
+    /// Returns the value of @p result, or std::nullopt if it is absent. An invalid option is
+    /// noted as ignored.
+    template <typename T>
+    std::optional<T> value(const OptionResult<T>& result, std::string_view name);
 
     /// Reads the integer option @p name, or returns std::nullopt if it is not set or ignored.
     std::optional<uint64_t> parse(std::string_view name, uint64_t minimum, uint64_t maximum);

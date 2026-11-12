@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "core/clock.h"
+#include "core/options.h"
 #include "modules/sinks/channel.h"
 #include "modules/sinks/notification.h"
 #include "modules/sinks/renderers.h"
@@ -67,8 +68,7 @@ bool hasScheme(std::string_view url, std::string_view scheme) {
 
 /// Returns the URL of @p options, empty if there is none.
 std::string urlOf(const ChannelOptions& options) {
-    const auto found = options.find("url");
-    return found == options.end() || found->second.empty() ? std::string() : found->second.front();
+    return text(options, "url").value_or(std::nullopt).value_or("");
 }
 
 /// Turns the end of a request into the end of a delivery.
@@ -126,12 +126,15 @@ std::string_view WebhookType::name() const {
 }
 
 std::expected<void, std::string> WebhookType::check(const ChannelOptions& options) const {
-    const auto found = options.find("url");
     // The message must not repeat the URL, which holds the token.
-    if (found == options.end() || found->second.size() != 1) {
-        return std::unexpected("option url must be set once");
+    const auto given = text(options, "url");
+    if (!given) {
+        return std::unexpected(given.error());
     }
-    const std::string_view url = found->second.front();
+    if (!*given) {
+        return std::unexpected("option url is required");
+    }
+    const std::string_view url = **given;
     const bool plain_allowed = kind_ == Kind::kWebhook || kind_ == Kind::kMattermost;
     if (!hasScheme(url, "https://") && !(plain_allowed && hasScheme(url, "http://"))) {
         return std::unexpected(

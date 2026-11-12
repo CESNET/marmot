@@ -13,6 +13,7 @@
 #include "core/alert_type.h"
 #include "core/clock.h"
 #include "core/core.h"
+#include "core/options.h"
 #include "core/series.h"
 #include "core/timer.h"
 
@@ -20,9 +21,6 @@ namespace marmot {
 
 class BlobBuilder;
 class Notifier;
-
-/// The options of a section by name. A plain option has one value, a list has several.
-using Options = std::map<std::string, std::vector<std::string>>;
 
 /// A section of the configuration that a module reads, such as an `snmp_target`.
 struct ConfigSection {

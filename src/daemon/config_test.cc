@@ -96,6 +96,24 @@ TEST_CASE("bad options are skipped and reported", "[config]") {
     CHECK(config.warnings.size() == 5);
 }
 
+TEST_CASE("a main option is read from a one-value list and refused with several", "[config]") {
+    const test::TempDir dir;
+    dir.write("marmot",
+              "config main 'main'\n"
+              "\tlist hold_min '20'\n"
+              "\tlist max_devices '300'\n"
+              "\tlist max_devices '400'\n"
+              "\tlist wan_interface 'wan6'\n"
+              "\tlist wan_interface 'wan7'\n");
+    const Config config = loadConfig(dir.path()).config;
+    CHECK(config.hold == minutes{20});
+    CHECK_FALSE(config.max_devices.has_value());
+    CHECK(config.wan_interface == Config{}.wan_interface);
+    CHECK(config.warnings.size() == 2);
+    CHECK(warned(config, "option max_devices must be given once, ignored"));
+    CHECK(warned(config, "option wan_interface must be given once, ignored"));
+}
+
 TEST_CASE("the size options stop where their value in bytes still fits", "[config]") {
     constexpr uint64_t kMaxKib = UINT64_MAX / 1024;
     const test::TempDir dir;

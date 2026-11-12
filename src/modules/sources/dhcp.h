@@ -75,8 +75,9 @@ std::vector<Dhcpv6Lease> parseIpv6Leases(const BlobView& reply, size_t max_lease
 /// counted as `read_failures` and shown as the message until it can be read again.
 ///
 /// The module option `lease_file` is the path of the lease file (`leasefile` of dnsmasq in UCI),
-/// /tmp/dhcp.leases by default, used as given. A reload with another path starts reading again as
-/// after the start, so the leases of the new file are not presence.
+/// /tmp/dhcp.leases by default, used as given. A value that is given several times is ignored.
+/// A reload with another path starts reading again as after the start, so the leases of the new
+/// file are not presence.
 ///
 /// Every minute it also asks odhcpd (`dhcp ipv6leases`) for the DHCPv6 leases. They are never
 /// presence, because the neighbour table gives that, they only add the lease history and the name
@@ -137,6 +138,7 @@ class DhcpSource final : public Module {
     bool ack_pending_ = false;                    ///< ack_timer_ is armed.
     std::unique_ptr<UbusSubscriber> subscriber_;  ///< Receives the notifications of dnsmasq.
     std::unique_ptr<UbusCall> call_;              ///< The open question to odhcpd, if any.
+    std::string option_message_;                  ///< Which options are ignored, if any.
     std::string odhcpd_message_;                  ///< What is wrong with odhcpd, if anything.
     bool first_read_ = true;  ///< No read succeeded since the start or the file changed.
     std::map<LeaseKey, int64_t> expiries_;  ///< The expiry of each lease, as in the file.

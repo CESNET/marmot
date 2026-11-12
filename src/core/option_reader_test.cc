@@ -43,6 +43,17 @@ TEST_CASE("a flag accepts the spellings of the main configuration", "[options]")
     CHECK(reader.message().empty());
 }
 
+TEST_CASE("a text option is read, and ignored when it is given several times", "[options]") {
+    const ModuleConfig config{.options = {{"one", {"a"}}, {"empty", {""}}, {"two", {"a", "b"}}}};
+    OptionReader reader(config);
+    CHECK(reader.text("one", "x") == "a");
+    CHECK(reader.text("empty", "x").empty());
+    CHECK(reader.text("absent", "x") == "x");
+    CHECK(reader.message().empty());
+    CHECK(reader.text("two", "x") == "x");
+    CHECK(reader.message() == "ignored options: two");
+}
+
 TEST_CASE("bad options give the default and are named", "[options]") {
     const ModuleConfig config{.options = {{"flag", {"maybe"}},
                                           {"low", {"0"}},

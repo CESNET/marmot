@@ -1,7 +1,6 @@
 #include "email/email_type.h"
 
 #include <algorithm>
-#include <charconv>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -12,13 +11,13 @@
 #include <optional>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <utility>
 #include <vector>
 
 #include "core/alert_manager.h"
 #include "core/alert_type.h"
 #include "core/clock.h"
+#include "core/options.h"
 #include "core/utf8.h"
 #include "email/address.h"
 #include "email/mime.h"
@@ -63,34 +62,24 @@ struct Settings {
     std::vector<std::string> to;  ///< The recipients.
 };
 
-/// Returns the only value of the option @p name, or why there is none. The message holds no
-/// value, which may be a secret.
-std::expected<std::string, std::string> onceOf(const ChannelOptions& options,
-                                               const std::string& name) {
-    const auto found = options.find(name);
-    if (found == options.end() || found->second.empty() || found->second.front().empty()) {
+/// Returns the only value of the option @p name, or why there is none. A value that is empty is
+/// none. The message holds no value, which may be a secret.
+std::expected<std::string, std::string> requiredText(const ChannelOptions& options,
+                                                     const std::string& name) {
+    const auto given = text(options, name);
+    if (!given) {
+        return std::unexpected(given.error());
+    }
+    if (!*given || (*given)->empty()) {
         return std::unexpected("option " + name + " is required");
     }
-    if (found->second.size() > 1) {
-        return std::unexpected("option " + name + " must be given once");
-    }
-    return found->second.front();
-}
-
-/// Reads the port of @p text, which is a number from 1 to 65535.
-std::optional<uint16_t> portOf(const std::string& text) {
-    unsigned int port = 0;
-    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), port);
-    if (error != std::errc() || end != text.data() + text.size() || port < 1 || port > UINT16_MAX) {
-        return std::nullopt;
-    }
-    return static_cast<uint16_t>(port);
+    return **given;
 }
 
 /// Reads and checks the options, or returns why they are wrong.
 std::expected<Settings, std::string> settingsOf(const ChannelOptions& options) {
     Settings settings;
-    const auto server = onceOf(options, "server");
+    const auto server = requiredText(options, "server");
     if (!server) {
         return std::unexpected(server.error());
     }
@@ -101,7 +90,7 @@ std::expected<Settings, std::string> settingsOf(const ChannelOptions& options) {
     // A security that is not there is the default, one that is empty is an error.
     std::string security = "starttls";
     if (options.contains("security")) {
-        const auto given = onceOf(options, "security");
+        const auto given = requiredText(options, "security");
         if (!given) {
             return std::unexpected(given.error());
         }
@@ -112,22 +101,18 @@ std::expected<Settings, std::string> settingsOf(const ChannelOptions& options) {
     }
     settings.implicit_tls = security == "tls";
     settings.port = settings.implicit_tls ? 465 : 587;
-    if (options.contains("port")) {
-        const auto given = onceOf(options, "port");
-        if (!given) {
-            return std::unexpected(given.error());
-        }
-        const auto port = portOf(*given);
-        if (!port) {
-            return std::unexpected("option port must be a number from 1 to 65535");
-        }
-        settings.port = *port;
+    const auto port = number(options, "port", 1, UINT16_MAX);
+    if (!port) {
+        return std::unexpected(port.error());
     }
-    const auto username = onceOf(options, "username");
+    if (*port) {
+        settings.port = static_cast<uint16_t>(**port);
+    }
+    const auto username = requiredText(options, "username");
     if (!username) {
         return std::unexpected(username.error());
     }
-    const auto password = onceOf(options, "password");
+    const auto password = requiredText(options, "password");
     if (!password) {
         return std::unexpected(password.error());
     }
@@ -139,7 +124,7 @@ std::expected<Settings, std::string> settingsOf(const ChannelOptions& options) {
     }
     settings.username = *username;
     settings.password = *password;
-    const auto from = onceOf(options, "from");
+    const auto from = requiredText(options, "from");
     if (!from) {
         return std::unexpected(from.error());
     }

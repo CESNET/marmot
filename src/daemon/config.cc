@@ -22,6 +22,7 @@
 #include "core/clock.h"
 #include "core/inventory_types.h"
 #include "core/module.h"
+#include "core/options.h"
 #include "core/tuning.h"
 #include "modules/sinks/notifier.h"
 #include "openwrt/file.h"
@@ -53,17 +54,6 @@ std::optional<uint64_t> parseUint(std::string_view text) {
     return value;
 }
 
-/// Parses the boolean spellings of UCI.
-std::optional<bool> parseBool(std::string_view text) {
-    if (text == "1" || text == "true" || text == "yes" || text == "on" || text == "enabled") {
-        return true;
-    }
-    if (text == "0" || text == "false" || text == "no" || text == "off" || text == "disabled") {
-        return false;
-    }
-    return std::nullopt;
-}
-
 /// Tells whether @p name is made of letters, digits and the characters in @p extra.
 bool isPlainName(std::string_view name, const char* extra) {
     return !name.empty() && std::ranges::all_of(name, [&](char c) {
@@ -88,62 +78,73 @@ std::expected<std::unique_ptr<UciPackage>, std::string> loadPackage(const std::s
     return UciPackage::load(confdir, name);
 }
 
+/// Returns the options of @p section.
+Options optionsOf(const UciSection& section) {
+    Options options;
+    for (const std::string_view name : section.optionNames()) {
+        const auto values = section.list(name);
+        options[std::string(name)] = std::vector<std::string>(values.begin(), values.end());
+    }
+    return options;
+}
+
+/// Returns the value of @p result. An invalid option is a warning that starts with @p prefix, and
+/// it counts as absent, so the default stays.
+template <typename T>
+std::optional<T> valueOf(const OptionResult<T>& result, Config& config,
+                         const std::string& prefix = "") {
+    if (!result) {
+        config.warnings.push_back(prefix + result.error() + ", ignored");
+        return std::nullopt;
+    }
+    return *result;
+}
+
 /// Reads a number option from @p minimum to @p maximum, into @p target.
-void readNumber(const UciSection& section, std::string_view option, uint64_t minimum,
-                uint64_t maximum, std::optional<uint64_t>& target, Config& config) {
-    const auto text = section.option(option);
-    if (!text) {
-        return;
+void readNumber(const Options& options, std::string_view name, uint64_t minimum, uint64_t maximum,
+                std::optional<uint64_t>& target, Config& config) {
+    if (const auto value = valueOf(number(options, name, minimum, maximum), config)) {
+        target = value;
     }
-    const auto value = parseUint(*text);
-    if (!value || *value < minimum || *value > maximum) {
-        const std::string range = maximum == kNoMaximum ? "of at least " + std::to_string(minimum)
-                                                        : "from " + std::to_string(minimum) +
-                                                              " to " + std::to_string(maximum);
-        config.warnings.emplace_back("option " + std::string(option) + " must be a number " +
-                                     range + ", ignored");
-        return;
-    }
-    target = value;
 }
 
 /// Reads a number option from @p minimum to @p maximum, into @p target, which keeps its default.
-void readNumber(const UciSection& section, std::string_view option, uint64_t minimum,
-                uint64_t maximum, size_t& target, Config& config) {
+void readNumber(const Options& options, std::string_view name, uint64_t minimum, uint64_t maximum,
+                size_t& target, Config& config) {
     std::optional<uint64_t> value;
-    readNumber(section, option, minimum, maximum, value, config);
+    readNumber(options, name, minimum, maximum, value, config);
     if (value) {
         target = static_cast<size_t>(*value);
     }
 }
 
 /// Reads a number option from @p minimum to @p maximum, in multiples of @p unit, into @p target.
-void readDuration(const UciSection& section, std::string_view option, uint64_t minimum,
-                  uint64_t maximum, Duration unit, Duration& target, Config& config) {
+void readDuration(const Options& options, std::string_view name, uint64_t minimum, uint64_t maximum,
+                  Duration unit, Duration& target, Config& config) {
     std::optional<uint64_t> count;
-    readNumber(section, option, minimum, maximum, count, config);
+    readNumber(options, name, minimum, maximum, count, config);
     if (count) {
         target = unit * static_cast<int64_t>(*count);
     }
 }
 
 /// Reads the advanced options of the `marmot` section.
-void readAdvanced(const UciSection& section, Config& config) {
+void readAdvanced(const Options& options, Config& config) {
     using std::chrono::hours;
     using std::chrono::minutes;
     using std::chrono::seconds;
-    readDuration(section, "offline_after_min", 2, 1440, minutes{1}, config.offline_after, config);
-    readDuration(section, "forget_after_days", 1, 3650, hours{24}, config.forget_after, config);
-    readDuration(section, "snapshot_interval_min", 15, 10080, minutes{1}, config.snapshot_interval,
+    readDuration(options, "offline_after_min", 2, 1440, minutes{1}, config.offline_after, config);
+    readDuration(options, "forget_after_days", 1, 3650, hours{24}, config.forget_after, config);
+    readDuration(options, "snapshot_interval_min", 15, 10080, minutes{1}, config.snapshot_interval,
                  config);
-    readDuration(section, "important_snapshot_interval_min", 1, 1440, minutes{1},
+    readDuration(options, "important_snapshot_interval_min", 1, 1440, minutes{1},
                  config.important_snapshot_interval, config);
-    readDuration(section, "flap_window_min", 0, 60, minutes{1}, config.flap_window, config);
-    readNumber(section, "max_alerts", 100, 10000, config.max_alerts, config);
-    readNumber(section, "max_annotations", 1, kNoMaximum, config.max_annotations, config);
-    readNumber(section, "max_ignore_rules", 1, AlertManager::kMaxIgnoreRules,
+    readDuration(options, "flap_window_min", 0, 60, minutes{1}, config.flap_window, config);
+    readNumber(options, "max_alerts", 100, 10000, config.max_alerts, config);
+    readNumber(options, "max_annotations", 1, kNoMaximum, config.max_annotations, config);
+    readNumber(options, "max_ignore_rules", 1, AlertManager::kMaxIgnoreRules,
                config.max_ignore_rules, config);
-    readDuration(section, "mount_wait_s", 0, 3600, seconds{1}, config.mount_wait, config);
+    readDuration(options, "mount_wait_s", 0, 3600, seconds{1}, config.mount_wait, config);
     if (config.important_snapshot_interval > config.snapshot_interval) {
         config.warnings.emplace_back(
             "option important_snapshot_interval_min is above the snapshot interval, lowered to it");
@@ -153,28 +154,30 @@ void readAdvanced(const UciSection& section, Config& config) {
 
 /// Reads the `marmot` section.
 void readMain(const UciSection& section, Config& config) {
-    if (const auto storage = section.option("storage")) {
+    const Options options = optionsOf(section);
+    if (const auto storage = valueOf(text(options, "storage"), config)) {
         if (!storage->empty() && storage->front() == '/') {
             config.storage = *storage;
         } else {
             config.warnings.emplace_back("option storage must be an absolute path, ignored");
         }
     }
-    if (!section.list("network").empty()) {
+    if (const auto found = options.find("network");
+        found != options.end() && !found->second.empty()) {
         config.networks.clear();
-        for (const std::string_view network : section.list("network")) {
+        for (const std::string& network : found->second) {
             if (network.size() > kMaxTextBytes) {
                 // Such a name never matches an interface, which the Inventory refuses.
                 config.warnings.emplace_back("network name longer than " +
                                              std::to_string(kMaxTextBytes) + " bytes ignored");
             } else if (isPlainName(network, "_.-")) {
-                config.networks.emplace_back(network);
+                config.networks.push_back(network);
             } else {
-                config.warnings.emplace_back("network name '" + std::string(network) + "' ignored");
+                config.warnings.emplace_back("network name '" + network + "' ignored");
             }
         }
     }
-    if (const auto wan = section.option("wan_interface")) {
+    if (const auto wan = valueOf(text(options, "wan_interface"), config)) {
         if (wan->size() > kMaxTextBytes) {
             config.warnings.emplace_back("option wan_interface longer than " +
                                          std::to_string(kMaxTextBytes) + " bytes, ignored");
@@ -184,11 +187,11 @@ void readMain(const UciSection& section, Config& config) {
             config.warnings.emplace_back("option wan_interface must be a network name, ignored");
         }
     }
-    readDuration(section, "hold_min", 1, 1440, std::chrono::minutes{1}, config.hold, config);
-    readNumber(section, "max_devices", 2, kNoMaximum, config.max_devices, config);
-    readNumber(section, "inventory_max_kib", 64, kMaxKib, config.inventory_max_kib, config);
-    readNumber(section, "alerts_max_kib", 64, kMaxKib, config.alerts_max_kib, config);
-    readAdvanced(section, config);
+    readDuration(options, "hold_min", 1, 1440, std::chrono::minutes{1}, config.hold, config);
+    readNumber(options, "max_devices", 2, kNoMaximum, config.max_devices, config);
+    readNumber(options, "inventory_max_kib", 64, kMaxKib, config.inventory_max_kib, config);
+    readNumber(options, "alerts_max_kib", 64, kMaxKib, config.alerts_max_kib, config);
+    readAdvanced(options, config);
 }
 
 /// Reads a `module` section, which has to be named, because the name is the module.
@@ -198,24 +201,12 @@ void readModule(const UciSection& section, Config& config) {
         config.warnings.emplace_back("a module section needs a name, an anonymous one is ignored");
         return;
     }
-    ModuleSetting module{.name = name, .enabled = true, .options = {}};
-    if (const auto enabled = section.option("enabled")) {
-        const auto value = parseBool(*enabled);
-        if (value) {
-            module.enabled = *value;
-        } else {
-            config.warnings.emplace_back("module " + name +
-                                         ": option enabled must be 0 or 1, ignored");
-        }
-    }
-    for (const std::string_view option : section.optionNames()) {
-        if (option != "enabled") {
-            const auto values = section.list(option);
-            module.options[std::string(option)] =
-                std::vector<std::string>(values.begin(), values.end());
-        }
-    }
-    config.modules.push_back(std::move(module));
+    Options options = optionsOf(section);
+    const bool enabled =
+        valueOf(flag(options, "enabled"), config, "module " + name + ": ").value_or(true);
+    options.erase("enabled");
+    config.modules.push_back(
+        ModuleSetting{.name = name, .enabled = enabled, .options = std::move(options)});
 }
 
 /// Reads a `notifier` section, which has to be named, because the name is the channel. Besides
@@ -229,25 +220,24 @@ void readNotifier(const UciSection& section, Config& config) {
     }
     const std::string name(section.name());
     const std::string prefix = "notifier " + name + ": ";
-    const std::string type(section.option("type").value_or(""));
-    if (type.empty()) {
+    Options options = optionsOf(section);
+    const auto type = text(options, "type");
+    if (!type) {
+        config.warnings.push_back(prefix + type.error() + ", ignored");
+        return;
+    }
+    if (!*type || (*type)->empty()) {
         config.warnings.push_back(prefix + "option type is required, ignored");
         return;
     }
-    ChannelConfig channel{.name = name,
-                          .type = type,
-                          .enabled = true,
-                          .min_severity = Severity::kInfo,
-                          .detail_level = DetailLevel::kFull,
-                          .options = {}};
-    if (const auto enabled = section.option("enabled")) {
-        if (const auto value = parseBool(*enabled)) {
-            channel.enabled = *value;
-        } else {
-            config.warnings.push_back(prefix + "option enabled must be 0 or 1, ignored");
-        }
-    }
-    if (const auto severity = section.option("min_severity")) {
+    ChannelConfig channel{
+        .name = name,
+        .type = **type,
+        .enabled = valueOf(flag(options, "enabled"), config, prefix).value_or(true),
+        .min_severity = Severity::kInfo,
+        .detail_level = DetailLevel::kFull,
+        .options = {}};
+    if (const auto severity = valueOf(text(options, "min_severity"), config, prefix)) {
         if (const auto value = severityFromName(*severity)) {
             channel.min_severity = *value;
         } else {
@@ -256,7 +246,7 @@ void readNotifier(const UciSection& section, Config& config) {
                                       "ignored");
         }
     }
-    if (const auto level = section.option("detail_level")) {
+    if (const auto level = valueOf(text(options, "detail_level"), config, prefix)) {
         if (*level == "full" || *level == "minimal") {
             channel.detail_level = *level == "full" ? DetailLevel::kFull : DetailLevel::kMinimal;
         } else {
@@ -264,14 +254,10 @@ void readNotifier(const UciSection& section, Config& config) {
                                       "option detail_level must be full or minimal, ignored");
         }
     }
-    for (const std::string_view option : section.optionNames()) {
-        if (option != "type" && option != "enabled" && option != "min_severity" &&
-            option != "detail_level") {
-            const auto values = section.list(option);
-            channel.options[std::string(option)] =
-                std::vector<std::string>(values.begin(), values.end());
-        }
+    for (const char* own : {"type", "enabled", "min_severity", "detail_level"}) {
+        options.erase(own);
     }
+    channel.options = std::move(options);
     config.notifiers.push_back(std::move(channel));
 }
 
@@ -283,12 +269,8 @@ void readForeign(const UciSection& section, Config& config) {
         config.warnings.emplace_back("an anonymous " + type + " section is ignored");
         return;
     }
-    ConfigSection kept{.name = std::string(section.name()), .options = {}};
-    for (const std::string_view option : section.optionNames()) {
-        const auto values = section.list(option);
-        kept.options[std::string(option)] = std::vector<std::string>(values.begin(), values.end());
-    }
-    config.sections[type].push_back(std::move(kept));
+    config.sections[type].push_back(
+        ConfigSection{.name = std::string(section.name()), .options = optionsOf(section)});
 }
 
 /// Reads the package `marmot`. Returns why it cannot be loaded, or an empty text.
@@ -331,11 +313,13 @@ void readFstab(const std::string& confdir, Config& config) {
         return;
     }
     for (const UciSection& section : (*package)->sections("mount")) {
-        const auto target = section.option("target");
-        const auto enabled = section.option("enabled").and_then(parseBool);
-        // A mount that is switched off is not mounted at boot, so it is not waited for.
+        const Options options = optionsOf(section);
+        // A mount that is switched off is not mounted at boot, so it is not waited for. A value
+        // that is not a flag counts as on.
+        const auto target = text(options, "target").value_or(std::nullopt);
+        const auto enabled = flag(options, "enabled").value_or(std::nullopt);
         if (target && !target->empty() && target->front() == '/' && enabled.value_or(true)) {
-            config.fstab_targets.emplace_back(*target);
+            config.fstab_targets.push_back(*target);
         }
     }
 }

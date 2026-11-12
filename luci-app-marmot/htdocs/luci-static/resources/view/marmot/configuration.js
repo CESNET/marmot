@@ -449,6 +449,10 @@ return view.extend({
         o.rmempty = false;
         o.modalonly = true;
         o.validate = function(section_id, value) {
+            // The list itself is validated too, with an empty value. Only an entry is checked.
+            if (value === '')
+                return true;
+
             const others = (this.formvalue(section_id) || []).filter(v => v !== value);
 
             if (others.length >= MAX_RECIPIENTS)

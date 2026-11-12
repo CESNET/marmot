@@ -41,16 +41,21 @@ bool enabledBy(const std::vector<ModuleSetting>& settings, std::string_view name
     return setting == nullptr || setting->enabled;
 }
 
-/// Returns the options of the module in the settings, none without a section, with the default
-/// hold @p hold, the WAN @p wan_interface and the UCI directory @p confdir.
-ModuleConfig configOf(const std::vector<ModuleSetting>& settings, std::string_view name,
-                      Duration hold, const std::string& wan_interface, const std::string& confdir) {
-    const ModuleSetting* setting = settingOf(settings, name);
-    return ModuleConfig{
-        .options = setting == nullptr ? decltype(ModuleConfig::options){} : setting->options,
-        .default_hold = hold,
-        .wan_interface = wan_interface,
-        .confdir = confdir};
+/// Returns the settings of @p module from @p config, its options (none without a section) and
+/// the sections of the types that it claims, with the UCI directory @p confdir.
+ModuleConfig configOf(const Config& config, const Module& module, const std::string& confdir) {
+    const ModuleSetting* setting = settingOf(config.modules, module.name());
+    ModuleConfig result{.options = setting == nullptr ? Options{} : setting->options,
+                        .sections = {},
+                        .default_hold = config.hold,
+                        .wan_interface = config.wan_interface,
+                        .confdir = confdir};
+    for (const std::string& type : module.sectionTypes()) {
+        if (const auto found = config.sections.find(type); found != config.sections.end()) {
+            result.sections[type] = found->second;
+        }
+    }
+    return result;
 }
 
 /// Returns the message about the plugin @p file, with the reason @p why.
@@ -162,12 +167,19 @@ std::set<AlertType> ModuleManager::alertTypes(const std::vector<ModuleSetting>& 
     return types;
 }
 
-void ModuleManager::apply(const std::vector<ModuleSetting>& settings, Duration hold,
-                          const std::string& wan_interface, const std::string& confdir) {
+std::set<std::string> ModuleManager::sectionTypes() const {
+    std::set<std::string> types;
     for (const auto& entry : entries_) {
-        const std::string name(entry->module->name());
-        entry->enabled = enabledBy(settings, name);
-        entry->context.config = configOf(settings, name, hold, wan_interface, confdir);
+        const std::vector<std::string> own = entry->module->sectionTypes();
+        types.insert(own.begin(), own.end());
+    }
+    return types;
+}
+
+void ModuleManager::apply(const Config& config, const std::string& confdir) {
+    for (const auto& entry : entries_) {
+        entry->enabled = enabledBy(config.modules, entry->module->name());
+        entry->context.config = configOf(config, *entry->module, confdir);
         if (!entry->enabled) {
             if (entry->running) {
                 entry->module->stop();

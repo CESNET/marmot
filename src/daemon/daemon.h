@@ -62,6 +62,8 @@ class Daemon {
     void fillStatus(BlobBuilder& out);
     /// Applies the settings of @p next that a reload can change.
     void applyConfig(Config& next);
+    /// Adds a warning to @p config for each section type that no loaded module claims.
+    void warnUnclaimed(Config& config) const;
     /// Ends the loop with a failure.
     void fail(const std::string& message);
 

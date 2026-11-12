@@ -820,6 +820,48 @@ TEST_CASE("the e-mail plugin adds its channel type, which the configuration then
 }
 #endif
 
+TEST_CASE("a section type that no module reads gives a warning at start and at a reload",
+          "[marmotd]") {
+    const auto bus = startBus();
+    const std::string unread = "section type bogus is not read by any module, ignored";
+    Marmotd daemon(*bus, std::string(kConfig) + "config bogus 'x'\n\toption secret 'pw-secret'\n");
+    REQUIRE(daemon.start());
+    const std::string started = daemon.call("status").toJson();
+    CHECK(countOf(started, unread) == 1);
+    CHECK(started.find("pw-secret") == std::string::npos);
+
+    daemon.write("conf/marmot", kConfig);
+    CHECK(daemon.call("reload").toJson().find("bogus") == std::string::npos);
+    CHECK(daemon.call("status").toJson().find("bogus") == std::string::npos);
+
+    daemon.write("conf/marmot", std::string(kConfig) + "config other 'y'\n");
+    CHECK(daemon.call("reload").toJson().find("section type other is not read") !=
+          std::string::npos);
+    CHECK(daemon.stop() == 0);
+}
+
+#ifdef MARMOT_SNMP_SO
+TEST_CASE("the section type of a module that is switched off is not reported as unread",
+          "[marmotd]") {
+    const auto bus = startBus();
+    const std::string target =
+        "config snmp_target 'sw1'\n\toption address '192.0.2.1'\n"
+        "\toption community 'public'\n";
+    const std::string off = "config module 'snmp'\n\toption enabled '0'\n";
+    Marmotd daemon(*bus, std::string(kConfig) + off + target);
+    std::filesystem::create_directories(daemon.file("plugins"));
+    std::filesystem::copy_file(MARMOT_SNMP_SO, daemon.file("plugins/snmp.so"));
+    REQUIRE(daemon.start());
+    REQUIRE(pollUntil(
+        [&] { return itemNamed(daemon.call("status").view(), "modules", "snmp").has_value(); }));
+    CHECK(daemon.call("status").toJson().find("section type snmp_target") == std::string::npos);
+
+    daemon.write("conf/marmot", std::string(kConfig) + target);
+    CHECK(daemon.call("reload").toJson().find("section type snmp_target") == std::string::npos);
+    CHECK(daemon.stop() == 0);
+}
+#endif
+
 TEST_CASE("marmotd refuses a bad command line and prints its usage", "[marmotd]") {
     const Output bad = run(std::string(kMarmotd) + " --bogus");
     CHECK(bad.status == 2);

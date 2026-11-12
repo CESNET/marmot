@@ -65,15 +65,16 @@ class ModuleManager {
     /// For the orphan cleanup at the start and the cleanup on a reload.
     std::set<AlertType> alertTypes(const std::vector<ModuleSetting>& settings) const;
 
-    /// Starts the modules that @p settings enable, hands the settings to the running ones and
+    /// Returns the section types that the loaded modules claim, enabled or not.
+    std::set<std::string> sectionTypes() const;
+
+    /// Starts the modules that @p config enables, hands the settings to the running ones and
     /// stops the ones that it disables.
     ///
-    /// The first call starts, later calls are the reload. Every module gets the default hold
-    /// @p hold, the WAN @p wan_interface and the UCI directory @p confdir in its ModuleConfig.
-    void apply(const std::vector<ModuleSetting>& settings,
-               Duration hold = ModuleConfig{}.default_hold,
-               const std::string& wan_interface = ModuleConfig{}.wan_interface,
-               const std::string& confdir = ModuleConfig{}.confdir);
+    /// The first call starts, later calls are the reload. Every module gets its options, the
+    /// sections of the types that it claims, the default hold, the WAN and the UCI directory
+    /// @p confdir in its ModuleConfig.
+    void apply(const Config& config, const std::string& confdir = ModuleConfig{}.confdir);
 
     /// Stops all running modules.
     void stop();

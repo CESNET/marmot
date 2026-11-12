@@ -69,28 +69,25 @@ struct Fake {
     std::unique_ptr<fake::TestAgent> agent;  ///< The socket.
     fake::FakeSwitch description;            ///< The MIB.
     std::string community = "test";          ///< The community of the section.
-    std::string extra;                       ///< More options of the section.
+    Options extra;                           ///< More options of the section.
 };
 
 /// The module on the Core of a scenario, with the real loop and the manual timers.
 struct Env {
     std::unique_ptr<Uloop> loop = Uloop::create().value();
     Scenario scenario;
-    test::TempDir conf;
     test::TempDir sys;
     SnmpModule module;
     Context context{.core = *scenario.core,
                     .timers = scenario.timers,
                     .clock = scenario.clock,
-                    .config = ModuleConfig{.options = {}, .confdir = conf.path()}};
+                    .config = ModuleConfig{}};
     std::deque<Fake> fakes;
     uint64_t expected_polls = 0;  ///< Polls that round() waited for so far.
     /// Whether round() lets the uptime of the switches grow by the time that it moves.
     bool auto_uptime = true;
 
-    explicit Env(const PollTimes& times = {}) : module(sys.path(), times) {
-        context.config.confdir = conf.path();
-    }
+    explicit Env(const PollTimes& times = {}) : module(sys.path(), times) {}
 
     Env(const Env&) = delete;
     Env& operator=(const Env&) = delete;
@@ -113,19 +110,26 @@ struct Env {
     /// Serves the description of @p item again.
     static void publish(Fake& item) { fake::serve(*item.agent, item.description); }
 
-    /// Writes the configuration with the module and a target for each switch that is not hidden.
-    void writeConfig(const std::vector<std::string>& ids) const {
-        std::string text = "config module 'snmp'\n\toption enabled '1'\n";
+    /// Sets the sections `snmp_target` of the configuration to @p sections.
+    void setSections(std::vector<ConfigSection> sections) {
+        context.config.sections["snmp_target"] = std::move(sections);
+    }
+
+    /// Sets the configuration to a target for each switch that is not hidden.
+    void writeConfig(const std::vector<std::string>& ids) {
+        std::vector<ConfigSection> sections;
         for (const Fake& item : fakes) {
             if (std::ranges::find(ids, item.id) == ids.end()) {
                 continue;
             }
-            text += "\nconfig snmp_target '" + item.id +
-                    "'\n\toption address '127.0.0.1'\n\toption port '" +
-                    std::to_string(item.agent->port) + "'\n\toption community '" + item.community +
-                    "'\n" + item.extra;
+            ConfigSection section{.name = item.id,
+                                  .options = {{"address", {"127.0.0.1"}},
+                                              {"port", {std::to_string(item.agent->port)}},
+                                              {"community", {item.community}}}};
+            section.options.insert(item.extra.begin(), item.extra.end());
+            sections.push_back(std::move(section));
         }
-        conf.write("marmot", text);
+        setSections(std::move(sections));
     }
 
     /// Starts the module on all the switches.
@@ -628,9 +632,8 @@ TEST_CASE("a target whose socket cannot be set up is retried and polled once it 
     Env env;
     Fake& sw = env.addFake("sw1");
     // A datagram socket cannot be connected to the broadcast address.
-    env.conf.write("marmot",
-                   "config snmp_target 'sw1'\n\toption address '255.255.255.255'\n"
-                   "\toption community 'test'\n");
+    env.setSections({ConfigSection{
+        .name = "sw1", .options = {{"address", {"255.255.255.255"}}, {"community", {"test"}}}}});
     REQUIRE(env.module.start(env.context).has_value());
     env.scenario.advance(milliseconds{1});
     CHECK(env.module.status().message.find("sw1: connect") != std::string::npos);
@@ -767,42 +770,44 @@ TEST_CASE("the status shows what is wrong with the configuration", "[snmp_module
     Env env;
     env.addFake("sw1");
     env.start();
-    env.conf.write("marmot",
-                   "config snmp_target\n\toption address '192.0.2.1'\n\toption community "
-                   "'secret'\n");
+    env.setSections({ConfigSection{
+        .name = "sw1",
+        .options = {{"address", {"switch.example.net"}}, {"community", {"secret"}}}}});
     env.module.reload(env.context.config);
     const ModuleStatus status = env.module.status();
-    CHECK(status.message.find("without a name") != std::string::npos);
+    CHECK(status.message.find("'sw1'") != std::string::npos);
     CHECK(status.message.find("secret") == std::string::npos);
     // sw1 is not in the configuration any more.
     CHECK_FALSE(env.inventory().switches().contains("sw1"));
     CHECK(env.counter("switches") == 0);
 }
 
-TEST_CASE("a configuration that cannot be read keeps the switches", "[snmp_module]") {
-    Env env;
-    env.addFake("sw1");
-    env.start();
-    env.round(milliseconds{1});
-    env.conf.write("marmot", "config snmp_target 'x'\n\toption address 'unterminated\n");
-    env.module.reload(env.context.config);
-    CHECK(env.module.status().message.find("cannot be read") != std::string::npos);
-    CHECK(env.counter("switches") == 1);
-    CHECK(env.inventory().switches().contains("sw1"));
-}
-
-TEST_CASE("a module without a configuration file starts and waits for one", "[snmp_module]") {
+TEST_CASE("a module without sections starts and waits for them", "[snmp_module]") {
     Env env;
     Fake& sw = env.addFake("sw1");
     REQUIRE(env.module.start(env.context).has_value());
     CHECK(env.module.status().state == ModuleState::kRunning);
-    CHECK(env.module.status().message.find("cannot be read") != std::string::npos);
+    CHECK(env.module.status().message.empty());
+    CHECK(env.counter("switches") == 0);
     env.writeConfig({"sw1"});
     env.module.reload(env.context.config);
     env.round(milliseconds{1});
     CHECK(env.module.status().message.empty());
     CHECK(env.port("sw1", "Gi1") != nullptr);
     CHECK(sw.agent->requests.size() > 1);
+}
+
+TEST_CASE("removing the last target removes the switch", "[snmp_module]") {
+    Env env;
+    env.addFake("sw1");
+    env.start();
+    env.round(milliseconds{1});
+    REQUIRE(env.inventory().switches().contains("sw1"));
+    env.context.config.sections.clear();
+    env.module.reload(env.context.config);
+    CHECK(env.inventory().switches().empty());
+    CHECK(env.port("sw1", "Gi1") == nullptr);
+    CHECK(env.counter("switches") == 0);
 }
 
 TEST_CASE("a target that is removed takes its ports and alert with it", "[snmp_module]") {
@@ -842,7 +847,7 @@ TEST_CASE("a new address starts the switch again, other changes keep its state",
 
     sw.agent->community = "other";
     sw.community = "other";
-    sw.extra = "\toption interval_s '30'\n";
+    sw.extra = {{"interval_s", {"30"}}};
     env.writeConfig({"sw1"});
     env.module.reload(env.context.config);
     CHECK(env.port("sw1", "Gi1") != nullptr);
@@ -853,9 +858,8 @@ TEST_CASE("a new address starts the switch again, other changes keep its state",
     env.round(seconds{30});
     CHECK(env.port("sw1", "Gi1")->counters.epoch == 1);
 
-    env.conf.write("marmot",
-                   "config snmp_target 'sw1'\n\toption address '127.0.0.2'\n\toption community "
-                   "'other'\n");
+    env.setSections({ConfigSection{
+        .name = "sw1", .options = {{"address", {"127.0.0.2"}}, {"community", {"other"}}}}});
     env.module.reload(env.context.config);
     CHECK(env.port("sw1", "Gi1") == nullptr);
     CHECK(env.module.seriesIds().empty());

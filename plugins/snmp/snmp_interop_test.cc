@@ -425,21 +425,20 @@ TEST_CASE("the module reports the port and attaches the known device only", "[sn
     const auto loop = Uloop::create().value();
     static_cast<void>(agent());
     test::Scenario scenario;
-    test::TempDir conf;
     test::TempDir sys;
-    conf.write("marmot", "config snmp_target 'sw1'\n\toption address '127.0.0.1'\n\toption port '" +
-                             std::to_string(agent().port()) + "'\n\toption community '" +
-                             kCommunity + "'\n");
     scenario.core->inventory.neighborSeen(test::mac(7), test::ip("192.168.1.50"), "br-lan");
     // The requests of the module may need a retry, so its timers and clock are real. The Core
     // keeps its own.
     UloopTimerFactory timers;
     const SystemClock clock;
     SnmpModule module(sys.path());
-    Context context{.core = *scenario.core,
-                    .timers = timers,
-                    .clock = clock,
-                    .config = ModuleConfig{.options = {}, .confdir = conf.path()}};
+    Context context{
+        .core = *scenario.core, .timers = timers, .clock = clock, .config = ModuleConfig{}};
+    context.config.sections["snmp_target"] = {
+        ConfigSection{.name = "sw1",
+                      .options = {{"address", {"127.0.0.1"}},
+                                  {"port", {std::to_string(agent().port())}},
+                                  {"community", {kCommunity}}}}};
     REQUIRE(module.start(context).has_value());
     const auto polled = [&module] {
         const auto counters = module.status().counters;

@@ -3,13 +3,12 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
-#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
-#include <vector>
 
 #include "core/clock.h"
+#include "core/module.h"
 #include "modules/sinks/notification.h"
 
 namespace marmot {
@@ -18,7 +17,7 @@ namespace marmot {
 ///
 /// They are what the section has besides `type`, `enabled`, `min_severity` and `detail_level`.
 /// Some of them are secrets.
-using ChannelOptions = std::map<std::string, std::vector<std::string>>;
+using ChannelOptions = Options;
 
 /// How a delivery ended.
 struct DeliveryResult {

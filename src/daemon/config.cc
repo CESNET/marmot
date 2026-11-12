@@ -21,6 +21,7 @@
 #include "core/alert_type.h"
 #include "core/clock.h"
 #include "core/inventory_types.h"
+#include "core/module.h"
 #include "core/tuning.h"
 #include "modules/sinks/notifier.h"
 #include "openwrt/file.h"
@@ -274,6 +275,22 @@ void readNotifier(const UciSection& section, Config& config) {
     config.notifiers.push_back(std::move(channel));
 }
 
+/// Keeps a section of another type for the modules that read it. It has to be named, because the
+/// name identifies it among those of its type.
+void readForeign(const UciSection& section, Config& config) {
+    const std::string type(section.type());
+    if (section.anonymous()) {
+        config.warnings.emplace_back("an anonymous " + type + " section is ignored");
+        return;
+    }
+    ConfigSection kept{.name = std::string(section.name()), .options = {}};
+    for (const std::string_view option : section.optionNames()) {
+        const auto values = section.list(option);
+        kept.options[std::string(option)] = std::vector<std::string>(values.begin(), values.end());
+    }
+    config.sections[type].push_back(std::move(kept));
+}
+
 /// Reads the package `marmot`. Returns why it cannot be loaded, or an empty text.
 std::string readMarmot(const std::string& confdir, Config& config) {
     const auto package = loadPackage(confdir, "marmot");
@@ -296,6 +313,8 @@ std::string readMarmot(const std::string& confdir, Config& config) {
             readModule(section, config);
         } else if (section.type() == "notifier") {
             readNotifier(section, config);
+        } else {
+            readForeign(section, config);
         }
     }
     return "";

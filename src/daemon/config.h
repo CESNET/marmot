@@ -21,12 +21,15 @@ namespace marmot {
 struct ModuleSetting {
     std::string name;     ///< The section name, which is the module name.
     bool enabled = true;  ///< Whether the module runs.
-    /// All other options by name. A plain option has one value, a list has several.
-    std::map<std::string, std::vector<std::string>> options;
+    Options options;      ///< All other options by name.
 };
 
 /// The configuration of marmotd, read from the UCI packages `marmot` (the section `config main
-/// 'main'`, the `module` sections and the `notifier` sections).
+/// 'main'`, the `module` sections and the `notifier` sections, and the sections of other types).
+///
+/// The `main` section is found by its type, so it may be anonymous, and the first one counts. A
+/// name is required where it identifies a module, a channel or a target, so an anonymous section
+/// of a type other than `main` is ignored with a warning.
 ///
 /// Every field has a default, so a missing or damaged file still gives a usable configuration.
 /// Whatever was ignored is reported in @c warnings, which the `status` call shows.
@@ -63,6 +66,10 @@ struct Config {
     /// The `notifier` sections, in file order. Their options are not checked here, the Notifier
     /// does that. They may hold credentials, which never leave the daemon.
     std::vector<ChannelConfig> notifiers;
+    /// The sections of every type but `main`, `module` and `notifier`, grouped by type and in file
+    /// order. The modules claim their types, see Module::sectionTypes(), and the daemon warns about
+    /// the types that nobody claims. They may hold credentials, which never leave the daemon.
+    std::map<std::string, std::vector<ConfigSection>> sections;
     std::vector<std::string> fstab_targets;  ///< Mount points from the `fstab` package.
     std::vector<std::string> warnings;       ///< What was ignored and why.
 };

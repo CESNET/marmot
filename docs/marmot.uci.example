@@ -146,9 +146,9 @@
 	#option enabled '1'
 
 # A managed switch that the module snmp polls with SNMPv2c. The name of the section is the id of
-# the switch: letters, digits and `_`, at most 64 bytes. A section without a name, a valid address
-# or a community is skipped, and so is one with a port or interval_s that is not valid. The status
-# of the module names them. Applies on reload.
+# the switch: letters, digits and `_`, at most 64 bytes. A section without a name is skipped with a
+# warning in the status. So is one without a valid address or a community, or with a port or
+# interval_s that is not valid, and the status of the module names those. Applies on reload.
 #config snmp_target 'switch1'
 	# The IPv4 or IPv6 address of the switch, required. A host name is not accepted.
 	#option address '192.0.2.10'

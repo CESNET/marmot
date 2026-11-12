@@ -8,6 +8,7 @@
 #include <iterator>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -185,13 +186,24 @@ void Daemon::onStorageReady() {
     }
     modules_.loadPlugins(options_.plugin_dir);
     persistence_.resolveOrphans(modules_.alertTypes(config_.modules));
-    modules_.apply(config_.modules, config_.hold, config_.wan_interface, options_.uci_confdir);
+    warnUnclaimed(config_);
+    modules_.apply(config_, options_.uci_confdir);
     // After the modules started, so that the types that plugins add are there. A reload during
     // the wait for the storage left the notifiers to this call, with the configuration of then.
     modules_started_ = true;
     std::ranges::move(notifier_.configure(config_.notifiers), std::back_inserter(config_.warnings));
 
     logInfo("started");
+}
+
+void Daemon::warnUnclaimed(Config& config) const {
+    const std::set<std::string> claimed = modules_.sectionTypes();
+    for (const auto& [type, sections] : config.sections) {
+        if (!claimed.contains(type)) {
+            config.warnings.push_back("section type " + type +
+                                      " is not read by any module, ignored");
+        }
+    }
 }
 
 void Daemon::fail(const std::string& message) {
@@ -231,8 +243,9 @@ void Daemon::applyConfig(Config& next) {
     persistence_.setBudgets(next.inventory_max_kib, next.alerts_max_kib);
     const PersistenceConfig settings = persistenceConfig(options_, next);
     persistence_.setIntervals(settings.snapshot_interval, settings.important_interval);
-    modules_.apply(next.modules, next.hold, next.wan_interface, options_.uci_confdir);
+    modules_.apply(next, options_.uci_confdir);
     if (modules_started_) {
+        warnUnclaimed(next);
         std::ranges::move(notifier_.configure(next.notifiers), std::back_inserter(next.warnings));
     }
     // Nothing can close the alerts of a module that is no longer enabled, so they are closed as

@@ -295,6 +295,45 @@ TEST_CASE("a second main section is ignored", "[config]") {
     CHECK(warned(config, "second main section"));
 }
 
+TEST_CASE("sections of other types are kept by type and in file order", "[config]") {
+    const test::TempDir dir;
+    dir.write("marmot",
+              "config main 'main'\n"
+              "config thing 'a'\n\toption x '1'\n\tlist y 'p'\n\tlist y 'q'\n"
+              "config module 'm'\n"
+              "config other 'o'\n"
+              "config thing 'b'\n"
+              "config notifier 'n'\n\toption type 'webhook'\n");
+    Config config = loadConfig(dir.path()).config;
+    CHECK(config.warnings.empty());
+    REQUIRE(config.sections.size() == 2);
+    const auto& things = config.sections["thing"];
+    REQUIRE(things.size() == 2);
+    CHECK(things[0].name == "a");
+    CHECK(things[0].options == Options{{"x", {"1"}}, {"y", {"p", "q"}}});
+    CHECK(things[1].name == "b");
+    CHECK(things[1].options.empty());
+    CHECK(config.sections["other"].size() == 1);
+}
+
+TEST_CASE("an anonymous section of another type is ignored with a warning", "[config]") {
+    const test::TempDir dir;
+    dir.write("marmot", "config thing\n\toption x '1'\nconfig thing 'named'\n");
+    Config config = loadConfig(dir.path()).config;
+    CHECK(warned(config, "an anonymous thing section is ignored"));
+    CHECK(config.warnings.size() == 1);
+    REQUIRE(config.sections.contains("thing"));
+    REQUIRE(config.sections["thing"].size() == 1);
+    CHECK(config.sections["thing"][0].name == "named");
+}
+
+TEST_CASE("the main section never counts as a section of another type", "[config]") {
+    const test::TempDir dir;
+    dir.write("marmot", "config main\nconfig main 'two'\nconfig module 'm'\n");
+    const Config config = loadConfig(dir.path()).config;
+    CHECK(config.sections.empty());
+}
+
 TEST_CASE("a syntax error is an error and the config holds the defaults", "[config]") {
     const test::TempDir dir;
     dir.write("marmot", "config main\n\toption storage '/mnt/x'\n\toption broken 'oops\n");

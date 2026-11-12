@@ -2,11 +2,11 @@
 
 #include <chrono>
 #include <cstdint>
-#include <expected>
 #include <string>
 #include <vector>
 
 #include "core/address.h"
+#include "core/module.h"
 
 namespace marmot::snmp {
 
@@ -37,14 +37,13 @@ struct Targets {
     std::vector<std::string> warnings;  ///< One line for each section or option that was refused.
 };
 
-/// Reads the sections `snmp_target` of the package `marmot` in @p confdir.
+/// Reads the sections `snmp_target` of the configuration, @p sections in file order.
 ///
 /// A section needs a name (at most kMaxTextBytes), a literal `address` and a `community`, else it
 /// is skipped with a warning. So is one with a `port` (1 to 65535) or `interval_s`
 /// (kMinIntervalSeconds to kMaxIntervalSeconds) that is there and not valid, because the switch
 /// would not be polled as meant. The warnings name the section and the option and never hold the
 /// community.
-/// @return The reason why the package cannot be read.
-std::expected<Targets, std::string> readTargets(const std::string& confdir);
+Targets readTargets(const std::vector<ConfigSection>& sections);
 
 }  // namespace marmot::snmp

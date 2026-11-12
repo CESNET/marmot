@@ -61,18 +61,13 @@ void append(std::string& message, const std::string& text) {
 
 std::expected<void, std::string> SnmpModule::start(Context& context) {
     context_ = &context;
-    confdir_ = context.config.confdir;
-    config_error_.clear();
     last_data_.reset();
     state_ = ModuleState::kRunning;
-    applyTargets();
+    applyTargets(context.config);
     return {};
 }
 
-void SnmpModule::reload(const ModuleConfig& config) {
-    confdir_ = config.confdir;
-    applyTargets();
-}
+void SnmpModule::reload(const ModuleConfig& config) { applyTargets(config); }
 
 void SnmpModule::retire(const Managed& managed) { retired_ += managed.poller->counters(); }
 
@@ -88,7 +83,7 @@ void SnmpModule::stop() {
 ModuleStatus SnmpModule::status() const {
     ModuleStatus status{.state = state_, .last_data = last_data_, .message = {}, .counters = {}};
     std::string unreachable;
-    std::string message = config_error_;
+    std::string message;
     for (const std::string& warning : warnings_) {
         append(message, warning);
     }
@@ -146,23 +141,20 @@ const Series* SnmpModule::series(std::string_view id) const {
     return direction == "rx" ? &port->second.rx : &port->second.tx;
 }
 
-void SnmpModule::applyTargets() {
-    const auto read = readTargets(confdir_);
-    if (!read) {
-        // The switches keep being polled with what they had.
-        config_error_ = "The configuration cannot be read: " + read.error();
-        return;
-    }
-    config_error_.clear();
-    warnings_ = read->warnings;
+void SnmpModule::applyTargets(const ModuleConfig& config) {
+    // A type without sections is an empty list, so the last switch goes like any removed one.
+    const auto sections = config.sections.find("snmp_target");
+    const Targets read = readTargets(
+        sections == config.sections.end() ? std::vector<ConfigSection>{} : sections->second);
+    warnings_ = read.warnings;
     std::set<std::string> wanted;
-    for (const Target& target : read->targets) {
+    for (const Target& target : read.targets) {
         wanted.insert(target.id);
     }
     // A switch that is gone, or has another address, starts from nothing.
     for (auto it = switches_.begin(); it != switches_.end();) {
-        const auto target = std::ranges::find(read->targets, it->first, &Target::id);
-        if (target != read->targets.end() && target->address == it->second.target.address) {
+        const auto target = std::ranges::find(read.targets, it->first, &Target::id);
+        if (target != read.targets.end() && target->address == it->second.target.address) {
             ++it;
             continue;
         }
@@ -172,7 +164,7 @@ void SnmpModule::applyTargets() {
         context_->core.inventory.switchRemoved(SwitchId{.id = id});
     }
     removeUnconfigured(wanted);
-    for (const Target& target : read->targets) {
+    for (const Target& target : read.targets) {
         const auto found = switches_.find(target.id);
         if (found == switches_.end()) {
             addSwitch(target);

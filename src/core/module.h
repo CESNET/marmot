@@ -21,15 +21,28 @@ namespace marmot {
 class BlobBuilder;
 class Notifier;
 
+/// The options of a section by name. A plain option has one value, a list has several.
+using Options = std::map<std::string, std::vector<std::string>>;
+
+/// A section of the configuration that a module reads, such as an `snmp_target`.
+struct ConfigSection {
+    std::string name;  ///< The section name, which identifies it among those of its type.
+    Options options;   ///< All its options.
+};
+
 /// The settings of a module from its `module` section of the configuration.
 struct ModuleConfig {
-    /// The options by name. A plain option has one value, a list has several.
-    std::map<std::string, std::vector<std::string>> options;
+    Options options;  ///< The options of the `module` section.
+    /// The sections of the types that the module claims in sectionTypes(), grouped by type and in
+    /// file order. A claimed type that has no section is absent.
+    // NOLINTNEXTLINE(readability-redundant-member-init): for -Wmissing-field-initializers.
+    std::map<std::string, std::vector<ConfigSection>> sections = {};
     /// How long an analyzer lets a condition hold or clear unless an option says otherwise.
     Duration default_hold = std::chrono::minutes{15};
     /// The logical network that is the WAN, the option `wan_interface` of the configuration.
     std::string wan_interface = "wan";
-    /// The directory of the UCI packages, for a module that reads or writes another package.
+    /// The directory of the UCI packages, for a module that reads or writes another package than
+    /// `marmot`, which the daemon reads once.
     std::string confdir = "/etc/config";
 };
 
@@ -89,6 +102,12 @@ class Module {
 
     /// Returns the current status.
     virtual ModuleStatus status() const = 0;
+
+    /// Returns the types of the configuration sections that the module reads, none by default.
+    ///
+    /// A fixed declaration. It is called before start() and for a module that is switched off,
+    /// so that the types of such a module are not reported as unread.
+    virtual std::vector<std::string> sectionTypes() const { return {}; }
 
     /// Returns the alert types that the module raises, so that alerts of other types can be
     /// told apart as orphans of a module that is gone.

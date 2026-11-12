@@ -26,8 +26,9 @@ namespace marmot::snmp {
 
 /// Polls managed switches with SNMPv2c and tells the Inventory what they report.
 ///
-/// The switches are the sections `snmp_target` of the package `marmot` (see readTargets()), read
-/// at start and on reload. For each there is a Poller. The module reports every finished poll:
+/// The switches are the sections `snmp_target` of the configuration (see readTargets()), which
+/// the daemon hands over at start and on reload. For each there is a Poller. The module reports
+/// every finished poll:
 ///
 ///  - The switch with the name it reports (the name stays while a poll does not give one), and
 ///    each Ethernet port with its link state, counters and LLDP neighbor.
@@ -87,6 +88,9 @@ class SnmpModule final : public Module {
     /// Returns the state, the last poll that worked, what is wrong and the counters.
     ModuleStatus status() const override;
 
+    /// Returns the section type of the switches, `snmp_target`.
+    std::vector<std::string> sectionTypes() const override { return {"snmp_target"}; }
+
     /// Returns the alert type of an unreachable switch, the only one that the module raises.
     std::vector<AlertType> alertTypes() const override { return {AlertType::kSwitchUnreachable}; }
 
@@ -128,8 +132,8 @@ class SnmpModule final : public Module {
     /// Adds the counters of the poller of @p managed to those of the pollers that are gone.
     void retire(const Managed& managed);
 
-    /// Reads the configuration and starts, changes and stops the pollers to match.
-    void applyTargets();
+    /// Reads the sections of @p config and starts, changes and stops the pollers to match.
+    void applyTargets(const ModuleConfig& config);
 
     /// Removes from the Inventory the switches that it or an open alert knows, but not @p wanted.
     void removeUnconfigured(const std::set<std::string>& wanted);
@@ -165,10 +169,8 @@ class SnmpModule final : public Module {
     std::string sysfs_;                          ///< Holds `class/net`.
     PollTimes times_;                            ///< The times of the pollers.
     Context* context_ = nullptr;                 ///< Set between start() and stop().
-    std::string confdir_;                        ///< Where the configuration is.
     std::map<std::string, Managed> switches_;    ///< The polled switches by id.
     std::vector<std::string> warnings_;          ///< What is wrong with the configuration.
-    std::string config_error_;                   ///< Why the configuration could not be read.
     ClientCounters retired_;                     ///< The counters of the pollers that are gone.
     uint64_t polls_ = 0;                         ///< Polls that worked.
     uint64_t poll_failures_ = 0;                 ///< Polls that ended in another way.

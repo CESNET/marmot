@@ -66,13 +66,16 @@ class RecordingModule final : public Module {
 
     std::vector<AlertType> alertTypes() const override { return types_; }
 
-    int starts = 0;                ///< Calls of start().
-    int reloads = 0;               ///< Calls of reload().
-    int stops = 0;                 ///< Calls of stop().
-    bool running = false;          ///< Between a successful start() and stop().
-    bool fail_start = false;       ///< Makes start() fail.
-    ModuleConfig config;           ///< The settings of the last start() or reload().
-    Notifier* notifier = nullptr;  ///< The notifier of the last start().
+    std::vector<std::string> sectionTypes() const override { return section_types; }
+
+    std::vector<std::string> section_types;  ///< What sectionTypes() returns.
+    int starts = 0;                          ///< Calls of start().
+    int reloads = 0;                         ///< Calls of reload().
+    int stops = 0;                           ///< Calls of stop().
+    bool running = false;                    ///< Between a successful start() and stop().
+    bool fail_start = false;                 ///< Makes start() fail.
+    ModuleConfig config;                     ///< The settings of the last start() or reload().
+    Notifier* notifier = nullptr;            ///< The notifier of the last start().
 
   private:
     std::string name_;              ///< The module name.
@@ -101,6 +104,13 @@ struct Fixture {
     RecordingModule* beta = nullptr;   ///< Owned by the manager.
 };
 
+/// Returns a configuration with the `module` sections @p modules.
+Config configWith(std::vector<ModuleSetting> modules) {
+    Config config;
+    config.modules = std::move(modules);
+    return config;
+}
+
 /// Returns a setting for the module @p name.
 ModuleSetting setting(const std::string& name, bool enabled) {
     return ModuleSetting{.name = name, .enabled = enabled, .options = {}};
@@ -118,7 +128,9 @@ TEST_CASE("the default hold reaches the modules at the start and at a reload", "
     Fixture f;
     f.manager.apply({});
     CHECK(f.alpha->config.default_hold == std::chrono::minutes{15});
-    f.manager.apply({}, std::chrono::minutes{40});
+    Config config;
+    config.hold = std::chrono::minutes{40};
+    f.manager.apply(config);
     CHECK(f.alpha->reloads == 1);
     CHECK(f.alpha->config.default_hold == std::chrono::minutes{40});
 }
@@ -127,7 +139,9 @@ TEST_CASE("the WAN interface reaches the modules at the start and at a reload", 
     Fixture f;
     f.manager.apply({});
     CHECK(f.alpha->config.wan_interface == "wan");
-    f.manager.apply({}, std::chrono::minutes{15}, "wan2");
+    Config config;
+    config.wan_interface = "wan2";
+    f.manager.apply(config);
     CHECK(f.alpha->config.wan_interface == "wan2");
 }
 
@@ -150,15 +164,55 @@ TEST_CASE("the UCI directory reaches the modules", "[modules]") {
     Fixture f;
     f.manager.apply({});
     CHECK(f.alpha->config.confdir == "/etc/config");
-    f.manager.apply({}, std::chrono::minutes{15}, "wan", "/tmp/conf");
+    f.manager.apply({}, "/tmp/conf");
     CHECK(f.alpha->config.confdir == "/tmp/conf");
+}
+
+/// Returns a configuration with a section of each type in @p types, named after the type.
+Config configWithSections(const std::vector<std::string>& types) {
+    Config config;
+    for (const std::string& type : types) {
+        config.sections[type].push_back(ConfigSection{.name = type + "1", .options = {}});
+    }
+    return config;
+}
+
+TEST_CASE("a module gets only the sections of the types that it claims", "[modules]") {
+    Fixture f;
+    f.alpha->section_types = {"target"};
+    Config config = configWithSections({"target", "other"});
+    config.sections["target"].push_back(ConfigSection{.name = "second", .options = {{"a", {"1"}}}});
+    f.manager.apply(config);
+    REQUIRE(f.alpha->config.sections.size() == 1);
+    const auto& targets = f.alpha->config.sections["target"];
+    REQUIRE(targets.size() == 2);
+    CHECK(targets[0].name == "target1");
+    CHECK(targets[1].name == "second");
+    CHECK(targets[1].options == Options{{"a", {"1"}}});
+    CHECK(f.beta->config.sections.empty());
+
+    f.manager.apply(configWithSections({"other"}));
+    CHECK(f.alpha->reloads == 1);
+    CHECK(f.alpha->config.sections.empty());
+    f.manager.apply(configWithSections({"target"}));
+    CHECK(f.alpha->config.sections["target"].size() == 1);
+}
+
+TEST_CASE("the claimed section types are those of every module, enabled or not", "[modules]") {
+    Fixture f;
+    CHECK(f.manager.sectionTypes().empty());
+    f.alpha->section_types = {"target"};
+    f.beta->section_types = {"target", "rule"};
+    CHECK(f.manager.sectionTypes() == std::set<std::string>{"target", "rule"});
+    f.manager.apply(configWith({setting("beta", false)}));
+    CHECK(f.manager.sectionTypes() == std::set<std::string>{"target", "rule"});
 }
 
 TEST_CASE("a section disables a module and hands its options to the others", "[modules]") {
     Fixture f;
     ModuleSetting alpha = setting("alpha", true);
     alpha.options["interval"] = {"30"};
-    f.manager.apply({alpha, setting("beta", false)});
+    f.manager.apply(configWith({alpha, setting("beta", false)}));
     CHECK(f.alpha->running);
     CHECK_FALSE(f.beta->running);
     CHECK(f.beta->starts == 0);
@@ -167,17 +221,17 @@ TEST_CASE("a section disables a module and hands its options to the others", "[m
 
 TEST_CASE("a reload applies new options and starts and stops modules", "[modules]") {
     Fixture f;
-    f.manager.apply({setting("beta", false)});
+    f.manager.apply(configWith({setting("beta", false)}));
     ModuleSetting alpha = setting("alpha", true);
     alpha.options["interval"] = {"60"};
-    f.manager.apply({alpha, setting("beta", true)});
+    f.manager.apply(configWith({alpha, setting("beta", true)}));
     CHECK(f.alpha->reloads == 1);
     CHECK(f.alpha->starts == 1);
     CHECK(f.alpha->config.options.size() == 1);
     CHECK(f.beta->running);
     CHECK(f.beta->starts == 1);
 
-    f.manager.apply({setting("alpha", false)});
+    f.manager.apply(configWith({setting("alpha", false)}));
     CHECK_FALSE(f.alpha->running);
     CHECK(f.alpha->stops == 1);
     CHECK(f.beta->reloads == 1);
@@ -186,7 +240,7 @@ TEST_CASE("a reload applies new options and starts and stops modules", "[modules
 TEST_CASE("a module that was switched off starts again when it is switched on", "[modules]") {
     Fixture f;
     f.manager.apply({});
-    f.manager.apply({setting("alpha", false)});
+    f.manager.apply(configWith({setting("alpha", false)}));
     f.manager.apply({});
     CHECK(f.alpha->running);
     CHECK(f.alpha->starts == 2);
@@ -212,7 +266,7 @@ TEST_CASE("a module that fails to start is reported and tried again at the next 
 
 TEST_CASE("stop stops the running modules", "[modules]") {
     Fixture f;
-    f.manager.apply({setting("beta", false)});
+    f.manager.apply(configWith({setting("beta", false)}));
     f.manager.stop();
     CHECK_FALSE(f.alpha->running);
     CHECK(f.alpha->stops == 1);
@@ -221,7 +275,7 @@ TEST_CASE("stop stops the running modules", "[modules]") {
 
 TEST_CASE("the status lists the modules with what they report", "[modules]") {
     Fixture f;
-    f.manager.apply({setting("beta", false)});
+    f.manager.apply(configWith({setting("beta", false)}));
     const ManagerStatus status = f.manager.status();
     REQUIRE(status.modules.size() == 2);
     CHECK(status.modules[0].name == "alpha");
@@ -235,7 +289,7 @@ TEST_CASE("the status lists the modules with what they report", "[modules]") {
 TEST_CASE("running finds a module only while it runs", "[modules]") {
     Fixture f;
     CHECK(f.manager.running("alpha") == nullptr);
-    f.manager.apply({setting("beta", false)});
+    f.manager.apply(configWith({setting("beta", false)}));
     CHECK(f.manager.running("alpha") == f.alpha);
     CHECK(f.manager.running("beta") == nullptr);
     CHECK(f.manager.running("gamma") == nullptr);
@@ -246,7 +300,7 @@ TEST_CASE("running finds a module only while it runs", "[modules]") {
 TEST_CASE("runningModules lists the modules that run", "[modules]") {
     Fixture f;
     CHECK(f.manager.runningModules().empty());
-    f.manager.apply({setting("beta", false)});
+    f.manager.apply(configWith({setting("beta", false)}));
     CHECK(f.manager.runningModules() == std::vector<const Module*>{f.alpha});
 }
 
@@ -268,7 +322,7 @@ TEST_CASE("a module name that is registered twice is refused and reported", "[mo
 
 TEST_CASE("a settings entry for a module that is not there is ignored", "[modules]") {
     Fixture f;
-    f.manager.apply({setting("gamma", true)});
+    f.manager.apply(configWith({setting("gamma", true)}));
     CHECK(f.manager.status().modules.size() == 2);
 }
 

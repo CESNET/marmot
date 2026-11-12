@@ -3,10 +3,12 @@
 #include <sys/stat.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <charconv>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <memory>
 #include <optional>
 #include <string>
@@ -69,25 +71,20 @@ bool isPlainName(std::string_view name, const char* extra) {
     });
 }
 
-/// Tells whether the file @p path exists.
-bool exists(const std::string& path) {
+/// Loads a package. A package that is not there (only ENOENT counts) gives null, any other
+/// failure gives the reason.
+std::expected<std::unique_ptr<UciPackage>, std::string> loadPackage(const std::string& confdir,
+                                                                    const std::string& name) {
+    const std::string path = confdir + "/" + name;
     struct stat info{};
-    return stat(path.c_str(), &info) == 0;
-}
-
-/// Loads a package, or returns null and adds a warning if it is damaged. A package that is not
-/// there gives null without a warning.
-std::unique_ptr<UciPackage> loadPackage(const std::string& confdir, const std::string& name,
-                                        Config& config) {
-    if (!exists(confdir + "/" + name)) {
-        return nullptr;
+    if (stat(path.c_str(), &info) != 0) {
+        if (errno == ENOENT) {
+            return nullptr;
+        }
+        return std::unexpected("cannot read " + path + ": " +
+                               std::error_code(errno, std::generic_category()).message());
     }
-    auto package = UciPackage::load(confdir, name);
-    if (!package) {
-        config.warnings.emplace_back(package.error() + ", the defaults are used");
-        return nullptr;
-    }
-    return std::move(*package);
+    return UciPackage::load(confdir, name);
 }
 
 /// Reads a number option from @p minimum to @p maximum, into @p target.
@@ -277,14 +274,17 @@ void readNotifier(const UciSection& section, Config& config) {
     config.notifiers.push_back(std::move(channel));
 }
 
-/// Reads the package `marmot`.
-void readMarmot(const std::string& confdir, Config& config) {
-    const auto package = loadPackage(confdir, "marmot", config);
+/// Reads the package `marmot`. Returns why it cannot be loaded, or an empty text.
+std::string readMarmot(const std::string& confdir, Config& config) {
+    const auto package = loadPackage(confdir, "marmot");
     if (!package) {
-        return;
+        return package.error();
+    }
+    if (!*package) {
+        return "";
     }
     bool main_seen = false;
-    for (const UciSection& section : package->sections()) {
+    for (const UciSection& section : (*package)->sections()) {
         if (section.type() == "main") {
             if (main_seen) {
                 config.warnings.emplace_back("a second main section ignored");
@@ -298,15 +298,20 @@ void readMarmot(const std::string& confdir, Config& config) {
             readNotifier(section, config);
         }
     }
+    return "";
 }
 
 /// Reads the mount points that the system mounts at boot.
 void readFstab(const std::string& confdir, Config& config) {
-    const auto package = loadPackage(confdir, "fstab", config);
+    const auto package = loadPackage(confdir, "fstab");
     if (!package) {
+        config.warnings.emplace_back(package.error() + ", the defaults are used");
         return;
     }
-    for (const UciSection& section : package->sections("mount")) {
+    if (!*package) {
+        return;
+    }
+    for (const UciSection& section : (*package)->sections("mount")) {
         const auto target = section.option("target");
         const auto enabled = section.option("enabled").and_then(parseBool);
         // A mount that is switched off is not mounted at boot, so it is not waited for.
@@ -344,11 +349,11 @@ std::optional<uint64_t> readKilobytes(const std::string& path, std::string_view 
 
 }  // namespace
 
-Config loadConfig(const std::string& confdir) {
-    Config config;
-    readMarmot(confdir, config);
-    readFstab(confdir, config);
-    return config;
+LoadedConfig loadConfig(const std::string& confdir) {
+    LoadedConfig loaded;
+    loaded.error = readMarmot(confdir, loaded.config);
+    readFstab(confdir, loaded.config);
+    return loaded;
 }
 
 std::optional<uint64_t> readMemTotalBytes(const std::string& path) {

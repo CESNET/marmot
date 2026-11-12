@@ -331,6 +331,107 @@ TEST_CASE("a reload warns about an option that needs a restart and rejects a bad
     CHECK(reloaded.find("offline_after_min must be a number from 2 to 1440") != std::string::npos);
 }
 
+/// Counts the non-overlapping occurrences of @p part in @p text.
+size_t countOf(const std::string& text, const std::string& part) {
+    size_t count = 0;
+    for (size_t at = text.find(part); at != std::string::npos; at = text.find(part, at + 1)) {
+        ++count;
+    }
+    return count;
+}
+
+/// A configuration that cannot be loaded.
+constexpr const char* kBroken = "config main 'main'\n\toption broken 'oops\n";
+constexpr const char* kKept = "the running configuration is kept";
+
+/// Tells whether the module @p name is enabled in the status, false if it is not listed.
+bool moduleEnabled(const Marmotd& daemon, const std::string& name) {
+    for (const BlobView& item : test::itemsAt(daemon.call("status").view(), {"modules"})) {
+        if (stringAt(item, {"name"}) == name) {
+            return test::flagAt(item, {"enabled"});
+        }
+    }
+    return false;
+}
+
+TEST_CASE("a reload of a damaged file keeps the running configuration", "[marmotd]") {
+    const auto bus = startBus();
+    const std::string running = std::string(kConfig) +
+                                "\toption hold_min '0'\n"
+                                "config module 'resource_rules'\n\toption enabled '0'\n"
+                                "config notifier 'chat'\n\toption type 'discord'\n"
+                                "\toption url 'https://127.0.0.1:1/secret-token'\n";
+    Marmotd daemon(*bus, running);
+    REQUIRE(daemon.start());
+    REQUIRE_FALSE(moduleEnabled(daemon, "resource_rules"));
+    REQUIRE(test::itemsAt(daemon.call("status").view(), {"channels"}).size() == 1);
+
+    daemon.write("conf/marmot", kBroken);
+    const BlobBuilder reloaded = daemon.call("reload");
+    CHECK_FALSE(test::flagAt(reloaded.view(), {"ok"}));
+    CHECK(test::itemsAt(reloaded.view(), {"warnings"}).size() == 1);
+    CHECK(reloaded.toJson().find(kKept) != std::string::npos);
+    const BlobBuilder status = daemon.call("status");
+    const auto warnings = test::itemsAt(status.view(), {"warnings"});
+    REQUIRE_FALSE(warnings.empty());
+    CHECK(stringAt(warnings[0], {}).find(kKept) != std::string::npos);
+    CHECK_FALSE(moduleEnabled(daemon, "resource_rules"));
+    CHECK(test::itemsAt(status.view(), {"channels"}).size() == 1);
+
+    // Again: the warning does not pile up, and those of the running configuration stay.
+    CHECK_FALSE(test::flagAt(daemon.call("reload").view(), {"ok"}));
+    const std::string again = daemon.call("status").toJson();
+    CHECK(countOf(again, kKept) == 1);
+    CHECK(again.find("hold_min") != std::string::npos);
+
+    daemon.write("conf/marmot", std::string(kConfig) + "\toption max_devices '200'\n");
+    CHECK(test::flagAt(daemon.call("reload").view(), {"ok"}));
+    const BlobBuilder fixed = daemon.call("status");
+    CHECK(fixed.toJson().find(kKept) == std::string::npos);
+    CHECK(numberAt(fixed.view(), {"counters", "device_limit"}) == 200);
+}
+
+TEST_CASE("a deleted configuration gives the defaults on a reload", "[marmotd]") {
+    const auto bus = startBus();
+    Marmotd daemon(*bus, std::string(kConfig) + "\toption max_devices '200'\n");
+    REQUIRE(daemon.start());
+    REQUIRE(numberAt(daemon.call("status").view(), {"counters", "device_limit"}) == 200);
+    REQUIRE(unlink(daemon.file("conf/marmot").c_str()) == 0);
+    CHECK(test::flagAt(daemon.call("reload").view(), {"ok"}));
+    CHECK(numberAt(daemon.call("status").view(), {"counters", "device_limit"}) != 200);
+}
+
+TEST_CASE("a damaged configuration at the start gives the defaults and a warning", "[marmotd]") {
+    const auto bus = startBus();
+    Marmotd daemon(*bus, kBroken);
+    // The mount points of the fstab are kept, so the daemon still waits for the storage.
+    daemon.write("conf/fstab", "config mount\n\toption target '" + daemon.stateDir() + "'\n");
+    REQUIRE(daemon.start());
+    const BlobBuilder status = daemon.call("status");
+    CHECK(stringAt(status.view(), {"storage", "state"}) == "waiting");
+    CHECK(status.toJson().find("the defaults are used") != std::string::npos);
+    CHECK(daemon.stop() == 0);
+}
+
+TEST_CASE("a failed reload during the wait for the storage keeps the accepted configuration",
+          "[marmotd]") {
+    const auto bus = startBus();
+    Marmotd daemon(*bus, std::string(kConfig) +
+                             "\toption mount_wait_s '1'\n"
+                             "config notifier 'chat'\n\toption type 'discord'\n"
+                             "\toption url 'https://127.0.0.1:1/secret-token'\n");
+    daemon.write("conf/fstab", "config mount\n\toption target '" + daemon.stateDir() + "'\n");
+    REQUIRE(daemon.start());
+    REQUIRE(stringAt(daemon.call("status").view(), {"storage", "state"}) == "waiting");
+    daemon.write("conf/marmot", kBroken);
+    CHECK_FALSE(test::flagAt(daemon.call("reload").view(), {"ok"}));
+    // The wait ends and the start configures the channel of the configuration that was running.
+    CHECK(pollUntil(
+        [&] { return test::itemsAt(daemon.call("status").view(), {"channels"}).size() == 1; }));
+    CHECK(daemon.call("status").toJson().find(kKept) != std::string::npos);
+    CHECK(daemon.stop() == 0);
+}
+
 /// The configuration with a Discord channel whose webhook points at a port where nobody listens,
 /// so that its test message fails.
 std::string channelConfig() {

@@ -56,8 +56,8 @@ class Daemon {
     void begin();
     /// The storage is decided and loaded: cleans up and starts the modules.
     void onStorageReady();
-    /// Reads the configuration again and applies it. Returns what it ignored.
-    std::vector<std::string> reload();
+    /// Reads the configuration again and applies it. One that cannot be loaded is not applied.
+    ReloadResult reload();
     /// Fills the reply of the `status` call.
     void fillStatus(BlobBuilder& out);
     /// Applies the settings of @p next that a reload can change.
@@ -65,8 +65,11 @@ class Daemon {
     /// Ends the loop with a failure.
     void fail(const std::string& message);
 
-    DaemonOptions options_;     ///< The command line.
-    Config config_;             ///< The configuration in use.
+    DaemonOptions options_;  ///< The command line.
+    Config config_;          ///< The configuration in use.
+    /// Why the last reload was rejected, empty after one that was accepted. Apart from config_,
+    /// so that repeated failures do not add up in its warnings.
+    std::string load_error_;
     Limits limits_;             ///< The effective limits of the inventory.
     SystemClock clock_;         ///< Time.
     UloopTimerFactory timers_;  ///< The timers of everything below.

@@ -67,12 +67,22 @@ struct Config {
     std::vector<std::string> warnings;       ///< What was ignored and why.
 };
 
+/// The result of loadConfig().
+struct LoadedConfig {
+    /// What was read. When @ref error is set, the defaults and the mount points of `fstab`, which
+    /// is read on its own so that the wait for the storage still knows what to wait for.
+    Config config;
+    /// Why the package `marmot` cannot be loaded, empty when it can. Has no option values.
+    std::string error;
+};
+
 /// Reads the configuration from the UCI directory @p confdir.
 ///
-/// Never fails. A package that is missing gives the defaults. A package that cannot be parsed
-/// gives the defaults and a warning, because libuci rejects a whole file for one syntax error.
-/// A bad option or section is skipped with a warning.
-Config loadConfig(const std::string& confdir);
+/// A missing `marmot` is not an error and gives the defaults, so deleting it and reloading resets
+/// the settings. One that is damaged or cannot be read (libuci rejects a whole file for one syntax
+/// error) is an error, so that the caller can keep what it runs. A bad option or section is
+/// skipped with a warning. A damaged `fstab` is a warning, with no mount points.
+LoadedConfig loadConfig(const std::string& confdir);
 
 /// Returns the tuning of the core from the options of @p config.
 Tuning tuningOf(const Config& config);

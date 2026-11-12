@@ -593,10 +593,10 @@ UbusStatus MarmotApi::metrics(const BlobView& request, BlobBuilder& reply) const
 }
 
 UbusStatus MarmotApi::reload(const BlobView& /*request*/, BlobBuilder& reply) const {
-    const std::vector<std::string> warnings = services_.reload();
-    reply.addBool("ok", true);
+    const ReloadResult result = services_.reload();
+    reply.addBool("ok", result.accepted);
     const auto list = reply.openArray("warnings");
-    for (const std::string& warning : warnings) {
+    for (const std::string& warning : result.warnings) {
         reply.addString("", warning);
     }
     return UbusStatus::kOk;

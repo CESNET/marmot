@@ -100,11 +100,22 @@ void applyTuning(Core& core, const Config& config) {
     core.alerts.setMaxIgnoreRules(config.max_ignore_rules);
 }
 
+/// Loads the configuration at the start. One that cannot be loaded gives the defaults and a
+/// warning.
+Config startConfig(const std::string& confdir) {
+    LoadedConfig loaded = loadConfig(confdir);
+    if (!loaded.error.empty()) {
+        loaded.config.warnings.insert(loaded.config.warnings.begin(),
+                                      loaded.error + ", the defaults are used");
+    }
+    return std::move(loaded.config);
+}
+
 }  // namespace
 
 Daemon::Daemon(DaemonOptions options)
     : options_(std::move(options)),
-      config_(loadConfig(options_.uci_confdir)),
+      config_(startConfig(options_.uci_confdir)),
       limits_(limitsFor(config_)),
       router_(hostName()),
       notifier_(
@@ -189,13 +200,20 @@ void Daemon::fail(const std::string& message) {
     Uloop::stop();
 }
 
-std::vector<std::string> Daemon::reload() {
-    Config next = loadConfig(options_.uci_confdir);
+ReloadResult Daemon::reload() {
+    LoadedConfig loaded = loadConfig(options_.uci_confdir);
+    if (!loaded.error.empty()) {
+        load_error_ = loaded.error + ", the running configuration is kept";
+        logWarning(load_error_);
+        return ReloadResult{.accepted = false, .warnings = {load_error_}};
+    }
+    load_error_.clear();
+    Config& next = loaded.config;
     applyConfig(next);
-    std::vector<std::string> warnings = next.warnings;
+    ReloadResult result{.accepted = true, .warnings = next.warnings};
     config_ = std::move(next);
-    logInfo("configuration reloaded, " + std::to_string(warnings.size()) + " warnings");
-    return warnings;
+    logInfo("configuration reloaded, " + std::to_string(result.warnings.size()) + " warnings");
+    return result;
 }
 
 void Daemon::applyConfig(Config& next) {
@@ -230,6 +248,7 @@ void Daemon::fillStatus(BlobBuilder& out) {
     const StatusInput input{.version = MARMOT_VERSION,
                             .core = core_,
                             .config = config_,
+                            .load_error = load_error_,
                             .persistence = persistence_.health(),
                             .modules = modules,
                             .channels = channels,

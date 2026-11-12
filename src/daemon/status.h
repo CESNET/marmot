@@ -26,6 +26,7 @@ struct StatusInput {
     const char* version;                         ///< The version of marmotd.
     const Core& core;                            ///< For the counters.
     const Config& config;                        ///< For the warnings.
+    const std::string& load_error;               ///< Why the last reload was rejected, if it was.
     const PersistenceHealth& persistence;        ///< How loading and writing went.
     const ManagerStatus& modules;                ///< The modules and the plugins that were refused.
     const std::vector<ChannelStatus>& channels;  ///< The notification channels.

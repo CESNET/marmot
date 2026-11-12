@@ -62,6 +62,7 @@ struct Fixture {
         const StatusInput input{.version = "1.2.3",
                                 .core = core,
                                 .config = config,
+                                .load_error = load_error,
                                 .persistence = health,
                                 .modules = modules,
                                 .channels = channels,
@@ -82,6 +83,7 @@ struct Fixture {
     Core core{clock, timers, Limits{.max_devices = 10}, [](const Alert&, AlertEvent) {},
               test::countingIds()};
     Config config;
+    std::string load_error;  ///< Why the last reload was rejected.
     PersistenceHealth health;
     ManagerStatus modules;
     std::string dir = "/mnt/marmot";
@@ -326,6 +328,16 @@ TEST_CASE("a damaged inventory file is a warning", "[status]") {
     CHECK(itemsAt(status.view(), {"warnings"}).size() == 1);
     CHECK(status.toJson().find("the inventory file was damaged, see persistence") !=
           std::string::npos);
+}
+
+TEST_CASE("the error of a rejected reload is the first warning", "[status]") {
+    Fixture f;
+    f.load_error = "cannot load marmot, the running configuration is kept";
+    const BlobBuilder status = f.build(TimeState::kWaiting, "time not synced yet");
+    const auto warnings = itemsAt(status.view(), {"warnings"});
+    REQUIRE(warnings.size() == 3);
+    CHECK(stringAt(warnings[0], {}) == f.load_error);
+    CHECK(status.toJson().find("option storage ignored") != std::string::npos);
 }
 
 TEST_CASE("a healthy daemon has no warnings", "[status]") {

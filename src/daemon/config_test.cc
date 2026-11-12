@@ -1,5 +1,8 @@
 #include "daemon/config.h"
 
+#include <sys/stat.h>
+#include <unistd.h>
+
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
@@ -46,7 +49,7 @@ bool warned(const Config& config, const std::string& text) {
 
 TEST_CASE("a missing configuration gives the defaults without a warning", "[config]") {
     const test::TempDir dir;
-    const Config config = loadConfig(dir.path());
+    const Config config = loadConfig(dir.path()).config;
     CHECK(config.storage == Config::kDefaultStorage);
     CHECK(config.networks == std::vector<std::string>{"lan"});
     CHECK(config.hold == minutes{15});
@@ -65,7 +68,7 @@ TEST_CASE("the main section is read", "[config]") {
               "\toption max_devices '300'\n"
               "\toption inventory_max_kib '512'\n"
               "\toption alerts_max_kib '128'\n");
-    const Config config = loadConfig(dir.path());
+    const Config config = loadConfig(dir.path()).config;
     CHECK(config.storage == "/mnt/usb/marmot");
     CHECK(config.networks == std::vector<std::string>{"lan", "guest"});
     CHECK(config.hold == minutes{20});
@@ -84,7 +87,7 @@ TEST_CASE("bad options are skipped and reported", "[config]") {
               "\toption max_devices 'many'\n"
               "\toption inventory_max_kib '10'\n"
               "\toption alerts_max_kib '-5'\n");
-    const Config config = loadConfig(dir.path());
+    const Config config = loadConfig(dir.path()).config;
     CHECK(config.storage == Config::kDefaultStorage);
     CHECK(config.hold == minutes{15});
     CHECK_FALSE(config.max_devices.has_value());
@@ -99,7 +102,7 @@ TEST_CASE("the size options stop where their value in bytes still fits", "[confi
     const std::string accepted = "\toption inventory_max_kib '" + std::to_string(kMaxKib) + "'\n";
     const std::string rejected = "\toption alerts_max_kib '" + std::to_string(kMaxKib + 1) + "'\n";
     dir.write("marmot", "config main 'main'\n" + accepted + rejected);
-    const Config config = loadConfig(dir.path());
+    const Config config = loadConfig(dir.path()).config;
     CHECK(config.inventory_max_kib == kMaxKib);
     CHECK(inventoryBudgetBytes(config.inventory_max_kib, 0) == kMaxKib * 1024);
     CHECK_FALSE(config.alerts_max_kib.has_value());
@@ -108,7 +111,7 @@ TEST_CASE("the size options stop where their value in bytes still fits", "[confi
 
 TEST_CASE("the advanced options have defaults and are read when given", "[config]") {
     const test::TempDir dir;
-    const Config unset = loadConfig(dir.path());
+    const Config unset = loadConfig(dir.path()).config;
     CHECK(unset.offline_after == Tuning{}.offline_after);
     CHECK(unset.max_alerts == Core::kDefaultMaxAlerts);
     CHECK_FALSE(unset.max_annotations.has_value());
@@ -128,7 +131,7 @@ TEST_CASE("the advanced options have defaults and are read when given", "[config
               "\toption max_annotations '40'\n"
               "\toption max_ignore_rules '1000'\n"
               "\toption mount_wait_s '30'\n");
-    const Config config = loadConfig(dir.path());
+    const Config config = loadConfig(dir.path()).config;
     CHECK(config.warnings.empty());
     CHECK(config.offline_after == minutes{30});
     CHECK(config.forget_after == hours{24 * 7});
@@ -158,7 +161,7 @@ TEST_CASE("advanced options out of bounds or not numbers are skipped and reporte
               "\toption max_annotations '0'\n"
               "\toption max_ignore_rules '1001'\n"
               "\toption mount_wait_s 'soon'\n");
-    const Config config = loadConfig(dir.path());
+    const Config config = loadConfig(dir.path()).config;
     CHECK(config.warnings.size() == 9);
     CHECK(warned(config, "offline_after_min must be a number from 2 to 1440"));
     CHECK(config.offline_after == Tuning{}.offline_after);
@@ -178,13 +181,13 @@ TEST_CASE("the important snapshot interval is lowered to the snapshot interval",
               "config main 'main'\n"
               "\toption snapshot_interval_min '30'\n"
               "\toption important_snapshot_interval_min '45'\n");
-    const Config config = loadConfig(dir.path());
+    const Config config = loadConfig(dir.path()).config;
     CHECK(warned(config, "important_snapshot_interval_min"));
     CHECK(config.important_snapshot_interval == minutes{30});
 
     // Without a snapshot interval the default is the limit.
     dir.write("marmot", "config main 'main'\n\toption important_snapshot_interval_min '1440'\n");
-    const Config defaulted = loadConfig(dir.path());
+    const Config defaulted = loadConfig(dir.path()).config;
     CHECK(warned(defaulted, "important_snapshot_interval_min"));
     CHECK(defaulted.important_snapshot_interval == PersistenceConfig{}.snapshot_interval);
 }
@@ -218,7 +221,7 @@ TEST_CASE("bad network names are skipped and the rest are kept", "[config]") {
     dir.write("marmot",
               "config main\n\tlist network 'lan'\n\tlist network 'bad name'\n"
               "\tlist network 'wan6.1'\n");
-    const Config config = loadConfig(dir.path());
+    const Config config = loadConfig(dir.path()).config;
     CHECK(config.networks == std::vector<std::string>{"lan", "wan6.1"});
     CHECK(warned(config, "bad name"));
 }
@@ -227,7 +230,7 @@ TEST_CASE("a network name above 64 bytes is skipped with a warning", "[config]")
     const test::TempDir dir;
     dir.write("marmot", "config main\n\tlist network '" + std::string(64, 'n') +
                             "'\n\tlist network '" + std::string(65, 'n') + "'\n");
-    const Config config = loadConfig(dir.path());
+    const Config config = loadConfig(dir.path()).config;
     CHECK(config.networks == std::vector<std::string>{std::string(64, 'n')});
     CHECK(warned(config, "longer than 64 bytes"));
 }
@@ -238,7 +241,7 @@ TEST_CASE("module sections give the settings of the modules", "[config]") {
         "marmot",
         "config module 'flows'\n\toption enabled '0'\n"
         "config module 'snmp'\n\toption interval '30'\n\tlist target 'a'\n\tlist target 'b'\n");
-    const Config config = loadConfig(dir.path());
+    const Config config = loadConfig(dir.path()).config;
     REQUIRE(config.modules.size() == 2);
     CHECK_FALSE(moduleNamed(config, "flows").enabled);
     const ModuleSetting snmp = moduleNamed(config, "snmp");
@@ -258,7 +261,7 @@ TEST_CASE("an anonymous module section and a bad flag are reported", "[config]")
     dir.write("marmot",
               "config module\n\toption enabled '1'\n"
               "config module 'a'\n\toption enabled 'sometimes'\n");
-    const Config config = loadConfig(dir.path());
+    const Config config = loadConfig(dir.path()).config;
     REQUIRE(config.modules.size() == 1);
     CHECK(config.modules[0].enabled);
     CHECK(config.warnings.size() == 2);
@@ -266,17 +269,17 @@ TEST_CASE("an anonymous module section and a bad flag are reported", "[config]")
 
 TEST_CASE("the WAN interface is a plain network name", "[config]") {
     const test::TempDir dir;
-    CHECK(loadConfig(dir.path()).wan_interface == "wan");
+    CHECK(loadConfig(dir.path()).config.wan_interface == "wan");
 
     dir.write("marmot", "config main 'main'\n\toption wan_interface 'wan_fiber2'\n");
-    Config config = loadConfig(dir.path());
+    Config config = loadConfig(dir.path()).config;
     CHECK(config.wan_interface == "wan_fiber2");
     CHECK(config.warnings.empty());
 
     const std::string too_long(65, 'a');
     for (const std::string& bad : {std::string("wan-1"), std::string("a b"), too_long}) {
         dir.write("marmot", "config main 'main'\n\toption wan_interface '" + bad + "'\n");
-        config = loadConfig(dir.path());
+        config = loadConfig(dir.path()).config;
         CHECK(config.wan_interface == "wan");
         CHECK(config.warnings.size() == 1);
     }
@@ -287,17 +290,58 @@ TEST_CASE("a second main section is ignored", "[config]") {
     dir.write("marmot",
               "config main 'one'\n\toption hold_min '5'\n"
               "config main 'two'\n\toption hold_min '30'\n");
-    const Config config = loadConfig(dir.path());
+    const Config config = loadConfig(dir.path()).config;
     CHECK(config.hold == minutes{5});
     CHECK(warned(config, "second main section"));
 }
 
-TEST_CASE("a syntax error gives the defaults and a warning, not a failure", "[config]") {
+TEST_CASE("a syntax error is an error and the config holds the defaults", "[config]") {
     const test::TempDir dir;
     dir.write("marmot", "config main\n\toption storage '/mnt/x'\n\toption broken 'oops\n");
-    const Config config = loadConfig(dir.path());
-    CHECK(config.storage == Config::kDefaultStorage);
-    CHECK(warned(config, "defaults are used"));
+    const LoadedConfig loaded = loadConfig(dir.path());
+    CHECK_FALSE(loaded.error.empty());
+    CHECK(loaded.error.find("/mnt/x") == std::string::npos);
+    CHECK(loaded.config.storage == Config::kDefaultStorage);
+}
+
+TEST_CASE("a damaged marmot keeps the mount points of fstab", "[config]") {
+    const test::TempDir dir;
+    dir.write("marmot", "config main\n\toption broken 'oops\n");
+    dir.write("fstab", "config mount\n\toption target '/mnt/usb'\n");
+    const LoadedConfig loaded = loadConfig(dir.path());
+    CHECK_FALSE(loaded.error.empty());
+    CHECK(loaded.config.fstab_targets == std::vector<std::string>{"/mnt/usb"});
+}
+
+TEST_CASE("a damaged fstab is a warning, not an error", "[config]") {
+    const test::TempDir dir;
+    dir.write("fstab", "config mount\n\toption target 'oops\n");
+    const LoadedConfig loaded = loadConfig(dir.path());
+    CHECK(loaded.error.empty());
+    CHECK(loaded.config.fstab_targets.empty());
+    CHECK(warned(loaded.config, "defaults are used"));
+}
+
+TEST_CASE("a missing marmot is not an error", "[config]") {
+    const test::TempDir dir;
+    CHECK(loadConfig(dir.path()).error.empty());
+}
+
+TEST_CASE("a file that cannot be examined is an error, not a missing one", "[config]") {
+    const test::TempDir dir;
+    REQUIRE(symlink("marmot", dir.file("marmot").c_str()) == 0);
+    const std::string error = loadConfig(dir.path()).error;
+    CHECK(error.find(dir.file("marmot")) != std::string::npos);
+}
+
+TEST_CASE("a file that cannot be read is an error", "[config]") {
+    if (geteuid() == 0) {
+        SKIP("a file cannot be made unreadable for root");
+    }
+    const test::TempDir dir;
+    dir.write("marmot", "config main\n\toption hold_min '5'\n");
+    REQUIRE(chmod(dir.file("marmot").c_str(), 0) == 0);
+    CHECK_FALSE(loadConfig(dir.path()).error.empty());
 }
 
 TEST_CASE("notifier sections give the channels", "[config]") {
@@ -313,7 +357,7 @@ TEST_CASE("notifier sections give the channels", "[config]") {
               "\toption url 'https://hooks.slack.com/services/T/B/x'\n"
               "config notifier 'lan'\n\toption type 'mattermost'\n"
               "\toption url 'http://chat.lan/hooks/x'\n\toption detail_level 'minimal'\n");
-    const Config config = loadConfig(dir.path());
+    const Config config = loadConfig(dir.path()).config;
     REQUIRE(config.notifiers.size() == 4);
     CHECK(config.notifiers[2].type == "slack");
     CHECK(config.notifiers[3].type == "mattermost");
@@ -336,7 +380,7 @@ TEST_CASE("the other options of a notifier are read as they are, lists too", "[c
     dir.write("marmot",
               "config notifier 'mail'\n\toption type 'email'\n\toption server 'smtp.example.com'\n"
               "\toption port 'x'\n\tlist to 'a@example.com'\n\tlist to 'b@example.com'\n");
-    const Config config = loadConfig(dir.path());
+    const Config config = loadConfig(dir.path()).config;
     REQUIRE(config.notifiers.size() == 1);
     CHECK(config.notifiers[0].type == "email");
     const ChannelOptions expected{{"server", {"smtp.example.com"}},
@@ -351,10 +395,10 @@ TEST_CASE("a syntax error in a notifier does not put the line in a warning", "[c
     dir.write("marmot",
               "config notifier 'chat'\n\toption type 'discord'\n"
               "\toption url 'https://hook.example/secret-token\n");
-    const Config config = loadConfig(dir.path());
-    CHECK(config.notifiers.empty());
-    CHECK(warned(config, "defaults are used"));
-    CHECK_FALSE(warned(config, "secret-token"));
+    const LoadedConfig loaded = loadConfig(dir.path());
+    CHECK(loaded.config.notifiers.empty());
+    CHECK_FALSE(loaded.error.empty());
+    CHECK(loaded.error.find("secret-token") == std::string::npos);
 }
 
 TEST_CASE("a notifier without a name or a type is skipped, bad common options are not",
@@ -367,7 +411,7 @@ TEST_CASE("a notifier without a name or a type is skipped, bad common options ar
               "config notifier 'e'\n\toption type 'discord'\n"
               "\toption url 'https://hook.example/token'\n\toption min_severity 'loud'\n"
               "\toption enabled 'maybe'\n\toption detail_level 'some'\n");
-    const Config config = loadConfig(dir.path());
+    const Config config = loadConfig(dir.path()).config;
     REQUIRE(config.notifiers.size() == 1);
     CHECK(config.notifiers[0].name == "e");
     CHECK(config.notifiers[0].enabled);
@@ -387,7 +431,7 @@ TEST_CASE("the mount points come from the fstab package", "[config]") {
               "config mount\n\toption device '/dev/sda2'\n"
               "config mount\n\toption target '/mnt/off'\n\toption enabled '0'\n"
               "config mount\n\toption target '/mnt/on'\n\toption enabled '1'\n");
-    const Config config = loadConfig(dir.path());
+    const Config config = loadConfig(dir.path()).config;
     CHECK(config.fstab_targets == std::vector<std::string>{"/mnt/usb", "/mnt/on"});
 }
 
@@ -418,7 +462,7 @@ TEST_CASE("a requested device limit is honoured up to what the memory holds", "[
 TEST_CASE("the device limit is at least 2", "[config]") {
     const test::TempDir dir;
     dir.write("marmot", "config main 'main'\n\toption max_devices '1'\n");
-    const Config config = loadConfig(dir.path());
+    const Config config = loadConfig(dir.path()).config;
     CHECK_FALSE(config.max_devices.has_value());
     CHECK(warned(config, "max_devices must be a number of at least 2"));
     std::string warning;

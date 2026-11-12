@@ -212,6 +212,9 @@ void addChannels(BlobBuilder& out, const StatusInput& input, const Clock& clock)
 /// Collects the warnings that the status shows at the top.
 std::vector<std::string> collectWarnings(const StatusInput& input) {
     std::vector<std::string> warnings;
+    if (!input.load_error.empty()) {
+        warnings.push_back(input.load_error);
+    }
     if (input.time_warning) {
         warnings.push_back(*input.time_warning);
     }

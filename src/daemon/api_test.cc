@@ -175,7 +175,7 @@ struct Env {
             .reload =
                 [this] {
                     ++reloads;
-                    return std::vector<std::string>{"a warning"};
+                    return ReloadResult{.accepted = reload_accepted, .warnings = {"a warning"}};
                 },
             .test_notification =
                 [this](const std::string& channel) {
@@ -238,6 +238,7 @@ struct Env {
     std::unique_ptr<UbusConnection> client;  ///< Makes the calls.
     std::unique_ptr<MarmotApi> api;          ///< Under test.
     int reloads = 0;                         ///< How often reload was called.
+    bool reload_accepted = true;             ///< What reload says about the configuration.
     std::vector<std::string> tested;         ///< The channels that were tested.
     int discards = 0;                        ///< How often the waiting messages were dropped.
     SeriesModule fake;                       ///< The module that `metrics` finds.
@@ -280,7 +281,16 @@ TEST_CASE("reload calls the daemon and returns its warnings", "[api]") {
     const Reply reply = env->call("reload");
     CHECK(reply.status == UBUS_STATUS_OK);
     CHECK(env->reloads == 1);
+    CHECK(flagAt(reply.view(), {"ok"}));
     CHECK(itemsAt(reply.view(), {"warnings"}).size() == 1);
+}
+
+TEST_CASE("reload says so when the configuration was rejected", "[api]") {
+    const auto env = startEnv();
+    env->reload_accepted = false;
+    const Reply reply = env->call("reload");
+    CHECK(reply.status == UBUS_STATUS_OK);
+    CHECK_FALSE(flagAt(reply.view(), {"ok"}));
 }
 
 TEST_CASE("devices pages the list in MAC order and counts the total", "[api]") {
@@ -1234,7 +1244,7 @@ void useIdlePersistence(Env& env, Persistence& idle) {
                     .persistence = idle,
                     .clock = env.clock,
                     .status = [](BlobBuilder&) {},
-                    .reload = [] { return std::vector<std::string>{}; },
+                    .reload = [] { return ReloadResult{.accepted = true, .warnings = {}}; },
                     .test_notification = [](const std::string&) { return TestStart::kNoChannel; },
                     .discard_notifications = [] {},
                     .module = [](std::string_view) { return nullptr; },

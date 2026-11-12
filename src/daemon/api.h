@@ -29,6 +29,12 @@ inline constexpr uint64_t kMaxMuteMinutes = 1440;
 /// The number of items that a list call returns when the request names no limit.
 inline constexpr size_t kDefaultListLimit = 50;
 
+/// The outcome of a reload.
+struct ReloadResult {
+    bool accepted;                      ///< False if the configuration was rejected and kept.
+    std::vector<std::string> warnings;  ///< What was ignored, or why it was rejected.
+};
+
 /// What the `marmot` ubus object needs from the daemon.
 struct ApiServices {
     Core& core;                ///< The state that the calls read and change.
@@ -36,8 +42,8 @@ struct ApiServices {
     const Clock& clock;        ///< Converts the times of the replies.
     /// Fills the reply of `status`.
     std::function<void(BlobBuilder&)> status;
-    /// Reloads the configuration and returns what it ignored.
-    std::function<std::vector<std::string>()> reload;
+    /// Reloads the configuration.
+    std::function<ReloadResult()> reload;
     /// Starts a test message on the channel with the given name, and tells what happened.
     std::function<TestStart(const std::string&)> test_notification;
     /// Drops the notifications that wait to be sent, when they are muted.

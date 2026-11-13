@@ -103,7 +103,7 @@ std::optional<T> valueOf(const OptionResult<T>& result, Config& config,
 /// Reads a number option from @p minimum to @p maximum, into @p target.
 void readNumber(const Options& options, std::string_view name, uint64_t minimum, uint64_t maximum,
                 std::optional<uint64_t>& target, Config& config) {
-    if (const auto value = valueOf(number(options, name, minimum, maximum), config)) {
+    if (const auto value = valueOf(numberOption(options, name, minimum, maximum), config)) {
         target = value;
     }
 }
@@ -155,7 +155,7 @@ void readAdvanced(const Options& options, Config& config) {
 /// Reads the `marmot` section.
 void readMain(const UciSection& section, Config& config) {
     const Options options = optionsOf(section);
-    if (const auto storage = valueOf(text(options, "storage"), config)) {
+    if (const auto storage = valueOf(textOption(options, "storage"), config)) {
         if (!storage->empty() && storage->front() == '/') {
             config.storage = *storage;
         } else {
@@ -177,7 +177,7 @@ void readMain(const UciSection& section, Config& config) {
             }
         }
     }
-    if (const auto wan = valueOf(text(options, "wan_interface"), config)) {
+    if (const auto wan = valueOf(textOption(options, "wan_interface"), config)) {
         if (wan->size() > kMaxTextBytes) {
             config.warnings.emplace_back("option wan_interface longer than " +
                                          std::to_string(kMaxTextBytes) + " bytes, ignored");
@@ -203,7 +203,7 @@ void readModule(const UciSection& section, Config& config) {
     }
     Options options = optionsOf(section);
     const bool enabled =
-        valueOf(flag(options, "enabled"), config, "module " + name + ": ").value_or(true);
+        valueOf(flagOption(options, "enabled"), config, "module " + name + ": ").value_or(true);
     options.erase("enabled");
     config.modules.push_back(
         ModuleSetting{.name = name, .enabled = enabled, .options = std::move(options)});
@@ -221,7 +221,7 @@ void readNotifier(const UciSection& section, Config& config) {
     const std::string name(section.name());
     const std::string prefix = "notifier " + name + ": ";
     Options options = optionsOf(section);
-    const auto type = text(options, "type");
+    const auto type = textOption(options, "type");
     if (!type) {
         config.warnings.push_back(prefix + type.error() + ", ignored");
         return;
@@ -233,11 +233,11 @@ void readNotifier(const UciSection& section, Config& config) {
     ChannelConfig channel{
         .name = name,
         .type = **type,
-        .enabled = valueOf(flag(options, "enabled"), config, prefix).value_or(true),
+        .enabled = valueOf(flagOption(options, "enabled"), config, prefix).value_or(true),
         .min_severity = Severity::kInfo,
         .detail_level = DetailLevel::kFull,
         .options = {}};
-    if (const auto severity = valueOf(text(options, "min_severity"), config, prefix)) {
+    if (const auto severity = valueOf(textOption(options, "min_severity"), config, prefix)) {
         if (const auto value = severityFromName(*severity)) {
             channel.min_severity = *value;
         } else {
@@ -246,7 +246,7 @@ void readNotifier(const UciSection& section, Config& config) {
                                       "ignored");
         }
     }
-    if (const auto level = valueOf(text(options, "detail_level"), config, prefix)) {
+    if (const auto level = valueOf(textOption(options, "detail_level"), config, prefix)) {
         if (*level == "full" || *level == "minimal") {
             channel.detail_level = *level == "full" ? DetailLevel::kFull : DetailLevel::kMinimal;
         } else {
@@ -316,8 +316,8 @@ void readFstab(const std::string& confdir, Config& config) {
         const Options options = optionsOf(section);
         // A mount that is switched off is not mounted at boot, so it is not waited for. A value
         // that is not a flag counts as on.
-        const auto target = text(options, "target").value_or(std::nullopt);
-        const auto enabled = flag(options, "enabled").value_or(std::nullopt);
+        const auto target = textOption(options, "target").value_or(std::nullopt);
+        const auto enabled = flagOption(options, "enabled").value_or(std::nullopt);
         if (target && !target->empty() && target->front() == '/' && enabled.value_or(true)) {
             config.fstab_targets.push_back(*target);
         }

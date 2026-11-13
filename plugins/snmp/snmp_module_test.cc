@@ -24,6 +24,7 @@
 #include "core/inventory_types.h"
 #include "core/link_state.h"
 #include "core/module.h"
+#include "core/options.h"
 #include "core/series.h"
 #include "core/subject.h"
 #include "openwrt/uloop.h"

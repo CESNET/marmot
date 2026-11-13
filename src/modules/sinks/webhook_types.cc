@@ -68,7 +68,7 @@ bool hasScheme(std::string_view url, std::string_view scheme) {
 
 /// Returns the URL of @p options, empty if there is none.
 std::string urlOf(const ChannelOptions& options) {
-    return text(options, "url").value_or(std::nullopt).value_or("");
+    return textOption(options, "url").value_or(std::nullopt).value_or("");
 }
 
 /// Turns the end of a request into the end of a delivery.
@@ -127,7 +127,7 @@ std::string_view WebhookType::name() const {
 
 std::expected<void, std::string> WebhookType::check(const ChannelOptions& options) const {
     // The message must not repeat the URL, which holds the token.
-    const auto given = text(options, "url");
+    const auto given = textOption(options, "url");
     if (!given) {
         return std::unexpected(given.error());
     }

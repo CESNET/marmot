@@ -30,15 +30,15 @@ void OptionReader::ignore(std::string_view name) {
 
 std::optional<uint64_t> OptionReader::parse(std::string_view name, uint64_t minimum,
                                             uint64_t maximum) {
-    return value(marmot::number(config_.options, name, minimum, maximum), name);
+    return value(marmot::numberOption(config_.options, name, minimum, maximum), name);
 }
 
 bool OptionReader::flag(std::string_view name, bool fallback) {
-    return value(marmot::flag(config_.options, name), name).value_or(fallback);
+    return value(marmot::flagOption(config_.options, name), name).value_or(fallback);
 }
 
 std::string OptionReader::text(std::string_view name, std::string fallback) {
-    return value(marmot::text(config_.options, name), name).value_or(std::move(fallback));
+    return value(marmot::textOption(config_.options, name), name).value_or(std::move(fallback));
 }
 
 uint64_t OptionReader::number(std::string_view name, uint64_t minimum, uint64_t maximum,

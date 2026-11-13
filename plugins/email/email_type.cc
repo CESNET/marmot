@@ -66,7 +66,7 @@ struct Settings {
 /// none. The message holds no value, which may be a secret.
 std::expected<std::string, std::string> requiredText(const ChannelOptions& options,
                                                      const std::string& name) {
-    const auto given = text(options, name);
+    const auto given = textOption(options, name);
     if (!given) {
         return std::unexpected(given.error());
     }
@@ -101,7 +101,7 @@ std::expected<Settings, std::string> settingsOf(const ChannelOptions& options) {
     }
     settings.implicit_tls = security == "tls";
     settings.port = settings.implicit_tls ? 465 : 587;
-    const auto port = number(options, "port", 1, UINT16_MAX);
+    const auto port = numberOption(options, "port", 1, UINT16_MAX);
     if (!port) {
         return std::unexpected(port.error());
     }

@@ -20,15 +20,15 @@ using OptionResult = std::expected<std::optional<T>, std::string>;
 
 /// Reads the option @p name as text. It has to have exactly one value, which may be empty. The
 /// map does not keep whether a value came from `option` or `list`, so both are accepted.
-OptionResult<std::string> text(const Options& options, std::string_view name);
+OptionResult<std::string> textOption(const Options& options, std::string_view name);
 
 /// Reads the option @p name as a number from @p minimum to @p maximum. A @p maximum of
 /// UINT64_MAX means that there is no upper bound.
-OptionResult<uint64_t> number(const Options& options, std::string_view name, uint64_t minimum,
-                              uint64_t maximum);
+OptionResult<uint64_t> numberOption(const Options& options, std::string_view name, uint64_t minimum,
+                                    uint64_t maximum);
 
 /// Reads the flag @p name, which is 1, true, yes, on or enabled, or 0, false, no, off or
 /// disabled.
-OptionResult<bool> flag(const Options& options, std::string_view name);
+OptionResult<bool> flagOption(const Options& options, std::string_view name);
 
 }  // namespace marmot

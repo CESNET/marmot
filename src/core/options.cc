@@ -10,7 +10,7 @@
 
 namespace marmot {
 
-OptionResult<std::string> text(const Options& options, std::string_view name) {
+OptionResult<std::string> textOption(const Options& options, std::string_view name) {
     const auto found = options.find(std::string(name));
     if (found == options.end()) {
         return std::nullopt;
@@ -21,9 +21,9 @@ OptionResult<std::string> text(const Options& options, std::string_view name) {
     return found->second.front();
 }
 
-OptionResult<uint64_t> number(const Options& options, std::string_view name, uint64_t minimum,
-                              uint64_t maximum) {
-    const auto given = text(options, name);
+OptionResult<uint64_t> numberOption(const Options& options, std::string_view name, uint64_t minimum,
+                                    uint64_t maximum) {
+    const auto given = textOption(options, name);
     if (!given) {
         return std::unexpected(given.error());
     }
@@ -43,8 +43,8 @@ OptionResult<uint64_t> number(const Options& options, std::string_view name, uin
     return std::unexpected("option " + std::string(name) + " must be a number " + range);
 }
 
-OptionResult<bool> flag(const Options& options, std::string_view name) {
-    const auto given = text(options, name);
+OptionResult<bool> flagOption(const Options& options, std::string_view name) {
+    const auto given = textOption(options, name);
     if (!given) {
         return std::unexpected(given.error());
     }

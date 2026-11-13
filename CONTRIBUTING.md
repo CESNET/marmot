@@ -202,3 +202,8 @@ open `build-docs/html/index.html`. An undocumented item is an error, and CI fail
 - Body, if needed: description of the changes. Generally written in third person ("Adds ...",
   "Makes it possible to ...").
 - At most 74 characters per line.
+
+## License
+
+Contributions are accepted under the license of the files that they modify: the BSD 3-Clause
+License (see [LICENSE](LICENSE)), with the exceptions named in the [README](README.md#license).

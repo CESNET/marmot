@@ -348,3 +348,9 @@ Running the daemon on host machine (outside of OpenWrt) is cumbersome due to Ope
 dependencies that have to be installed too (libubox, ubus and uci).
 It is, however, possible, and actually necessary for the development.
 See [CONTRIBUTING.md](CONTRIBUTING.md) document for all the details.
+
+## License
+
+Marmot is distributed under the BSD 3-Clause License, see [LICENSE](LICENSE), unless stated
+otherwise. The exceptions are the patches in
+[scripts/host-patches](scripts/host-patches/README.md).

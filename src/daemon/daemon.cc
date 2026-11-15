@@ -185,13 +185,13 @@ void Daemon::onStorageReady() {
         modules_.add(std::move(module));
     }
     modules_.loadPlugins(options_.plugin_dir);
+    // Right after the plugins added their channel types. A reload during the wait for the
+    // storage left the notifiers to this call, with the configuration of then.
+    modules_loaded_ = true;
+    std::ranges::move(notifier_.configure(config_.notifiers), std::back_inserter(config_.warnings));
     persistence_.resolveOrphans(modules_.alertTypes(config_.modules));
     warnUnclaimed(config_);
     modules_.apply(config_, options_.uci_confdir);
-    // After the modules started, so that the types that plugins add are there. A reload during
-    // the wait for the storage left the notifiers to this call, with the configuration of then.
-    modules_started_ = true;
-    std::ranges::move(notifier_.configure(config_.notifiers), std::back_inserter(config_.warnings));
 
     logInfo("started");
 }
@@ -244,7 +244,7 @@ void Daemon::applyConfig(Config& next) {
     const PersistenceConfig settings = persistenceConfig(options_, next);
     persistence_.setIntervals(settings.snapshot_interval, settings.important_interval);
     modules_.apply(next, options_.uci_confdir);
-    if (modules_started_) {
+    if (modules_loaded_) {
         warnUnclaimed(next);
         std::ranges::move(notifier_.configure(next.notifiers), std::back_inserter(next.warnings));
     }

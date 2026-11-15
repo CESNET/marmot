@@ -51,7 +51,7 @@ class Delivery {
 };
 
 /// A kind of channel, the value of the option `type` of a `notifier` section. The built-in ones
-/// send to webhooks, a plugin may register more with Notifier::addType().
+/// send to webhooks, a plugin lists more in its PluginInfo.
 ///
 /// All calls come from the main loop and none may block. The type must outlive its registration.
 class ChannelType {

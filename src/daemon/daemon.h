@@ -92,9 +92,10 @@ class Daemon {
     ModuleManager modules_;
     TimeSync time_sync_;                  ///< Tells the Core when the time is usable.
     std::unique_ptr<Timer> start_timer_;  ///< Runs begin() on the loop.
-    /// Whether the modules, plugins included, were started. Until then the channels are not
-    /// configured, because the plugins add their types when they start.
-    bool modules_started_ = false;
+    /// Whether the modules and the plugins were loaded. Until then the channels are not
+    /// configured, because the types of the plugins are added when they load, and the sections
+    /// that the modules claim are not known.
+    bool modules_loaded_ = false;
     int exit_code_ = 0;  ///< What main() returns.
 };
 

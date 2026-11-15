@@ -9,6 +9,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -782,6 +783,14 @@ TEST_CASE("marmotd runs the flows plugin and frees what it allocated at shutdown
 #endif
 
 #ifdef MARMOT_EMAIL_SO
+/// Returns whether the status of @p daemon lists the channel type @p name.
+bool hasChannelType(Marmotd& daemon, const std::string& name) {
+    const BlobBuilder reply = daemon.call("status");
+    const auto types = test::itemsAt(reply.view(), {"channel_types"});
+    return std::ranges::any_of(types,
+                               [&](const BlobView& type) { return stringAt(type, {}) == name; });
+}
+
 TEST_CASE("the e-mail plugin adds its channel type, which the configuration then uses",
           "[marmotd]") {
     const auto bus = startBus();
@@ -795,11 +804,8 @@ TEST_CASE("the e-mail plugin adds its channel type, which the configuration then
     std::filesystem::create_directories(daemon.file("plugins"));
     std::filesystem::copy_file(MARMOT_EMAIL_SO, daemon.file("plugins/email.so"));
     REQUIRE(daemon.start());
-    REQUIRE(pollUntil(
-        [&] { return itemNamed(daemon.call("status").view(), "modules", "email").has_value(); }));
+    REQUIRE(pollUntil([&] { return hasChannelType(daemon, "email"); }));
     const BlobBuilder status = daemon.call("status");
-    const auto module = itemNamed(status.view(), "modules", "email");
-    CHECK((module && stringAt(*module, {"state"}) == "running"));
     // The first channel exists, the second one lacks options and is ignored with a warning.
     const auto channels = test::itemsAt(status.view(), {"channels"});
     REQUIRE(channels.size() == 1);
@@ -810,11 +816,16 @@ TEST_CASE("the e-mail plugin adds its channel type, which the configuration then
           std::string::npos);
     CHECK(json.find("pw-secret") == std::string::npos);
 
-    // Without the module the type is gone, and the channel with it.
-    daemon.write("conf/marmot", config + "config module 'email'\n\toption enabled '0'\n");
-    const std::string reloaded = daemon.call("reload").toJson();
-    CHECK(reloaded.find("notifier mail: option type must be one of") != std::string::npos);
-    CHECK(test::itemsAt(daemon.call("status").view(), {"channels"}).empty());
+    // A channel that is switched off stays, with its switch in the status.
+    std::string off = config;
+    off.insert(off.find("\toption type 'email'"), "\toption enabled '0'\n");
+    daemon.write("conf/marmot", off);
+    CHECK(daemon.call("reload").toJson().find("notifier mail") == std::string::npos);
+    const BlobBuilder after = daemon.call("status");
+    const auto reloaded = test::itemsAt(after.view(), {"channels"});
+    REQUIRE(reloaded.size() == 1);
+    CHECK(stringAt(reloaded[0], {"name"}) == "mail");
+    CHECK_FALSE(test::flagAt(reloaded[0], {"enabled"}));
     // LeakSanitizer makes the exit code non-zero when something leaked.
     CHECK(daemon.stop() == 0);
 }

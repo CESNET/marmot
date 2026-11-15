@@ -5,8 +5,11 @@
 namespace marmot {
 namespace {
 
-constexpr PluginInfo kInfo{
-    .api_version = kPluginApiVersion + 1000, .factory_count = 0, .factories = nullptr};
+constexpr PluginInfo kInfo{.api_version = kPluginApiVersion + 1000,
+                           .factory_count = 0,
+                           .factories = nullptr,
+                           .channel_type_count = 0,
+                           .channel_types = nullptr};
 
 }  // namespace
 }  // namespace marmot

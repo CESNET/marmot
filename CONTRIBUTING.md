@@ -66,12 +66,13 @@ the scenario tests, the plugin loader test and the test of `marmotd` as a proces
 links none of them and includes only headers, because `marmotd` exports the core, the sinks and
 the OpenWrt wrappers.
 
-A plugin may add a channel type to the notifications. A module implements `ChannelType`
+A plugin may add a channel type to the notifications. It implements `ChannelType`
 (`modules/sinks/channel.h`), which checks the options of a channel, renders a message and delivers
-it asynchronously, and registers it with `context.notifier->addType()` in `start()`, which fails
-when there is no notifier. It calls `removeType()` in `stop()`, which destroys the channels of the
-type, so that no code of the plugin runs afterwards. The configuration reads the options of a
-`notifier` section as they are, and the type checks them. `marmot-mod-email` is the example.
+it asynchronously, and lists a factory for it in `PluginInfo::channel_types`. marmotd creates the
+type when it loads the plugin, adds it to the notifier and owns it. Before it unloads the plugin it
+removes the type, which destroys the channels of the type, so that no code of the plugin runs
+afterwards. The configuration reads the options of a `notifier` section as they are, and the type
+checks them. `marmot-mod-email` is the example.
 
 ## Host prefix
 

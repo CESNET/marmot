@@ -140,8 +140,8 @@ alert is about the whole router, `details` holds keys that depend on the alert t
 missing while the wall time of the router is not usable yet.
 
 The channel type `email` comes with the package `marmot-mod-email`, which sends each message with
-the helper `/usr/libexec/marmot-smtp`. LuCI offers the type while the module is installed. A channel
-has these options (see [docs/marmot.uci.example](docs/marmot.uci.example)):
+the helper `/usr/libexec/marmot-smtp`. LuCI offers the type once marmotd has loaded the plugin. A
+channel has these options (see [docs/marmot.uci.example](docs/marmot.uci.example)):
 - `server`: the host name of the SMTP server. It cannot be an address, because the certificate of
   the server is matched by name.
 - `security`: `starttls` (the default, port 587) or `tls` (TLS from the start, port 465). A plain

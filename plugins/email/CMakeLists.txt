@@ -5,7 +5,6 @@
 add_library(marmot_email STATIC
     address.cc
     base64.cc
-    email_module.cc
     email_type.cc
     mime.cc
     smtp_request.cc
@@ -42,7 +41,6 @@ marmot_add_unit_tests(marmot_email_test
     SOURCES
         address_test.cc
         base64_test.cc
-        email_module_test.cc
         email_type_test.cc
         mime_test.cc
         smtp_request_test.cc

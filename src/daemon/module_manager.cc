@@ -20,6 +20,8 @@
 #include "core/plugin.h"
 #include "core/timer.h"
 #include "daemon/config.h"
+#include "modules/sinks/channel.h"
+#include "modules/sinks/notifier.h"
 #include "openwrt/dynamic_library.h"
 
 namespace marmot {
@@ -91,7 +93,14 @@ ModuleManager::ModuleManager(Core& core, TimerFactory& timers, const Clock& cloc
                              Notifier* notifier)
     : core_(core), timers_(timers), clock_(clock), notifier_(notifier) {}
 
-ModuleManager::~ModuleManager() { stop(); }
+ModuleManager::~ModuleManager() {
+    // While the notifications still work, so that a module may send a last alert.
+    stop();
+    // Destroys the channels of each type, with their deliveries, before the type itself goes.
+    for (const auto& type : channel_types_) {
+        notifier_->removeType(type->name());
+    }
+}
 
 void ModuleManager::add(std::unique_ptr<Module> module) {
     const std::string name(module->name());
@@ -101,11 +110,28 @@ void ModuleManager::add(std::unique_ptr<Module> module) {
         errors_.push_back("module " + name + " is registered twice, the first one is used");
         return;
     }
-    entries_.push_back(std::make_unique<Entry>(std::move(module), Context{.core = core_,
-                                                                          .timers = timers_,
-                                                                          .clock = clock_,
-                                                                          .config = ModuleConfig{},
-                                                                          .notifier = notifier_}));
+    entries_.push_back(std::make_unique<Entry>(
+        std::move(module),
+        Context{.core = core_, .timers = timers_, .clock = clock_, .config = ModuleConfig{}}));
+}
+
+void ModuleManager::addChannelTypes(const PluginInfo& info, const std::string& file) {
+    if (notifier_ == nullptr) {
+        return;
+    }
+    for (size_t i = 0; i < info.channel_type_count; ++i) {
+        auto type = info.channel_types[i](clock_);
+        if (!type) {
+            errors_.push_back(pluginError(file, "a channel type could not be created"));
+        } else if (notifier_->addType(*type)) {
+            channel_types_.push_back(std::move(type));
+        } else {
+            std::string why = "channel type ";
+            why += type->name();
+            why += " exists already";
+            errors_.push_back(pluginError(file, why));
+        }
+    }
 }
 
 void ModuleManager::loadPlugins(const std::string& dir) {
@@ -152,6 +178,7 @@ void ModuleManager::loadPlugins(const std::string& dir) {
                 errors_.push_back(pluginError(file, "a module could not be created"));
             }
         }
+        addChannelTypes(*info, file);
         libraries_.push_back(std::move(*library));
     }
 }

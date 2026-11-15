@@ -84,13 +84,12 @@ struct ChannelStatus {
 /// channel are. It is tried once, and its outcome is kept apart from the alerts: it changes the
 /// counters and the last success or error of the channel no more than a log line does.
 ///
-/// The channel types are the four webhook types and those that plugins add. Until configure() is
-/// called for the first time, which the daemon does after the modules started and so after the
-/// plugins added their types, the notifications are kept (the latest 100) and then given to the
-/// channels.
+/// The channel types are the four webhook types and those of the plugins. Until configure() is
+/// called for the first time, which the daemon does after the plugins were loaded and their
+/// types added, the notifications are kept (the latest 100) and then given to the channels.
 ///
-/// The HttpTransport and the timers must outlive the Notifier. A module that added a type removes
-/// it before it is unloaded.
+/// The HttpTransport and the timers must outlive the Notifier. Whoever added a type removes it
+/// before it is destroyed or its plugin is unloaded.
 class Notifier {
   public:
     /// The most messages that a channel keeps, and the most notifications that are kept until the

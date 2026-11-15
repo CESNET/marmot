@@ -11,11 +11,15 @@
 #include "core/clock.h"
 #include "core/core.h"
 #include "core/module.h"
+#include "core/plugin.h"
 #include "core/timer.h"
 #include "daemon/config.h"
+#include "modules/sinks/channel.h"
 #include "openwrt/dynamic_library.h"
 
 namespace marmot {
+
+class Notifier;
 
 /// What the status shows about one module.
 struct ModuleReport {
@@ -31,23 +35,27 @@ struct ManagerStatus {
 };
 
 /// Owns the modules, built-in and from plugins, and runs the ones that the configuration enables.
+/// It also owns the channel types of the plugins, adds them to the Notifier when it loads a plugin
+/// and removes them in its destructor, before the plugin is unloaded.
 ///
 /// A module without a section in the configuration is enabled with its defaults. A module that
 /// fails to start is reported in the status, and the next apply() tries it again.
 ///
 /// The modules hold references to the Core, the timer factory and the clock, and the destructor
-/// stops them, so those must outlive the manager. The daemon declares the manager after them.
+/// stops them, so those must outlive the manager. The same holds for the Notifier. The daemon
+/// declares the manager after them.
 class ModuleManager {
   public:
-    /// Creates a manager whose modules work on @p core. @p notifier is handed to them in their
-    /// Context, null if there is none.
+    /// Creates a manager whose modules work on @p core. @p notifier gets the channel types of the
+    /// plugins and must outlive the manager. Without one, no channel type is created.
     ModuleManager(Core& core, TimerFactory& timers, const Clock& clock,
                   Notifier* notifier = nullptr);
 
     ModuleManager(const ModuleManager&) = delete;
     ModuleManager& operator=(const ModuleManager&) = delete;
 
-    /// Stops the modules, then unloads the plugins.
+    /// Stops the modules, removes the channel types from the Notifier, destroys them and unloads
+    /// the plugins.
     ~ModuleManager();
 
     /// Registers @p module. A name that is registered already is refused and reported in the
@@ -57,7 +65,8 @@ class ModuleManager {
     /// Loads the plugins `*.so` from @p dir, in name order.
     ///
     /// A directory that does not exist is no error. A file that cannot be loaded, has no entry or
-    /// has another API version is refused and reported in the status.
+    /// has another API version is refused and reported in the status. So is a channel type that
+    /// cannot be created or whose name is taken.
     void loadPlugins(const std::string& dir);
 
     /// Returns the alert types of the modules that @p settings enable.
@@ -89,6 +98,10 @@ class ModuleManager {
     std::vector<const Module*> runningModules() const;
 
   private:
+    /// Creates the channel types of @p info, which came from the plugin @p file, and adds them to
+    /// the Notifier. Does nothing without one.
+    void addChannelTypes(const PluginInfo& info, const std::string& file);
+
     /// A registered module with what the manager knows about it.
     struct Entry {
         /// Registers @p instance, which gets a context on the manager's core.
@@ -105,9 +118,12 @@ class ModuleManager {
     Core& core_;            ///< Where the modules report to.
     TimerFactory& timers_;  ///< Creates the timers of the modules.
     const Clock& clock_;    ///< Time for the modules.
-    Notifier* notifier_;    ///< Where modules add channel types, may be null.
-    /// The plugins. Declared before the entries, so that they are unloaded after the modules.
+    Notifier* notifier_;    ///< Where the channel types of the plugins are added, may be null.
+    /// The plugins. Declared before the types and the entries, so that they are unloaded last.
     std::vector<std::unique_ptr<DynamicLibrary>> libraries_;
+    /// The channel types that the Notifier took. Declared before the entries, so that they are
+    /// destroyed after the modules.
+    std::vector<std::unique_ptr<ChannelType>> channel_types_;
     std::vector<std::unique_ptr<Entry>> entries_;  ///< The modules in registration order.
     std::vector<std::string> errors_;              ///< What was refused.
 };

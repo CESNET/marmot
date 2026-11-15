@@ -17,7 +17,9 @@ constexpr std::array<ModuleFactory, 1> kFactories = {&createSnmp};
 
 constexpr PluginInfo kInfo{.api_version = kPluginApiVersion,
                            .factory_count = kFactories.size(),
-                           .factories = kFactories.data()};
+                           .factories = kFactories.data(),
+                           .channel_type_count = 0,
+                           .channel_types = nullptr};
 
 }  // namespace
 }  // namespace marmot::snmp

@@ -30,16 +30,17 @@ struct StatusInput {
     const PersistenceHealth& persistence;        ///< How loading and writing went.
     const ManagerStatus& modules;                ///< The modules and the plugins that were refused.
     const std::vector<ChannelStatus>& channels;  ///< The notification channels.
-    TimeState time;                              ///< Where the wall time stands.
-    std::optional<std::string> time_warning;     ///< Why the time is not usable, if it is not.
-    size_t device_limit;                         ///< The effective limit of devices.
-    size_t annotation_limit;                     ///< The effective limit of new annotations.
-    std::optional<uint64_t> rss_bytes;           ///< The resident size of the process.
-    const std::string& storage_dir;              ///< Where the state files are.
+    const std::vector<std::string>& channel_types;  ///< The channel types that are registered.
+    TimeState time;                                 ///< Where the wall time stands.
+    std::optional<std::string> time_warning;        ///< Why the time is not usable, if it is not.
+    size_t device_limit;                            ///< The effective limit of devices.
+    size_t annotation_limit;                        ///< The effective limit of new annotations.
+    std::optional<uint64_t> rss_bytes;              ///< The resident size of the process.
+    const std::string& storage_dir;                 ///< Where the state files are.
 };
 
 /// Adds the members of the status: version, time, storage, persistence, counters, modules,
-/// channels, the mute while it holds, configuration and the warnings.
+/// channels, channel types, the mute while it holds, configuration and the warnings.
 ///
 /// A channel reports its type and its health, never its options, which may be credentials.
 void toBlob(const StatusInput& input, const Clock& clock, BlobBuilder& out);

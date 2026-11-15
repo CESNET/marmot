@@ -158,14 +158,14 @@ class Notifier {
     /// Returns how the channels are doing, in the order of the configuration.
     std::vector<ChannelStatus> status() const;
 
+    /// Returns the names of the types, sorted.
+    std::vector<std::string> typeNames() const;
+
   private:
     struct Channel;
 
     /// Returns the type called @p name, or nullptr.
     ChannelType* findType(std::string_view name) const;
-
-    /// Returns the names of the types, sorted and separated by commas.
-    std::string typeNames() const;
 
     /// Hands @p notification to the channels that it passes.
     void deliverToChannels(const Notification& notification);

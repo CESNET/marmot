@@ -66,6 +66,7 @@ struct Fixture {
                                 .persistence = health,
                                 .modules = modules,
                                 .channels = channels,
+                                .channel_types = channel_types,
                                 .time = time,
                                 .time_warning = std::move(time_warning),
                                 .device_limit = 500,
@@ -77,7 +78,8 @@ struct Fixture {
         return out;
     }
 
-    std::vector<ChannelStatus> channels;  ///< The notification channels.
+    std::vector<ChannelStatus> channels;                            ///< The notification channels.
+    std::vector<std::string> channel_types = {"discord", "email"};  ///< The registered types.
     test::ManualClock clock;
     test::ManualTimerFactory timers{clock};
     Core core{clock, timers, Limits{.max_devices = 10}, [](const Alert&, AlertEvent) {},
@@ -288,6 +290,15 @@ TEST_CASE("the status reports the channels and never their URL", "[status]") {
     CHECK_FALSE(flagAt(items[1], {"enabled"}));
     CHECK_FALSE(hasAt(items[1], {"last_success"}));
     CHECK(built.toJson().find("secret-token") == std::string::npos);
+}
+
+TEST_CASE("the status lists the channel types", "[status]") {
+    const Fixture f;
+    const BlobBuilder built = f.build();
+    const auto types = itemsAt(built.view(), {"channel_types"});
+    REQUIRE(types.size() == 2);
+    CHECK(stringAt(types[0], {}) == "discord");
+    CHECK(stringAt(types[1], {}) == "email");
 }
 
 TEST_CASE("the warnings gather time, storage, configuration and plugin problems", "[status]") {

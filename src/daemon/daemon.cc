@@ -257,6 +257,7 @@ void Daemon::applyConfig(Config& next) {
 void Daemon::fillStatus(BlobBuilder& out) {
     const ManagerStatus modules = modules_.status();
     const std::vector<ChannelStatus> channels = notifier_.status();
+    const std::vector<std::string> channel_types = notifier_.typeNames();
     const std::string dir = options_.state_dir.value_or(config_.storage);
     const StatusInput input{.version = MARMOT_VERSION,
                             .core = core_,
@@ -265,6 +266,7 @@ void Daemon::fillStatus(BlobBuilder& out) {
                             .persistence = persistence_.health(),
                             .modules = modules,
                             .channels = channels,
+                            .channel_types = channel_types,
                             .time = time_sync_.state(),
                             .time_warning = time_sync_.warning(),
                             .device_limit = limits_.max_devices,

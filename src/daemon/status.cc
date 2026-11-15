@@ -264,6 +264,7 @@ void toBlob(const StatusInput& input, const Clock& clock, BlobBuilder& out) {
     addCounters(out, input);
     addModules(out, input.modules, clock);
     addChannels(out, input, clock);
+    addStrings(out, "channel_types", input.channel_types);
     if (const auto& mute = input.core.mute; mute && mute->holds(clock.wallNow())) {
         const auto table = out.openTable("mute");
         if (mute->until) {

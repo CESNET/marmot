@@ -776,6 +776,16 @@ TEST_CASE("a type that is added is used by its channels, a name is taken once", 
     CHECK(f.first().type == "fake");
 }
 
+TEST_CASE("the type names are the webhook types and the added ones, sorted", "[notifier]") {
+    Fixture f;
+    CHECK(f.notifier.typeNames() ==
+          std::vector<std::string>{"discord", "mattermost", "slack", "webhook"});
+    FakeType fake("email");
+    f.notifier.addType(fake);
+    CHECK(f.notifier.typeNames() ==
+          std::vector<std::string>{"discord", "email", "mattermost", "slack", "webhook"});
+}
+
 TEST_CASE("a channel of an unknown type is ignored with a warning that lists the types",
           "[notifier]") {
     Fixture f;

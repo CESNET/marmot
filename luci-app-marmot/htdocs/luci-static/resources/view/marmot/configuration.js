@@ -365,8 +365,8 @@ return view.extend({
         o.value('slack', _('Slack'));
         o.value('mattermost', _('Mattermost'));
         o.value('webhook', _('Generic webhook'));
-        // The type is there while marmotd lists the module, also when it is off or has failed.
-        if (this.modules.email)
+        // The type is missing without the plugin and while marmotd waits for the storage.
+        if ((status.channel_types || []).includes('email'))
             o.value('email', _('E-mail'));
         o.default = 'discord';
         o.rmempty = false;

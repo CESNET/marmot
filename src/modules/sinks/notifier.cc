@@ -214,18 +214,13 @@ ChannelType* Notifier::findType(std::string_view name) const {
     return found == types_.end() ? nullptr : *found;
 }
 
-std::string Notifier::typeNames() const {
-    std::vector<std::string_view> names;
+std::vector<std::string> Notifier::typeNames() const {
+    std::vector<std::string> names;
     names.reserve(types_.size());
     std::ranges::transform(types_, std::back_inserter(names),
-                           [](const ChannelType* type) { return type->name(); });
+                           [](const ChannelType* type) { return std::string(type->name()); });
     std::ranges::sort(names);
-    std::string list;
-    for (const std::string_view name : names) {
-        list += list.empty() ? "" : ", ";
-        list += name;
-    }
-    return list;
+    return names;
 }
 
 bool Notifier::addType(ChannelType& type) {
@@ -253,7 +248,13 @@ std::vector<std::string> Notifier::configure(std::vector<ChannelConfig> channels
         const std::string prefix = "notifier " + config.name + ": ";
         ChannelType* type = findType(config.type);
         if (type == nullptr) {
-            warnings.push_back(prefix + "option type must be one of " + typeNames() + ", ignored");
+            std::string warning = prefix + "option type must be one of ";
+            for (const std::string& name : typeNames()) {
+                warning += name;
+                warning += ", ";
+            }
+            warning += "ignored";
+            warnings.push_back(std::move(warning));
             continue;
         }
         if (const auto valid = type->check(config.options); !valid) {

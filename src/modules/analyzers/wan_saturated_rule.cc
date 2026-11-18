@@ -33,7 +33,7 @@ void WanSaturatedRule::configure(OptionReader& options, const ModuleConfig& conf
     AlertManager& alerts = context().core.alerts;
     enabled_ = options.flag("wan_saturated_enabled", true);
     percent_ = options.number("wan_percent", 1, 100, 95);
-    const Duration wan_hold = options.hold("wan_hold_min");
+    const Duration wan_hold = options.hold("wan_saturated_hold_min");
     directions_[0].bytes_per_s = options.number("wan_download_mbps", 1, 100000, 0) * kBytesPerMbit;
     directions_[1].bytes_per_s = options.number("wan_upload_mbps", 1, 100000, 0) * kBytesPerMbit;
 

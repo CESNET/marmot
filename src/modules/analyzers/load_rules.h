@@ -17,10 +17,10 @@ namespace marmot {
 /// rule reports its settled level on every sample, and nothing while it is unknown.
 ///
 /// `wan_saturated` and `wifi_channel_overloaded` have an enable flag in the module options
-/// (`wan_saturated_enabled`, `wifi_enabled`, default 1) and a hold time in minutes
-/// (`wan_hold_min`, `wifi_hold_min`, default: the hold time of the configuration). A disabled
-/// rule resolves what it reported. A reload gives the options to the running rules, which keep
-/// their state.
+/// (`wan_saturated_enabled`, `wifi_channel_overloaded_enabled`, default 1) and a hold time in
+/// minutes (`wan_saturated_hold_min`, `wifi_channel_overloaded_hold_min`, default: the hold time
+/// of the configuration). A disabled rule resolves what it reported. A reload gives the options
+/// to the running rules, which keep their state.
 class LoadRules final : public RuleModule {
   public:
     /// Creates the module, which makes its rules when it starts.

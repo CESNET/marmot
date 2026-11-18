@@ -626,7 +626,7 @@ TEST_CASE("the thresholds and the holds are options", "[load_rules]") {
     Scenario s;
     Rules rules(s, ModuleConfig{.options = {{"wan_download_mbps", {"100"}},
                                             {"wan_percent", {"50"}},
-                                            {"wan_hold_min", {"2"}}}});
+                                            {"wan_saturated_hold_min", {"2"}}}});
     dumps(s, Load{.rx = 60}, 3);
     CHECK(openCount(s, AlertType::kWanSaturated) == 1);
 }
@@ -818,7 +818,7 @@ void radio(Scenario& s, double percent, int minutes_count) {
 
 /// The options of the Wi-Fi rule with a hold of @p hold minutes.
 ModuleConfig wifiHold(const char* hold) {
-    return ModuleConfig{.options = {{"wifi_hold_min", {hold}}}};
+    return ModuleConfig{.options = {{"wifi_channel_overloaded_hold_min", {hold}}}};
 }
 
 TEST_CASE("a reload with the same options keeps a pending hold of wan_saturated", "[load_rules]") {
@@ -878,7 +878,7 @@ TEST_CASE("disabling the channel rule resolves its alert and forgets the radios"
     REQUIRE(openCount(s, AlertType::kWifiChannelOverloaded) == 1);
 
     ModuleConfig off = wifiHold("5");
-    off.options["wifi_enabled"] = {"0"};
+    off.options["wifi_channel_overloaded_enabled"] = {"0"};
     rules.analyzer.reload(off);
     CHECK(openCount(s, AlertType::kWifiChannelOverloaded) == 0);
     radio(s, 95, 10);

@@ -27,8 +27,8 @@ namespace marmot {
 /// silent. A direction carries `wan_percent` (default 95, from 1 to 100) of its speed or more.
 /// The key of the alert is `download` or `upload`, the subject is the WAN interface. When the
 /// option `wan_interface` changes, the alerts of the old interface are resolved. The rule has the
-/// enable flag `wan_saturated_enabled` (default 1) and the hold time `wan_hold_min` in minutes
-/// (default: the hold time of the configuration), and when disabled it resolves what it
+/// enable flag `wan_saturated_enabled` (default 1) and the hold time `wan_saturated_hold_min` in
+/// minutes (default: the hold time of the configuration), and when disabled it resolves what it
 /// reported.
 class WanSaturatedRule final : public Rule {
   public:

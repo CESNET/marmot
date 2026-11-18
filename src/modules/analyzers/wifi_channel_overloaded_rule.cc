@@ -24,9 +24,9 @@ WifiChannelOverloadedRule::WifiChannelOverloadedRule(Context& context, ModuleSta
 }
 
 void WifiChannelOverloadedRule::configure(OptionReader& options, const ModuleConfig& /*config*/) {
-    enabled_ = options.flag("wifi_enabled", true);
+    enabled_ = options.flag("wifi_channel_overloaded_enabled", true);
     busy_percent_ = options.number("wifi_busy_percent", 1, 100, 90);
-    hold_ = options.hold("wifi_hold_min");
+    hold_ = options.hold("wifi_channel_overloaded_hold_min");
     if (!enabled_) {
         resolveOpen(context().core.alerts, kType);
         radios_.clear();

@@ -147,7 +147,7 @@ function addAnalyzers(s, holdMin) {
         _('Alert when the WAN is used up to its speed. Needs the speeds on the General tab.'));
     addModuleNumber(s, 'load_rules', 'wan_percent', _('WAN use from'),
         _('Percent of the speed of the WAN.'), 1, 100, 95);
-    hold('load_rules', 'wan_hold_min', _('WAN hold'));
+    hold('load_rules', 'wan_saturated_hold_min', _('WAN hold'));
     const rates = [
         [ 'device_download_info_mbps', _('Device download info') ],
         [ 'device_download_warning_mbps', _('Device download warning') ],
@@ -162,11 +162,11 @@ function addAnalyzers(s, holdMin) {
             _('Alert when a device is at this rate in Mbit/s or more. It is all the routed traffic of the device. Off if not set. A device can set its own on the Devices page.'),
             1, 100000, _('off'));
     hold('load_rules', 'device_traffic_hold_min', _('Device traffic hold'));
-    addModuleFlag(s, 'load_rules', 'wifi_enabled', _('Wi-Fi channel'),
+    addModuleFlag(s, 'load_rules', 'wifi_channel_overloaded_enabled', _('Wi-Fi channel'),
         _('Alert when the channel of a radio is busy most of the time.'));
     addModuleNumber(s, 'load_rules', 'wifi_busy_percent', _('Channel busy from'),
         _('Percent of the time.'), 1, 100, 90);
-    hold('load_rules', 'wifi_hold_min', _('Channel hold'));
+    hold('load_rules', 'wifi_channel_overloaded_hold_min', _('Channel hold'));
 }
 
 /* Adds the options of the detection of scans of the module flows to the Advanced tab of @p s. */

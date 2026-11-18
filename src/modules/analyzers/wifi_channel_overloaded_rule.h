@@ -21,9 +21,9 @@ namespace marmot {
 ///
 /// The rule reads the RadioSample of the source `wifi`. The channel of a radio is busy for
 /// `wifi_busy_percent` (default 90, from 1 to 100) of the time or more. The key of the alert is
-/// the radio. The rule has the enable flag `wifi_enabled` (default 1) and the hold time
-/// `wifi_hold_min` in minutes (default: the hold time of the configuration), and when disabled
-/// it resolves what it reported.
+/// the radio. The rule has the enable flag `wifi_channel_overloaded_enabled` (default 1) and the
+/// hold time `wifi_channel_overloaded_hold_min` in minutes (default: the hold time of the
+/// configuration), and when disabled it resolves what it reported.
 class WifiChannelOverloadedRule final : public Rule {
   public:
     /// The type the rule raises.
@@ -49,9 +49,9 @@ class WifiChannelOverloadedRule final : public Rule {
     /// Handles the load of the channel of a radio.
     void onRadio(const RadioSample& sample);
 
-    bool enabled_ = true;         ///< Option `wifi_enabled`.
+    bool enabled_ = true;         ///< Option `wifi_channel_overloaded_enabled`.
     uint64_t busy_percent_ = 90;  ///< Option `wifi_busy_percent`.
-    Duration hold_{};             ///< Option `wifi_hold_min`.
+    Duration hold_{};             ///< Option `wifi_channel_overloaded_hold_min`.
     /// The radios, at most kMaxRadios.
     std::map<std::string, Sustained> radios_;
     Subscription radio_;  ///< The subscription to RadioSample.

@@ -238,7 +238,7 @@
 	# counts: a second WAN, or a wan6 on a device of its own, is ignored.
 	#option wan_saturated_enabled '1'
 	#option wan_percent '95'
-	#option wan_hold_min '30'  # Default: hold_min.
+	#option wan_saturated_hold_min '30'  # Default: hold_min.
 	# A device downloads or uploads at or above a threshold in Mbit/s (from 1 to 100000, not set
 	# by default, a level and direction without one are off). There are three levels, and a
 	# device has one alert whose severity follows the level that holds (a rise or a fall changes
@@ -257,6 +257,6 @@
 	#option device_traffic_hold_min '30'  # Default: hold_min.
 	# The channel of a radio is busy for `wifi_busy_percent` of the time or more (default 90,
 	# from 1 to 100). Needs the survey data of rpcd-mod-iwinfo.
-	#option wifi_enabled '1'
+	#option wifi_channel_overloaded_enabled '1'
 	#option wifi_busy_percent '90'
-	#option wifi_hold_min '30'  # Default: hold_min.
+	#option wifi_channel_overloaded_hold_min '30'  # Default: hold_min.

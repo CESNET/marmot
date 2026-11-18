@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -29,6 +30,9 @@ class ManualTimerFactory final : public TimerFactory {
     /// timers. A timer armed to fire before the end time fires in the same call, so a callback
     /// that re-arms its timer with a zero delay never lets advance() return.
     void advance(Duration duration);
+
+    /// Returns the number of armed timers.
+    size_t armed() const;
 
   private:
     class ManualTimer;

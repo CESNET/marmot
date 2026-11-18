@@ -74,6 +74,16 @@ TEST_CASE("Timer::start re-arms and Timer::stop cancels", "[timer]") {
     CHECK(f.fired.size() == 1);
 }
 
+TEST_CASE("ManualTimerFactory counts the armed timers", "[timer]") {
+    Fixture f;
+    auto timer = f.factory.create([&] { f.fired.push_back(1); });
+    CHECK(f.factory.armed() == 0);
+    timer->start(seconds{5});
+    CHECK(f.factory.armed() == 1);
+    timer->stop();
+    CHECK(f.factory.armed() == 0);
+}
+
 TEST_CASE("A destroyed timer is never called", "[timer]") {
     Fixture f;
     auto timer = f.factory.create([&] { f.fired.push_back(1); });

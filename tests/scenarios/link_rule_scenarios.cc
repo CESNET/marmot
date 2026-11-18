@@ -925,5 +925,210 @@ TEST_CASE("a port that was down and becomes the WAN device is resolved by its li
     CHECK(openCount(s, AlertType::kPortDown) == 0);
 }
 
+/// Returns the alerts counter of the analyzer.
+uint64_t counted(const Rules& rules) { return rules.analyzer.status().counters["alerts"]; }
+
+/// Checks that the analyzer counted @p count alerts, the last at @p at, after more time, a reload
+/// with the same options and more time.
+void holdsCount(Scenario& s, Rules& rules, uint64_t count, TimePoint at) {
+    s.advance(minutes{3});
+    rules.analyzer.reload(ModuleConfig{});
+    s.advance(minutes{1});
+    CHECK(counted(rules) == count);
+    CHECK(rules.analyzer.status().last_data == at);
+}
+
+TEST_CASE("a reload keeps the baseline of a speed that an ignore rule holds closed",
+          "[link_rules]") {
+    Scenario s;
+    Rules rules(s);
+    report(s, "lan1", kUp1000);
+    const auto rule = s.core->alerts.addIgnore(AlertType::kSpeedChanged, routerPort("lan1"));
+    REQUIRE(rule.has_value());
+    report(s, "lan1", kUp100);
+    REQUIRE(openCount(s, AlertType::kSpeedChanged) == 0);
+
+    rules.analyzer.reload(ModuleConfig{});
+    s.core->alerts.removeIgnore(rule.value_or(0));
+    s.advance(minutes{1});
+    REQUIRE(openCount(s, AlertType::kSpeedChanged) == 1);
+    const std::vector<Alert> alerts = sent(s, AlertType::kSpeedChanged);
+    REQUIRE(alerts.size() == 1);
+    CHECK(alerts[0].summary == "lan1 speed changed from 1000 Mbit/s to 100 Mbit/s");
+    REQUIRE(alerts[0].details.size() == 3);
+    CHECK(alerts[0].details[2].key == "was");
+    CHECK(alerts[0].details[2].value == "1000");
+}
+
+TEST_CASE("a reload keeps the ports that are down", "[link_rules]") {
+    Scenario s;
+    Rules rules(s);
+    report(s, "lan1", kUp1000);
+    const auto rule = s.core->alerts.addIgnore(AlertType::kPortDown, routerPort("lan1"));
+    REQUIRE(rule.has_value());
+    report(s, "lan1", kDown);
+    REQUIRE(openCount(s, AlertType::kPortDown) == 0);
+
+    rules.analyzer.reload(ModuleConfig{});
+    s.core->alerts.removeIgnore(rule.value_or(0));
+    s.advance(minutes{1});
+    CHECK(openCount(s, AlertType::kPortDown) == 1);
+}
+
+TEST_CASE("a reload with the same options keeps the start of a pending error rate",
+          "[link_rules]") {
+    Scenario s;
+    Rules rules(s);
+    Tally total;
+    steps(s, 3, Tally{.errors = 0, .packets = 1000}, total);
+    // The errors are first seen in the first of these minutes, the hold of 15 minutes ends in the
+    // sixteenth.
+    steps(s, 8, Tally{.errors = 20, .packets = 1000}, total);
+    rules.analyzer.reload(ModuleConfig{});
+    steps(s, 7, Tally{.errors = 20, .packets = 1000}, total);
+    CHECK(openCount(s, AlertType::kErrorRate) == 0);
+    steps(s, 1, Tally{.errors = 20, .packets = 1000}, total);
+    CHECK(openCount(s, AlertType::kErrorRate) == 1);
+}
+
+TEST_CASE("a reload keeps the WAN that is down and counts it once", "[link_rules]") {
+    Scenario s;
+    Rules rules(s);
+    wan(s, false);
+    REQUIRE(counted(rules) == 1);
+
+    rules.analyzer.reload(ModuleConfig{});
+    CHECK(counted(rules) == 1);
+    s.advance(minutes{2});
+    CHECK(counted(rules) == 1);
+}
+
+TEST_CASE("a changed hold applies to an error rate that is pending", "[link_rules]") {
+    Scenario s;
+    Rules rules(s, ModuleConfig{.options = {{"error_hold_min", {"15"}}}});
+    Tally total;
+    steps(s, 3, Tally{.errors = 0, .packets = 1000}, total);
+    // The errors are first seen in the first of these minutes, so after five of them 5 minutes
+    // are over of the new hold of 10.
+    steps(s, 5, Tally{.errors = 20, .packets = 1000}, total);
+    rules.analyzer.reload(ModuleConfig{.options = {{"error_hold_min", {"10"}}}});
+    steps(s, 5, Tally{.errors = 20, .packets = 1000}, total);
+    CHECK(openCount(s, AlertType::kErrorRate) == 0);
+    // Ten minutes after the start, and not after the reload.
+    steps(s, 1, Tally{.errors = 20, .packets = 1000}, total);
+    CHECK(openCount(s, AlertType::kErrorRate) == 1);
+}
+
+TEST_CASE("each rule counts what it detected", "[link_rules]") {
+    Scenario s;
+    Rules rules(s);
+    CHECK(counted(rules) == 0);
+    CHECK_FALSE(rules.analyzer.status().last_data.has_value());
+
+    SECTION("port_down") {
+        report(s, "lan1", kUp1000);
+        s.advance(minutes{2});
+        CHECK(counted(rules) == 0);
+        report(s, "lan1", kDown);
+        CHECK(counted(rules) == 1);
+        const TimePoint at = s.clock.monotonicNow();
+        CHECK(rules.analyzer.status().last_data == at);
+        holdsCount(s, rules, 1, at);
+    }
+
+    SECTION("port_down that an ignore rule holds closed") {
+        report(s, "lan1", kUp1000);
+        const auto rule = s.core->alerts.addIgnore(AlertType::kPortDown, routerPort("lan1"));
+        REQUIRE(rule.has_value());
+        s.advance(minutes{2});
+        report(s, "lan1", kDown);
+        CHECK(openCount(s, AlertType::kPortDown) == 0);
+        CHECK(counted(rules) == 1);
+        const TimePoint at = s.clock.monotonicNow();
+        CHECK(rules.analyzer.status().last_data == at);
+        holdsCount(s, rules, 1, at);
+    }
+
+    SECTION("speed_changed") {
+        report(s, "lan1", kUp1000);
+        s.advance(minutes{2});
+        CHECK(counted(rules) == 0);
+        report(s, "lan1", kUp100);
+        CHECK(counted(rules) == 1);
+        const TimePoint at = s.clock.monotonicNow();
+        CHECK(rules.analyzer.status().last_data == at);
+        holdsCount(s, rules, 1, at);
+    }
+
+    SECTION("wan_down") {
+        s.advance(minutes{2});
+        wan(s, false);
+        CHECK(counted(rules) == 1);
+        const TimePoint at = s.clock.monotonicNow();
+        CHECK(rules.analyzer.status().last_data == at);
+        holdsCount(s, rules, 1, at);
+    }
+
+    SECTION("error_rate") {
+        Tally total;
+        steps(s, 3, Tally{.errors = 0, .packets = 1000}, total);
+        steps(s, 15, Tally{.errors = 20, .packets = 1000}, total);
+        CHECK(counted(rules) == 0);
+        steps(s, 1, Tally{.errors = 20, .packets = 1000}, total);
+        CHECK(counted(rules) == 1);
+        const TimePoint at = s.clock.monotonicNow();
+        CHECK(rules.analyzer.status().last_data == at);
+        steps(s, 3, Tally{.errors = 20, .packets = 1000}, total);
+        rules.analyzer.reload(ModuleConfig{});
+        steps(s, 1, Tally{.errors = 20, .packets = 1000}, total);
+        CHECK(counted(rules) == 1);
+        CHECK(rules.analyzer.status().last_data == at);
+    }
+
+    SECTION("device_moved") {
+        report(s, "lan1", kUp1000);
+        report(s, "lan2", kUp1000);
+        s.core->inventory.fdbEntry(mac(2), routerPort("lan1"));
+        s.advance(minutes{2});
+        CHECK(counted(rules) == 0);
+        s.core->inventory.fdbEntry(mac(2), routerPort("lan2"));
+        CHECK(counted(rules) == 1);
+        const TimePoint at = s.clock.monotonicNow();
+        CHECK(rules.analyzer.status().last_data == at);
+        holdsCount(s, rules, 1, at);
+    }
+}
+
+TEST_CASE("a stopped analyzer that starts again works as a new one", "[link_rules]") {
+    Scenario s;
+    Rules rules(s);
+    // The Core has its own timer, so the count is relative. No alert is open, and the
+    // AlertManager makes no timers anyway.
+    const size_t running = s.timers.armed();
+    report(s, "lan1", kUp1000);
+    report(s, "lan2", kUp1000);
+    s.core->inventory.fdbEntry(mac(2), routerPort("lan1"));
+    s.core->inventory.fdbEntry(mac(2), routerPort("lan2"));
+    REQUIRE(counted(rules) == 1);
+
+    rules.analyzer.stop();
+    CHECK(s.timers.armed() == running - 1);
+    REQUIRE(rules.analyzer.start(rules.context).has_value());
+    CHECK(s.timers.armed() == running);
+    CHECK(counted(rules) == 0);
+    CHECK_FALSE(rules.analyzer.status().last_data.has_value());
+
+    // One event gives one alert and one count, so no subscription of the first run is left.
+    s.core->inventory.fdbEntry(mac(3), routerPort("lan1"));
+    s.core->inventory.fdbEntry(mac(3), routerPort("lan2"));
+    CHECK(sent(s, AlertType::kDeviceMoved).size() == 2);
+    CHECK(counted(rules) == 1);
+    report(s, "lan1", kDown);
+    CHECK(sent(s, AlertType::kPortDown).size() == 1);
+    CHECK(counted(rules) == 2);
+    s.advance(minutes{3});
+    CHECK(s.timers.armed() == running);
+}
+
 }  // namespace
 }  // namespace marmot::test

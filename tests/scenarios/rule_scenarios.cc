@@ -11,6 +11,7 @@
 
 #include "core/alert_manager.h"
 #include "core/alert_type.h"
+#include "core/clock.h"
 #include "core/core.h"
 #include "core/inventory.h"
 #include "core/inventory_types.h"
@@ -641,6 +642,195 @@ TEST_CASE("ip_without_lease is reported on every tick and follows the ignore rul
     s.core->alerts.removeIgnore(again.value_or(0));
     keepOnline(s, 2, 3);
     CHECK_FALSE(unleasedOpen(s));
+}
+
+/// Returns the alerts counter of the analyzer.
+uint64_t counted(const Rules& rules) { return rules.analyzer.status().counters["alerts"]; }
+
+/// Checks that the analyzer counted @p count alerts, the last at @p at.
+void expectCount(const Rules& rules, uint64_t count, TimePoint at) {
+    CHECK(counted(rules) == count);
+    CHECK(rules.analyzer.status().last_data == at);
+}
+
+/// Checks that the count stays after more time, a reload with the same options and more time.
+void holdsCount(Scenario& s, Rules& rules, uint64_t count, TimePoint at) {
+    s.advance(minutes{3});
+    rules.analyzer.reload(ModuleConfig{});
+    s.advance(minutes{1});
+    expectCount(rules, count, at);
+}
+
+TEST_CASE("a reload keeps a new device that waits for its lease", "[rules]") {
+    Scenario s;
+    Rules rules(s);
+    s.core->inventory.neighborSeen(mac(2), ip("192.168.1.11"), "br-lan");
+    s.advance(seconds{20});
+    rules.analyzer.reload(ModuleConfig{});
+    CHECK(s.notified.empty());
+
+    // The delay counts from the appearance, not from the reload.
+    s.advance(seconds{20});
+    CHECK(s.notified.empty());
+    s.advance(minutes{1});
+    REQUIRE(s.notified.size() == 1);
+    CHECK(s.notified[0].type == AlertType::kNewDevice);
+}
+
+TEST_CASE("a reload keeps the grace time of an address without a lease", "[rules]") {
+    Scenario s;
+    Rules rules(s);
+    s.core->onWallTimeUsable();
+    s.core->inventory.neighborSeen(mac(2), ip("192.168.1.11"), "br-lan");
+    keepOnline(s, 2, 15);
+    rules.analyzer.reload(ModuleConfig{});
+    keepOnline(s, 2, 14);
+    CHECK_FALSE(unleasedOpen(s));
+    keepOnline(s, 2, 3);
+    CHECK(unleasedOpen(s));
+}
+
+// A rule made again would pass too, because it takes the gone devices from the open alerts.
+TEST_CASE("a reload keeps a device_gone alert and counts it once", "[rules]") {
+    Scenario s;
+    Rules rules(s);
+    addImportant(s, 2);
+    s.advance(minutes{12});
+    REQUIRE(goneOpen(s, 2));
+    REQUIRE(counted(rules) == 2);
+
+    rules.analyzer.reload(ModuleConfig{});
+    s.advance(minutes{5});
+    CHECK(goneOpen(s, 2));
+    CHECK(counted(rules) == 2);
+    CHECK(s.notified.size() == 2);
+}
+
+TEST_CASE("disabling new_device drops a device that waits for its lease", "[rules]") {
+    Scenario s;
+    Rules rules(s);
+    s.core->inventory.neighborSeen(mac(2), ip("192.168.1.11"), "br-lan");
+    s.advance(seconds{20});
+    rules.analyzer.reload(ModuleConfig{.options = {{"new_device_enabled", {"0"}}}});
+    CHECK(s.notified.empty());
+
+    s.advance(minutes{2});
+    CHECK(s.notified.empty());
+    rules.analyzer.stop();
+    CHECK(s.notified.empty());
+    CHECK(counted(rules) == 0);
+}
+
+TEST_CASE("new_device counts what it detected", "[rules]") {
+    Scenario s;
+    const TimePoint start = s.clock.monotonicNow();
+    Rules rules(s);
+    s.core->inventory.neighborSeen(mac(2), ip("192.168.1.11"), "br-lan");
+    CHECK(counted(rules) == 0);
+    CHECK_FALSE(rules.analyzer.status().last_data.has_value());
+    // The device waits for the tick of the first minute.
+    s.advance(minutes{2});
+    expectCount(rules, 1, start + minutes{1});
+    holdsCount(s, rules, 1, start + minutes{1});
+}
+
+TEST_CASE("device_gone counts what it detected", "[rules]") {
+    Scenario s;
+    const TimePoint start = s.clock.monotonicNow();
+    Rules rules(s);
+    addImportant(s, 2);
+    s.advance(minutes{1});
+    expectCount(rules, 1, start + minutes{1});
+    while (counted(rules) < 2 && s.clock.monotonicNow() < start + minutes{30}) {
+        s.advance(minutes{1});
+    }
+    const TimePoint at = s.clock.monotonicNow();
+    expectCount(rules, 2, at);
+    holdsCount(s, rules, 2, at);
+}
+
+TEST_CASE("ip_without_lease counts what it detected", "[rules]") {
+    Scenario s;
+    const TimePoint start = s.clock.monotonicNow();
+    Rules rules(s);
+    s.core->onWallTimeUsable();
+    s.core->inventory.neighborSeen(mac(2), ip("192.168.1.11"), "br-lan");
+    keepOnline(s, 2, 2);
+    expectCount(rules, 1, start + minutes{1});
+    while (counted(rules) < 2 && s.clock.monotonicNow() < start + minutes{60}) {
+        keepOnline(s, 2, 1);
+    }
+    const TimePoint at = s.clock.monotonicNow();
+    expectCount(rules, 2, at);
+    keepOnline(s, 2, 3);
+    rules.analyzer.reload(ModuleConfig{});
+    keepOnline(s, 2, 1);
+    expectCount(rules, 2, at);
+}
+
+TEST_CASE("new_open_port counts what it detected", "[rules]") {
+    Scenario s;
+    const TimePoint start = s.clock.monotonicNow();
+    Rules rules(s, ModuleConfig{.options = {{"service_learning_h", {"1"}}}});
+    s.core->inventory.neighborSeen(mac(2), ip("192.168.1.11"), "br-lan");
+    s.core->inventory.serviceSeen(mac(2), ip("192.168.1.11"), 22, "");
+    s.advance(minutes{90});
+    expectCount(rules, 1, start + minutes{1});
+    s.core->inventory.serviceSeen(mac(2), ip("192.168.1.11"), 80, "");
+    const TimePoint at = s.clock.monotonicNow();
+    expectCount(rules, 2, at);
+    holdsCount(s, rules, 2, at);
+}
+
+TEST_CASE("a suppressed device is not an alert and not data", "[rules]") {
+    Scenario s;
+    leaseWithName(s, mac(2), "phone", "");
+    s.advance(seconds{1});
+    Rules rules(s);
+    const MacAddr random = MacAddr{.bytes = {0x02, 0x11, 0x22, 0x33, 0x44, 0x05}};
+    leaseWithName(s, random, "phone", "");
+    s.advance(minutes{2});
+    // It is no alert, and it does not count as data.
+    CHECK(rules.analyzer.status().counters["suppressed"] == 1);
+    CHECK(counted(rules) == 0);
+    CHECK_FALSE(rules.analyzer.status().last_data.has_value());
+    s.advance(minutes{3});
+    rules.analyzer.reload(ModuleConfig{});
+    s.advance(minutes{1});
+    CHECK(rules.analyzer.status().counters["suppressed"] == 1);
+    CHECK(counted(rules) == 0);
+}
+
+TEST_CASE("a stopped analyzer that starts again works as a new one", "[rules]") {
+    Scenario s;
+    Rules rules(s);
+    // The Core has its own timer, so the count is relative. No alert is open, and the
+    // AlertManager makes no timers anyway.
+    const size_t running = s.timers.armed();
+    s.core->inventory.neighborSeen(mac(2), ip("192.168.1.11"), "br-lan");
+    s.advance(seconds{20});
+    REQUIRE(s.notified.empty());
+
+    // The device that waits is decided at the stop.
+    rules.analyzer.stop();
+    CHECK(s.timers.armed() == running - 1);
+    REQUIRE(s.notified.size() == 1);
+    REQUIRE(rules.analyzer.start(rules.context).has_value());
+    CHECK(s.timers.armed() == running);
+    CHECK(counted(rules) == 0);
+    CHECK_FALSE(rules.analyzer.status().last_data.has_value());
+
+    // It is not decided again after the delay.
+    s.advance(minutes{3});
+    CHECK(s.notified.size() == 1);
+    CHECK(counted(rules) == 0);
+
+    // One event gives one alert and one count, so no subscription of the first run is left.
+    s.core->inventory.neighborSeen(mac(3), ip("192.168.1.12"), "br-lan");
+    s.advance(minutes{2});
+    CHECK(s.notified.size() == 2);
+    CHECK(counted(rules) == 1);
+    CHECK(s.timers.armed() == running);
 }
 
 }  // namespace

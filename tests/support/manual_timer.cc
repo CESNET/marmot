@@ -1,5 +1,6 @@
 #include "tests/support/manual_timer.h"
 
+#include <cstddef>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -51,6 +52,8 @@ class ManualTimerFactory::ManualTimer final : public Timer {
 std::unique_ptr<Timer> ManualTimerFactory::create(std::move_only_function<void()> callback) {
     return std::make_unique<ManualTimer>(*this, std::move(callback));
 }
+
+size_t ManualTimerFactory::armed() const { return pending_.size(); }
 
 void ManualTimerFactory::advance(Duration duration) {
     if (duration < Duration::zero()) {

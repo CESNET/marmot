@@ -1,10 +1,14 @@
 # Analyzers: Logic over events that raises alerts. They link only the core.
 add_library(marmot_analyzers STATIC
+    device_gone_rule.cc
     device_moved_rule.cc
     error_rate_rule.cc
     inventory_rules.cc
+    ip_without_lease_rule.cc
     link_rules.cc
     load_rules.cc
+    new_device_rule.cc
+    new_open_port_rule.cc
     open_alerts.cc
     port_down_rule.cc
     port_text.cc

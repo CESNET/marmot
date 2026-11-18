@@ -14,6 +14,7 @@ add_library(marmot_analyzers STATIC
     port_text.cc
     resource_rules.cc
     rule.cc
+    rule_module.cc
     speed_changed_rule.cc
     sustained.cc
     wan_down_rule.cc
@@ -24,6 +25,7 @@ target_link_libraries(marmot_analyzers
 
 marmot_add_unit_tests(marmot_analyzers_test
     SOURCES
+        rule_module_test.cc
         sustained_test.cc
     LIBRARIES
         marmot_analyzers

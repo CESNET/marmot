@@ -11,6 +11,7 @@
 #include "core/module.h"
 #include "core/option_reader.h"
 #include "core/subject.h"
+#include "modules/analyzers/rule.h"
 #include "modules/analyzers/sustained.h"
 
 namespace marmot {
@@ -24,7 +25,7 @@ namespace marmot {
 /// new baseline. The tick reports the rate of each port, the level that holds as active and the
 /// one that does not as cleared. The rule has the enable flag `error_rate_enabled` (default 1),
 /// and when disabled it resolves what it reported.
-class ErrorRateRule final {
+class ErrorRateRule final : public Rule {
   public:
     static constexpr AlertType kType = AlertType::kErrorRate;  ///< The type the rule raises.
 
@@ -32,20 +33,14 @@ class ErrorRateRule final {
     /// @p status.
     ErrorRateRule(Context& context, ModuleStatus& status);
 
-    ErrorRateRule(const ErrorRateRule&) = delete;
-    ErrorRateRule& operator=(const ErrorRateRule&) = delete;
-    ErrorRateRule(ErrorRateRule&&) = delete;
-    ErrorRateRule& operator=(ErrorRateRule&&) = delete;
-    ~ErrorRateRule() = default;
-
     /// Reads the options of the rule from @p options and gives the new hold time to the ports
     /// that are counted. It resolves what the rule reported if it is disabled. @p config is not
     /// used.
-    void configure(OptionReader& options, const ModuleConfig& config);
+    void configure(OptionReader& options, const ModuleConfig& config) override;
 
     /// Looks at the error counters of the ports and forgets the ports that left the Inventory.
     /// Does nothing more while the rule is disabled.
-    void tick();
+    void tick() override;
 
   private:
     /// What the tick knows about the counters of a port.

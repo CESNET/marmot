@@ -5,6 +5,8 @@
 
 namespace marmot {
 
+Rule::~Rule() = default;
+
 void countAlert(ModuleStatus& status, TimePoint now) {
     ++status.counters["alerts"];
     status.last_data = now;

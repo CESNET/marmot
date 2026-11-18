@@ -1,6 +1,5 @@
 #include "modules/analyzers/error_rate_rule.h"
 
-#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -22,9 +21,8 @@ namespace marmot {
 
 namespace {
 
-/// The longest time between two observations that make a rate. The module ticks once a minute, so
-/// this is three ticks.
-constexpr Duration kMaxTickGap = std::chrono::minutes{3};
+/// The longest time between two observations that make a rate, three ticks.
+constexpr Duration kMaxTickGap = 3 * kTickInterval;
 
 /// The fewest errors in a tick that make an error rate.
 constexpr uint64_t kMinErrors = 10;

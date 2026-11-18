@@ -9,6 +9,7 @@
 #include "core/event_bus.h"
 #include "core/module.h"
 #include "core/option_reader.h"
+#include "modules/analyzers/rule.h"
 
 namespace marmot {
 
@@ -18,7 +19,7 @@ namespace marmot {
 /// The rule has the enable flag `new_open_port_enabled` (default 1). `service_learning_h`
 /// (default 24, from 1 to 720) is how long after the first service of a device the services that
 /// open are learned without an alert.
-class NewOpenPortRule final {
+class NewOpenPortRule final : public Rule {
   public:
     static constexpr AlertType kType = AlertType::kNewOpenPort;  ///< The type the rule raises.
 
@@ -26,15 +27,8 @@ class NewOpenPortRule final {
     /// which counts in @p status.
     NewOpenPortRule(Context& context, ModuleStatus& status);
 
-    // The subscription captures the address.
-    NewOpenPortRule(const NewOpenPortRule&) = delete;
-    NewOpenPortRule& operator=(const NewOpenPortRule&) = delete;
-    NewOpenPortRule(NewOpenPortRule&&) = delete;
-    NewOpenPortRule& operator=(NewOpenPortRule&&) = delete;
-    ~NewOpenPortRule() = default;
-
     /// Reads the options of the rule from @p options. @p config is not used.
-    void configure(OptionReader& options, const ModuleConfig& config);
+    void configure(OptionReader& options, const ModuleConfig& config) override;
 
   private:
     /// Raises the alert for the TCP port @p port that opened on the device @p mac, unless the

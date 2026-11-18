@@ -9,6 +9,7 @@
 #include "core/module.h"
 #include "core/option_reader.h"
 #include "core/subject.h"
+#include "modules/analyzers/rule.h"
 
 namespace marmot {
 
@@ -24,7 +25,7 @@ namespace marmot {
 /// the current speed of the port its baseline, or, while the link is down, the next valid report
 /// does. The change is saved with the next important snapshot. The rule has the enable flag
 /// `speed_changed_enabled` (default 1), and when disabled it resolves what it reported.
-class SpeedChangedRule final {
+class SpeedChangedRule final : public Rule {
   public:
     static constexpr AlertType kType = AlertType::kSpeedChanged;  ///< The type the rule raises.
 
@@ -33,20 +34,13 @@ class SpeedChangedRule final {
     /// @p status.
     SpeedChangedRule(Context& context, ModuleStatus& status);
 
-    // The subscriptions capture the address.
-    SpeedChangedRule(const SpeedChangedRule&) = delete;
-    SpeedChangedRule& operator=(const SpeedChangedRule&) = delete;
-    SpeedChangedRule(SpeedChangedRule&&) = delete;
-    SpeedChangedRule& operator=(SpeedChangedRule&&) = delete;
-    ~SpeedChangedRule() = default;
-
     /// Reads the option of the rule from @p options, and resolves what the rule reported if it is
     /// disabled. @p config is not used.
-    void configure(OptionReader& options, const ModuleConfig& config);
+    void configure(OptionReader& options, const ModuleConfig& config) override;
 
     /// Reports the ports whose link differs from the baseline again, and forgets the ports that
     /// left the Inventory.
-    void tick();
+    void tick() override;
 
   private:
     /// Handles the change of the link of a port.

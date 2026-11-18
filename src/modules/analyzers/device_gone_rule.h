@@ -6,6 +6,7 @@
 #include "core/alert_type.h"
 #include "core/module.h"
 #include "core/option_reader.h"
+#include "modules/analyzers/rule.h"
 
 namespace marmot {
 
@@ -13,7 +14,7 @@ namespace marmot {
 ///
 /// The condition is reported on every tick while it holds. The rule has the enable flag
 /// `device_gone_enabled` (default 1), and when disabled it resolves what it reported.
-class DeviceGoneRule final {
+class DeviceGoneRule final : public Rule {
   public:
     static constexpr AlertType kType = AlertType::kDeviceGone;  ///< The type the rule raises.
 
@@ -21,20 +22,14 @@ class DeviceGoneRule final {
     /// outlive the rule, which counts in @p status.
     DeviceGoneRule(Context& context, ModuleStatus& status);
 
-    DeviceGoneRule(const DeviceGoneRule&) = delete;
-    DeviceGoneRule& operator=(const DeviceGoneRule&) = delete;
-    DeviceGoneRule(DeviceGoneRule&&) = delete;
-    DeviceGoneRule& operator=(DeviceGoneRule&&) = delete;
-    ~DeviceGoneRule() = default;
-
     /// Reads the option of the rule from @p options, and resolves what the rule reported if it is
     /// disabled. @p config is not used.
-    void configure(OptionReader& options, const ModuleConfig& config);
+    void configure(OptionReader& options, const ModuleConfig& config) override;
 
     /// Keeps `device_gone` for the important devices that are offline, reporting them again, and
     /// resolves it for the ones that left, went online or are not important any more. Does
     /// nothing while the rule is disabled.
-    void tick();
+    void tick() override;
 
   private:
     Context& context_;      ///< Where the rule reads and reports.

@@ -10,6 +10,7 @@
 #include "core/inventory_types.h"
 #include "core/module.h"
 #include "core/option_reader.h"
+#include "modules/analyzers/rule.h"
 
 namespace marmot {
 
@@ -21,7 +22,7 @@ namespace marmot {
 /// expiry of a lease is a wall time. The rule has the enable flag `ip_without_lease_enabled`
 /// (default 1), and when disabled it resolves what it reported. `lease_grace_min` (default 30,
 /// from 1 to 1440) is how long an address is used without a lease before it alerts.
-class IpWithoutLeaseRule final {
+class IpWithoutLeaseRule final : public Rule {
   public:
     static constexpr AlertType kType = AlertType::kIpWithoutLease;  ///< The type the rule raises.
 
@@ -29,19 +30,13 @@ class IpWithoutLeaseRule final {
     /// outlive the rule, which counts in @p status.
     IpWithoutLeaseRule(Context& context, ModuleStatus& status);
 
-    IpWithoutLeaseRule(const IpWithoutLeaseRule&) = delete;
-    IpWithoutLeaseRule& operator=(const IpWithoutLeaseRule&) = delete;
-    IpWithoutLeaseRule(IpWithoutLeaseRule&&) = delete;
-    IpWithoutLeaseRule& operator=(IpWithoutLeaseRule&&) = delete;
-    ~IpWithoutLeaseRule() = default;
-
     /// Reads the options of the rule from @p options, and resolves what the rule reported if it
     /// is disabled. @p config is not used.
-    void configure(OptionReader& options, const ModuleConfig& config);
+    void configure(OptionReader& options, const ModuleConfig& config) override;
 
     /// Keeps `ip_without_lease` for the addresses that are used without a lease for the grace
     /// time, reporting them again. Does nothing while the rule is disabled.
-    void tick();
+    void tick() override;
 
   private:
     /// An address that is used without a lease.

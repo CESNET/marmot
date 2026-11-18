@@ -9,6 +9,7 @@
 #include "core/module.h"
 #include "core/option_reader.h"
 #include "core/subject.h"
+#include "modules/analyzers/rule.h"
 
 namespace marmot {
 
@@ -19,7 +20,7 @@ namespace marmot {
 /// `port_down` alert (the event AlertDisregarded), which then stays closed until the link has come
 /// back and goes down again. The rule has the enable flag `port_down_enabled` (default 1), and
 /// when disabled it resolves what it reported.
-class PortDownRule final {
+class PortDownRule final : public Rule {
   public:
     static constexpr AlertType kType = AlertType::kPortDown;  ///< The type the rule raises.
 
@@ -27,19 +28,12 @@ class PortDownRule final {
     /// rule. @p context and @p status must outlive the rule, which counts in @p status.
     PortDownRule(Context& context, ModuleStatus& status);
 
-    // The subscriptions capture the address.
-    PortDownRule(const PortDownRule&) = delete;
-    PortDownRule& operator=(const PortDownRule&) = delete;
-    PortDownRule(PortDownRule&&) = delete;
-    PortDownRule& operator=(PortDownRule&&) = delete;
-    ~PortDownRule() = default;
-
     /// Reads the option of the rule from @p options and the WAN interface from @p config, and
     /// resolves what the rule reported if it is disabled.
-    void configure(OptionReader& options, const ModuleConfig& config);
+    void configure(OptionReader& options, const ModuleConfig& config) override;
 
     /// Reports the ports that are down again, and forgets the ones that left the Inventory.
-    void tick();
+    void tick() override;
 
   private:
     /// Handles the change of the link of a port.

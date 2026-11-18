@@ -9,6 +9,7 @@
 #include "core/inventory_types.h"
 #include "core/module.h"
 #include "core/option_reader.h"
+#include "modules/analyzers/rule.h"
 
 namespace marmot {
 
@@ -24,7 +25,7 @@ namespace marmot {
 /// wait are dropped.
 ///
 /// On a network without DHCP every device alerts, so the rule is meant to be disabled there.
-class NewDeviceRule final {
+class NewDeviceRule final : public Rule {
   public:
     static constexpr AlertType kType = AlertType::kNewDevice;  ///< The type the rule raises.
 
@@ -32,23 +33,15 @@ class NewDeviceRule final {
     /// which counts in @p status.
     NewDeviceRule(Context& context, ModuleStatus& status);
 
-    // The subscription captures the address.
-    NewDeviceRule(const NewDeviceRule&) = delete;
-    NewDeviceRule& operator=(const NewDeviceRule&) = delete;
-    NewDeviceRule(NewDeviceRule&&) = delete;
-    NewDeviceRule& operator=(NewDeviceRule&&) = delete;
-    ~NewDeviceRule() = default;
-
     /// Reads the option of the rule from @p options, and drops the devices that wait if it is
     /// disabled. @p config is not used.
-    void configure(OptionReader& options, const ModuleConfig& config);
+    void configure(OptionReader& options, const ModuleConfig& config) override;
 
     /// Decides the devices that waited for their lease for long enough.
-    void tick();
+    void tick() override;
 
-    /// Decides the devices that still wait, and forgets them. It is the only place where the rule
-    /// decides outside the tick, and the destructor decides nothing.
-    void stop();
+    /// Decides the devices that still wait, and forgets them. The destructor decides nothing.
+    void stop() override;
 
   private:
     /// A new device that waits for its lease.

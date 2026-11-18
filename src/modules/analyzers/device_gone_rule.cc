@@ -15,8 +15,7 @@
 
 namespace marmot {
 
-DeviceGoneRule::DeviceGoneRule(Context& context, ModuleStatus& status)
-    : context_(context), status_(status) {
+DeviceGoneRule::DeviceGoneRule(Context& context, ModuleStatus& status) : Rule(context, status) {
     // What the last run reported is carried on, so that the first decided level resolves it.
     for (const Alert& alert : openAlerts(context.core.alerts, kType)) {
         if (const auto* mac = std::get_if<MacAddr>(&alert.subject)) {
@@ -28,7 +27,7 @@ DeviceGoneRule::DeviceGoneRule(Context& context, ModuleStatus& status)
 void DeviceGoneRule::configure(OptionReader& options, const ModuleConfig& /*config*/) {
     enabled_ = options.flag("device_gone_enabled", true);
     if (!enabled_) {
-        resolveOpen(context_.core.alerts, kType);
+        resolveOpen(context().core.alerts, kType);
         gone_.clear();
     }
 }
@@ -37,7 +36,7 @@ void DeviceGoneRule::tick() {
     if (!enabled_) {
         return;
     }
-    Core& core = context_.core;
+    Core& core = context().core;
     for (const auto& [mac, note] : core.inventory.annotations()) {
         const Device* device = core.inventory.device(mac);
         if (!note.important || device == nullptr) {
@@ -49,7 +48,7 @@ void DeviceGoneRule::tick() {
             core.alerts.set(kType, mac, "", true, device_name + " is offline",
                             {{"mac", mac.toString()}});
             if (gone_.insert(mac).second) {
-                countAlert(status_, context_.clock.monotonicNow());
+                countAlert(context().clock.monotonicNow());
             }
         }
     }

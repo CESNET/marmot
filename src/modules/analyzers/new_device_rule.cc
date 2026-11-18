@@ -50,8 +50,7 @@ IpAddr bestAddr(const Device& device) {
 
 }  // namespace
 
-NewDeviceRule::NewDeviceRule(Context& context, ModuleStatus& status)
-    : context_(context), status_(status) {
+NewDeviceRule::NewDeviceRule(Context& context, ModuleStatus& status) : Rule(context, status) {
     device_added_ = context.core.bus.subscribe<DeviceAdded>(
         [this](const DeviceAdded& added) { onDeviceAdded(added.mac); });
 }
@@ -71,12 +70,12 @@ void NewDeviceRule::onDeviceAdded(const MacAddr& mac) {
         raiseNewDevice(mac);
         return;
     }
-    pending_.push_back(PendingDevice{.mac = mac, .added = context_.clock.monotonicNow()});
+    pending_.push_back(PendingDevice{.mac = mac, .added = context().clock.monotonicNow()});
 }
 
 bool NewDeviceRule::knownByDhcp(const Device& device) const {
     bool known = false;
-    context_.core.inventory.devices().forEach([&](const MacAddr& /*mac*/, const Device& other) {
+    context().core.inventory.devices().forEach([&](const MacAddr& /*mac*/, const Device& other) {
         // Only a device that was there first makes this one known.
         if (known || other.first_seen >= device.first_seen) {
             return;
@@ -92,19 +91,19 @@ bool NewDeviceRule::knownByDhcp(const Device& device) const {
 }
 
 void NewDeviceRule::decideNewDevice(const MacAddr& mac) {
-    const Device* device = context_.core.inventory.device(mac);
+    const Device* device = context().core.inventory.device(mac);
     if (device == nullptr) {
         return;
     }
     if (mac.locallyAdministered() && knownByDhcp(*device)) {
-        ++status_.counters["suppressed"];
+        ++moduleStatus().counters["suppressed"];
         return;
     }
     raiseNewDevice(mac);
 }
 
 void NewDeviceRule::raiseNewDevice(const MacAddr& mac) {
-    Core& core = context_.core;
+    Core& core = context().core;
     const std::string mac_text = mac.toString();
     const std::string display = core.inventory.displayName(mac);
     Details details = {{"mac", mac_text}};
@@ -122,11 +121,11 @@ void NewDeviceRule::raiseNewDevice(const MacAddr& mac) {
         details.push_back({"name", display});
     }
     core.alerts.fire(kType, mac, "", "New device " + subject, std::move(details));
-    countAlert(status_, context_.clock.monotonicNow());
+    countAlert(context().clock.monotonicNow());
 }
 
 void NewDeviceRule::tick() {
-    const TimePoint now = context_.clock.monotonicNow();
+    const TimePoint now = context().clock.monotonicNow();
     while (!pending_.empty() && now - pending_.front().added >= kNewDeviceDelay) {
         const MacAddr mac = pending_.front().mac;
         pending_.pop_front();

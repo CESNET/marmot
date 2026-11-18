@@ -19,8 +19,7 @@
 
 namespace marmot {
 
-NewOpenPortRule::NewOpenPortRule(Context& context, ModuleStatus& status)
-    : context_(context), status_(status) {
+NewOpenPortRule::NewOpenPortRule(Context& context, ModuleStatus& status) : Rule(context, status) {
     service_opened_ = context.core.bus.subscribe<ServiceOpened>(
         [this](const ServiceOpened& opened) { onServiceOpened(opened.mac, opened.tcp_port); });
 }
@@ -31,12 +30,12 @@ void NewOpenPortRule::configure(OptionReader& options, const ModuleConfig& /*con
 }
 
 void NewOpenPortRule::onServiceOpened(const MacAddr& mac, uint16_t port) {
-    const Device* device = context_.core.inventory.device(mac);
+    const Device* device = context().core.inventory.device(mac);
     if (!enabled_ || device == nullptr) {
         return;
     }
     // The services of the first hours are the ones the device runs, a later one is news.
-    const TimePoint now = context_.clock.monotonicNow();
+    const TimePoint now = context().clock.monotonicNow();
     TimePoint oldest = now;
     device->services.forEach([&](uint16_t, const ServiceInfo& service) {
         oldest = std::min(oldest, service.first_seen);
@@ -50,11 +49,11 @@ void NewOpenPortRule::onServiceOpened(const MacAddr& mac, uint16_t port) {
     if (service != nullptr && !service->banner.empty()) {
         details.push_back({"banner", service->banner});
     }
-    context_.core.alerts.fire(
+    context().core.alerts.fire(
         kType, mac, port_text,
-        context_.core.inventory.displayName(mac) + " opened TCP port " + port_text,
+        context().core.inventory.displayName(mac) + " opened TCP port " + port_text,
         std::move(details));
-    countAlert(status_, now);
+    countAlert(now);
 }
 
 }  // namespace marmot

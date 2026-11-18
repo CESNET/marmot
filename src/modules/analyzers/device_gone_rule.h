@@ -32,9 +32,7 @@ class DeviceGoneRule final : public Rule {
     void tick() override;
 
   private:
-    Context& context_;      ///< Where the rule reads and reports.
-    ModuleStatus& status_;  ///< The status of the module, where the rule counts.
-    bool enabled_ = true;   ///< Option `device_gone_enabled`.
+    bool enabled_ = true;  ///< Option `device_gone_enabled`.
     /// The devices that `device_gone` is reported for, from the open alerts at the start, so that
     /// the ones that went online or left are resolved.
     std::set<MacAddr> gone_;

@@ -28,8 +28,6 @@ class DeviceMovedRule final : public Rule {
     /// Handles the change of the port of a device.
     void onAttachmentChanged(const AttachmentChanged& change);
 
-    Context& context_;                 ///< Where the rule reads and reports.
-    ModuleStatus& status_;             ///< The status of the module, where the rule counts.
     bool enabled_ = true;              ///< Option `device_moved_enabled`.
     Subscription attachment_changed_;  ///< The subscription to AttachmentChanged.
 };

@@ -15,8 +15,7 @@
 
 namespace marmot {
 
-DeviceMovedRule::DeviceMovedRule(Context& context, ModuleStatus& status)
-    : context_(context), status_(status) {
+DeviceMovedRule::DeviceMovedRule(Context& context, ModuleStatus& status) : Rule(context, status) {
     attachment_changed_ = context.core.bus.subscribe<AttachmentChanged>(
         [this](const AttachmentChanged& change) { onAttachmentChanged(change); });
 }
@@ -26,7 +25,7 @@ void DeviceMovedRule::configure(OptionReader& options, const ModuleConfig& /*con
 }
 
 void DeviceMovedRule::onAttachmentChanged(const AttachmentChanged& change) {
-    const Inventory& inventory = context_.core.inventory;
+    const Inventory& inventory = context().core.inventory;
     // Only wired ports count, the access points of Wi-Fi are no ports of the Inventory.
     if (!enabled_ || !change.before || *change.before == change.after ||
         inventory.ports().find(*change.before) == nullptr ||
@@ -37,11 +36,11 @@ void DeviceMovedRule::onAttachmentChanged(const AttachmentChanged& change) {
     const std::string device = inventory.displayName(change.mac);
     Details details = {
         {"mac", mac}, {"from", portText(*change.before)}, {"to", portText(change.after)}};
-    context_.core.alerts.fire(
+    context().core.alerts.fire(
         kType, change.mac, "",
         device + " moved from " + portText(*change.before) + " to " + portText(change.after),
         std::move(details));
-    countAlert(status_, context_.clock.monotonicNow());
+    countAlert(context().clock.monotonicNow());
 }
 
 }  // namespace marmot

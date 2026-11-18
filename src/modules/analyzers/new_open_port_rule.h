@@ -35,9 +35,7 @@ class NewOpenPortRule final : public Rule {
     /// device is still learning its services.
     void onServiceOpened(const MacAddr& mac, uint16_t port);
 
-    Context& context_;      ///< Where the rule reads and reports.
-    ModuleStatus& status_;  ///< The status of the module, where the rule counts.
-    bool enabled_ = true;   ///< Option `new_open_port_enabled`.
+    bool enabled_ = true;                         ///< Option `new_open_port_enabled`.
     Duration learning_ = std::chrono::hours{24};  ///< Option `service_learning_h`.
     Subscription service_opened_;                 ///< The subscription to ServiceOpened.
 };

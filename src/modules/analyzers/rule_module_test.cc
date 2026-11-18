@@ -39,7 +39,7 @@ class FakeRule final : public Rule {
     static constexpr AlertType kType = kName == 'a' ? AlertType::kPortDown : AlertType::kWanDown;
 
     /// Logs the construction.
-    FakeRule(Context& /*context*/, ModuleStatus& /*status*/) { log("new"); }
+    FakeRule(Context& context, ModuleStatus& status) : Rule(context, status) { log("new"); }
     FakeRule(const FakeRule&) = delete;
     FakeRule& operator=(const FakeRule&) = delete;
     FakeRule(FakeRule&&) = delete;

@@ -7,9 +7,11 @@ namespace marmot {
 
 Rule::~Rule() = default;
 
-void countAlert(ModuleStatus& status, TimePoint now) {
-    ++status.counters["alerts"];
-    status.last_data = now;
+Rule::Rule(Context& context, ModuleStatus& status) : context_(context), status_(status) {}
+
+void Rule::countAlert(TimePoint now) {
+    ++status_.counters["alerts"];
+    status_.last_data = now;
 }
 
 }  // namespace marmot

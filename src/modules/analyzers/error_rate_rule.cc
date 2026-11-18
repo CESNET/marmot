@@ -35,15 +35,14 @@ uint64_t packetsOf(const Counters64& counters) { return counters.rx_packets + co
 
 }  // namespace
 
-ErrorRateRule::ErrorRateRule(Context& context, ModuleStatus& status)
-    : context_(context), status_(status) {}
+ErrorRateRule::ErrorRateRule(Context& context, ModuleStatus& status) : Rule(context, status) {}
 
 void ErrorRateRule::configure(OptionReader& options, const ModuleConfig& /*config*/) {
     enabled_ = options.flag("error_rate_enabled", true);
     percent_ = options.number("error_percent", 1, 100, 1);
     hold_ = options.hold("error_hold_min");
     if (!enabled_) {
-        resolveOpen(context_.core.alerts, kType);
+        resolveOpen(context().core.alerts, kType);
         errors_.clear();
     }
     for (auto& [port, state] : errors_) {
@@ -52,8 +51,8 @@ void ErrorRateRule::configure(OptionReader& options, const ModuleConfig& /*confi
 }
 
 void ErrorRateRule::tick() {
-    Core& core = context_.core;
-    const TimePoint now = context_.clock.monotonicNow();
+    Core& core = context().core;
+    const TimePoint now = context().clock.monotonicNow();
     const auto& ports = core.inventory.ports();
     std::erase_if(errors_, [&](const auto& entry) { return ports.find(entry.first) == nullptr; });
     if (!enabled_) {
@@ -90,7 +89,7 @@ void ErrorRateRule::tick() {
                                 std::to_string(packets) + " packets in a minute",
                             std::move(details));
             if (changed == true) {
-                countAlert(status_, now);
+                countAlert(now);
             }
         }
     });

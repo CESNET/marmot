@@ -49,9 +49,7 @@ class IpWithoutLeaseRule final : public Rule {
     /// seen recently, without a current lease at @p now.
     bool unleased(const Device& device, const IpAddr& ip, TimePoint now) const;
 
-    Context& context_;      ///< Where the rule reads and reports.
-    ModuleStatus& status_;  ///< The status of the module, where the rule counts.
-    bool enabled_ = true;   ///< Option `ip_without_lease_enabled`.
+    bool enabled_ = true;                        ///< Option `ip_without_lease_enabled`.
     Duration grace_ = std::chrono::minutes{30};  ///< Option `lease_grace_min`.
     /// The unleased addresses by device and address, from the open alerts at the start. Every tick
     /// drops the ones that no longer hold, so it is bounded by the addresses of the Inventory.

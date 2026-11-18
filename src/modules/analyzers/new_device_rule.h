@@ -59,9 +59,7 @@ class NewDeviceRule final : public Rule {
     /// Tells whether an older device has the DHCP client ID or a DHCP hostname of @p device.
     bool knownByDhcp(const Device& device) const;
 
-    Context& context_;      ///< Where the rule reads and reports.
-    ModuleStatus& status_;  ///< The status of the module, where the rule counts.
-    bool enabled_ = true;   ///< Option `new_device_enabled`.
+    bool enabled_ = true;  ///< Option `new_device_enabled`.
     /// The new devices in order of arrival, at most kMaxPending.
     std::deque<PendingDevice> pending_;
     Subscription device_added_;  ///< The subscription to DeviceAdded.

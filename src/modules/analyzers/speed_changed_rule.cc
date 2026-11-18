@@ -44,8 +44,7 @@ std::optional<uint32_t> speedBefore(const Alert& alert) {
 
 }  // namespace
 
-SpeedChangedRule::SpeedChangedRule(Context& context, ModuleStatus& status)
-    : context_(context), status_(status) {
+SpeedChangedRule::SpeedChangedRule(Context& context, ModuleStatus& status) : Rule(context, status) {
     // The baseline of a port is its newest valid speed in the saved log, or the speed that an open
     // alert says it was.
     context.core.inventory.ports().forEach([&](const PortRef& ref, const Port& port) {
@@ -71,7 +70,7 @@ SpeedChangedRule::SpeedChangedRule(Context& context, ModuleStatus& status)
 void SpeedChangedRule::configure(OptionReader& options, const ModuleConfig& /*config*/) {
     enabled_ = options.flag("speed_changed_enabled", true);
     if (!enabled_) {
-        resolveOpen(context_.core.alerts, kType);
+        resolveOpen(context().core.alerts, kType);
         baselines_.clear();
     }
 }
@@ -86,9 +85,9 @@ void SpeedChangedRule::onLinkChanged(const LinkChanged& change) {
         setBaseline(port, change.after.speed_mbps);
     } else if (known->second != change.after.speed_mbps) {
         reportSpeed(port, change.after.speed_mbps, known->second);
-        countAlert(status_, context_.clock.monotonicNow());
+        countAlert(context().clock.monotonicNow());
     } else {
-        context_.core.alerts.set(kType, port, "", false);
+        context().core.alerts.set(kType, port, "", false);
     }
 }
 
@@ -99,7 +98,7 @@ void SpeedChangedRule::onAlertDisregarded(const AlertDisregarded& change) {
     }
     // The current speed becomes the baseline, and a link that is down or unknown leaves none, so
     // that the next valid report sets it.
-    const Port* known = context_.core.inventory.ports().find(*port);
+    const Port* known = context().core.inventory.ports().find(*port);
     const std::optional<LinkState> link = known == nullptr ? std::nullopt : known->link.current();
     if (link && link->carrier && link->speed_mbps > 0) {
         setBaseline(*port, link->speed_mbps);
@@ -118,14 +117,14 @@ void SpeedChangedRule::reportSpeed(const PortRef& port, uint32_t speed, uint32_t
     Details details = portDetails(port);
     details.push_back({"speed", std::to_string(speed)});
     details.push_back({"was", std::to_string(was)});
-    context_.core.alerts.set(kType, port, "", true,
-                             portText(port) + " speed changed from " + std::to_string(was) +
-                                 " Mbit/s to " + std::to_string(speed) + " Mbit/s",
-                             std::move(details));
+    context().core.alerts.set(kType, port, "", true,
+                              portText(port) + " speed changed from " + std::to_string(was) +
+                                  " Mbit/s to " + std::to_string(speed) + " Mbit/s",
+                              std::move(details));
 }
 
 void SpeedChangedRule::tick() {
-    const auto& ports = context_.core.inventory.ports();
+    const auto& ports = context().core.inventory.ports();
     std::erase_if(baselines_,
                   [&](const auto& entry) { return ports.find(entry.first) == nullptr; });
     // The conditions that hold are reported again, so that they follow the ignore rules.

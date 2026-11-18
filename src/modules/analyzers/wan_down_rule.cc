@@ -18,8 +18,7 @@
 
 namespace marmot {
 
-WanDownRule::WanDownRule(Context& context, ModuleStatus& status)
-    : context_(context), status_(status) {
+WanDownRule::WanDownRule(Context& context, ModuleStatus& status) : Rule(context, status) {
     link_changed_ = context.core.bus.subscribe<LinkChanged>(
         [this](const LinkChanged& change) { onLinkChanged(change); });
     interface_changed_ = context.core.bus.subscribe<InterfaceChanged>(
@@ -27,7 +26,7 @@ WanDownRule::WanDownRule(Context& context, ModuleStatus& status)
 }
 
 void WanDownRule::configure(OptionReader& options, const ModuleConfig& config) {
-    AlertManager& alerts = context_.core.alerts;
+    AlertManager& alerts = context().core.alerts;
     enabled_ = options.flag("wan_down_enabled", true);
     // The alerts of another interface than the WAN are over, also those loaded at the start.
     alerts.resolveUntracked([&](const Alert& alert) {
@@ -60,7 +59,7 @@ void WanDownRule::onInterfaceChanged(const InterfaceChanged& change) {
 }
 
 void WanDownRule::checkWan() {
-    const Inventory& inventory = context_.core.inventory;
+    const Inventory& inventory = context().core.inventory;
     const Interface* wan = inventory.interfaces().find(wan_);
     const std::optional<bool> up = wan == nullptr ? std::nullopt : wan->up.current();
     if (!up) {
@@ -74,10 +73,10 @@ void WanDownRule::checkWan() {
     }
     const bool down = !*up || (link && !link->carrier);
     const std::string reason = *up ? "no link on " + wan->device : "interface down";
-    context_.core.alerts.set(kType, NetworkName{.name = wan_}, "", down, "The WAN is down",
-                             {{"reason", reason}});
+    context().core.alerts.set(kType, NetworkName{.name = wan_}, "", down, "The WAN is down",
+                              {{"reason", reason}});
     if (down && wan_down_ != true) {
-        countAlert(status_, context_.clock.monotonicNow());
+        countAlert(context().clock.monotonicNow());
     }
     wan_down_ = down;
 }

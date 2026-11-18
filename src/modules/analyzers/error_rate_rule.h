@@ -54,10 +54,8 @@ class ErrorRateRule final : public Rule {
         Sustained sustained;             ///< Holds the raw level of the rate.
     };
 
-    Context& context_;      ///< Where the rule reads and reports.
-    ModuleStatus& status_;  ///< The status of the module, where the rule counts.
-    bool enabled_ = true;   ///< Option `error_rate_enabled`.
-    uint64_t percent_ = 1;  ///< Option `error_percent`.
+    bool enabled_ = true;                       ///< Option `error_rate_enabled`.
+    uint64_t percent_ = 1;                      ///< Option `error_percent`.
     Duration hold_ = std::chrono::minutes{15};  ///< Option `error_hold_min`.
     /// The counters and the raw level of each port, pruned by the tick.
     std::map<PortRef, ErrorState> errors_;

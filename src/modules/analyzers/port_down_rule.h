@@ -43,10 +43,8 @@ class PortDownRule final : public Rule {
     /// Reports that the port @p port is down.
     void reportPortDown(const PortRef& port);
 
-    Context& context_;      ///< Where the rule reads and reports.
-    ModuleStatus& status_;  ///< The status of the module, where the rule counts.
-    bool enabled_ = true;   ///< Option `port_down_enabled`.
-    std::string wan_;       ///< The WAN interface, from the ModuleConfig.
+    bool enabled_ = true;  ///< Option `port_down_enabled`.
+    std::string wan_;      ///< The WAN interface, from the ModuleConfig.
     /// The ports that lost their link and have not got it back, pruned by the tick.
     std::set<PortRef> down_;
     Subscription link_changed_;       ///< The subscription to LinkChanged.

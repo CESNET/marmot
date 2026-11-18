@@ -19,7 +19,7 @@
 namespace marmot {
 
 IpWithoutLeaseRule::IpWithoutLeaseRule(Context& context, ModuleStatus& status)
-    : context_(context), status_(status) {
+    : Rule(context, status) {
     const TimePoint now = context.clock.monotonicNow();
     for (const Alert& alert : openAlerts(context.core.alerts, kType)) {
         const auto* mac = std::get_if<MacAddr>(&alert.subject);
@@ -34,13 +34,13 @@ void IpWithoutLeaseRule::configure(OptionReader& options, const ModuleConfig& /*
     enabled_ = options.flag("ip_without_lease_enabled", true);
     grace_ = options.minutes("lease_grace_min", 1, 1440, std::chrono::minutes{30});
     if (!enabled_) {
-        resolveOpen(context_.core.alerts, kType);
+        resolveOpen(context().core.alerts, kType);
         unleased_.clear();
     }
 }
 
 bool IpWithoutLeaseRule::unleased(const Device& device, const IpAddr& ip, TimePoint now) const {
-    const Inventory& inventory = context_.core.inventory;
+    const Inventory& inventory = context().core.inventory;
     const auto* seen = device.addrs.find(ip);
     if (ip.v6 || device.online.current() != true || seen == nullptr ||
         inventory.owner(ip) != device.mac ||
@@ -51,11 +51,11 @@ bool IpWithoutLeaseRule::unleased(const Device& device, const IpAddr& ip, TimePo
 }
 
 void IpWithoutLeaseRule::tick() {
-    Core& core = context_.core;
+    Core& core = context().core;
     if (!enabled_ || !core.wallTimeUsable()) {
         return;
     }
-    const TimePoint now = context_.clock.monotonicNow();
+    const TimePoint now = context().clock.monotonicNow();
     for (auto it = unleased_.begin(); it != unleased_.end();) {
         const auto& [mac, ip] = it->first;
         Unleased& state = it->second;
@@ -77,7 +77,7 @@ void IpWithoutLeaseRule::tick() {
                     {{"mac", mac.toString()}, {"ip", ip_text}});
                 if (!state.active) {
                     state.active = true;
-                    countAlert(status_, now);
+                    countAlert(now);
                 }
             }
             ++it;

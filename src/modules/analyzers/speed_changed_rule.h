@@ -52,9 +52,7 @@ class SpeedChangedRule final : public Rule {
     /// Reports that the link of @p port runs at @p speed, which differs from its baseline @p was.
     void reportSpeed(const PortRef& port, uint32_t speed, uint32_t was);
 
-    Context& context_;      ///< Where the rule reads and reports.
-    ModuleStatus& status_;  ///< The status of the module, where the rule counts.
-    bool enabled_ = true;   ///< Option `speed_changed_enabled`.
+    bool enabled_ = true;  ///< Option `speed_changed_enabled`.
     /// The expected speed of each port, at most Inventory::kMaxPorts, pruned by the tick.
     std::map<PortRef, uint32_t> baselines_;
     Subscription link_changed_;       ///< The subscription to LinkChanged.

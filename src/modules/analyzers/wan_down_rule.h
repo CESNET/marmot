@@ -41,8 +41,6 @@ class WanDownRule final : public Rule {
     /// Reports the state of the WAN, if it is known.
     void checkWan();
 
-    Context& context_;                ///< Where the rule reads and reports.
-    ModuleStatus& status_;            ///< The status of the module, where the rule counts.
     bool enabled_ = true;             ///< Option `wan_down_enabled`.
     std::string wan_;                 ///< The WAN interface, from the ModuleConfig.
     std::optional<bool> wan_down_;    ///< What was last reported for the WAN, to count the changes.

@@ -1,0 +1,101 @@
+#include "modules/analyzers/error_rate_rule.h"
+
+#include <chrono>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <utility>
+
+#include "core/alert_manager.h"
+#include "core/clock.h"
+#include "core/core.h"
+#include "core/inventory.h"
+#include "core/inventory_types.h"
+#include "core/module.h"
+#include "core/option_reader.h"
+#include "core/subject.h"
+#include "modules/analyzers/open_alerts.h"
+#include "modules/analyzers/port_text.h"
+#include "modules/analyzers/rule.h"
+
+namespace marmot {
+
+namespace {
+
+/// The longest time between two observations that make a rate. The module ticks once a minute, so
+/// this is three ticks.
+constexpr Duration kMaxTickGap = std::chrono::minutes{3};
+
+/// The fewest errors in a tick that make an error rate.
+constexpr uint64_t kMinErrors = 10;
+
+/// Returns the sum of the receive and send errors of @p counters.
+uint64_t errorsOf(const Counters64& counters) { return counters.rx_errors + counters.tx_errors; }
+
+/// Returns the sum of the received and sent packets of @p counters.
+uint64_t packetsOf(const Counters64& counters) { return counters.rx_packets + counters.tx_packets; }
+
+}  // namespace
+
+ErrorRateRule::ErrorRateRule(Context& context, ModuleStatus& status)
+    : context_(context), status_(status) {}
+
+void ErrorRateRule::configure(OptionReader& options, const ModuleConfig& /*config*/) {
+    enabled_ = options.flag("error_rate_enabled", true);
+    percent_ = options.number("error_percent", 1, 100, 1);
+    hold_ = options.hold("error_hold_min");
+    if (!enabled_) {
+        resolveOpen(context_.core.alerts, kType);
+        errors_.clear();
+    }
+    for (auto& [port, state] : errors_) {
+        state.sustained.setHold(hold_);
+    }
+}
+
+void ErrorRateRule::tick() {
+    Core& core = context_.core;
+    const TimePoint now = context_.clock.monotonicNow();
+    const auto& ports = core.inventory.ports();
+    std::erase_if(errors_, [&](const auto& entry) { return ports.find(entry.first) == nullptr; });
+    if (!enabled_) {
+        return;
+    }
+    ports.forEach([&](const PortRef& ref, const Port& port) {
+        ErrorState& state = errors_.try_emplace(ref, hold_, kMaxTickGap).first->second;
+        // Counters that were not refreshed since the previous tick say nothing, the alert stays.
+        if (state.seen == port.last_seen) {
+            return;
+        }
+        // After a gap in the observations the baseline is dropped, as at the first look.
+        const bool gap = state.seen && port.last_seen - *state.seen > kMaxTickGap;
+        const std::optional<Counters64> before = gap ? std::nullopt : state.last;
+        state.last = port.counters;
+        state.seen = port.last_seen;
+        // The first look at a port, a gap, a new epoch and a counter that went back only set the
+        // baseline.
+        if (!before || port.counters.epoch != before->epoch ||
+            errorsOf(port.counters) < errorsOf(*before) ||
+            packetsOf(port.counters) < packetsOf(*before)) {
+            return;
+        }
+        const uint64_t errors = errorsOf(port.counters) - errorsOf(*before);
+        const uint64_t packets = packetsOf(port.counters) - packetsOf(*before);
+        const bool raw = errors >= kMinErrors && errors * 100 >= percent_ * packets;
+        const std::optional<bool> changed = state.sustained.update(raw, now);
+        if (const std::optional<bool> level = state.sustained.level()) {
+            Details details = portDetails(ref);
+            details.push_back({"errors", std::to_string(errors)});
+            details.push_back({"packets", std::to_string(packets)});
+            core.alerts.set(kType, ref, "", *level,
+                            "Errors on " + portText(ref) + ": " + std::to_string(errors) + " of " +
+                                std::to_string(packets) + " packets in a minute",
+                            std::move(details));
+            if (changed == true) {
+                countAlert(status_, now);
+            }
+        }
+    });
+}
+
+}  // namespace marmot

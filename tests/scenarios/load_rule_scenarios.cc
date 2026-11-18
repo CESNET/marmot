@@ -12,6 +12,7 @@
 #include "core/address.h"
 #include "core/alert_manager.h"
 #include "core/alert_type.h"
+#include "core/clock.h"
 #include "core/core.h"
 #include "core/event_bus.h"
 #include "core/events.h"
@@ -804,6 +805,243 @@ TEST_CASE("radio samples that stop in between do not add up to the hold time", "
     busy(5, 6);
     s.advance(minutes{6});
     CHECK(openCount(s, AlertType::kWifiChannelOverloaded) == 0);
+}
+
+/// Publishes a RadioSample of @p percent for phy0 every 10 seconds, for @p minutes_count minutes.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+void radio(Scenario& s, double percent, int minutes_count) {
+    for (int i = 0; i < minutes_count * 6; ++i) {
+        s.core->bus.publish(RadioSample{.phy = "phy0", .busy_percent = percent});
+        s.advance(std::chrono::seconds{10});
+    }
+}
+
+/// The options of the Wi-Fi rule with a hold of @p hold minutes.
+ModuleConfig wifiHold(const char* hold) {
+    return ModuleConfig{.options = {{"wifi_hold_min", {hold}}}};
+}
+
+TEST_CASE("a reload with the same options keeps a pending hold of wan_saturated", "[load_rules]") {
+    Scenario s;
+    Rules rules(s);
+    dumps(s, Load{.rx = 96}, 7);
+    rules.analyzer.reload(Rules::defaults());
+    // The hold of 15 minutes ends with the first dump after minute 15, and not after the reload.
+    dumps(s, Load{.rx = 96}, 8);
+    CHECK(openCount(s, AlertType::kWanSaturated) == 0);
+    dumps(s, Load{.rx = 96}, 1);
+    CHECK(openCount(s, AlertType::kWanSaturated) == 1);
+}
+
+TEST_CASE("a reload with the same options keeps a pending hold of device_traffic", "[load_rules]") {
+    Scenario s;
+    addDevices(s);
+    Rules rules(s, downloadAt("50"));
+    // No alert exists, so only the rule itself knows that it follows the device.
+    traffic(s, DeviceLoad{.rx1 = 60}, 7);
+    REQUIRE(openLevels(s).empty());
+    rules.analyzer.reload(downloadAt("50"));
+    traffic(s, DeviceLoad{.rx1 = 60}, 8);
+    CHECK(openLevels(s).empty());
+    traffic(s, DeviceLoad{.rx1 = 60}, 1);
+    CHECK(openLevels(s) == std::vector<std::string>{"warning"});
+}
+
+TEST_CASE("a reload with the same options keeps a pending hold of wifi_channel_overloaded",
+          "[load_rules]") {
+    Scenario s;
+    Rules rules(s, ModuleConfig{});
+    radio(s, 95, 7);
+    rules.analyzer.reload(ModuleConfig{});
+    radio(s, 95, 8);
+    CHECK(openCount(s, AlertType::kWifiChannelOverloaded) == 0);
+    radio(s, 95, 1);
+    CHECK(openCount(s, AlertType::kWifiChannelOverloaded) == 1);
+}
+
+TEST_CASE("a changed hold applies to a channel that is pending", "[load_rules]") {
+    Scenario s;
+    Rules rules(s, wifiHold("10"));
+    radio(s, 95, 4);
+    rules.analyzer.reload(wifiHold("6"));
+    // The channel is busy since the start, so the new hold of 6 minutes ends 2 minutes from now.
+    radio(s, 95, 2);
+    CHECK(openCount(s, AlertType::kWifiChannelOverloaded) == 0);
+    radio(s, 95, 1);
+    CHECK(openCount(s, AlertType::kWifiChannelOverloaded) == 1);
+}
+
+TEST_CASE("disabling the channel rule resolves its alert and forgets the radios", "[load_rules]") {
+    Scenario s;
+    Rules rules(s, wifiHold("5"));
+    radio(s, 95, 6);
+    REQUIRE(openCount(s, AlertType::kWifiChannelOverloaded) == 1);
+
+    ModuleConfig off = wifiHold("5");
+    off.options["wifi_enabled"] = {"0"};
+    rules.analyzer.reload(off);
+    CHECK(openCount(s, AlertType::kWifiChannelOverloaded) == 0);
+    radio(s, 95, 10);
+    CHECK(openCount(s, AlertType::kWifiChannelOverloaded) == 0);
+
+    // A radio that was kept would still be settled and alert at once, a new one holds again.
+    rules.analyzer.reload(wifiHold("5"));
+    radio(s, 95, 4);
+    CHECK(openCount(s, AlertType::kWifiChannelOverloaded) == 0);
+    radio(s, 95, 2);
+    CHECK(openCount(s, AlertType::kWifiChannelOverloaded) == 1);
+}
+
+/// Returns the alerts counter of the analyzer.
+uint64_t counted(const Rules& rules) { return rules.analyzer.status().counters["alerts"]; }
+
+/// Checks that the analyzer counted @p count alerts, the last at @p at.
+void expectCount(const Rules& rules, uint64_t count, TimePoint at) {
+    CHECK(counted(rules) == count);
+    CHECK(rules.analyzer.status().last_data == at);
+}
+
+TEST_CASE("wan_saturated counts what it detected", "[load_rules]") {
+    Scenario s;
+    Rules rules(s);
+    dumps(s, Load{.rx = 96}, 15);
+    CHECK(counted(rules) == 0);
+    CHECK_FALSE(rules.analyzer.status().last_data.has_value());
+    const TimePoint at = s.clock.monotonicNow();
+    dumps(s, Load{.rx = 96}, 1);
+    REQUIRE(openCount(s, AlertType::kWanSaturated) == 1);
+    expectCount(rules, 1, at);
+
+    // More samples, a reload with the same options and a resolution change nothing.
+    dumps(s, Load{.rx = 96}, 3);
+    rules.analyzer.reload(Rules::defaults());
+    dumps(s, Load{.rx = 96}, 1);
+    expectCount(rules, 1, at);
+    dumps(s, Load{.rx = 1}, 16);
+    s.advance(minutes{6});
+    REQUIRE(openCount(s, AlertType::kWanSaturated) == 0);
+    expectCount(rules, 1, at);
+}
+
+TEST_CASE("wifi_channel_overloaded counts what it detected", "[load_rules]") {
+    Scenario s;
+    Rules rules(s, ModuleConfig{});
+    radio(s, 95, 15);
+    CHECK(counted(rules) == 0);
+    CHECK_FALSE(rules.analyzer.status().last_data.has_value());
+    const TimePoint at = s.clock.monotonicNow();
+    radio(s, 95, 1);
+    REQUIRE(openCount(s, AlertType::kWifiChannelOverloaded) == 1);
+    expectCount(rules, 1, at);
+
+    radio(s, 95, 3);
+    rules.analyzer.reload(ModuleConfig{});
+    radio(s, 95, 1);
+    expectCount(rules, 1, at);
+    radio(s, 5, 16);
+    s.advance(minutes{6});
+    REQUIRE(openCount(s, AlertType::kWifiChannelOverloaded) == 0);
+    expectCount(rules, 1, at);
+}
+
+TEST_CASE("device_traffic counts a first level, a rise and a fall", "[load_rules]") {
+    Scenario s;
+    addDevices(s);
+    Rules rules(s, threeLevels());
+    traffic(s, DeviceLoad{.rx1 = 20}, 15);
+    CHECK(counted(rules) == 0);
+    CHECK_FALSE(rules.analyzer.status().last_data.has_value());
+    TimePoint at = s.clock.monotonicNow();
+    traffic(s, DeviceLoad{.rx1 = 20}, 1);
+    REQUIRE(openLevels(s) == std::vector<std::string>{"info"});
+    expectCount(rules, 1, at);
+
+    // More samples and a reload with the same options change nothing.
+    traffic(s, DeviceLoad{.rx1 = 20}, 3);
+    rules.analyzer.reload(threeLevels());
+    traffic(s, DeviceLoad{.rx1 = 20}, 1);
+    expectCount(rules, 1, at);
+
+    // A rise to a higher level counts when the level settles.
+    traffic(s, DeviceLoad{.rx1 = 60}, 15);
+    expectCount(rules, 1, at);
+    at = s.clock.monotonicNow();
+    traffic(s, DeviceLoad{.rx1 = 60}, 1);
+    REQUIRE(openLevels(s) == std::vector<std::string>{"warning"});
+    expectCount(rules, 2, at);
+
+    // So does a fall to a lower level that is not zero.
+    traffic(s, DeviceLoad{.rx1 = 20}, 15);
+    expectCount(rules, 2, at);
+    at = s.clock.monotonicNow();
+    traffic(s, DeviceLoad{.rx1 = 20}, 1);
+    REQUIRE(openLevels(s) == std::vector<std::string>{"info"});
+    expectCount(rules, 3, at);
+
+    // A resolution does not count.
+    traffic(s, DeviceLoad{.rx1 = 1}, 16);
+    s.advance(minutes{6});
+    REQUIRE(openLevels(s).empty());
+    expectCount(rules, 3, at);
+}
+
+/// Publishes the samples of the three events for @p minutes_count minutes, over the thresholds of
+/// the rules if @p over is true and far under them otherwise. The WAN and the radio come every 10
+/// seconds and the traffic every minute.
+void allLoads(Scenario& s, bool over, int minutes_count) {
+    for (int i = 0; i < minutes_count * 6; ++i) {
+        s.core->bus.publish(WanSample{.rx_bytes_per_s = (over ? 96 : 1) * kMbit});
+        s.core->bus.publish(RadioSample{.phy = "phy0", .busy_percent = over ? 95.0 : 10.0});
+        if (i % 6 == 0) {
+            s.core->bus.publish(TrafficSample{
+                .devices = {DeviceRate{.mac = mac(1), .rx_bytes_per_s = (over ? 60 : 1) * kMbit}},
+                .seconds = 60});
+        }
+        s.advance(std::chrono::seconds{10});
+    }
+}
+
+TEST_CASE("a stopped analyzer that starts again works as a new one", "[load_rules]") {
+    Scenario s;
+    addDevices(s);
+    ModuleConfig options = Rules::defaults();
+    options.options["device_download_warning_mbps"] = {"50"};
+    Rules rules(s, options);
+    // The first run detects all three and resolves them again.
+    allLoads(s, true, 16);
+    REQUIRE(counted(rules) == 3);
+    allLoads(s, false, 16);
+    s.advance(minutes{6});
+    REQUIRE(openCount(s, AlertType::kWanSaturated) == 0);
+    REQUIRE(openCount(s, AlertType::kDeviceTraffic) == 0);
+    REQUIRE(openCount(s, AlertType::kWifiChannelOverloaded) == 0);
+    const std::optional<TimePoint> last = rules.analyzer.status().last_data;
+    REQUIRE(last.has_value());
+    const size_t notified = s.notified.size();
+
+    // A stopped analyzer ignores the samples, so no handler of the first run is left.
+    rules.analyzer.stop();
+    allLoads(s, true, 20);
+    CHECK(s.notified.size() == notified);
+    CHECK(openCount(s, AlertType::kWanSaturated) == 0);
+    CHECK(openCount(s, AlertType::kDeviceTraffic) == 0);
+    CHECK(openCount(s, AlertType::kWifiChannelOverloaded) == 0);
+    CHECK(counted(rules) == 3);
+    CHECK(rules.analyzer.status().last_data == last);
+
+    REQUIRE(rules.analyzer.start(rules.context).has_value());
+    CHECK(counted(rules) == 0);
+    CHECK_FALSE(rules.analyzer.status().last_data.has_value());
+    // Each rule holds again from the first sample, then alerts and counts once.
+    allLoads(s, true, 15);
+    CHECK(counted(rules) == 0);
+    CHECK(s.notified.size() == notified);
+    allLoads(s, true, 1);
+    CHECK(counted(rules) == 3);
+    CHECK(s.notified.size() == notified + 3);
+    CHECK(openCount(s, AlertType::kWanSaturated) == 1);
+    CHECK(openCount(s, AlertType::kDeviceTraffic) == 1);
+    CHECK(openCount(s, AlertType::kWifiChannelOverloaded) == 1);
 }
 
 }  // namespace

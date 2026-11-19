@@ -1,9 +1,11 @@
 #pragma once
 
+#include <chrono>
 #include <optional>
 #include <string>
 
 #include "core/alert_type.h"
+#include "core/clock.h"
 #include "core/event_bus.h"
 #include "core/events.h"
 #include "core/module.h"
@@ -18,6 +20,11 @@ namespace marmot {
 /// `wan_interface` (default `wan`), and the alert is about that network. When the option changes,
 /// the alert of the old interface is resolved. The tick reports the WAN again. The rule has the
 /// enable flag `wan_down_enabled` (default 1), and when disabled it resolves what it reported.
+///
+/// After the boot of the router the WAN is down until it gets its address. So in the first
+/// kBootGrace of uptime the rule reports a down WAN only after it reported the WAN up, and the
+/// tick reports a WAN that is still down when the grace is over. A reload or a restart of the
+/// daemon does not start the grace again.
 class WanDownRule final : public Rule {
   public:
     static constexpr AlertType kType = AlertType::kWanDown;  ///< The type the rule raises.
@@ -34,6 +41,9 @@ class WanDownRule final : public Rule {
     void tick() override;
 
   private:
+    /// How long after the boot a WAN may be down without an alert while it comes up.
+    static constexpr Duration kBootGrace = std::chrono::minutes{3};
+
     /// Handles the change of the link of a port.
     void onLinkChanged(const LinkChanged& change);
     /// Handles the change of an interface.

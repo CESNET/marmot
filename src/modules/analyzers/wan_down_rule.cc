@@ -72,6 +72,10 @@ void WanDownRule::checkWan() {
         return;
     }
     const bool down = !*up || (link && !link->carrier);
+    // The monotonic clock counts from the boot.
+    if (down && !wan_down_ && context().clock.monotonicNow().time_since_epoch() < kBootGrace) {
+        return;
+    }
     const std::string reason = *up ? "no link on " + wan->device : "interface down";
     context().core.alerts.set(kType, NetworkName{.name = wan_}, "", down, "The WAN is down",
                               {{"reason", reason}});

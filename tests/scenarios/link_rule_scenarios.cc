@@ -607,7 +607,8 @@ void wan(Scenario& s, bool up) {
         .network = "wan", .device = "eth1", .up = up, .prefixes = {}, .members = {}});
 }
 
-TEST_CASE("a WAN that is down alerts, also at the start, and an up WAN resolves", "[link_rules]") {
+TEST_CASE("a WAN that is down alerts, also at a start long after the boot, and an up WAN resolves",
+          "[link_rules]") {
     Scenario s;
     Rules rules(s);
     wan(s, false);
@@ -1128,6 +1129,89 @@ TEST_CASE("a stopped analyzer that starts again works as a new one", "[link_rule
     CHECK(counted(rules) == 2);
     s.advance(minutes{3});
     CHECK(s.timers.armed() == running);
+}
+
+TEST_CASE("a WAN that comes up after the boot alerts nothing", "[link_rules]") {
+    Scenario s(100, minutes{1});
+    Rules rules(s);
+    wan(s, false);
+    s.advance(minutes{1});
+    wan(s, true);
+    s.advance(minutes{10});
+    CHECK(sent(s, AlertType::kWanDown).empty());
+    CHECK(counted(rules) == 0);
+}
+
+TEST_CASE("a WAN that stays down after the boot alerts once when the grace is over",
+          "[link_rules]") {
+    Scenario s(100, minutes{1});
+    Rules rules(s);
+    wan(s, false);
+    s.advance(minutes{1});
+    CHECK(openCount(s, AlertType::kWanDown) == 0);
+    CHECK(counted(rules) == 0);
+    // The tick at 3 minutes of uptime.
+    s.advance(minutes{1});
+    CHECK(openCount(s, AlertType::kWanDown) == 1);
+    CHECK(counted(rules) == 1);
+    s.advance(minutes{3});
+    CHECK(sent(s, AlertType::kWanDown).size() == 1);
+    CHECK(counted(rules) == 1);
+}
+
+TEST_CASE("a WAN that goes down after it was up alerts at once, also right after the boot",
+          "[link_rules]") {
+    Scenario s(100, minutes{1});
+    Rules rules(s);
+    wan(s, true);
+    wan(s, false);
+    CHECK(openCount(s, AlertType::kWanDown) == 1);
+    CHECK(counted(rules) == 1);
+}
+
+TEST_CASE("a reload and a restart do not start the grace after the boot again", "[link_rules]") {
+    Scenario s(100, minutes{1});
+    Rules rules(s);
+    wan(s, false);
+    rules.analyzer.reload(ModuleConfig{});
+    s.advance(minutes{1});
+    rules.analyzer.stop();
+    REQUIRE(rules.analyzer.start(rules.context).has_value());
+    CHECK(openCount(s, AlertType::kWanDown) == 0);
+    s.advance(minutes{1});
+    CHECK(openCount(s, AlertType::kWanDown) == 1);
+    CHECK(counted(rules) == 1);
+}
+
+TEST_CASE("a loaded wan_down alert is resolved by a WAN that comes up after the boot",
+          "[link_rules]") {
+    Scenario s(100, minutes{1});
+    s.core->alerts.set(AlertType::kWanDown, NetworkName{.name = "wan"}, "", true, "The WAN is down",
+                       Details{});
+    REQUIRE(openCount(s, AlertType::kWanDown) == 1);
+    s.notified.clear();
+    Rules rules(s);
+    wan(s, false);
+    s.advance(minutes{1});
+    CHECK(openCount(s, AlertType::kWanDown) == 1);
+    CHECK(s.notified.empty());
+    wan(s, true);
+    s.advance(minutes{6});
+    CHECK(openCount(s, AlertType::kWanDown) == 0);
+    CHECK(sent(s, AlertType::kWanDown).size() == 1);
+    CHECK(counted(rules) == 0);
+}
+
+TEST_CASE("a WAN whose state is unknown after the boot decides nothing", "[link_rules]") {
+    Scenario s(100, minutes{1});
+    Rules rules(s);
+    s.advance(minutes{5});
+    CHECK(openCount(s, AlertType::kWanDown) == 0);
+    CHECK(counted(rules) == 0);
+    // Reported down only after the grace, it alerts at once.
+    wan(s, false);
+    CHECK(openCount(s, AlertType::kWanDown) == 1);
+    CHECK(counted(rules) == 1);
 }
 
 }  // namespace

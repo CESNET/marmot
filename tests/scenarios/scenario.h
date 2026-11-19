@@ -51,8 +51,10 @@ inline Duration days(int count) { return std::chrono::hours{24 * count}; }
 /// 192.168.1.1/24. No analyzer runs, the tests start the one they check.
 class Scenario {
   public:
-    /// Starts with an empty Core that can hold @p max_devices devices.
-    explicit Scenario(size_t max_devices = 100) : max_devices_(max_devices) {
+    /// Starts with an empty Core that can hold @p max_devices devices, @p uptime after the boot of
+    /// the router.
+    explicit Scenario(size_t max_devices = 100, Duration uptime = std::chrono::hours{1})
+        : clock(Clock::MonotonicTime{uptime}, Clock::WallTime{}), max_devices_(max_devices) {
         start();
         configureLan();
         events->clear();

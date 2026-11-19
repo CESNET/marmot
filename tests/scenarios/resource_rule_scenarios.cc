@@ -1,7 +1,9 @@
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -10,6 +12,7 @@
 
 #include "core/alert_manager.h"
 #include "core/alert_type.h"
+#include "core/clock.h"
 #include "core/core.h"
 #include "core/event_bus.h"
 #include "core/events.h"
@@ -82,6 +85,8 @@ TEST_CASE("a CPU load over the threshold for the hold time alerts and a low one 
           "[resource_rules]") {
     Scenario s;
     Rules rules(s);
+    poll(s, cpu(94), 20);
+    CHECK(s.notified.empty());
     poll(s, cpu(96), 14);
     CHECK(openCount(s, AlertType::kCpuHigh) == 0);
     poll(s, cpu(96), 2);
@@ -90,6 +95,11 @@ TEST_CASE("a CPU load over the threshold for the hold time alerts and a low one 
     REQUIRE(alerts.size() == 1);
     CHECK(alerts[0].subject == Subject{std::monostate{}});
     CHECK(alerts[0].summary == "CPU load is 96 %");
+    REQUIRE(alerts[0].details.size() == 2);
+    CHECK(alerts[0].details[0].key == "value");
+    CHECK(alerts[0].details[0].value == "96");
+    CHECK(alerts[0].details[1].key == "threshold");
+    CHECK(alerts[0].details[1].value == "95");
 
     poll(s, cpu(50), 14);
     CHECK(openCount(s, AlertType::kCpuHigh) == 1);
@@ -115,6 +125,7 @@ TEST_CASE("the memory and the temperature have their own thresholds", "[resource
     poll(s, SystemSample{.mem_percent = 91, .temperature_c = 96.4}, 16);
     CHECK(openCount(s, AlertType::kRamHigh) == 1);
     CHECK(openCount(s, AlertType::kTemperatureHigh) == 1);
+    CHECK(sent(s, AlertType::kRamHigh)[0].summary == "Memory in use is 91 %");
     CHECK(sent(s, AlertType::kTemperatureHigh)[0].summary == "Temperature is 96 C");
 }
 
@@ -297,6 +308,251 @@ TEST_CASE("a rule on monotonic time runs before the wall time is usable and the 
     minutes_pass(12);
     CHECK(openCount(s, AlertType::kIpWithoutLease) == 1);
     leases.stop();
+}
+
+/// Returns a sample that is over the default threshold of every rule, the flash included.
+SystemSample allHigh() {
+    return SystemSample{.cpu_percent = 99,
+                        .mem_percent = 95,
+                        .temperature_c = 99,
+                        .flash = StorageSample{.total_bytes = 1000, .free_bytes = 10}};
+}
+
+/// Returns a sample that is under the default threshold of every rule, the flash included.
+SystemSample allLow() {
+    return SystemSample{.cpu_percent = 10,
+                        .mem_percent = 10,
+                        .temperature_c = 10,
+                        .flash = StorageSample{.total_bytes = 1000, .free_bytes = 500}};
+}
+
+/// The types of the four alerts, in the order of the rules.
+constexpr std::array kTypes = {AlertType::kCpuHigh, AlertType::kRamHigh,
+                               AlertType::kTemperatureHigh, AlertType::kStorageLow};
+
+/// Returns how many of the four alerts are open.
+size_t openTotal(const Scenario& s) {
+    size_t count = 0;
+    for (const AlertType type : kTypes) {
+        count += openCount(s, type);
+    }
+    return count;
+}
+
+/// Returns the alerts counter of the analyzer.
+uint64_t counted(const Rules& rules) { return rules.analyzer.status().counters["alerts"]; }
+
+/// Checks that the analyzer counted @p count alerts, the last at @p at.
+void expectCount(const Rules& rules, uint64_t count, TimePoint at) {
+    CHECK(counted(rules) == count);
+    CHECK(rules.analyzer.status().last_data == at);
+}
+
+TEST_CASE("a reload with the same options keeps a pending hold", "[resource_rules]") {
+    Scenario s;
+    Rules rules(s);
+    poll(s, allHigh(), 7);
+    rules.analyzer.reload(ModuleConfig{});
+    poll(s, allHigh(), 8);
+    CHECK(openTotal(s) == 0);
+    poll(s, allHigh(), 1);
+    CHECK(openTotal(s) == 4);
+    REQUIRE(s.notified.size() == 4);
+    for (size_t i = 0; i < 4; ++i) {
+        CHECK(s.notified[i].type == kTypes[i]);
+    }
+}
+
+TEST_CASE("a changed hold applies to a pending level", "[resource_rules]") {
+    Scenario s;
+    Rules rules(s, ModuleConfig{.options = {{"cpu_hold_min", {"20"}}}});
+    poll(s, cpu(99), 5);
+    rules.analyzer.reload(ModuleConfig{.options = {{"cpu_hold_min", {"10"}}}});
+    poll(s, cpu(99), 5);
+    CHECK(openCount(s, AlertType::kCpuHigh) == 0);
+    poll(s, cpu(99), 1);
+    CHECK(openCount(s, AlertType::kCpuHigh) == 1);
+}
+
+/// Checks that @p type alerts on @p sample after @p hold_min minutes and not before.
+void expectHold(Scenario& s, AlertType type, const SystemSample& sample, int hold_min) {
+    poll(s, sample, hold_min);
+    CHECK(openCount(s, type) == 0);
+    poll(s, sample, 1);
+    CHECK(openCount(s, type) == 1);
+}
+
+TEST_CASE("each rule reads its own options", "[resource_rules]") {
+    Scenario s;
+    // The values are exactly at the threshold, except for the flash, which is under it.
+    SECTION("cpu_high") {
+        Rules rules(s, ModuleConfig{.options = {{"cpu_percent", {"50"}}, {"cpu_hold_min", {"2"}}}});
+        expectHold(s, AlertType::kCpuHigh, cpu(50), 2);
+    }
+    SECTION("ram_high") {
+        Rules rules(s, ModuleConfig{.options = {{"ram_percent", {"50"}}, {"ram_hold_min", {"3"}}}});
+        expectHold(s, AlertType::kRamHigh, SystemSample{.mem_percent = 50}, 3);
+    }
+    SECTION("temperature_high") {
+        Rules rules(s, ModuleConfig{.options = {{"temperature_c", {"40"}},
+                                                {"temperature_hold_min", {"4"}}}});
+        expectHold(s, AlertType::kTemperatureHigh, SystemSample{.temperature_c = 40}, 4);
+    }
+    SECTION("storage_low") {
+        Rules rules(s, ModuleConfig{.options = {{"flash_free_percent", {"20"}},
+                                                {"storage_hold_min", {"5"}}}});
+        expectHold(s, AlertType::kStorageLow, flash(190), 5);
+    }
+}
+
+/// Checks that the flag @p flag switches off only the rule of @p type, and on again.
+void expectSwitch(Scenario& s, Rules& rules, const std::string& flag, AlertType type) {
+    poll(s, allHigh(), 16);
+    REQUIRE(openTotal(s) == 4);
+    rules.analyzer.reload(ModuleConfig{.options = {{flag, {"0"}}}});
+    s.advance(minutes{6});
+    CHECK(openCount(s, type) == 0);
+    CHECK(openTotal(s) == 3);
+    s.notified.clear();
+    poll(s, allHigh(), 20);
+    CHECK(openCount(s, type) == 0);
+    CHECK(sent(s, type).empty());
+    CHECK(openTotal(s) == 3);
+
+    // Enabled again, the rule holds from the start.
+    rules.analyzer.reload(ModuleConfig{});
+    poll(s, allHigh(), 15);
+    CHECK(openCount(s, type) == 0);
+    poll(s, allHigh(), 1);
+    CHECK(openCount(s, type) == 1);
+}
+
+TEST_CASE("each rule has its own switch", "[resource_rules]") {
+    Scenario s;
+    Rules rules(s);
+    SECTION("cpu_high") { expectSwitch(s, rules, "cpu_enabled", AlertType::kCpuHigh); }
+    SECTION("ram_high") { expectSwitch(s, rules, "ram_enabled", AlertType::kRamHigh); }
+    SECTION("temperature_high") {
+        expectSwitch(s, rules, "temperature_enabled", AlertType::kTemperatureHigh);
+    }
+    SECTION("storage_low") { expectSwitch(s, rules, "storage_enabled", AlertType::kStorageLow); }
+}
+
+TEST_CASE("a gap between the two maximum gaps restarts the frequent rules", "[resource_rules]") {
+    Scenario s;
+    Rules rules(s);
+    const SystemSample sample{.cpu_percent = 99, .mem_percent = 95, .temperature_c = 99};
+    poll(s, sample, 7);
+    // Longer than the gap of these rules, shorter than the one of the flash.
+    s.advance(minutes{2});
+    poll(s, sample, 8);
+    CHECK(openTotal(s) == 0);
+    poll(s, sample, 7);
+    CHECK(openTotal(s) == 0);
+    poll(s, sample, 1);
+    CHECK(openTotal(s) == 3);
+}
+
+TEST_CASE("a flash of zero size decides nothing", "[resource_rules]") {
+    Scenario s;
+    Rules rules(s);
+    poll(s, flash(10), 16);
+    REQUIRE(openCount(s, AlertType::kStorageLow) == 1);
+    const size_t notified = s.notified.size();
+    poll(s, SystemSample{.flash = StorageSample{}}, 20);
+    CHECK(openCount(s, AlertType::kStorageLow) == 1);
+    CHECK_FALSE(s.core->alerts.find(1)->resolving_since.has_value());
+    CHECK(s.notified.size() == notified);
+    CHECK(counted(rules) == 1);
+}
+
+TEST_CASE("the status message lists the ignored options in the order of the rules",
+          "[resource_rules]") {
+    Scenario s;
+    Rules rules(s);
+    rules.analyzer.reload(ModuleConfig{.options = {{"storage_enabled", {"maybe"}},
+                                                   {"temperature_hold_min", {"0"}},
+                                                   {"ram_percent", {"0"}},
+                                                   {"cpu_enabled", {"x"}}}});
+    CHECK(rules.analyzer.status().message ==
+          "ignored options: cpu_enabled, ram_percent, temperature_hold_min, storage_enabled");
+}
+
+/// Checks that the rule of @p type counts what it detected from @p high and not what it resolves
+/// on @p low.
+void expectCounts(Scenario& s, Rules& rules, AlertType type, const SystemSample& high,
+                  const SystemSample& low) {
+    poll(s, high, 15);
+    CHECK(counted(rules) == 0);
+    CHECK_FALSE(rules.analyzer.status().last_data.has_value());
+    const TimePoint at = s.clock.monotonicNow();
+    poll(s, high, 1);
+    REQUIRE(openCount(s, type) == 1);
+    expectCount(rules, 1, at);
+
+    // More samples, a reload with the same options and a resolution change nothing.
+    poll(s, high, 3);
+    rules.analyzer.reload(ModuleConfig{});
+    poll(s, high, 1);
+    expectCount(rules, 1, at);
+    poll(s, low, 16);
+    s.advance(minutes{6});
+    REQUIRE(openCount(s, type) == 0);
+    expectCount(rules, 1, at);
+}
+
+TEST_CASE("each rule counts what it detected", "[resource_rules]") {
+    Scenario s;
+    Rules rules(s);
+    SECTION("cpu_high") { expectCounts(s, rules, AlertType::kCpuHigh, cpu(99), cpu(10)); }
+    SECTION("ram_high") {
+        expectCounts(s, rules, AlertType::kRamHigh, SystemSample{.mem_percent = 95},
+                     SystemSample{.mem_percent = 10});
+    }
+    SECTION("temperature_high") {
+        expectCounts(s, rules, AlertType::kTemperatureHigh, SystemSample{.temperature_c = 99},
+                     SystemSample{.temperature_c = 10});
+    }
+    SECTION("storage_low") {
+        expectCounts(s, rules, AlertType::kStorageLow, flash(10), flash(500));
+    }
+    SECTION("an alert that an ignore rule keeps closed") {
+        REQUIRE(s.core->alerts.addIgnore(AlertType::kCpuHigh, std::nullopt).has_value());
+        poll(s, cpu(99), 16);
+        CHECK(openCount(s, AlertType::kCpuHigh) == 0);
+        CHECK(counted(rules) == 1);
+    }
+}
+
+TEST_CASE("a stopped analyzer that starts again works as a new one", "[resource_rules]") {
+    Scenario s;
+    Rules rules(s);
+    poll(s, allHigh(), 16);
+    REQUIRE(openTotal(s) == 4);
+    REQUIRE(counted(rules) == 4);
+    const std::optional<TimePoint> last = rules.analyzer.status().last_data;
+    REQUIRE(last.has_value());
+    const size_t notified = s.notified.size();
+
+    // A stopped analyzer ignores the samples and leaves its alerts open.
+    rules.analyzer.stop();
+    CHECK(openTotal(s) == 4);
+    poll(s, allLow(), 20);
+    CHECK(openTotal(s) == 4);
+    CHECK(s.notified.size() == notified);
+    CHECK(counted(rules) == 4);
+    CHECK(rules.analyzer.status().last_data == last);
+
+    REQUIRE(rules.analyzer.start(rules.context).has_value());
+    CHECK(counted(rules) == 0);
+    CHECK_FALSE(rules.analyzer.status().last_data.has_value());
+    // Each rule holds again from the first sample, then folds into its open alert and counts once.
+    poll(s, allHigh(), 15);
+    CHECK(counted(rules) == 0);
+    poll(s, allHigh(), 1);
+    CHECK(counted(rules) == 4);
+    CHECK(openTotal(s) == 4);
+    CHECK(s.notified.size() == notified);
 }
 
 }  // namespace

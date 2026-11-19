@@ -1,6 +1,5 @@
 #include "modules/analyzers/resource_rules.h"
 
-#include <cmath>
 #include <cstdint>
 #include <expected>
 #include <optional>
@@ -18,13 +17,11 @@
 #include "core/option_reader.h"
 #include "modules/analyzers/open_alerts.h"
 #include "modules/analyzers/sustained.h"
+#include "modules/analyzers/utils.h"
 
 namespace marmot {
 
 namespace {
-
-/// Returns @p value rounded to a whole number, as text.
-std::string whole(double value) { return std::to_string(std::lround(value)); }
 
 /// The options of a rule.
 struct Spec {

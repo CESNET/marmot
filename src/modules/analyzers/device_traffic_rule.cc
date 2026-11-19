@@ -22,9 +22,10 @@
 #include "core/module.h"
 #include "core/option_reader.h"
 #include "modules/analyzers/open_alerts.h"
-#include "modules/analyzers/rate_text.h"
+#include "modules/analyzers/rate_units.h"
 #include "modules/analyzers/rule.h"
 #include "modules/analyzers/sustained.h"
+#include "modules/analyzers/utils.h"
 
 namespace marmot {
 

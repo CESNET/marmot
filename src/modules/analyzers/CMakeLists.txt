@@ -13,7 +13,6 @@ add_library(marmot_analyzers STATIC
     open_alerts.cc
     port_down_rule.cc
     port_text.cc
-    rate_text.cc
     resource_rules.cc
     rule.cc
     rule_module.cc

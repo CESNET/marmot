@@ -40,7 +40,7 @@ const MODEL_CONTEXTS = {
 
 /* Returns the label @p label of an observation as words. */
 function osLabelText(label) {
-    return OS_LABELS[label] || label;
+    return common.ownValue(OS_LABELS, label) || label;
 }
 
 /* Returns the labels of the findings @p findings of a source, the most frequent first. */
@@ -114,7 +114,7 @@ function osCell(os) {
 
 /* Returns the model @p model of a device as text, with what it was announced for. */
 function modelText(model) {
-    const context = MODEL_CONTEXTS[model.service];
+    const context = common.ownValue(MODEL_CONTEXTS, model.service);
 
     return context ? '%s (%s)'.format(model.text, context) : '%s (%s)'.format(model.text,
         model.service);

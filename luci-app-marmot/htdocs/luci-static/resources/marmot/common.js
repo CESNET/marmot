@@ -155,7 +155,7 @@ return baseclass.extend({
             port_down: _('Accept that this port stays disconnected? Its next disconnection after the link comes back alerts again.'),
             speed_changed: _('Accept the current speed of this port as its expected speed? A later change, also back to the former speed, alerts again.')
         };
-        const text = texts[alert.alert_type] || _('Disregard this alert?');
+        const text = this.ownValue(texts, alert.alert_type) || _('Disregard this alert?');
 
         ui.showModal(_('Disregard alert'), [
             E('p', {}, [ text ]),
@@ -247,7 +247,13 @@ return baseclass.extend({
             switch_unreachable: _('Switch unreachable')
         };
 
-        return labels[type] || String(type || '').replace(/_/g, ' ');
+        return this.ownValue(labels, type) || String(type || '').replace(/_/g, ' ');
+    },
+
+    /* Returns the value of the key @p key in the table @p table, or undefined if the table has
+     * no such key of its own. An inherited name such as "constructor" is not a key. */
+    ownValue(table, key) {
+        return Object.prototype.hasOwnProperty.call(table, key) ? table[key] : undefined;
     },
 
     /* Returns the subject @p subject of an alert as text. */

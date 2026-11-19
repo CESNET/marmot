@@ -15,6 +15,10 @@
 // marmot_plugin_entry(), and everything else stays local. marmotd and its plugins are built with
 // the same compiler and the same libstdc++, because C++ objects cross the boundary.
 //
+// So a plugin is supported only with the marmotd built from the same source and SDK, and the
+// packages of the feed require the marmotd of their build. kPluginApiVersion catches a change of
+// this interface, not another toolchain or other build options.
+//
 // Every plugin instantiates its own copy of the templates and inline functions of the headers.
 // So a core header must not get mutable static or inline state, which the copies would not share.
 

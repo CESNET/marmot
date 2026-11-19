@@ -64,7 +64,8 @@ Unit tests sit next to the code as `<name>_test.cc`. `tests/` holds the shared t
 the scenario tests, the plugin loader test and the test of `marmotd` as a process. Each layer
 (`src/core`, `src/openwrt`, `src/modules`, `src/daemon`) links only the layers before it. A plugin
 links none of them and includes only headers, because `marmotd` exports the core, the sinks and
-the OpenWrt wrappers.
+the OpenWrt wrappers. C++ objects cross that boundary, so a plugin works only with the `marmotd`
+built from the same source and SDK, and its package requires that exact `marmotd` version.
 
 A plugin may add a channel type to the notifications. It implements `ChannelType`
 (`modules/sinks/channel.h`), which checks the options of a channel, renders a message and delivers

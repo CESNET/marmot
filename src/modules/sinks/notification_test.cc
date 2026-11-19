@@ -50,11 +50,6 @@ struct Fixture {
     MacAddr mac{.bytes = {0, 0x11, 0x22, 0x33, 0x44, 0x55}};
 };
 
-TEST_CASE("the title is the name of the type", "[notification]") {
-    CHECK(titleOf(AlertType::kNewDevice) == "New device");
-    CHECK(titleOf(AlertType::kIpWithoutLease) == "Ip without lease");
-}
-
 TEST_CASE("a subject is described for people", "[notification]") {
     Fixture f;
     CHECK(describeSubject(f.mac, f.core.inventory) == "phone (00:11:22:33:44:55)");
@@ -166,7 +161,7 @@ TEST_CASE("a resolution says how the alert closed and drops the old details", "[
     Fixture f;
     const Notification recovered = resolutionOf(f, seconds{(14 * 60) + 59}, Closure::kRecovered);
     CHECK(recovered.kind == NotificationKind::kResolved);
-    CHECK(recovered.title == "Cpu high");
+    CHECK(recovered.title == "CPU high");
     CHECK(recovered.summary == "Resolved after 14 min");
     CHECK(recovered.details.empty());
     CHECK(resolutionOf(f, minutes{14}, Closure::kIgnored).summary ==
@@ -218,7 +213,7 @@ TEST_CASE("an alert without a summary is named by its title", "[notification]") 
     alert.severity = Severity::kCritical;
     const Notification notification =
         makeNotification(alert, AlertEvent::kOpened, f.core, f.clock, "r");
-    CHECK(notification.summary == "Wan down");
+    CHECK(notification.summary == "WAN down");
     CHECK(notification.severity == Severity::kCritical);
 }
 

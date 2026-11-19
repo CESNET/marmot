@@ -28,6 +28,20 @@ TEST_CASE("every alert type has a unique non-empty name", "[alert_type]") {
     });
 }
 
+TEST_CASE("every alert type has a unique title for people", "[alert_type]") {
+    std::set<std::string_view> titles;
+    forEachType([&](AlertType type) {
+        const std::string_view title = alertTypeInfo(type).title;
+        CHECK(!title.empty());
+        CHECK(titles.insert(title).second);
+    });
+    CHECK(alertTypeInfo(AlertType::kNewDevice).title == std::string_view{"New device"});
+    CHECK(alertTypeInfo(AlertType::kRamHigh).title == std::string_view{"RAM high"});
+    CHECK(alertTypeInfo(AlertType::kIpWithoutLease).title == std::string_view{"IP without lease"});
+    CHECK(alertTypeInfo(AlertType::kWifiChannelOverloaded).title ==
+          std::string_view{"Wi-Fi channel overloaded"});
+}
+
 TEST_CASE("every alert type is found by its name", "[alert_type]") {
     forEachType([](AlertType type) { CHECK(alertTypeFromName(alertTypeInfo(type).name) == type); });
     CHECK_FALSE(alertTypeFromName("").has_value());

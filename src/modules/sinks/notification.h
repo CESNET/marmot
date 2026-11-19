@@ -37,9 +37,6 @@ struct Notification {
     std::string router;                   ///< The name of this router.
 };
 
-/// Returns the title of @p type: its name with spaces and a capital, such as `New device`.
-std::string titleOf(AlertType type);
-
 /// Returns the subject for people: a device with its name and MAC address, the address of an
 /// IP, the name of a port, a switch or a network.
 std::string describeSubject(const Subject& subject, const Inventory& inventory);

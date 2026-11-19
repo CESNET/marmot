@@ -1,7 +1,6 @@
 #include "modules/sinks/notification.h"
 
 #include <algorithm>
-#include <cctype>
 #include <chrono>
 #include <cstdint>
 #include <optional>
@@ -112,15 +111,6 @@ std::string resolutionSummary(const Alert& alert) {
 
 }  // namespace
 
-std::string titleOf(AlertType type) {
-    std::string title(alertTypeInfo(type).name);
-    std::ranges::replace(title, '_', ' ');
-    if (!title.empty()) {
-        title[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(title[0])));
-    }
-    return title;
-}
-
 std::string describeSubject(const Subject& subject, const Inventory& inventory) {
     return std::visit(Describer{inventory}, subject);
 }
@@ -139,7 +129,7 @@ Notification minimalOf(const Notification& notification) {
 Notification makeNotification(const Alert& alert, AlertEvent event, const Core& core,
                               const Clock& clock, const std::string& router) {
     Notification notification;
-    notification.title = titleOf(alert.type);
+    notification.title = alertTypeInfo(alert.type).title;
     if (event == AlertEvent::kResolved) {
         notification.kind = NotificationKind::kResolved;
         notification.summary = resolutionSummary(alert);

@@ -43,10 +43,11 @@ enum class AlertKind : uint8_t {
 
 /// The fixed properties of an alert type.
 struct AlertTypeInfo {
-    std::string_view name;  ///< Stable snake_case identifier for the API and files.
-    AlertKind kind;         ///< Condition or one-off.
-    Severity severity;      ///< Default severity of new alerts of this type.
-    Duration window;        ///< De-duplication window of a one-off type, zero for conditions.
+    std::string_view name;   ///< Stable snake_case identifier for the API and files.
+    std::string_view title;  ///< Short name for people, the title of a notification.
+    AlertKind kind;          ///< Condition or one-off.
+    Severity severity;       ///< Default severity of new alerts of this type.
+    Duration window;         ///< De-duplication window of a one-off type, zero for conditions.
     /// Tells whether the analyzer settles the condition with its hold, so that it resolves
     /// without the flap window.
     bool sustained;

@@ -12,9 +12,10 @@ namespace {
 
 constexpr Duration kOneOffWindow = std::chrono::hours{1};
 
-constexpr AlertTypeInfo condition(std::string_view name, Severity severity, bool sustained = false,
-                                  bool disregardable = false) {
+constexpr AlertTypeInfo condition(std::string_view name, std::string_view title, Severity severity,
+                                  bool sustained = false, bool disregardable = false) {
     return {.name = name,
+            .title = title,
             .kind = AlertKind::kCondition,
             .severity = severity,
             .window = Duration::zero(),
@@ -22,8 +23,9 @@ constexpr AlertTypeInfo condition(std::string_view name, Severity severity, bool
             .disregardable = disregardable};
 }
 
-constexpr AlertTypeInfo oneOff(std::string_view name, Severity severity) {
+constexpr AlertTypeInfo oneOff(std::string_view name, std::string_view title, Severity severity) {
     return {.name = name,
+            .title = title,
             .kind = AlertKind::kOneOff,
             .severity = severity,
             .window = kOneOffWindow,
@@ -31,26 +33,35 @@ constexpr AlertTypeInfo oneOff(std::string_view name, Severity severity) {
             .disregardable = false};
 }
 
-constexpr AlertTypeInfo kNewDevice = oneOff("new_device", Severity::kInfo);
-constexpr AlertTypeInfo kDeviceGone = condition("device_gone", Severity::kWarning);
-constexpr AlertTypeInfo kIpWithoutLease = condition("ip_without_lease", Severity::kWarning);
-constexpr AlertTypeInfo kNewOpenPort = oneOff("new_open_port", Severity::kWarning);
-constexpr AlertTypeInfo kPortDown = condition("port_down", Severity::kWarning, false, true);
-constexpr AlertTypeInfo kSpeedChanged = condition("speed_changed", Severity::kWarning, false, true);
-constexpr AlertTypeInfo kErrorRate = condition("error_rate", Severity::kWarning, true);
-constexpr AlertTypeInfo kWanDown = condition("wan_down", Severity::kCritical);
-constexpr AlertTypeInfo kDeviceMoved = oneOff("device_moved", Severity::kInfo);
-constexpr AlertTypeInfo kCpuHigh = condition("cpu_high", Severity::kWarning, true);
-constexpr AlertTypeInfo kRamHigh = condition("ram_high", Severity::kWarning, true);
-constexpr AlertTypeInfo kTemperatureHigh = condition("temperature_high", Severity::kWarning, true);
-constexpr AlertTypeInfo kStorageLow = condition("storage_low", Severity::kWarning, true);
-constexpr AlertTypeInfo kWanSaturated = condition("wan_saturated", Severity::kWarning, true);
-constexpr AlertTypeInfo kDeviceTraffic = condition("device_traffic", Severity::kWarning, true);
+constexpr AlertTypeInfo kNewDevice = oneOff("new_device", "New device", Severity::kInfo);
+constexpr AlertTypeInfo kDeviceGone = condition("device_gone", "Device gone", Severity::kWarning);
+constexpr AlertTypeInfo kIpWithoutLease =
+    condition("ip_without_lease", "IP without lease", Severity::kWarning);
+constexpr AlertTypeInfo kNewOpenPort = oneOff("new_open_port", "New open port", Severity::kWarning);
+constexpr AlertTypeInfo kPortDown =
+    condition("port_down", "Port down", Severity::kWarning, false, true);
+constexpr AlertTypeInfo kSpeedChanged =
+    condition("speed_changed", "Speed changed", Severity::kWarning, false, true);
+constexpr AlertTypeInfo kErrorRate =
+    condition("error_rate", "Error rate", Severity::kWarning, true);
+constexpr AlertTypeInfo kWanDown = condition("wan_down", "WAN down", Severity::kCritical);
+constexpr AlertTypeInfo kDeviceMoved = oneOff("device_moved", "Device moved", Severity::kInfo);
+constexpr AlertTypeInfo kCpuHigh = condition("cpu_high", "CPU high", Severity::kWarning, true);
+constexpr AlertTypeInfo kRamHigh = condition("ram_high", "RAM high", Severity::kWarning, true);
+constexpr AlertTypeInfo kTemperatureHigh =
+    condition("temperature_high", "Temperature high", Severity::kWarning, true);
+constexpr AlertTypeInfo kStorageLow =
+    condition("storage_low", "Storage low", Severity::kWarning, true);
+constexpr AlertTypeInfo kWanSaturated =
+    condition("wan_saturated", "WAN saturated", Severity::kWarning, true);
+constexpr AlertTypeInfo kDeviceTraffic =
+    condition("device_traffic", "Device traffic", Severity::kWarning, true);
 constexpr AlertTypeInfo kWifiChannelOverloaded =
-    condition("wifi_channel_overloaded", Severity::kWarning, true);
-constexpr AlertTypeInfo kScan = oneOff("scan", Severity::kWarning);
-constexpr AlertTypeInfo kIocHit = oneOff("ioc_hit", Severity::kCritical);
-constexpr AlertTypeInfo kSwitchUnreachable = condition("switch_unreachable", Severity::kWarning);
+    condition("wifi_channel_overloaded", "Wi-Fi channel overloaded", Severity::kWarning, true);
+constexpr AlertTypeInfo kScan = oneOff("scan", "Scan", Severity::kWarning);
+constexpr AlertTypeInfo kIocHit = oneOff("ioc_hit", "IoC hit", Severity::kCritical);
+constexpr AlertTypeInfo kSwitchUnreachable =
+    condition("switch_unreachable", "Switch unreachable", Severity::kWarning);
 
 }  // namespace
 

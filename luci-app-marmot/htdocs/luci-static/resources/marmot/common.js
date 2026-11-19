@@ -151,9 +151,11 @@ return baseclass.extend({
 
     /* Asks before the alert @p alert is disregarded. */
     showDisregard(alert, done) {
-        const text = alert.alert_type === 'speed_changed'
-            ? _('Accept the current speed of this port as its expected speed? A later change, also back to the former speed, alerts again.')
-            : _('Accept that this port stays disconnected? Its next disconnection after the link comes back alerts again.');
+        const texts = {
+            port_down: _('Accept that this port stays disconnected? Its next disconnection after the link comes back alerts again.'),
+            speed_changed: _('Accept the current speed of this port as its expected speed? A later change, also back to the former speed, alerts again.')
+        };
+        const text = texts[alert.alert_type] || _('Disregard this alert?');
 
         ui.showModal(_('Disregard alert'), [
             E('p', {}, [ text ]),
@@ -221,7 +223,8 @@ return baseclass.extend({
             }, [ _('Next') ]));
     },
 
-    /* Returns the alert type @p type as words, such as "New device". */
+    /* Returns the alert type @p type as words, such as "New device". The labels are the
+     * titles of src/core/alert_type.cc. */
     typeLabel(type) {
         const labels = {
             new_device: _('New device'),

@@ -161,7 +161,7 @@ TEST_CASE("a resolution says how the alert closed and drops the old details", "[
     Fixture f;
     const Notification recovered = resolutionOf(f, seconds{(14 * 60) + 59}, Closure::kRecovered);
     CHECK(recovered.kind == NotificationKind::kResolved);
-    CHECK(recovered.title == "CPU high");
+    CHECK(recovered.title == "High CPU load");
     CHECK(recovered.summary == "Resolved after 14 min");
     CHECK(recovered.details.empty());
     CHECK(resolutionOf(f, minutes{14}, Closure::kIgnored).summary ==

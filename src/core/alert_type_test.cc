@@ -36,8 +36,9 @@ TEST_CASE("every alert type has a unique title for people", "[alert_type]") {
         CHECK(titles.insert(title).second);
     });
     CHECK(alertTypeInfo(AlertType::kNewDevice).title == std::string_view{"New device"});
-    CHECK(alertTypeInfo(AlertType::kRamHigh).title == std::string_view{"RAM high"});
-    CHECK(alertTypeInfo(AlertType::kIpWithoutLease).title == std::string_view{"IP without lease"});
+    CHECK(alertTypeInfo(AlertType::kRamHigh).title == std::string_view{"High memory use"});
+    CHECK(alertTypeInfo(AlertType::kIpWithoutLease).title ==
+          std::string_view{"IP address without lease"});
     CHECK(alertTypeInfo(AlertType::kWifiChannelOverloaded).title ==
           std::string_view{"Wi-Fi channel overloaded"});
 }

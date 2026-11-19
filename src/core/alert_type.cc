@@ -41,23 +41,24 @@ constexpr AlertTypeInfo oneOff(AlertType type, std::string_view name, std::strin
             .disregardable = false};
 }
 
+// LuCI repeats the titles in typeLabel() of common.js.
 constexpr std::array kTypes{
     oneOff(AlertType::kNewDevice, "new_device", "New device", Severity::kInfo),
     condition(AlertType::kDeviceGone, "device_gone", "Device gone", Severity::kWarning),
-    condition(AlertType::kIpWithoutLease, "ip_without_lease", "IP without lease",
+    condition(AlertType::kIpWithoutLease, "ip_without_lease", "IP address without lease",
               Severity::kWarning),
     oneOff(AlertType::kNewOpenPort, "new_open_port", "New open port", Severity::kWarning),
     condition(AlertType::kPortDown, "port_down", "Port down", Severity::kWarning, false, true),
     condition(AlertType::kSpeedChanged, "speed_changed", "Speed changed", Severity::kWarning, false,
               true),
-    condition(AlertType::kErrorRate, "error_rate", "Error rate", Severity::kWarning, true),
+    condition(AlertType::kErrorRate, "error_rate", "High error rate", Severity::kWarning, true),
     condition(AlertType::kWanDown, "wan_down", "WAN down", Severity::kCritical),
     oneOff(AlertType::kDeviceMoved, "device_moved", "Device moved", Severity::kInfo),
-    condition(AlertType::kCpuHigh, "cpu_high", "CPU high", Severity::kWarning, true),
-    condition(AlertType::kRamHigh, "ram_high", "RAM high", Severity::kWarning, true),
-    condition(AlertType::kTemperatureHigh, "temperature_high", "Temperature high",
+    condition(AlertType::kCpuHigh, "cpu_high", "High CPU load", Severity::kWarning, true),
+    condition(AlertType::kRamHigh, "ram_high", "High memory use", Severity::kWarning, true),
+    condition(AlertType::kTemperatureHigh, "temperature_high", "High temperature",
               Severity::kWarning, true),
-    condition(AlertType::kStorageLow, "storage_low", "Storage low", Severity::kWarning, true),
+    condition(AlertType::kStorageLow, "storage_low", "Low storage", Severity::kWarning, true),
     condition(AlertType::kWanSaturated, "wan_saturated", "WAN saturated", Severity::kWarning, true),
     condition(AlertType::kDeviceTraffic, "device_traffic", "Device traffic", Severity::kWarning,
               true),

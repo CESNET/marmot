@@ -121,26 +121,26 @@ function addAnalyzers(s, holdMin) {
         _('Alert when a device appears on another wired port.'));
 
     addHeading(s, 'resource_rules', _('Resource rules'));
-    addModuleFlag(s, 'resource_rules', 'cpu_enabled', _('CPU load'),
+    addModuleFlag(s, 'resource_rules', 'cpu_high_enabled', _('CPU load'),
         _('Alert about a high CPU load.'));
     addModuleNumber(s, 'resource_rules', 'cpu_percent', _('CPU load from'),
         _('Percent of the CPU.'), 1, 100, 95);
-    hold('resource_rules', 'cpu_hold_min', _('CPU hold'));
-    addModuleFlag(s, 'resource_rules', 'ram_enabled', _('Memory use'),
+    hold('resource_rules', 'cpu_high_hold_min', _('CPU hold'));
+    addModuleFlag(s, 'resource_rules', 'ram_high_enabled', _('Memory use'),
         _('Alert about a high memory use.'));
     addModuleNumber(s, 'resource_rules', 'ram_percent', _('Memory use from'),
         _('Percent of the memory.'), 1, 100, 90);
-    hold('resource_rules', 'ram_hold_min', _('Memory hold'));
-    addModuleFlag(s, 'resource_rules', 'temperature_enabled', _('Temperature'),
+    hold('resource_rules', 'ram_high_hold_min', _('Memory hold'));
+    addModuleFlag(s, 'resource_rules', 'temperature_high_enabled', _('Temperature'),
         _('Alert about a high temperature. A router without sensors never alerts.'));
     addModuleNumber(s, 'resource_rules', 'temperature_c', _('Temperature from'),
         _('Degrees Celsius.'), 1, 150, 95);
-    hold('resource_rules', 'temperature_hold_min', _('Temperature hold'));
-    addModuleFlag(s, 'resource_rules', 'storage_enabled', _('Flash storage'),
+    hold('resource_rules', 'temperature_high_hold_min', _('Temperature hold'));
+    addModuleFlag(s, 'resource_rules', 'storage_low_enabled', _('Flash storage'),
         _('Alert when the flash storage is almost full.'));
     addModuleNumber(s, 'resource_rules', 'flash_free_percent', _('Flash free under'),
         _('Percent of the flash that is free.'), 1, 99, 5);
-    hold('resource_rules', 'storage_hold_min', _('Storage hold'));
+    hold('resource_rules', 'storage_low_hold_min', _('Storage hold'));
 
     addHeading(s, 'load_rules', _('Load rules'));
     addModuleFlag(s, 'load_rules', 'wan_saturated_enabled', _('WAN saturated'),

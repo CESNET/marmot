@@ -206,25 +206,25 @@
 	#option device_moved_enabled '1'
 
 # Alerts about how loaded the router is. Each alert needs its level to hold for the hold minutes
-# (`cpu_hold_min`, `ram_hold_min`, `temperature_hold_min`, `storage_hold_min`).
+# (`cpu_high_hold_min`, `ram_high_hold_min`, `temperature_high_hold_min`, `storage_low_hold_min`).
 #config module 'resource_rules'
 	# CPU load at `cpu_percent` or more (default 95, from 1 to 100).
-	#option cpu_enabled '1'
+	#option cpu_high_enabled '1'
 	#option cpu_percent '95'
-	#option cpu_hold_min '30'  # Default: hold_min.
+	#option cpu_high_hold_min '30'  # Default: hold_min.
 	# Memory in use at `ram_percent` or more (default 90, from 1 to 100).
-	#option ram_enabled '1'
+	#option ram_high_enabled '1'
 	#option ram_percent '90'
-	#option ram_hold_min '30'  # Default: hold_min.
+	#option ram_high_hold_min '30'  # Default: hold_min.
 	# Highest temperature at `temperature_c` degrees Celsius or more (default 95, from 1 to
 	# 150). A router without temperature sensors never alerts.
-	#option temperature_enabled '1'
+	#option temperature_high_enabled '1'
 	#option temperature_c '95'
-	#option temperature_hold_min '30'  # Default: hold_min.
+	#option temperature_high_hold_min '30'  # Default: hold_min.
 	# Free space of the flash under `flash_free_percent` of its size (default 5, from 1 to 99).
-	#option storage_enabled '1'
+	#option storage_low_enabled '1'
 	#option flash_free_percent '5'
-	#option storage_hold_min '30'  # Default: hold_min.
+	#option storage_low_hold_min '30'  # Default: hold_min.
 
 # Alerts about the load of the WAN and of the Wi-Fi channels.
 #config module 'load_rules'

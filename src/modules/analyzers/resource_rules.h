@@ -20,11 +20,11 @@ namespace marmot {
 /// - `storage_low`: the free space of the flash is under `flash_free_percent` (default 5, from 1
 ///   to 99) of its size.
 ///
-/// Each rule has an enable flag in the module options (`cpu_enabled`, `ram_enabled`,
-/// `temperature_enabled`, `storage_enabled`, default 1) and a hold time in minutes
-/// (`cpu_hold_min`, `ram_hold_min`, `temperature_hold_min`, `storage_hold_min`, default: the hold
-/// time of the configuration). A disabled rule resolves what it reported. A reload gives the
-/// options to the running rules, which keep their state.
+/// Each rule has an enable flag in the module options (`cpu_high_enabled`, `ram_high_enabled`,
+/// `temperature_high_enabled`, `storage_low_enabled`, default 1) and a hold time in minutes
+/// (`cpu_high_hold_min`, `ram_high_hold_min`, `temperature_high_hold_min`,
+/// `storage_low_hold_min`, default: the hold time of the configuration). A disabled rule resolves
+/// what it reported. A reload gives the options to the running rules, which keep their state.
 class ResourceRules final : public RuleModule {
   public:
     /// Creates the module, which makes its rules when it starts.

@@ -110,8 +110,8 @@ class ResourceRule final : public Rule {
 /// The rule `cpu_high`.
 constexpr ResourceSpec kCpuHigh{
     .type = AlertType::kCpuHigh,
-    .enabled = "cpu_enabled",
-    .hold = "cpu_hold_min",
+    .enabled = "cpu_high_enabled",
+    .hold = "cpu_high_hold_min",
     .threshold = "cpu_percent",
     .maximum = 100,
     .fallback = 95,
@@ -124,8 +124,8 @@ constexpr ResourceSpec kCpuHigh{
 /// The rule `ram_high`.
 constexpr ResourceSpec kRamHigh{
     .type = AlertType::kRamHigh,
-    .enabled = "ram_enabled",
-    .hold = "ram_hold_min",
+    .enabled = "ram_high_enabled",
+    .hold = "ram_high_hold_min",
     .threshold = "ram_percent",
     .maximum = 100,
     .fallback = 90,
@@ -138,8 +138,8 @@ constexpr ResourceSpec kRamHigh{
 /// The rule `temperature_high`.
 constexpr ResourceSpec kTemperatureHigh{
     .type = AlertType::kTemperatureHigh,
-    .enabled = "temperature_enabled",
-    .hold = "temperature_hold_min",
+    .enabled = "temperature_high_enabled",
+    .hold = "temperature_high_hold_min",
     .threshold = "temperature_c",
     .maximum = 150,
     .fallback = 95,
@@ -153,8 +153,8 @@ constexpr ResourceSpec kTemperatureHigh{
 /// or with a flash of size 0 carries none.
 constexpr ResourceSpec kStorageLow{
     .type = AlertType::kStorageLow,
-    .enabled = "storage_enabled",
-    .hold = "storage_hold_min",
+    .enabled = "storage_low_enabled",
+    .hold = "storage_low_hold_min",
     .threshold = "flash_free_percent",
     .maximum = 99,
     .fallback = 5,

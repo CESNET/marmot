@@ -203,7 +203,8 @@ TEST_CASE("a loaded alert is resolved by the first settled low level", "[resourc
 
 TEST_CASE("the thresholds and the holds are options", "[resource_rules]") {
     Scenario s;
-    Rules rules(s, ModuleConfig{.options = {{"cpu_percent", {"50"}}, {"cpu_hold_min", {"2"}}}});
+    Rules rules(s,
+                ModuleConfig{.options = {{"cpu_percent", {"50"}}, {"cpu_high_hold_min", {"2"}}}});
     poll(s, cpu(60), 3);
     CHECK(openCount(s, AlertType::kCpuHigh) == 1);
 }
@@ -215,7 +216,7 @@ TEST_CASE("a disabled rule is silent and a reload resolves what it reported", "[
     REQUIRE(openCount(s, AlertType::kCpuHigh) == 1);
 
     rules.analyzer.reload(
-        ModuleConfig{.options = {{"cpu_enabled", {"0"}}, {"ram_percent", {"0"}}}});
+        ModuleConfig{.options = {{"cpu_high_enabled", {"0"}}, {"ram_percent", {"0"}}}});
     CHECK(rules.analyzer.status().message == "ignored options: ram_percent");
     s.advance(minutes{6});
     CHECK(openCount(s, AlertType::kCpuHigh) == 0);
@@ -365,9 +366,9 @@ TEST_CASE("a reload with the same options keeps a pending hold", "[resource_rule
 
 TEST_CASE("a changed hold applies to a pending level", "[resource_rules]") {
     Scenario s;
-    Rules rules(s, ModuleConfig{.options = {{"cpu_hold_min", {"20"}}}});
+    Rules rules(s, ModuleConfig{.options = {{"cpu_high_hold_min", {"20"}}}});
     poll(s, cpu(99), 5);
-    rules.analyzer.reload(ModuleConfig{.options = {{"cpu_hold_min", {"10"}}}});
+    rules.analyzer.reload(ModuleConfig{.options = {{"cpu_high_hold_min", {"10"}}}});
     poll(s, cpu(99), 5);
     CHECK(openCount(s, AlertType::kCpuHigh) == 0);
     poll(s, cpu(99), 1);
@@ -386,21 +387,23 @@ TEST_CASE("each rule reads its own options", "[resource_rules]") {
     Scenario s;
     // The values are exactly at the threshold, except for the flash, which is under it.
     SECTION("cpu_high") {
-        Rules rules(s, ModuleConfig{.options = {{"cpu_percent", {"50"}}, {"cpu_hold_min", {"2"}}}});
+        Rules rules(
+            s, ModuleConfig{.options = {{"cpu_percent", {"50"}}, {"cpu_high_hold_min", {"2"}}}});
         expectHold(s, AlertType::kCpuHigh, cpu(50), 2);
     }
     SECTION("ram_high") {
-        Rules rules(s, ModuleConfig{.options = {{"ram_percent", {"50"}}, {"ram_hold_min", {"3"}}}});
+        Rules rules(
+            s, ModuleConfig{.options = {{"ram_percent", {"50"}}, {"ram_high_hold_min", {"3"}}}});
         expectHold(s, AlertType::kRamHigh, SystemSample{.mem_percent = 50}, 3);
     }
     SECTION("temperature_high") {
         Rules rules(s, ModuleConfig{.options = {{"temperature_c", {"40"}},
-                                                {"temperature_hold_min", {"4"}}}});
+                                                {"temperature_high_hold_min", {"4"}}}});
         expectHold(s, AlertType::kTemperatureHigh, SystemSample{.temperature_c = 40}, 4);
     }
     SECTION("storage_low") {
         Rules rules(s, ModuleConfig{.options = {{"flash_free_percent", {"20"}},
-                                                {"storage_hold_min", {"5"}}}});
+                                                {"storage_low_hold_min", {"5"}}}});
         expectHold(s, AlertType::kStorageLow, flash(190), 5);
     }
 }
@@ -430,12 +433,14 @@ void expectSwitch(Scenario& s, Rules& rules, const std::string& flag, AlertType 
 TEST_CASE("each rule has its own switch", "[resource_rules]") {
     Scenario s;
     Rules rules(s);
-    SECTION("cpu_high") { expectSwitch(s, rules, "cpu_enabled", AlertType::kCpuHigh); }
-    SECTION("ram_high") { expectSwitch(s, rules, "ram_enabled", AlertType::kRamHigh); }
+    SECTION("cpu_high") { expectSwitch(s, rules, "cpu_high_enabled", AlertType::kCpuHigh); }
+    SECTION("ram_high") { expectSwitch(s, rules, "ram_high_enabled", AlertType::kRamHigh); }
     SECTION("temperature_high") {
-        expectSwitch(s, rules, "temperature_enabled", AlertType::kTemperatureHigh);
+        expectSwitch(s, rules, "temperature_high_enabled", AlertType::kTemperatureHigh);
     }
-    SECTION("storage_low") { expectSwitch(s, rules, "storage_enabled", AlertType::kStorageLow); }
+    SECTION("storage_low") {
+        expectSwitch(s, rules, "storage_low_enabled", AlertType::kStorageLow);
+    }
 }
 
 TEST_CASE("a gap between the two maximum gaps restarts the frequent rules", "[resource_rules]") {
@@ -470,12 +475,13 @@ TEST_CASE("the status message lists the ignored options in the order of the rule
           "[resource_rules]") {
     Scenario s;
     Rules rules(s);
-    rules.analyzer.reload(ModuleConfig{.options = {{"storage_enabled", {"maybe"}},
-                                                   {"temperature_hold_min", {"0"}},
+    rules.analyzer.reload(ModuleConfig{.options = {{"storage_low_enabled", {"maybe"}},
+                                                   {"temperature_high_hold_min", {"0"}},
                                                    {"ram_percent", {"0"}},
-                                                   {"cpu_enabled", {"x"}}}});
+                                                   {"cpu_high_enabled", {"x"}}}});
     CHECK(rules.analyzer.status().message ==
-          "ignored options: cpu_enabled, ram_percent, temperature_hold_min, storage_enabled");
+          "ignored options: cpu_high_enabled, ram_percent, temperature_high_hold_min, "
+          "storage_low_enabled");
 }
 
 /// Checks that the rule of @p type counts what it detected from @p high and not what it resolves

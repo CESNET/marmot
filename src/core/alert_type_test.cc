@@ -11,10 +11,10 @@
 namespace marmot {
 namespace {
 
-// Calls @p check for every alert type (kSwitchUnreachable is the last enumerator).
+// Calls @p check for every alert type.
 template <typename Fn>
 void forEachType(Fn check) {
-    for (int i = 0; i <= static_cast<int>(AlertType::kSwitchUnreachable); ++i) {
+    for (int i = 0; i < static_cast<int>(AlertType::kCount); ++i) {
         check(static_cast<AlertType>(i));
     }
 }
@@ -40,6 +40,10 @@ TEST_CASE("every alert type has a unique title for people", "[alert_type]") {
     CHECK(alertTypeInfo(AlertType::kIpWithoutLease).title == std::string_view{"IP without lease"});
     CHECK(alertTypeInfo(AlertType::kWifiChannelOverloaded).title ==
           std::string_view{"Wi-Fi channel overloaded"});
+}
+
+TEST_CASE("every alert type has the properties of its own row", "[alert_type]") {
+    forEachType([](AlertType type) { CHECK(alertTypeInfo(type).type == type); });
 }
 
 TEST_CASE("every alert type is found by its name", "[alert_type]") {

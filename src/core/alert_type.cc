@@ -1,7 +1,11 @@
 #include "core/alert_type.h"
 
+#include <algorithm>
+#include <array>
 #include <chrono>
+#include <cstddef>
 #include <optional>
+#include <ranges>
 #include <string_view>
 #include <utility>
 
@@ -12,9 +16,11 @@ namespace {
 
 constexpr Duration kOneOffWindow = std::chrono::hours{1};
 
-constexpr AlertTypeInfo condition(std::string_view name, std::string_view title, Severity severity,
-                                  bool sustained = false, bool disregardable = false) {
-    return {.name = name,
+constexpr AlertTypeInfo condition(AlertType type, std::string_view name, std::string_view title,
+                                  Severity severity, bool sustained = false,
+                                  bool disregardable = false) {
+    return {.type = type,
+            .name = name,
             .title = title,
             .kind = AlertKind::kCondition,
             .severity = severity,
@@ -23,8 +29,10 @@ constexpr AlertTypeInfo condition(std::string_view name, std::string_view title,
             .disregardable = disregardable};
 }
 
-constexpr AlertTypeInfo oneOff(std::string_view name, std::string_view title, Severity severity) {
-    return {.name = name,
+constexpr AlertTypeInfo oneOff(AlertType type, std::string_view name, std::string_view title,
+                               Severity severity) {
+    return {.type = type,
+            .name = name,
             .title = title,
             .kind = AlertKind::kOneOff,
             .severity = severity,
@@ -33,79 +41,44 @@ constexpr AlertTypeInfo oneOff(std::string_view name, std::string_view title, Se
             .disregardable = false};
 }
 
-constexpr AlertTypeInfo kNewDevice = oneOff("new_device", "New device", Severity::kInfo);
-constexpr AlertTypeInfo kDeviceGone = condition("device_gone", "Device gone", Severity::kWarning);
-constexpr AlertTypeInfo kIpWithoutLease =
-    condition("ip_without_lease", "IP without lease", Severity::kWarning);
-constexpr AlertTypeInfo kNewOpenPort = oneOff("new_open_port", "New open port", Severity::kWarning);
-constexpr AlertTypeInfo kPortDown =
-    condition("port_down", "Port down", Severity::kWarning, false, true);
-constexpr AlertTypeInfo kSpeedChanged =
-    condition("speed_changed", "Speed changed", Severity::kWarning, false, true);
-constexpr AlertTypeInfo kErrorRate =
-    condition("error_rate", "Error rate", Severity::kWarning, true);
-constexpr AlertTypeInfo kWanDown = condition("wan_down", "WAN down", Severity::kCritical);
-constexpr AlertTypeInfo kDeviceMoved = oneOff("device_moved", "Device moved", Severity::kInfo);
-constexpr AlertTypeInfo kCpuHigh = condition("cpu_high", "CPU high", Severity::kWarning, true);
-constexpr AlertTypeInfo kRamHigh = condition("ram_high", "RAM high", Severity::kWarning, true);
-constexpr AlertTypeInfo kTemperatureHigh =
-    condition("temperature_high", "Temperature high", Severity::kWarning, true);
-constexpr AlertTypeInfo kStorageLow =
-    condition("storage_low", "Storage low", Severity::kWarning, true);
-constexpr AlertTypeInfo kWanSaturated =
-    condition("wan_saturated", "WAN saturated", Severity::kWarning, true);
-constexpr AlertTypeInfo kDeviceTraffic =
-    condition("device_traffic", "Device traffic", Severity::kWarning, true);
-constexpr AlertTypeInfo kWifiChannelOverloaded =
-    condition("wifi_channel_overloaded", "Wi-Fi channel overloaded", Severity::kWarning, true);
-constexpr AlertTypeInfo kScan = oneOff("scan", "Scan", Severity::kWarning);
-constexpr AlertTypeInfo kSwitchUnreachable =
-    condition("switch_unreachable", "Switch unreachable", Severity::kWarning);
+constexpr std::array kTypes{
+    oneOff(AlertType::kNewDevice, "new_device", "New device", Severity::kInfo),
+    condition(AlertType::kDeviceGone, "device_gone", "Device gone", Severity::kWarning),
+    condition(AlertType::kIpWithoutLease, "ip_without_lease", "IP without lease",
+              Severity::kWarning),
+    oneOff(AlertType::kNewOpenPort, "new_open_port", "New open port", Severity::kWarning),
+    condition(AlertType::kPortDown, "port_down", "Port down", Severity::kWarning, false, true),
+    condition(AlertType::kSpeedChanged, "speed_changed", "Speed changed", Severity::kWarning, false,
+              true),
+    condition(AlertType::kErrorRate, "error_rate", "Error rate", Severity::kWarning, true),
+    condition(AlertType::kWanDown, "wan_down", "WAN down", Severity::kCritical),
+    oneOff(AlertType::kDeviceMoved, "device_moved", "Device moved", Severity::kInfo),
+    condition(AlertType::kCpuHigh, "cpu_high", "CPU high", Severity::kWarning, true),
+    condition(AlertType::kRamHigh, "ram_high", "RAM high", Severity::kWarning, true),
+    condition(AlertType::kTemperatureHigh, "temperature_high", "Temperature high",
+              Severity::kWarning, true),
+    condition(AlertType::kStorageLow, "storage_low", "Storage low", Severity::kWarning, true),
+    condition(AlertType::kWanSaturated, "wan_saturated", "WAN saturated", Severity::kWarning, true),
+    condition(AlertType::kDeviceTraffic, "device_traffic", "Device traffic", Severity::kWarning,
+              true),
+    condition(AlertType::kWifiChannelOverloaded, "wifi_channel_overloaded",
+              "Wi-Fi channel overloaded", Severity::kWarning, true),
+    oneOff(AlertType::kScan, "scan", "Scan", Severity::kWarning),
+    condition(AlertType::kSwitchUnreachable, "switch_unreachable", "Switch unreachable",
+              Severity::kWarning),
+};
+
+// Guards that every type has a row.
+static_assert(kTypes.size() == std::to_underlying(AlertType::kCount));
+
+// Guards that the rows are in the order of the enum, as alertTypeInfo() indexes by it.
+static_assert(std::ranges::all_of(std::views::iota(0UZ, kTypes.size()), [](std::size_t i) {
+    return kTypes[i].type == static_cast<AlertType>(i);
+}));
 
 }  // namespace
 
-// A switch without a default: -Wswitch reports a type that has no entry.
-const AlertTypeInfo& alertTypeInfo(AlertType type) {
-    switch (type) {
-        case AlertType::kNewDevice:
-            return kNewDevice;
-        case AlertType::kDeviceGone:
-            return kDeviceGone;
-        case AlertType::kIpWithoutLease:
-            return kIpWithoutLease;
-        case AlertType::kNewOpenPort:
-            return kNewOpenPort;
-        case AlertType::kPortDown:
-            return kPortDown;
-        case AlertType::kSpeedChanged:
-            return kSpeedChanged;
-        case AlertType::kErrorRate:
-            return kErrorRate;
-        case AlertType::kWanDown:
-            return kWanDown;
-        case AlertType::kDeviceMoved:
-            return kDeviceMoved;
-        case AlertType::kCpuHigh:
-            return kCpuHigh;
-        case AlertType::kRamHigh:
-            return kRamHigh;
-        case AlertType::kTemperatureHigh:
-            return kTemperatureHigh;
-        case AlertType::kStorageLow:
-            return kStorageLow;
-        case AlertType::kWanSaturated:
-            return kWanSaturated;
-        case AlertType::kDeviceTraffic:
-            return kDeviceTraffic;
-        case AlertType::kWifiChannelOverloaded:
-            return kWifiChannelOverloaded;
-        case AlertType::kScan:
-            return kScan;
-        case AlertType::kSwitchUnreachable:
-            return kSwitchUnreachable;
-    }
-    std::unreachable();
-}
+const AlertTypeInfo& alertTypeInfo(AlertType type) { return kTypes[std::to_underlying(type)]; }
 
 std::string_view severityName(Severity severity) {
     switch (severity) {
@@ -129,14 +102,11 @@ std::optional<Severity> severityFromName(std::string_view name) {
 }
 
 std::optional<AlertType> alertTypeFromName(std::string_view name) {
-    // kSwitchUnreachable is the last enumerator.
-    for (int i = 0; i <= static_cast<int>(AlertType::kSwitchUnreachable); ++i) {
-        const auto type = static_cast<AlertType>(i);
-        if (alertTypeInfo(type).name == name) {
-            return type;
-        }
+    const auto* const it = std::ranges::find(kTypes, name, &AlertTypeInfo::name);
+    if (it == kTypes.end()) {
+        return std::nullopt;
     }
-    return std::nullopt;
+    return it->type;
 }
 
 }  // namespace marmot

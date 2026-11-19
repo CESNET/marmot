@@ -30,8 +30,8 @@ enum class AlertType : uint8_t {
     kDeviceTraffic,          ///< Condition: a device sends or receives at a high rate.
     kWifiChannelOverloaded,  ///< Condition: a Wi-Fi channel is busy.
     kScan,                   ///< One-off: a device scans the network.
-    kSwitchUnreachable,  ///< Condition: a managed switch does not answer. Keep last, tests iterate
-                         ///< up to it.
+    kSwitchUnreachable,      ///< Condition: a managed switch does not answer.
+    kCount,                  ///< The number of types, not a type.
 };
 
 /// Whether an alert type is a state that can end or an event.
@@ -42,6 +42,7 @@ enum class AlertKind : uint8_t {
 
 /// The fixed properties of an alert type.
 struct AlertTypeInfo {
+    AlertType type;          ///< The type these properties belong to.
     std::string_view name;   ///< Stable snake_case identifier for the API and files.
     std::string_view title;  ///< Short name for people, the title of a notification.
     AlertKind kind;          ///< Condition or one-off.

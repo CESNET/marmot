@@ -241,7 +241,6 @@ return baseclass.extend({
             device_traffic: _('Device traffic'),
             wifi_channel_overloaded: _('Wi-Fi channel overloaded'),
             scan: _('Scan'),
-            ioc_hit: _('Known bad address'),
             switch_unreachable: _('Switch unreachable')
         };
 

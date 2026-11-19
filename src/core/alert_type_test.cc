@@ -84,7 +84,6 @@ TEST_CASE("alert type properties follow the catalogue", "[alert_type]") {
     CHECK(alertTypeInfo(AlertType::kNewDevice).severity == Severity::kInfo);
     CHECK(alertTypeInfo(AlertType::kDeviceGone).kind == AlertKind::kCondition);
     CHECK(alertTypeInfo(AlertType::kWanDown).severity == Severity::kCritical);
-    CHECK(alertTypeInfo(AlertType::kIocHit).severity == Severity::kCritical);
     CHECK(alertTypeInfo(AlertType::kSwitchUnreachable).name ==
           std::string_view{"switch_unreachable"});
 }

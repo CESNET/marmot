@@ -59,7 +59,6 @@ constexpr AlertTypeInfo kDeviceTraffic =
 constexpr AlertTypeInfo kWifiChannelOverloaded =
     condition("wifi_channel_overloaded", "Wi-Fi channel overloaded", Severity::kWarning, true);
 constexpr AlertTypeInfo kScan = oneOff("scan", "Scan", Severity::kWarning);
-constexpr AlertTypeInfo kIocHit = oneOff("ioc_hit", "IoC hit", Severity::kCritical);
 constexpr AlertTypeInfo kSwitchUnreachable =
     condition("switch_unreachable", "Switch unreachable", Severity::kWarning);
 
@@ -102,8 +101,6 @@ const AlertTypeInfo& alertTypeInfo(AlertType type) {
             return kWifiChannelOverloaded;
         case AlertType::kScan:
             return kScan;
-        case AlertType::kIocHit:
-            return kIocHit;
         case AlertType::kSwitchUnreachable:
             return kSwitchUnreachable;
     }

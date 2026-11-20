@@ -225,6 +225,89 @@ const MAX_RECIPIENTS = 10;
 /* The longest name of a switch, which is the name of its section. */
 const MAX_SWITCH_NAME = 64;
 
+/* The title and the text of each module that marmotd reports, by its name. */
+const MODULES = {
+    links: {
+        title: _('Interfaces (links)'),
+        text: _('Reads the networks and the router ports with their link state, counters and the ' +
+            'WAN rate. When it is off, they stop updating. Some alerts can still be raised from ' +
+            'the last known state. Discovery can go on with the last known networks. After a ' +
+            'restart of marmotd with the module off, only known devices on managed switches may ' +
+            'still be seen.')
+    },
+    neighbors: {
+        title: _('Neighbors (neighbors)'),
+        text: _('Finds devices in the neighbor table and the bridge FDB, tells the router port ' +
+            'of each and probes important devices that went quiet. When it is off, Marmot stops ' +
+            'tracking which router port each device is connected to. Wi-Fi associations and ' +
+            'observed DHCP leases still find devices and managed switches still see known ones. ' +
+            'A wired device that none of them sees may go offline and, if it is important, may ' +
+            'raise "Device gone".')
+    },
+    dhcp: {
+        title: _('DHCP leases (dhcp)'),
+        text: _('Reads the DHCP leases with their host names and client IDs. When it is off, ' +
+            'they stop updating, so a valid IPv4 address may raise a false "IP address without ' +
+            'lease" and a device with a randomized MAC address may raise an extra "New device".')
+    },
+    wifi: {
+        title: _('Wi-Fi (wifi)'),
+        text: _('Provides the stations associated with the access points and how busy each ' +
+            'radio channel is. When it is off, the Wi-Fi stations are no longer tracked, the ' +
+            'channel load is not measured and "Wi-Fi channel overloaded" is not raised.')
+    },
+    traffic: {
+        title: _('Device traffic (traffic)'),
+        text: _('Counts the bytes each device received and sent, from the connection tracking ' +
+            'of the router. When it is off, the traffic of the devices is not measured and ' +
+            '"Device traffic" is not raised.')
+    },
+    system: {
+        title: _('Router resources (system)'),
+        text: _('Reads the CPU load, memory use, load average, temperature and flash storage of ' +
+            'the router. When it is off, these readings stop and the router resource alerts are ' +
+            'not raised.')
+    },
+    link_rules: {
+        title: _('Link alerts (link_rules)'),
+        text: _('Raises the alerts "Port down", "Speed changed", "WAN down", "High error rate" ' +
+            'and "Device moved". When it is off, none of them is raised and the open ones are ' +
+            'closed as no longer monitored.')
+    },
+    inventory_rules: {
+        title: _('Device alerts (inventory_rules)'),
+        text: _('Raises the alerts "New device", "Device gone", "IP address without lease" and ' +
+            '"New open port". When it is off, none of them is raised and the open ones are ' +
+            'closed as no longer monitored.')
+    },
+    load_rules: {
+        title: _('Load alerts (load_rules)'),
+        text: _('Raises the alerts "WAN saturated", "Device traffic" and "Wi-Fi channel ' +
+            'overloaded". When it is off, none of them is raised and the open ones are closed ' +
+            'as no longer monitored.')
+    },
+    resource_rules: {
+        title: _('Router resource alerts (resource_rules)'),
+        text: _('Raises the alerts "High CPU load", "High memory use", "High temperature" and ' +
+            '"Low storage". When it is off, none of them is raised and the open ones are closed ' +
+            'as no longer monitored.')
+    },
+    flows: {
+        title: _('Flows (flows)'),
+        text: _('Analyzes the network flows for the open ports, SSH banners, mDNS names, ' +
+            'operating systems and models of the devices, keeps their flow statistics and ' +
+            'raises "Scan". When it is off, none of that is updated, the flow statistics are ' +
+            'dropped, and "Scan" and "New open port" are not raised.')
+    },
+    snmp: {
+        title: _('Switches (snmp)'),
+        text: _('Polls the managed switches over SNMP for their ports, LLDP neighbors and the ' +
+            'switch port of each device. When it is off, the switches and their ports keep their ' +
+            'last state and some alerts can still be raised from it. An open "Switch ' +
+            'unreachable" is closed as no longer monitored.')
+    }
+};
+
 /* Adds the list of the switches of the module snmp to the Modules tab of @p s. */
 function addSwitches(s) {
     const o = s.taboption('modules', form.SectionValue, '_switches', form.GridSection,
@@ -485,8 +568,12 @@ return view.extend({
         for (const module of status.modules || []) {
             const name = module.name;
 
-            o = s.taboption('modules', form.Flag, '_mod_' + name, '%h'.format(name),
-                '%h'.format(this.moduleText(name)));
+            const known = common.ownValue(MODULES, name);
+            const state = '%h'.format(this.moduleText(name));
+
+            o = s.taboption('modules', form.Flag, '_mod_' + name,
+                known ? known.title : '%h'.format(name),
+                known ? '%s<br />%s'.format(known.text, state) : state);
             o.ucioption = 'enabled';
             o.default = o.enabled;
             inModule(o, name);

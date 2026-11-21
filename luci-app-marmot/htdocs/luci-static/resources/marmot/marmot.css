@@ -157,3 +157,14 @@ tr.marmot-link {
 .marmot-row-info > td {
 	background: color-mix(in srgb, var(--marmot-info-bg) 50%, transparent);
 }
+
+/* The state of a module on its own line above its description, with its message in small text. */
+.marmot-module-state {
+	display: block;
+	margin-bottom: 0.4em;
+}
+
+.marmot-module-message {
+	font-size: 85%;
+	opacity: 0.7;
+}

@@ -93,7 +93,7 @@ const MODULES = {
 
 return baseclass.extend({
     /* Adds the switch of every module that marmotd reports to the Modules tab of @p s. The state
-     * of a module is filled in by update(). */
+     * of a module comes first, filled in by update(), then the description. */
     add(s, status) {
         // Every module that marmotd reports has its switch.
         for (const module of status.modules || []) {
@@ -104,7 +104,7 @@ return baseclass.extend({
 
             const o = s.taboption('modules', form.Flag, '_mod_' + name,
                 known ? known.title : '%h'.format(name),
-                known ? '%s<br />%s'.format(known.text, state) : state);
+                known ? '%s%s'.format(state, known.text) : state);
             o.ucioption = 'enabled';
             o.default = o.enabled;
             options.inModule(o, name);
@@ -126,8 +126,8 @@ return baseclass.extend({
             if (!module)
                 el.textContent = _('Not known to marmotd');
             else
-                el.replaceChildren(elements.moduleBadge(module),
-                    module.message ? ' ' + module.message : '');
+                el.replaceChildren(elements.moduleBadge(module), ' ',
+                    E('span', { 'class': 'marmot-module-message' }, [ module.message || '' ]));
         }
     }
 });

@@ -170,7 +170,22 @@ return view.extend({
             return;
 
         this.device = device;
-        this.hasFlows = (status.modules || []).some(module => module.name === 'flows');
+        const flowsModule = (status.modules || []).find(module => module.name === 'flows');
+
+        const wasRunning = this.flowsRunning;
+
+        // The services and the guesses stay while the module is listed, the hours only while it
+        // runs.
+        this.hasFlows = !!flowsModule;
+        this.flowsRunning = !!flowsModule && flowsModule.enabled && flowsModule.state === 'running';
+        if (!this.flowsRunning) {
+            this.hours_reply = null;
+            // A reply that is still on its way belongs to the run that stopped.
+            this.hours_run = (this.hours_run || 0) + 1;
+        }
+        // A module that runs again gets its hours now, not with the next poll of a minute.
+        else if (this.built && !wasRunning)
+            this.updateHours();
 
         if (!this.built)
             this.build(device);
@@ -186,7 +201,7 @@ return view.extend({
         this.more.replaceChildren(...rest);
         this.after.replaceChildren(...after);
         this.services_section.hidden = !this.hasFlows;
-        this.flow_section.hidden = !this.hasFlows;
+        this.showHours();
         this.updateServices();
         this.timeline.setData(timelineLanes(device, now), first, now);
     },
@@ -224,9 +239,12 @@ return view.extend({
         this.more = E('div');
         this.services_timeline = chart.timeline();
         this.services_table = E('div');
-        this.services_section = section(_('Services'), E('div', {}, [
+        this.services_hours = E('div', {}, [
             this.services_timeline.el,
-            E('p', {}, [ _('Each mark is an hour of the last 24 in which the device answered as a TCP server on the port. An empty hour means it was not observed, not that the port was closed.') ]),
+            E('p', {}, [ _('Each mark is an hour of the last 24 in which the device answered as a TCP server on the port. An empty hour means it was not observed, not that the port was closed.') ])
+        ]);
+        this.services_section = section(_('Services'), E('div', {}, [
+            this.services_hours,
             this.services_table
         ]));
         this.services_section.hidden = true;
@@ -254,17 +272,27 @@ return view.extend({
     /* Reads the hours of the flows of the device, if the module runs, and shows what depends on
      * them. */
     updateHours() {
-        if (!this.built || !this.hasFlows)
+        if (!this.built || !this.flowsRunning)
             return Promise.resolve();
 
+        const run = this.hours_run;
+
         return L.resolveDefault(api.callModuleDevice('flows', this.mac), null).then(reply => {
-            if (reply) {
+            if (reply && this.flowsRunning && run === this.hours_run) {
                 this.hours_reply = reply;
+                this.showHours();
                 this.updateServices();
                 this.flow_panel.update(reply,
                     ((this.device.modules || {}).flows || {}).stats);
             }
         });
+    },
+
+    /* Shows the parts that need the hours of the flows only while there are hours read since the
+     * module last started, so that the hours from before a stop never show. */
+    showHours() {
+        this.services_hours.hidden = !this.hours_reply;
+        this.flow_section.hidden = !this.hours_reply;
     },
 
     /* Shows the timeline and the table of the services of the device. */

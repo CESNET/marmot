@@ -31,6 +31,10 @@ return view.extend({
         s.tab('general', _('General'));
         s.tab('notifications', _('Notifications'));
         s.tab('modules', _('Modules'));
+        // The switches are shown while marmotd lists the module snmp, also when it is off or has
+        // failed.
+        if (this.modules.snmp)
+            s.tab('switches', _('Switches'));
         s.tab('advanced', _('Advanced'));
 
         let o = s.taboption('general', widgets.NetworkSelect, 'network',
@@ -80,7 +84,6 @@ return view.extend({
         if (this.modules.flows)
             advanced.addScanDetection(s);
 
-        // So are the switches of the module snmp, also when it is off or has failed.
         if (this.modules.snmp)
             switches.add(s);
 

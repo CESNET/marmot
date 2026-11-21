@@ -6,9 +6,9 @@
 /* The longest name of a switch, which is the name of its section. */
 const MAX_SWITCH_NAME = 64;
 
-/* Adds the list of the switches of the module snmp to the Modules tab of @p s. */
+/* Adds the list of the switches of the module snmp to the Switches tab of @p s. */
 function add(s) {
-    const o = s.taboption('modules', form.SectionValue, '_switches', form.GridSection,
+    const o = s.taboption('switches', form.SectionValue, '_switches', form.GridSection,
         'snmp_target');
     const n = o.subsection;
 

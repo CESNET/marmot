@@ -28,6 +28,40 @@ function newestFirst(log) {
     return (log || []).slice().reverse();
 }
 
+/* Returns the intervals of the log @p log of a device (oldest first, entries with a since), as
+ * { from, to, kind, text } of the timeline, made by @p kindOf and @p textOf for an entry. Each
+ * runs to the next entry. The last runs to @p now if @p known, the value is still known, else to
+ * @p lastSeen, followed by an interval that is unknown. */
+function intervalsOf(log, kindOf, textOf, known, lastSeen, now) {
+    const intervals = log.map((entry, i) => ({
+        from: entry.since,
+        to: i + 1 < log.length ? log[i + 1].since : (known ? now : Math.max(entry.since, lastSeen)),
+        kind: kindOf(entry),
+        text: textOf(entry)
+    }));
+
+    if (log.length > 0 && !known && intervals[intervals.length - 1].to < now)
+        intervals.push({ from: intervals[intervals.length - 1].to, to: now, kind: 'unknown',
+            text: _('unknown') });
+
+    return intervals;
+}
+
+/* Returns the lanes of the timeline of the presence and of the port of the device @p device. */
+function timelineLanes(device, now) {
+    return [
+        { label: _('Presence'), intervals: intervalsOf(device.online || [],
+            entry => entry.online ? 'ok' : 'muted',
+            entry => entry.online ? _('online') : _('offline'),
+            device.now_online !== undefined, device.last_seen || 0, now) },
+        { label: _('Port'), intervals: intervalsOf(device.attached || [],
+            () => 'info',
+            entry => entry.switch ? '%s / %s'.format(entry.switch, entry.port) : entry.port,
+            device.attached_now !== undefined,
+            device.attached_seen || device.last_seen || 0, now) }
+    ];
+}
+
 /* Returns a table of the alerts of the device @p mac, which are its open alerts among @p open
  * and the others among the newest alerts @p recent. */
 function alertTable(open, recent, mac) {
@@ -140,7 +174,15 @@ return view.extend({
             this.build(device);
 
         this.title.textContent = device.name || this.mac;
-        this.details.replaceChildren(...this.detailSections(device, open, recent, status));
+
+        const [ top, rest ] = this.detailSections(device, open, recent, status);
+        const now = Date.now() / 1000;
+        const first = Math.min(now - 60, ...(device.online || []).concat(device.attached || [])
+            .map(entry => entry.since));
+
+        this.details.replaceChildren(...top);
+        this.more.replaceChildren(...rest);
+        this.timeline.setData(timelineLanes(device, now), first, now);
     },
 
     /* Makes the parts that update() does not draw again: the inputs, which keep what the user
@@ -171,10 +213,14 @@ return view.extend({
         this.traffic = chart.trafficChart(null, null);
         this.traffic_section = section(_('Traffic of the last 24 hours'), this.traffic.el);
         this.traffic_section.hidden = true;
+        this.timeline = chart.timeline();
         this.details = E('div');
+        this.more = E('div');
 
         this.body.replaceChildren(
             this.details,
+            section(_('Presence and port'), this.timeline.el),
+            this.more,
             this.traffic_section,
             E('hr'),
             this.settings());
@@ -198,7 +244,7 @@ return view.extend({
     },
 
     /* Returns the sections of the details of the device @p device, with its alerts @p open and
-     * @p recent and the status @p status. */
+     * @p recent and the status @p status, as the ones above the timeline and the ones below. */
     detailSections(device, open, recent, status) {
         const mac = this.mac;
         const randomized = (parseInt(mac.substring(0, 2), 16) & 2) !== 0;
@@ -241,9 +287,8 @@ return view.extend({
             section(_('Addresses'), historyTable(device.addrs || [],
                 item => item.owner ? _('%s (owner)').format(item.ip) : item.ip)),
             section(_('Leases'), historyTable(device.leases || [], item => item.ip)),
-            section(_('Presence'), elements.listTable([ _('State'), _('Since') ],
-                newestFirst(device.online),
-                item => [ elements.presenceBadge(item.online), format.formatTime(item.since) ])),
+        ];
+        const rest = [
             section(_('Ports'), elements.listTable([ _('Port'), _('Since') ],
                 newestFirst(device.attached),
                 item => [ item.switch ? '%s / %s'.format(item.switch, item.port) : item.port,
@@ -251,18 +296,18 @@ return view.extend({
         ];
 
         if (hasFlows) {
-            content.push(section(_('Services'), elements.listTable(
+            rest.push(section(_('Services'), elements.listTable(
                 [ _('Port'), _('Banner'), _('First seen'), _('Last seen') ], device.services || [],
                 item => [ String(item.port), format.orDash(item.banner),
                     format.formatTime(item.first), format.formatTime(item.last) ])));
-            content.push(section(_('Flow statistics'), flows.flowStatsContent(
+            rest.push(section(_('Flow statistics'), flows.flowStatsContent(
                 ((device.modules || {}).flows || {}).stats, () => this.showFlowHours())));
         }
 
-        content.push(section(_('Recent alerts'),
+        rest.push(section(_('Recent alerts'),
             alertTable(open.alerts || [], recent.alerts || [], mac)));
 
-        return content;
+        return [ content, rest ];
     },
 
     /* Returns the settings: the notes, the thresholds of the traffic alerts and the buttons. */

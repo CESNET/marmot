@@ -15,6 +15,7 @@
 #include "core/address.h"
 #include "core/clock.h"
 #include "core/inventory.h"
+#include "core/inventory_types.h"
 #include "flows/flow_record.h"
 #include "flows/locality.h"
 #include "flows/ownership.h"
@@ -73,6 +74,17 @@ void track(std::vector<Entry>& table, const Key& key, uint64_t sent, uint64_t re
         table, [](const Entry& a, const Entry& b) { return a.estimate() < b.estimate(); });
     entry.error = found->estimate();
     *found = entry;
+}
+
+/// Adds @p port to the sorted @p ports unless it is there or kMaxServices ports are.
+void addPort(std::vector<uint16_t>& ports, uint16_t port) {
+    const auto at = std::ranges::lower_bound(ports, port);
+    if (at != ports.end() && *at == port) {
+        return;
+    }
+    if (ports.size() < kMaxServices) {
+        ports.insert(at, port);
+    }
 }
 
 /// Adds the entries of @p table to @p merged, summing the counters of equal keys.
@@ -173,6 +185,10 @@ void FlowStats::count(const MacAddr& mac, const FlowRecord& flow, bool source, b
     if (const std::optional<ServiceKey> service = source ? serviceOf(flow) : std::nullopt) {
         track(bucket.services, *service, sent, received);
     }
+    if (!source && flow.protocol == kTcp &&
+        serverIsDestination(flow.tcp_syn_size, flow.tcp_flags_rev)) {
+        addPort(bucket.open_ports, flow.dst_port);
+    }
     // The server name tells what the client talks to, so only the client side has it, and only a
     // flow that starts with the SYN proves who the client is.
     if (!source || flow.tls_sni.empty() || !sourceIsClient(flow)) {
@@ -230,6 +246,7 @@ std::vector<FlowStats::HourSummary> FlowStats::hours(const Inventory& inventory,
                          .outside = bucket->totals[1],
                          .peers = {},
                          .services = {},
+                         .open_ports = bucket->open_ports,
                          .peers_min_estimate = std::nullopt,
                          .services_min_estimate = std::nullopt};
         std::map<IpAddr, PeerRow> peers;

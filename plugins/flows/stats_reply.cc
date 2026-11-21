@@ -44,9 +44,15 @@ void addHours(BlobBuilder& out, const std::vector<FlowStats::HourSummary>& hours
                 addCounters(out, peer.row);
             }
         }
-        const auto services = out.openArray("services");
-        for (const FlowStats::ServiceRow& service : hour.services) {
-            addServiceRow(out, service);
+        {
+            const auto services = out.openArray("services");
+            for (const FlowStats::ServiceRow& service : hour.services) {
+                addServiceRow(out, service);
+            }
+        }
+        const auto open_ports = out.openArray("open_ports");
+        for (const uint16_t port : hour.open_ports) {
+            out.addInt64("", port);
         }
     }
 }

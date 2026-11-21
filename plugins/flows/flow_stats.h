@@ -12,6 +12,7 @@
 #include "core/address.h"
 #include "core/clock.h"
 #include "core/inventory.h"
+#include "core/inventory_types.h"
 #include "flows/flow_record.h"
 
 namespace marmot::flows {
@@ -78,6 +79,12 @@ struct Counted {
 /// destination of a TCP flow that starts with a SYN, or of a UDP flow from a port of 1024 or more
 /// to one below 1024, and always seen from the side that started the flow.
 ///
+/// A bucket also has the open TCP ports of the device: those on which it was the server in the
+/// hour: the destination of a flow that starts with a client SYN and was answered with SYN and ACK
+/// (see serverIsDestination()), when the device owns the address (link-local ones included, see
+/// ownership.h). They are kept sorted, at most kMaxServices of them, and a port beyond
+/// that is dropped. The services above are what the device uses as a client, not these.
+///
 /// Used from the main loop only.
 class FlowStats {
   public:
@@ -135,6 +142,9 @@ class FlowStats {
         Total outside;                     ///< The exact totals of the records with peers outside.
         std::vector<HourPeer> peers;       ///< The tracked peers, heaviest estimate first.
         std::vector<ServiceRow> services;  ///< The tracked services, heaviest estimate first.
+        /// The TCP ports on which the device was the server in the hour, sorted, see
+        /// FlowStats.
+        std::vector<uint16_t> open_ports;
         /// The smallest estimate of the peers if the table is full, otherwise std::nullopt. A
         /// peer that is missing from the hour had at most that.
         std::optional<uint64_t> peers_min_estimate;
@@ -200,6 +210,7 @@ class FlowStats {
         std::array<Total, 2> totals;         ///< The exact totals, inside then outside.
         std::vector<PeerEntry> peers;        ///< The tracked peers.
         std::vector<ServiceEntry> services;  ///< The tracked services.
+        std::vector<uint16_t> open_ports;    ///< The TCP ports of the device as the server, sorted.
     };
 
     /// A server name with the time it was last observed.

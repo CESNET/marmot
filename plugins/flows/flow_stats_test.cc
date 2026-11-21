@@ -12,6 +12,7 @@
 #include "core/address.h"
 #include "core/clock.h"
 #include "core/inventory.h"
+#include "core/inventory_types.h"
 #include "flows/flow_record.h"
 #include "flows/test_inventory.h"
 
@@ -188,6 +189,57 @@ TEST_CASE("the totals of an hour and of the summary count the packets of the dev
     const FlowStats::Summary other = env.summary(11, at(11, 60));
     CHECK(other.inside.packets_sent == 6);
     CHECK(other.inside.packets_received == 5);
+}
+
+TEST_CASE("the open ports of an hour are those where the device was the proven server",
+          "[flow_stats]") {
+    Env env;
+    // The device 12 is the server: the flow of the device 11 starts with a SYN and is answered.
+    const auto served = [](uint16_t port) {
+        FlowRecord record = flow(11, 12, "192.168.1.12", 1, 1);
+        record.dst_port = port;
+        record.tcp_flags_rev = kTcpSyn | kTcpAck;
+        return record;
+    };
+    env.add(served(443), at(5));
+    env.add(served(22), at(5));
+    env.add(served(443), at(5, 30));
+    FlowRecord unanswered = served(8080);
+    unanswered.tcp_flags_rev = kTcpSyn;
+    env.add(unanswered, at(5));
+    FlowRecord midway = served(9000);
+    midway.tcp_syn_size = 0;
+    env.add(midway, at(5));
+    FlowRecord udp = served(53);
+    udp.protocol = kUdp;
+    env.add(udp, at(5));
+    env.add(served(80), at(6));
+
+    const auto found = env.stats.hours(env.inventory, deviceMac(12), at(6, 60));
+    REQUIRE(found.size() == 2);
+    CHECK(found[0].open_ports == std::vector<uint16_t>{80});
+    CHECK(found[1].open_ports == std::vector<uint16_t>{22, 443});
+    // The client sees no open port, and the ports it uses are services.
+    const auto client = env.stats.hours(env.inventory, deviceMac(11), at(6, 60));
+    REQUIRE(client.size() == 2);
+    CHECK(client[0].open_ports.empty());
+    CHECK_FALSE(client[0].services.empty());
+}
+
+TEST_CASE("an hour keeps at most 32 open ports and drops the further ones", "[flow_stats]") {
+    Env env;
+    for (uint16_t port = 1000; port < 1040; ++port) {
+        FlowRecord record = flow(11, 12, "192.168.1.12", 1, 1);
+        record.dst_port = static_cast<uint16_t>(2000 - (port - 1000));
+        record.tcp_flags_rev = kTcpSyn | kTcpAck;
+        env.add(record, at(5));
+    }
+    const auto found = env.stats.hours(env.inventory, deviceMac(12), at(5, 60));
+    REQUIRE(found.size() == 1);
+    // The first 32 that were seen are kept, sorted.
+    REQUIRE(found[0].open_ports.size() == kMaxServices);
+    CHECK(found[0].open_ports.front() == 2000 - 31);
+    CHECK(found[0].open_ports.back() == 2000);
 }
 
 TEST_CASE("a flow between two devices counts for both, seen from each side", "[flow_stats]") {

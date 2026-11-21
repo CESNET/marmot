@@ -85,6 +85,7 @@ TEST_CASE("the hours are serialized newest first with the bounds of full tables"
                               .inside = true});
     hours[0].services.push_back(
         {.error = 0, .sent = 1, .received = 2, .records = 1, .key = {.protocol = 6, .port = 443}});
+    hours[0].open_ports = {22, 8080};
     hours[0].peers_min_estimate = 33;
     hours[1].start = TimePoint{};
 
@@ -98,6 +99,12 @@ TEST_CASE("the hours are serialized newest first with the bounds of full tables"
     CHECK(numberAt(items[0], {"start"}) == 4600);
     CHECK(numberAt(items[0], {"inside", "sent"}) == 5);
     CHECK(numberAt(items[0], {"inside", "packets_sent"}) == 7);
+    const auto ports = itemsAt(items[0], {"open_ports"});
+    REQUIRE(ports.size() == 2);
+    CHECK(numberAt(ports[0], {}) == 22);
+    CHECK(numberAt(ports[1], {}) == 8080);
+    CHECK(itemsAt(items[1], {"open_ports"}).empty());
+    CHECK(hasAt(items[1], {"open_ports"}));
     CHECK(numberAt(items[0], {"inside", "packets_received"}) == 8);
     CHECK(numberAt(items[0], {"outside", "records"}) == 0);
     CHECK(numberAt(items[0], {"peers_min_estimate"}) == 33);

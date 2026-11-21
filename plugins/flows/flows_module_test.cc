@@ -266,6 +266,9 @@ TEST_CASE("the module answers the hourly flow statistics of a device", "[module]
     CHECK(numberAt(reply.view(), {"current"}) == numberAt(hours[0], {"start"}));
     CHECK(numberAt(hours[0], {"inside", "records"}) == 3);
     CHECK(numberAt(hours[0], {"inside", "sent"}) == 900);
+    const auto open_ports = itemsAt(hours[0], {"open_ports"});
+    REQUIRE(open_ports.size() == 1);
+    CHECK(numberAt(open_ports[0], {}) == 22);
     const auto peers = itemsAt(hours[0], {"peers"});
     REQUIRE(peers.size() == 1);
     CHECK(stringAt(peers[0], {"ip"}) == "192.168.1.12");

@@ -75,16 +75,18 @@ namespace marmot::flows {
 /// the hour that is running, in epoch seconds, and `hours` are the hours of the last 24 that hold
 /// data, the newest first (an empty list for a device without statistics), so the newest one is
 /// not always the current one. An hour is
-/// `{"start", "inside", "outside", "peers", "services"}`, with `start` in epoch seconds (the
-/// hours count from the boot of the router, so they are no round hours of the clock, and so is
-/// `current`), `inside` and
-/// `outside` the exact totals (`records`, `sent`, `received`, `packets_sent`, `packets_received`),
-/// and the tracked peers
+/// `{"start", "inside", "outside", "peers", "services", "open_ports"}`, with `start` in epoch
+/// seconds (the hours count from the boot of the router, so they are no round hours of the clock,
+/// and so is `current`), `inside` and `outside` the exact totals (`records`, `sent`, `received`,
+/// `packets_sent`, `packets_received`), and the tracked peers
 /// (`ip`, `location`, which is `inside` or `outside` as the networks are monitored at the time
 /// of the call, and the counters) and services (`protocol`, `port` and the counters), each with
 /// `estimate`, `error`, `sent`, `received` and `records` and sorted by `estimate`. When the table
 /// of an hour is full, `peers_min_estimate` or `services_min_estimate` is the smallest estimate in
-/// it, and a key that is missing from the hour had at most that. There are no server names.
+/// it, and a key that is missing from the hour had at most that. There are no server names. The
+/// `services` are what the device uses as a client, its `open_ports` are the TCP ports on which it
+/// was the server in the hour, sorted, at most 32. The device is the server of the record and owns
+/// the address (a link-local one too).
 class FlowsModule final : public Module {
   public:
     /// The interface that ipfixprobe writes to, see the profile that the module sets up.

@@ -534,6 +534,29 @@ TEST_CASE("ports lists the ports with their counters", "[api]") {
     CHECK(hasAt(items[0], {"counters"}));
 }
 
+TEST_CASE("ports lists only the port that is asked for", "[api]") {
+    const auto env = startEnv();
+    const LinkState up_link{.carrier = true};
+    env->core.inventory.portState(PortRef{.switch_id = "sw", .name = "p1"}, up_link, Counters64{});
+    env->core.inventory.portState(PortRef{.switch_id = "sw", .name = "p2"}, up_link, Counters64{});
+    env->core.inventory.portState(PortRef{.switch_id = "", .name = "p1"}, up_link, Counters64{});
+    const Reply one = env->callWith("ports", R"({"switch":"sw","port":"p2"})");
+    CHECK(numberAt(one.view(), {"total"}) == 1);
+    const auto items = itemsAt(one.view(), {"ports"});
+    REQUIRE(items.size() == 1);
+    CHECK(stringAt(items[0], {"switch"}) == "sw");
+    CHECK(stringAt(items[0], {"port"}) == "p2");
+    const Reply router = env->callWith("ports", R"({"port":"p1"})");
+    CHECK(numberAt(router.view(), {"total"}) == 1);
+    CHECK(stringAt(itemsAt(router.view(), {"ports"})[0], {"switch"}).empty());
+    const Reply none = env->callWith("ports", R"({"switch":"sw","port":"p3"})");
+    CHECK(numberAt(none.view(), {"total"}) == 0);
+    CHECK(itemsAt(none.view(), {"ports"}).empty());
+    CHECK(env->callWith("ports", R"({"switch":"sw"})").status == UBUS_STATUS_INVALID_ARGUMENT);
+    CHECK(env->callWith("ports", R"({"port":3})").status == UBUS_STATUS_INVALID_ARGUMENT);
+    CHECK(env->callWith("ports", "{\"port\":\"a\\u0001\"}").status == UBUS_STATUS_INVALID_ARGUMENT);
+}
+
 TEST_CASE("ports lists the online devices that are attached now", "[api]") {
     const auto env = startEnv();
     Inventory& inventory = env->core.inventory;

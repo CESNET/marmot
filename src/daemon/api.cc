@@ -464,6 +464,19 @@ UbusStatus MarmotApi::ports(const BlobView& request, BlobBuilder& reply) const {
     if (!page) {
         return fail(reply, UbusStatus::kInvalidArgument, "offset and limit must be counts");
     }
+    std::optional<std::string> switch_id;
+    std::optional<std::string> port_name;
+    if (!readString(request, "switch", switch_id) || !readString(request, "port", port_name) ||
+        (switch_id && !port_name)) {
+        return fail(reply, UbusStatus::kInvalidArgument,
+                    "switch and port must be strings, switch only with port");
+    }
+    if (port_name) {
+        if (const auto problem =
+                subjectProblem(PortRef{.switch_id = switch_id.value_or(""), .name = *port_name})) {
+            return fail(reply, UbusStatus::kInvalidArgument, *problem);
+        }
+    }
     const Inventory& inventory = services_.core.inventory;
     std::map<PortRef, std::vector<const Device*>> attached;
     inventory.devices().forEach([&](const MacAddr&, const Device& item) {
@@ -472,7 +485,11 @@ UbusStatus MarmotApi::ports(const BlobView& request, BlobBuilder& reply) const {
         }
     });
     std::vector<const Port*> all;
-    inventory.ports().forEach([&](const PortRef&, const Port& item) { all.push_back(&item); });
+    inventory.ports().forEach([&](const PortRef& ref, const Port& item) {
+        if (!port_name || ref == PortRef{.switch_id = switch_id.value_or(""), .name = *port_name}) {
+            all.push_back(&item);
+        }
+    });
     addPage(reply, *page, all.size());
     {
         const auto list = reply.openArray("ports");

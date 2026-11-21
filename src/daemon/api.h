@@ -85,10 +85,14 @@ struct ApiServices {
 /// `neighbor` (the LLDP name) when one is known, and the `devices` (`mac` and `name`) whose current
 /// attachment is the port and that are online now. It also lists the managed `switches` (not
 /// paged): the `id`, the `address` and the `name` that the switch reports, empty while unknown.
+/// The optional `port` (with `switch`, left out or empty for a port of the router) lists only that
+/// port, so that a page can read one beyond the first page, and an unknown one gives an empty list.
+/// `switch` without `port` is invalid. The `switches` and `interfaces` are not filtered.
 /// `ports` also lists the logical `interfaces` (not paged): the `network`, `up_now` while the state
 /// is known, whether it is `monitored`, the change log `up` (`up` and `since` of each entry) and
-/// the prefixes in `addrs`. Filtering and sorting of the lists are not implemented yet. Every
-/// credential stays out of the replies, nothing here reads one.
+/// the prefixes in `addrs`. The only filters are `alerts` by state and subject and `ports` by one
+/// port, and nothing sorts on request. Every credential stays out of the replies, nothing here
+/// reads one.
 ///
 /// `device_set` takes the `mac` and any of `name`, `description` and `important` (an empty string
 /// or false clears), and the six thresholds of the rule `device_traffic` of this device in Mbit/s:

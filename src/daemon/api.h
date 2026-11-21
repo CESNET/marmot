@@ -94,7 +94,7 @@ struct ApiServices {
 /// port, and nothing sorts on request. Every credential stays out of the replies, nothing here
 /// reads one.
 ///
-/// `device_set` takes the `mac` and any of `name`, `description` and `important` (an empty string
+/// `device_set` takes the `mac` and any of `name`, `description` and `watched` (an empty string
 /// or false clears), and the six thresholds of the rule `device_traffic` of this device in Mbit/s:
 /// `download_info_mbps`, `download_warning_mbps`, `download_critical_mbps` and the same three for
 /// `upload`. Each is a whole number from 1 to 100000, and 0 clears it, so that the global value of

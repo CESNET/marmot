@@ -279,8 +279,8 @@ class Inventory {
     /// MAC.
     std::string displayName(const MacAddr& mac) const;
 
-    /// Tells whether the user marked the device as important.
-    bool important(const MacAddr& mac) const;
+    /// Tells whether the user marked the device as watched.
+    bool watched(const MacAddr& mac) const;
 
     /// Returns how many new devices were dropped because the limit was reached.
     uint64_t devicesDropped() const { return devices_dropped_; }

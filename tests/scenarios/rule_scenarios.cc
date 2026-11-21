@@ -350,14 +350,14 @@ TEST_CASE("a restart does not restart the learning or repeat an alert", "[rules]
     CHECK(openPortAlerts(s).size() == 1);
 }
 
-/// Adds an important device that was just seen online.
-void addImportant(Scenario& s, uint8_t last) {
+/// Adds a watched device that was just seen online.
+void addWatched(Scenario& s, uint8_t last) {
     s.core->inventory.neighborSeen(mac(last), ip("192.168.1.11"), "br-lan");
     s.core->inventory.annotate(mac(last),
-                               UserAnnotation{.name = "", .important = true, .description = ""});
+                               UserAnnotation{.name = "", .watched = true, .description = ""});
 }
 
-/// Returns whether the alert of an important device is open.
+/// Returns whether the alert of a watched device is open.
 bool goneOpen(const Scenario& s, uint8_t last) {
     bool open = false;
     const Subject subject = mac(last);
@@ -368,11 +368,11 @@ bool goneOpen(const Scenario& s, uint8_t last) {
     return open;
 }
 
-TEST_CASE("an important device that is offline keeps a device_gone alert until it is back",
+TEST_CASE("a watched device that is offline keeps a device_gone alert until it is back",
           "[rules]") {
     Scenario s;
     Rules rules(s);
-    addImportant(s, 2);
+    addWatched(s, 2);
     s.advance(minutes{12});
     REQUIRE(goneOpen(s, 2));
     REQUIRE(s.notified.size() == 2);
@@ -386,10 +386,10 @@ TEST_CASE("an important device that is offline keeps a device_gone alert until i
     CHECK(s.notified.size() == 3);
 }
 
-TEST_CASE("a device that is not important any more ends its alert", "[rules]") {
+TEST_CASE("a device that is not watched any more ends its alert", "[rules]") {
     Scenario s;
     Rules rules(s);
-    addImportant(s, 2);
+    addWatched(s, 2);
     s.advance(minutes{12});
     REQUIRE(goneOpen(s, 2));
 
@@ -402,10 +402,10 @@ TEST_CASE("a device that is not important any more ends its alert", "[rules]") {
     CHECK(s.notified[0].closure == Closure::kUntracked);
 }
 
-TEST_CASE("an important device that was never offline raises nothing", "[rules]") {
+TEST_CASE("a watched device that was never offline raises nothing", "[rules]") {
     Scenario s;
     Rules rules(s);
-    addImportant(s, 2);
+    addWatched(s, 2);
     s.advance(minutes{9});
     CHECK(s.notified.size() == 1);
     CHECK_FALSE(goneOpen(s, 2));
@@ -415,7 +415,7 @@ TEST_CASE("a loaded device_gone alert stays open while the presence is unknown",
     Scenario s;
     {
         Rules rules(s);
-        addImportant(s, 2);
+        addWatched(s, 2);
         s.advance(minutes{12});
         REQUIRE(goneOpen(s, 2));
     }
@@ -439,7 +439,7 @@ TEST_CASE("a loaded device_gone alert is folded when the device is still offline
     Scenario s;
     {
         Rules rules(s);
-        addImportant(s, 2);
+        addWatched(s, 2);
         s.advance(minutes{12});
     }
 
@@ -455,7 +455,7 @@ TEST_CASE("a loaded device_gone alert is folded when the device is still offline
 TEST_CASE("disabling the device_gone rule resolves what it reported", "[rules]") {
     Scenario s;
     Rules rules(s);
-    addImportant(s, 2);
+    addWatched(s, 2);
     s.advance(minutes{12});
     REQUIRE(goneOpen(s, 2));
 
@@ -586,7 +586,7 @@ TEST_CASE("the lease rule can be disabled and its grace time set", "[rules]") {
 TEST_CASE("device_gone is reported on every tick and follows the ignore rules", "[rules]") {
     Scenario s;
     Rules rules(s);
-    addImportant(s, 2);
+    addWatched(s, 2);
     s.advance(minutes{12});
     REQUIRE(goneOpen(s, 2));
     const uint64_t id = s.notified.back().id;
@@ -694,7 +694,7 @@ TEST_CASE("a reload keeps the grace time of an address without a lease", "[rules
 TEST_CASE("a reload keeps a device_gone alert and counts it once", "[rules]") {
     Scenario s;
     Rules rules(s);
-    addImportant(s, 2);
+    addWatched(s, 2);
     s.advance(minutes{12});
     REQUIRE(goneOpen(s, 2));
     REQUIRE(counted(rules) == 2);
@@ -738,7 +738,7 @@ TEST_CASE("device_gone counts what it detected", "[rules]") {
     Scenario s;
     const TimePoint start = s.clock.monotonicNow();
     Rules rules(s);
-    addImportant(s, 2);
+    addWatched(s, 2);
     s.advance(minutes{1});
     expectCount(rules, 1, start + minutes{1});
     while (counted(rules) < 2 && s.clock.monotonicNow() < start + minutes{30}) {

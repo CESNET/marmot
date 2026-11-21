@@ -424,7 +424,7 @@ TEST_CASE("device returns the record, the name and the current state", "[api]") 
                                  .hostname = "laptop",
                                  .client_id = "",
                                  .expires = env->clock.monotonicNow() + std::chrono::hours{1}});
-    inventory.annotate(mac(1), {.name = "Mine", .important = true, .description = "d"});
+    inventory.annotate(mac(1), {.name = "Mine", .watched = true, .description = "d"});
 
     const Reply reply = env->callWith("device", R"({"mac":"02:00:00:00:00:01"})");
     CHECK(reply.status == UBUS_STATUS_OK);
@@ -483,7 +483,7 @@ TEST_CASE("device answers an unknown or bad MAC address", "[api]") {
 
 TEST_CASE("device knows an annotation of a device that was never seen", "[api]") {
     const auto env = startEnv();
-    env->core.inventory.annotate(mac(7), {.name = "Later", .important = false, .description = ""});
+    env->core.inventory.annotate(mac(7), {.name = "Later", .watched = false, .description = ""});
     const Reply reply = env->callWith("device", R"({"mac":"02:00:00:00:00:07"})");
     CHECK(reply.status == UBUS_STATUS_OK);
     CHECK(stringAt(reply.view(), {"mac"}) == "02:00:00:00:00:07");
@@ -854,22 +854,22 @@ TEST_CASE(
 TEST_CASE("device_set annotates a device and persists it at once", "[api]") {
     const auto env = startEnv();
     const Reply reply = env->callWith(
-        "device_set", R"({"mac":"02:00:00:00:00:01","name":"Laptop","important":true})");
+        "device_set", R"({"mac":"02:00:00:00:00:01","name":"Laptop","watched":true})");
     CHECK(reply.status == UBUS_STATUS_OK);
     CHECK(env->core.inventory.displayName(mac(1)) == "Laptop");
-    CHECK(env->core.inventory.important(mac(1)));
+    CHECK(env->core.inventory.watched(mac(1)));
     CHECK(slurp(env->dir.file("user.jsonl")).find("Laptop") != std::string::npos);
 }
 
 TEST_CASE("device_set changes only what it is given", "[api]") {
     const auto env = startEnv();
-    env->callWith("device_set", R"({"mac":"02:00:00:00:00:01","name":"Laptop","important":true})");
+    env->callWith("device_set", R"({"mac":"02:00:00:00:00:01","name":"Laptop","watched":true})");
     env->callWith("device_set", R"({"mac":"02:00:00:00:00:01","description":"hall"})");
     const auto& annotations = env->core.inventory.annotations();
     const auto found = annotations.find(mac(1));
     REQUIRE(found != annotations.end());
     CHECK(found->second.name == "Laptop");
-    CHECK(found->second.important);
+    CHECK(found->second.watched);
     CHECK(found->second.description == "hall");
 }
 
@@ -880,16 +880,16 @@ TEST_CASE("device_set checks the arguments", "[api]") {
           UBUS_STATUS_INVALID_ARGUMENT);
     CHECK(env->callWith("device_set", R"({"mac":"02:00:00:00:00:01","name":5})").status ==
           UBUS_STATUS_INVALID_ARGUMENT);
-    CHECK(env->callWith("device_set", R"({"mac":"02:00:00:00:00:01","important":"yes"})").status ==
+    CHECK(env->callWith("device_set", R"({"mac":"02:00:00:00:00:01","watched":"yes"})").status ==
           UBUS_STATUS_INVALID_ARGUMENT);
     CHECK(env->core.inventory.annotations().empty());
 }
 
 TEST_CASE("device_set removes the annotation when nothing is left in it", "[api]") {
     const auto env = startEnv();
-    env->callWith("device_set", R"({"mac":"02:00:00:00:00:01","name":"Laptop","important":true})");
+    env->callWith("device_set", R"({"mac":"02:00:00:00:00:01","name":"Laptop","watched":true})");
     CHECK(env->core.inventory.annotations().size() == 1);
-    env->callWith("device_set", R"({"mac":"02:00:00:00:00:01","name":"","important":false})");
+    env->callWith("device_set", R"({"mac":"02:00:00:00:00:01","name":"","watched":false})");
     CHECK(env->core.inventory.annotations().empty());
 }
 
@@ -1134,7 +1134,7 @@ TEST_CASE("ignore_add refuses what it does not understand", "[api]") {
 TEST_CASE("forget_device removes the device with its annotation", "[api]") {
     const auto env = startEnv();
     addDevices(*env, 1);
-    env->core.inventory.annotate(mac(1), {.name = "Gone", .important = false, .description = ""});
+    env->core.inventory.annotate(mac(1), {.name = "Gone", .watched = false, .description = ""});
     CHECK(env->callWith("forget_device", R"({"mac":"02:00:00:00:00:01"})").status ==
           UBUS_STATUS_OK);
     CHECK(env->core.inventory.device(mac(1)) == nullptr);

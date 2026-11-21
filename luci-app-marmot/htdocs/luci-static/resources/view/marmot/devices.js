@@ -26,8 +26,8 @@ function deviceCells(device, shown) {
     const vendor = vendors.vendorOf(shown, device.mac, device.randomized);
     const tags = [];
 
-    if (device.important)
-        tags.push(elements.badge('info', _('important')), ' ');
+    if (device.watched)
+        tags.push(elements.badge('info', _('watched')), ' ');
     if (device.randomized)
         tags.push(elements.badge('muted', _('randomized')), ' ');
     if (device.first_seen > Date.now() / 1000 - 86400)

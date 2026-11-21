@@ -180,10 +180,10 @@ std::vector<const Item*> slice(const std::vector<const Item*>& items, const Page
 }
 
 /// Adds what a reader of a device wants besides its stored record: the display name, whether
-/// the user marked it important and its presence, if known.
+/// the user watches it and its presence, if known.
 void addDeviceExtras(BlobBuilder& out, const Inventory& inventory, const Device& device) {
     out.addString("name", inventory.displayName(device.mac));
-    out.addBool("important", inventory.important(device.mac));
+    out.addBool("watched", inventory.watched(device.mac));
     if (const auto online = device.online.current()) {
         out.addBool("now_online", *online);
     }
@@ -195,7 +195,7 @@ void addDeviceSummary(BlobBuilder& out, const Inventory& inventory, const Device
                       const Clock& clock) {
     out.addString("mac", device.mac.toString());
     out.addString("name", inventory.displayName(device.mac));
-    out.addBool("important", inventory.important(device.mac));
+    out.addBool("watched", inventory.watched(device.mac));
     out.addBool("randomized", device.mac.locallyAdministered());
     out.addInt64("first_seen", toEpochSeconds(clock, device.first_seen));
     out.addInt64("last_seen", toEpochSeconds(clock, device.last_seen));
@@ -226,7 +226,7 @@ void addAnnotation(BlobBuilder& out, const Inventory& inventory, const MacAddr& 
     }
     const auto table = out.openTable("annotation");
     out.addString("name", found->second.name);
-    out.addBool("important", found->second.important);
+    out.addBool("watched", found->second.watched);
     out.addString("description", found->second.description);
     for (const TrafficField& item : kTrafficFields) {
         if (const auto value = found->second.*item.field) {
@@ -688,18 +688,18 @@ UbusStatus MarmotApi::deviceSet(const BlobView& request, BlobBuilder& reply) con
         return fail(reply, UbusStatus::kInvalidArgument,
                     "mac must be an address, name and description strings");
     }
-    std::optional<bool> important;
-    if (const auto member = request.find("important")) {
-        important = member->asBool();
-        if (!important) {
-            return fail(reply, UbusStatus::kInvalidArgument, "important must be a boolean");
+    std::optional<bool> watched;
+    if (const auto member = request.find("watched")) {
+        watched = member->asBool();
+        if (!watched) {
+            return fail(reply, UbusStatus::kInvalidArgument, "watched must be a boolean");
         }
     }
     TrafficArguments traffic;
     if (const auto bad = readTraffic(request, traffic)) {
         return fail(reply, UbusStatus::kInvalidArgument, *bad);
     }
-    if (!name && !description && !important && !anyTraffic(traffic)) {
+    if (!name && !description && !watched && !anyTraffic(traffic)) {
         return fail(reply, UbusStatus::kInvalidArgument, "nothing to set");
     }
     const auto problem =
@@ -724,7 +724,7 @@ UbusStatus MarmotApi::deviceSet(const BlobView& request, BlobBuilder& reply) con
     }
     annotation.name = name.value_or(annotation.name);
     annotation.description = description.value_or(annotation.description);
-    annotation.important = important.value_or(annotation.important);
+    annotation.watched = watched.value_or(annotation.watched);
     setTraffic(traffic, annotation);
     if (annotation.empty()) {
         // Nothing is left to keep.

@@ -185,9 +185,9 @@ return view.extend({
             'value': annotation.description || '',
             'disabled': this.readonly ? true : null
         });
-        this.important = E('input', {
+        this.watched = E('input', {
             'type': 'checkbox',
-            'checked': annotation.important ? true : null,
+            'checked': annotation.watched ? true : null,
             'disabled': this.readonly ? true : null
         });
         this.traffic_inputs = trafficInputs(annotation, this.readonly);
@@ -299,7 +299,7 @@ return view.extend({
             section(_('Notes'), E('div', {}, [
                 E('div', {}, [ E('label', {}, [ _('Name') ]), ' ', this.name ]),
                 E('div', {}, [ E('label', {}, [ _('Description') ]), ' ', this.description ]),
-                E('div', {}, [ this.important, ' ', E('label', {}, [ _('Important') ]) ])
+                E('div', {}, [ this.watched, ' ', E('label', {}, [ _('Watch this device: alert when it goes offline') ]) ])
             ])),
             section(_('Traffic alerts'), E('div', {}, [
                 E('p', {}, [ _('Rates in Mbit/s from which this device alerts, instead of the global ones. Leave a field empty to use the global value, shown in it. The rate is all the routed traffic of the device. To silence the device, ignore its alerts.') ]),
@@ -351,7 +351,7 @@ return view.extend({
             flows.hoursContent(reply.hours || [], reply.current, buttons));
     },
 
-    /* Saves the name, the important flag, the description and the thresholds of the traffic
+    /* Saves the name, the watched flag, the description and the thresholds of the traffic
      * alerts of the device. An empty threshold is sent as 0, which clears it. */
     saveDevice() {
         const traffic = this.traffic_inputs;
@@ -363,7 +363,7 @@ return view.extend({
             return Promise.resolve(elements.notify(
                 _('A traffic threshold must be a whole number from 1 to 100000.'), 'danger'));
 
-        return api.callDeviceSet(this.mac, this.name.value, this.important.checked,
+        return api.callDeviceSet(this.mac, this.name.value, this.watched.checked,
             this.description.value, ...limits).then(() => {
             elements.notify(_('The device was saved.'), 'info');
             return this.load().then(data => this.update(data));

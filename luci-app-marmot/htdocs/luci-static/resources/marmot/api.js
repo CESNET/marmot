@@ -74,7 +74,7 @@ const callModuleDevice = rpc.declare({
 const callDeviceSet = rpc.declare({
     object: 'marmot',
     method: 'device_set',
-    params: [ 'mac', 'name', 'important', 'description' ].concat(
+    params: [ 'mac', 'name', 'watched', 'description' ].concat(
         TRAFFIC_FIELDS.map(([ field ]) => field)),
     reject: true
 });

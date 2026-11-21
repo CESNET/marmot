@@ -39,7 +39,7 @@ void DeviceGoneRule::tick() {
     Core& core = context().core;
     for (const auto& [mac, note] : core.inventory.annotations()) {
         const Device* device = core.inventory.device(mac);
-        if (!note.important || device == nullptr) {
+        if (!note.watched || device == nullptr) {
             continue;
         }
         // An unknown presence decides nothing.
@@ -52,15 +52,15 @@ void DeviceGoneRule::tick() {
             }
         }
     }
-    // The device left the Inventory, is online, or is not important any more.
+    // The device left the Inventory, is online, or is not watched any more.
     for (auto it = gone_.begin(); it != gone_.end();) {
         const Device* device = core.inventory.device(*it);
-        const bool important = device != nullptr && core.inventory.important(*it);
-        if (important && device->online.current() != true) {
+        const bool watched = device != nullptr && core.inventory.watched(*it);
+        if (watched && device->online.current() != true) {
             ++it;
             continue;
         }
-        if (important) {
+        if (watched) {
             core.alerts.set(kType, *it, "", false);
         } else {
             const Subject subject = *it;

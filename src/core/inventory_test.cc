@@ -37,8 +37,8 @@ MacAddr mac(uint8_t last) { return MacAddr{.bytes = {0x00, 0x11, 0x22, 0x33, 0x4
 
 IpAddr ip(std::string_view text) { return IpAddr::parse(text).value_or(IpAddr{}); }
 
-UserAnnotation note(std::string name, bool important = false) {
-    return UserAnnotation{.name = std::move(name), .important = important, .description = ""};
+UserAnnotation note(std::string name, bool watched = false) {
+    return UserAnnotation{.name = std::move(name), .watched = watched, .description = ""};
 }
 
 WifiStation station(std::string ap_iface, std::string ssid = "") {
@@ -420,8 +420,8 @@ TEST_CASE("the display name prefers the user's name, then DHCP, mDNS, NetBIOS an
     // An annotation without a name leaves the discovered one.
     CHECK(f.inventory.annotate(mac(1), note("", true)));
     CHECK(f.inventory.displayName(mac(1)) == "dhcp");
-    CHECK(f.inventory.important(mac(1)));
-    CHECK_FALSE(f.inventory.important(mac(2)));
+    CHECK(f.inventory.watched(mac(1)));
+    CHECK_FALSE(f.inventory.watched(mac(2)));
 }
 
 TEST_CASE("names and services never create devices", "[inventory]") {

@@ -454,7 +454,7 @@ std::optional<Interface> interfaceFromBlob(const BlobView& in, const LoadTimes& 
 void toBlob(const MacAddr& mac, const UserAnnotation& annotation, BlobBuilder& out) {
     out.addString("mac", mac.toString());
     out.addString("name", annotation.name);
-    out.addBool("important", annotation.important);
+    out.addBool("watched", annotation.watched);
     out.addString("description", annotation.description);
     for (const TrafficField& item : kTrafficFields) {
         if (const auto value = annotation.*item.field) {
@@ -469,7 +469,7 @@ std::optional<std::pair<MacAddr, UserAnnotation>> annotationFromBlob(const BlobV
         return std::nullopt;
     }
     UserAnnotation annotation{.name = getString(in, "name"),
-                              .important = getBool(in, "important"),
+                              .watched = getBool(in, "watched"),
                               .description = getString(in, "description")};
     // A threshold that is not a whole number in range makes the record invalid.
     for (const TrafficField& item : kTrafficFields) {

@@ -253,7 +253,7 @@ TEST_CASE("the display name follows the source priority and the user's name wins
     CHECK(inventory.displayName(mac(1)) == "dhcp");
 
     inventory.annotate(
-        mac(1), UserAnnotation{.name = "Kitchen tablet", .important = false, .description = ""});
+        mac(1), UserAnnotation{.name = "Kitchen tablet", .watched = false, .description = ""});
     CHECK(inventory.displayName(mac(1)) == "Kitchen tablet");
 }
 
@@ -267,8 +267,7 @@ TEST_CASE("a full inventory evicts the least recently seen offline device withou
     s.advance(seconds{1});
     inventory.neighborSeen(mac(3), ip("192.168.1.13"), "br-lan");
     s.advance(minutes{11});
-    inventory.annotate(mac(1),
-                       UserAnnotation{.name = "keep", .important = false, .description = ""});
+    inventory.annotate(mac(1), UserAnnotation{.name = "keep", .watched = false, .description = ""});
 
     // Device 1 is the oldest but annotated, so device 2 goes.
     inventory.neighborSeen(mac(4), ip("192.168.1.14"), "br-lan");
@@ -296,7 +295,7 @@ TEST_CASE("a new device is dropped and counted when nothing can be evicted", "[i
 
     // Device 1 is offline but annotated, device 2 is online again.
     s.advance(minutes{11});
-    inventory.annotate(mac(1), UserAnnotation{.name = "a", .important = false, .description = ""});
+    inventory.annotate(mac(1), UserAnnotation{.name = "a", .watched = false, .description = ""});
     inventory.neighborSeen(mac(2), ip("192.168.1.12"), "br-lan");
     inventory.neighborSeen(mac(3), ip("192.168.1.13"), "br-lan");
     CHECK(inventory.device(mac(3)) == nullptr);
@@ -309,8 +308,7 @@ TEST_CASE("devices are aged out after 30 days, but only once the wall time is us
     Inventory& inventory = s.core->inventory;
     inventory.neighborSeen(mac(1), ip("192.168.1.11"), "br-lan");
     inventory.neighborSeen(mac(2), ip("192.168.1.12"), "br-lan");
-    inventory.annotate(mac(2),
-                       UserAnnotation{.name = "keep", .important = false, .description = ""});
+    inventory.annotate(mac(2), UserAnnotation{.name = "keep", .watched = false, .description = ""});
 
     s.advance(days(31));
     CHECK(inventory.device(mac(1)) != nullptr);
@@ -328,14 +326,14 @@ TEST_CASE("forgetting a device removes its annotation and its addresses", "[inve
     Scenario s;
     Inventory& inventory = s.core->inventory;
     inventory.neighborSeen(mac(1), ip("192.168.1.10"), "br-lan");
-    inventory.annotate(mac(1), UserAnnotation{.name = "x", .important = true, .description = ""});
+    inventory.annotate(mac(1), UserAnnotation{.name = "x", .watched = true, .description = ""});
 
     CHECK(s.core->inventory.forgetDevice(mac(1)));
 
     CHECK(inventory.device(mac(1)) == nullptr);
     CHECK_FALSE(inventory.annotations().contains(mac(1)));
     CHECK_FALSE(inventory.owner(ip("192.168.1.10")).has_value());
-    CHECK_FALSE(inventory.important(mac(1)));
+    CHECK_FALSE(inventory.watched(mac(1)));
 
     // The address belongs to the next device that reports it.
     inventory.neighborSeen(mac(2), ip("192.168.1.10"), "br-lan");

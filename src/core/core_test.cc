@@ -203,7 +203,7 @@ TEST_CASE("forgetting an address without a device still resolves the alerts abou
     Fixture f;
     // An annotation without a device, and an address that is not known at all.
     REQUIRE(f.core.inventory.annotate(
-        mac(1), UserAnnotation{.name = "x", .important = false, .description = ""}));
+        mac(1), UserAnnotation{.name = "x", .watched = false, .description = ""}));
     f.core.alerts.set(AlertType::kDeviceGone, mac(1), "", true);
     f.core.alerts.set(AlertType::kDeviceGone, mac(2), "", true);
     f.notified.clear();

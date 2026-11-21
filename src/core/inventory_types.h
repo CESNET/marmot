@@ -206,7 +206,7 @@ inline constexpr uint32_t kMaxTrafficMbps = 100000;
 /// What the user entered about a device.
 struct UserAnnotation {
     std::string name;         ///< Display name, empty if the user set none.
-    bool important = false;   ///< Whether absence of the device is alerted.
+    bool watched = false;     ///< Whether absence of the device is alerted.
     std::string description;  ///< Free text.
     /// The thresholds of the rule `device_traffic` of this device in Mbit/s, each from 1 to
     /// kMaxTrafficMbps. One that is set replaces the global one of the module `load_rules`, one
@@ -240,7 +240,7 @@ inline constexpr std::array<TrafficField, 6> kTrafficFields = {{
 }};
 
 inline bool UserAnnotation::empty() const {
-    return name.empty() && description.empty() && !important &&
+    return name.empty() && description.empty() && !watched &&
            std::ranges::none_of(kTrafficFields, [&](const TrafficField& item) {
                return (this->*item.field).has_value();
            });

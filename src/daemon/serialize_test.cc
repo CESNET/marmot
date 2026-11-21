@@ -418,7 +418,7 @@ TEST_CASE("an interface with a name of 64 bytes survives the JSON line", "[seria
 }
 
 TEST_CASE("an annotation survives the blob and the JSON line", "[serialize]") {
-    const UserAnnotation annotation{.name = "Printer", .important = true, .description = "hall"};
+    const UserAnnotation annotation{.name = "Printer", .watched = true, .description = "hall"};
     const BlobBuilder line = roundTrip([&](BlobBuilder& out) { toBlob(mac(9), annotation, out); });
     const auto restored = annotationFromBlob(line.view());
     REQUIRE(restored.has_value());
@@ -426,13 +426,13 @@ TEST_CASE("an annotation survives the blob and the JSON line", "[serialize]") {
         restored.value_or(std::pair{MacAddr{}, UserAnnotation{}});
     CHECK(restored_mac == mac(9));
     CHECK(restored_annotation.name == "Printer");
-    CHECK(restored_annotation.important);
+    CHECK(restored_annotation.watched);
     CHECK(restored_annotation.description == "hall");
 }
 
 TEST_CASE("the traffic thresholds of an annotation survive and unset ones stay out",
           "[serialize]") {
-    UserAnnotation annotation{.name = "Camera", .important = false, .description = ""};
+    UserAnnotation annotation{.name = "Camera", .watched = false, .description = ""};
     annotation.download_warning_mbps = 50;
     annotation.upload_critical_mbps = 100000;
     const BlobBuilder line = roundTrip([&](BlobBuilder& out) { toBlob(mac(9), annotation, out); });

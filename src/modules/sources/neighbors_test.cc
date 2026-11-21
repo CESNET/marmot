@@ -133,7 +133,7 @@ TEST_CASE("only reachable counts, the other states do not", "[neighbors]") {
     for (const uint16_t state : live) {
         CHECK(parseNeighbor(payload(Entry{.state = state})).has_value());
     }
-    // DELAY and PROBE are what the probe of an important device leaves behind, not a reply.
+    // DELAY and PROBE are what the probe of a watched device leaves behind, not a reply.
     const std::array<uint16_t, 8> dead = {NUD_DELAY,      NUD_PROBE, NUD_STALE,     NUD_FAILED,
                                           NUD_INCOMPLETE, NUD_NOARP, NUD_PERMANENT, NUD_NONE};
     for (const uint16_t state : dead) {
@@ -305,10 +305,10 @@ struct ProbeFixture {
     static MacAddr mac(uint8_t last) { return MacAddr{.bytes = {0x02, 0, 0, 0, 0, last}}; }
 
     /// Sees device @p last with the address @p address and annotates it.
-    void see(uint8_t last, std::string_view address, bool important = true) {
+    void see(uint8_t last, std::string_view address, bool watched = true) {
         seen(last, address);
         inventory.annotate(mac(last),
-                           UserAnnotation{.name = "", .important = important, .description = ""});
+                           UserAnnotation{.name = "", .watched = watched, .description = ""});
     }
 
     /// Sees device @p last with the address @p address on the bridge.
@@ -326,7 +326,7 @@ struct ProbeFixture {
     Inventory inventory;      ///< What is probed.
 };
 
-TEST_CASE("an important device that was not seen for a while is probed", "[neighbors]") {
+TEST_CASE("a watched device that was not seen for a while is probed", "[neighbors]") {
     ProbeFixture f;
     f.see(1, "192.168.1.20");
     CHECK(f.targets().empty());
@@ -343,12 +343,12 @@ TEST_CASE("an important device that was not seen for a while is probed", "[neigh
     CHECK(f.targets().empty());
 }
 
-TEST_CASE("only an important device that exists is probed", "[neighbors]") {
+TEST_CASE("only a watched device that exists is probed", "[neighbors]") {
     ProbeFixture f;
     f.see(1, "192.168.1.20", false);
     // An annotation without a device.
     f.inventory.annotate(ProbeFixture::mac(2),
-                         UserAnnotation{.name = "", .important = true, .description = ""});
+                         UserAnnotation{.name = "", .watched = true, .description = ""});
     f.clock.advance(std::chrono::hours{1});
     CHECK(f.targets().empty());
 }
@@ -412,13 +412,13 @@ TEST_CASE("the time of a loaded device counts from the process start", "[neighbo
     const bool restored = inventory.restoreDevice(std::move(loaded));
     REQUIRE(restored);
     inventory.annotate(ProbeFixture::mac(1),
-                       UserAnnotation{.name = "", .important = true, .description = ""});
+                       UserAnnotation{.name = "", .watched = true, .description = ""});
     CHECK(probeTargets(inventory, clock.monotonicNow()).empty());
     clock.advance(kDefaultProbeAfter + std::chrono::seconds{1});
     CHECK(probeTargets(inventory, clock.monotonicNow()).size() == 1);
 }
 
-TEST_CASE("every important device that was not seen is probed, however many", "[neighbors]") {
+TEST_CASE("every watched device that was not seen is probed, however many", "[neighbors]") {
     ProbeFixture f;
     for (uint8_t i = 1; i <= 33; ++i) {
         f.see(i, "192.168.1." + std::to_string(i));
@@ -442,7 +442,7 @@ TEST_CASE("the probe comes at least one dump before the offline time", "[neighbo
     f.inventory.setTuning(Tuning{.offline_after = std::chrono::minutes{10}});
     f.seen(2, "192.168.1.21");
     f.inventory.annotate(ProbeFixture::mac(2),
-                         UserAnnotation{.name = "", .important = true, .description = ""});
+                         UserAnnotation{.name = "", .watched = true, .description = ""});
     f.clock.advance(std::chrono::minutes{4});
     CHECK(f.targets().size() == 1);
     f.clock.advance(std::chrono::seconds{1});
@@ -605,7 +605,7 @@ TEST_CASE("a bridge entry on a port attaches the device to it", "[neighbors]") {
     CHECK(source.status().counters["fdb_entries"] == fdb + 1);
 }
 
-TEST_CASE("the timer probes an important device that was not seen for a while", "[neighbors]") {
+TEST_CASE("the timer probes a watched device that was not seen for a while", "[neighbors]") {
     Env env;
     env.core.inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
     env.core.inventory.interfaceState(
@@ -619,12 +619,12 @@ TEST_CASE("the timer probes an important device that was not seen for a while", 
     NeighborsSource source;
     REQUIRE(source.start(env.context).has_value());
 
-    // Nobody is important yet, so nothing is probed.
+    // Nobody is watched yet, so nothing is probed.
     env.timers.advance(std::chrono::minutes{7});
     CHECK(source.status().counters["probes"] == 0);
 
     env.core.inventory.annotate(mac,
-                                UserAnnotation{.name = "", .important = true, .description = ""});
+                                UserAnnotation{.name = "", .watched = true, .description = ""});
     env.timers.advance(NeighborsSource::kDumpInterval);
     CHECK(source.status().counters["probes"] == 1);
     env.timers.advance(NeighborsSource::kDumpInterval);
@@ -650,7 +650,7 @@ TEST_CASE("the probe of a device that left does not keep it seen", "[neighbors]"
     REQUIRE(dev != nullptr);
     const TimePoint seen = dev->last_seen;
 
-    // The probe of an important device moves its stale entry to delay and probe, the device
+    // The probe of a watched device moves its stale entry to delay and probe, the device
     // never replies.
     env.timers.advance(std::chrono::minutes{10});
     NeighborsSourceTest::feed(source, RTM_NEWNEIGH,

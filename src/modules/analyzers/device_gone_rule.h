@@ -10,7 +10,7 @@
 
 namespace marmot {
 
-/// The rule `device_gone` of `inventory_rules`: an important device is offline.
+/// The rule `device_gone` of `inventory_rules`: a watched device is offline.
 ///
 /// The condition is reported on every tick while it holds. The rule has the enable flag
 /// `device_gone_enabled` (default 1), and when disabled it resolves what it reported.
@@ -26,8 +26,8 @@ class DeviceGoneRule final : public Rule {
     /// disabled. @p config is not used.
     void configure(OptionReader& options, const ModuleConfig& config) override;
 
-    /// Keeps `device_gone` for the important devices that are offline, reporting them again, and
-    /// resolves it for the ones that left, went online or are not important any more. Does
+    /// Keeps `device_gone` for the watched devices that are offline, reporting them again, and
+    /// resolves it for the ones that left, went online or are not watched any more. Does
     /// nothing while the rule is disabled.
     void tick() override;
 

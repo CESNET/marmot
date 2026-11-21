@@ -68,7 +68,7 @@ class ProbeModule final : public Module {
 
     std::expected<void, std::string> start(Context& context) override {
         context.core.inventory.annotate(
-            kMac, UserAnnotation{.name = "from the plugin", .important = false, .description = ""});
+            kMac, UserAnnotation{.name = "from the plugin", .watched = false, .description = ""});
         context.core.alerts.fire(AlertType::kScan, kMac, "plugin", "", {});
         core_ = &context.core;
         running_ = true;

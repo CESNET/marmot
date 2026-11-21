@@ -39,7 +39,7 @@ enum class NeighborReject : uint8_t {
 /// Reads the payload of an RTM_NEWNEIGH message.
 ///
 /// An entry counts only in the state reachable. A stale, delay or probe entry may be a device
-/// that left long ago (the router's own traffic and the probe of an important device move a
+/// that left long ago (the router's own traffic and the probe of a watched device move a
 /// stale entry there), and an incomplete or failed one has no address. The link-layer address
 /// must be a unicast, non-zero MAC.
 std::expected<NeighborObservation, NeighborReject> parseNeighbor(
@@ -69,7 +69,7 @@ struct ProbeTarget {
 /// Returns what to probe at @p now, a target for every device that qualifies. Their number is
 /// bounded by the limit of the annotations.
 ///
-/// A device is probed if it exists, the user marked it as important and it was last seen more
+/// A device is probed if it exists, the user marked it as watched and it was last seen more
 /// than half of the offline time less one dump interval ago (Tuning::offline_after, 4 minutes by
 /// default, at least 0), counted from the later of the last observation and the process start, so
 /// that the probe comes at least one dump before the device is gone.
@@ -99,7 +99,7 @@ std::vector<std::byte> probeRequest(const IpAddr& ip, uint32_t ifindex);
 /// keeps the device present that long, so that the device is gone up to about 5 minutes later
 /// than the offline time. That is accepted, the FDB is a source of presence by design.
 ///
-/// A device that the user marked as important and that was not seen for a while is also asked
+/// A device that the user marked as watched and that was not seen for a while is also asked
 /// to answer, with every dump of the timer: the kernel then looks for its address in the network,
 /// so a device that is there but silent becomes reachable and shows in the table.
 class NeighborsSource final : public Module {
@@ -123,7 +123,7 @@ class NeighborsSource final : public Module {
     /// Starts the dump of the IPv4 entries, the next families follow when it ends. A dump that is
     /// running is not disturbed, another one follows it.
     void dump();
-    /// Probes the important devices that were not seen for a while, see probeTargets().
+    /// Probes the watched devices that were not seen for a while, see probeTargets().
     void probe();
     /// Asks for the dump of the family kDumpFamilies[next_family_] and moves on to the next one.
     void requestNext();

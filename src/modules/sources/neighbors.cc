@@ -37,7 +37,7 @@ namespace {
 
 /// The state of an entry that tells the device is there.
 ///
-/// DELAY and PROBE do not count, the router's own traffic and the probe of an important device
+/// DELAY and PROBE do not count, the router's own traffic and the probe of a watched device
 /// move a STALE entry there, and only a reply turns it REACHABLE.
 constexpr uint16_t kLiveStates = NUD_REACHABLE;
 
@@ -120,7 +120,7 @@ std::vector<ProbeTarget> probeTargets(const Inventory& inventory, TimePoint now)
         std::max(inventory.tuning().offline_after / 2 - NeighborsSource::kDumpInterval, Duration{});
     for (const auto& [mac, annotation] : inventory.annotations()) {
         const Device* dev = inventory.device(mac);
-        if (!annotation.important || dev == nullptr ||
+        if (!annotation.watched || dev == nullptr ||
             now - std::max(dev->last_seen, inventory.started()) <= probe_after) {
             continue;
         }

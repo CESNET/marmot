@@ -172,7 +172,7 @@ TEST_CASE("the state survives a restart", "[persistence]") {
         node.addDevice(2, hours{2});
         last_seen = toEpochSeconds(node.clock, node.core.inventory.device(mac(1))->last_seen);
         node.core.inventory.annotate(mac(2),
-                                     {.name = "Printer", .important = true, .description = "hall"});
+                                     {.name = "Printer", .watched = true, .description = "hall"});
         node.core.alerts.set(AlertType::kDeviceGone, mac(1), "", true);
         node.core.alerts.addIgnore(AlertType::kScan, std::nullopt);
         node.core.onWallTimeUsable();
@@ -191,7 +191,7 @@ TEST_CASE("the state survives a restart", "[persistence]") {
     CHECK(toEpochSeconds(node.clock, node.core.inventory.device(mac(1))->last_seen) == last_seen);
     CHECK(node.core.inventory.devices().size() == 2);
     CHECK(node.core.inventory.displayName(mac(2)) == "Printer");
-    CHECK(node.core.inventory.important(mac(2)));
+    CHECK(node.core.inventory.watched(mac(2)));
     CHECK(node.core.alerts.alerts().size() == 1);
     CHECK(node.core.alerts.ignoreRules().size() == 1);
     // The loaded alert keeps its id, a new one has another id.
@@ -249,7 +249,7 @@ TEST_CASE("a shutdown does not rewrite the user file when nothing changed", "[pe
     const test::TempDir dir;
     Node node(dir, Options());
     REQUIRE(node.start());
-    node.core.inventory.annotate(mac(1), {.name = "A", .important = false, .description = ""});
+    node.core.inventory.annotate(mac(1), {.name = "A", .watched = false, .description = ""});
     CHECK(node.persistence.userChanged().has_value());
     node.core.onWallTimeUsable();
     const uint64_t writes = node.persistence.health().writes;
@@ -437,7 +437,7 @@ void checkOwnerSurvives(uint8_t last, bool annotate_first) {
         REQUIRE(node.core.inventory.owner(address) == mac(last));
         if (annotate_first) {
             node.core.inventory.annotate(mac(1),
-                                         {.name = "A", .important = false, .description = ""});
+                                         {.name = "A", .watched = false, .description = ""});
         }
         node.core.onWallTimeUsable();
         node.persistence.flush();
@@ -585,7 +585,7 @@ TEST_CASE("user data is written at once but files with times wait for the wall t
     const test::TempDir dir;
     Node node(dir, Options{.time_usable = false});
     REQUIRE(node.start());
-    node.core.inventory.annotate(mac(1), {.name = "A", .important = false, .description = ""});
+    node.core.inventory.annotate(mac(1), {.name = "A", .watched = false, .description = ""});
     CHECK(node.persistence.userChanged().has_value());
     CHECK(exists(dir.file("user.jsonl")));
 
@@ -673,7 +673,7 @@ uint64_t writeOverBudget(const test::TempDir& dir) {
     for (uint8_t i = 1; i <= 30; ++i) {
         node.addDevice(i, minutes{100 - i});
     }
-    node.core.inventory.annotate(mac(1), {.name = "Keep", .important = false, .description = ""});
+    node.core.inventory.annotate(mac(1), {.name = "Keep", .watched = false, .description = ""});
     node.core.onWallTimeUsable();
     node.persistence.flush();
     return node.persistence.health().devices_left_out;
@@ -731,10 +731,8 @@ TEST_CASE("a device limit lower than before cuts the inventory and keeps the ann
             node.addDevice(i, minutes{10 * i});
         }
         // The annotated devices are not the newest.
-        node.core.inventory.annotate(mac(4),
-                                     {.name = "Four", .important = false, .description = ""});
-        node.core.inventory.annotate(mac(5),
-                                     {.name = "Five", .important = false, .description = ""});
+        node.core.inventory.annotate(mac(4), {.name = "Four", .watched = false, .description = ""});
+        node.core.inventory.annotate(mac(5), {.name = "Five", .watched = false, .description = ""});
         node.core.onWallTimeUsable();
         CHECK(node.persistence.userChanged().has_value());
         node.persistence.flush();
@@ -755,7 +753,7 @@ TEST_CASE("annotations load completely even for devices that did not fit", "[per
         REQUIRE(node.start());
         for (uint8_t i = 1; i <= 3; ++i) {
             node.core.inventory.annotate(mac(i),
-                                         {.name = "N", .important = false, .description = ""});
+                                         {.name = "N", .watched = false, .description = ""});
         }
         CHECK(node.persistence.userChanged().has_value());
     }
@@ -894,7 +892,7 @@ TEST_CASE("a missing mount point holds the start back and then gives up", "[pers
     CHECK_FALSE(node.persistence.storageAvailable());
     CHECK_FALSE(node.persistence.health().last_error.empty());
 
-    node.core.inventory.annotate(mac(1), {.name = "A", .important = false, .description = ""});
+    node.core.inventory.annotate(mac(1), {.name = "A", .watched = false, .description = ""});
     CHECK_FALSE(node.persistence.userChanged().has_value());
     node.persistence.flush();
     CHECK_FALSE(exists(dir.file("state/user.jsonl")));
@@ -1051,7 +1049,7 @@ TEST_CASE("lowered limits keep the loaded annotations and refuse new ones", "[pe
     CHECK(node.core.inventory.annotations().size() == 3);
     CHECK(node.persistence.health().user.records_skipped == 0);
     CHECK_FALSE(
-        node.core.inventory.annotate(mac(4), {.name = "D", .important = false, .description = ""}));
+        node.core.inventory.annotate(mac(4), {.name = "D", .watched = false, .description = ""}));
 }
 
 TEST_CASE("an annotation with an invalid traffic threshold is skipped", "[persistence]") {
@@ -1260,7 +1258,7 @@ TEST_CASE("a damaged user file is kept as it is and never written", "[persistenc
     CHECK(node.persistence.storageAvailable());
     CHECK_FALSE(node.persistence.userWritable());
 
-    node.core.inventory.annotate(mac(1), {.name = "A", .important = false, .description = ""});
+    node.core.inventory.annotate(mac(1), {.name = "A", .watched = false, .description = ""});
     CHECK_FALSE(node.persistence.userChanged().has_value());
     node.core.onWallTimeUsable();
     node.persistence.flush();
@@ -1368,7 +1366,7 @@ void checkUserReadError(size_t records) {
     const size_t annotations = records == 0 ? 0 : records - 1;
     CHECK(node.core.inventory.annotations().size() == annotations);
     CHECK_FALSE(node.persistence.userWritable());
-    node.core.inventory.annotate(mac(3), {.name = "C", .important = false, .description = ""});
+    node.core.inventory.annotate(mac(3), {.name = "C", .watched = false, .description = ""});
     CHECK_FALSE(node.persistence.userChanged().has_value());
     node.persistence.flush();
     CHECK(slurp(dir.file("user.jsonl")) == text);

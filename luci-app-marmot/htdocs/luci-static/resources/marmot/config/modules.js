@@ -19,10 +19,10 @@ const MODULES = {
     neighbors: {
         title: _('Neighbors (neighbors)'),
         text: _('Finds devices in the neighbor table and the bridge FDB, tells the router port ' +
-            'of each and probes important devices that went quiet. When it is off, Marmot stops ' +
+            'of each and probes watched devices that went quiet. When it is off, Marmot stops ' +
             'tracking which router port each device is connected to. Wi-Fi associations and ' +
             'observed DHCP leases still find devices and managed switches still see known ones. ' +
-            'A wired device that none of them sees may go offline and, if it is important, may ' +
+            'A wired device that none of them sees may go offline and, if it is watched, may ' +
             'raise "Device gone".')
     },
     dhcp: {

@@ -44,7 +44,7 @@
 	#option offline_after_min '10'
 
 	# Days without a sighting until a device, port or interface is forgotten (devices with a
-	# name, a note or the important flag are kept). Default: 30, from 1 to 3650. A lower value
+	# name, a note or the watched flag are kept). Default: 30, from 1 to 3650. A lower value
 	# removes the older ones at the next housekeeping once the clock is set.
 	#option forget_after_days '30'
 
@@ -176,7 +176,7 @@
 	# A device that was seen for the first time. A device that only changed its MAC address (a
 	# randomized one with the same DHCP client ID or hostname as another device) is not alerted.
 	#option new_device_enabled '1'
-	# A device marked important went offline.
+	# A watched device went offline.
 	#option device_gone_enabled '1'
 	# A device is online with an IPv4 address that has no DHCP lease for `lease_grace_min`
 	# minutes (default 30, from 1 to 1440). On a network without DHCP every device alerts, so

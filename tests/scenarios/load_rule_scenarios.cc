@@ -375,7 +375,7 @@ TEST_CASE("the annotation of a device replaces the global thresholds it sets", "
     Scenario s;
     addDevices(s);
     // The device 1 alerts from 10 Mbit/s download, the device 2 has the global 50.
-    UserAnnotation note{.name = "", .important = false, .description = ""};
+    UserAnnotation note{.name = "", .watched = false, .description = ""};
     note.download_warning_mbps = 10;
     REQUIRE(s.core->inventory.annotate(mac(1), note));
     Rules rules(s, downloadAt("50"));
@@ -385,7 +385,7 @@ TEST_CASE("the annotation of a device replaces the global thresholds it sets", "
 
     // A threshold that the annotation does not set falls back to the global one, and the device
     // 1 is not over its own level any more.
-    UserAnnotation other{.name = "", .important = false, .description = ""};
+    UserAnnotation other{.name = "", .watched = false, .description = ""};
     other.upload_info_mbps = 5;
     REQUIRE(s.core->inventory.annotate(mac(2), other));
     traffic(s, DeviceLoad{.rx1 = 0, .tx1 = 0, .rx2 = 60}, 16);

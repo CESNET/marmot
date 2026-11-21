@@ -840,9 +840,9 @@ std::string Inventory::displayName(const MacAddr& mac) const {
     return mac.toString();
 }
 
-bool Inventory::important(const MacAddr& mac) const {
+bool Inventory::watched(const MacAddr& mac) const {
     const auto annotation = annotations_.find(mac);
-    return annotation != annotations_.end() && annotation->second.important;
+    return annotation != annotations_.end() && annotation->second.watched;
 }
 
 }  // namespace marmot

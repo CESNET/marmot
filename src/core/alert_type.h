@@ -14,7 +14,7 @@ enum class Severity : uint8_t { kInfo, kWarning, kCritical };
 /// The alert types. Conditions open and close, one-off alerts record an event.
 enum class AlertType : uint8_t {
     kNewDevice,              ///< One-off: a device was seen for the first time.
-    kDeviceGone,             ///< Condition: an important device is offline.
+    kDeviceGone,             ///< Condition: a watched device is offline.
     kIpWithoutLease,         ///< Condition: an address is in use without a DHCP lease.
     kNewOpenPort,            ///< One-off: a device opened a TCP port.
     kPortDown,               ///< Condition: a switch or router port has no carrier.

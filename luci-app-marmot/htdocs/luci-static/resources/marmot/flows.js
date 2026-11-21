@@ -127,158 +127,282 @@ function peerCell(peer) {
         [ E('br'), E('small', {}, [ peer.names.join(', ') ]) ] : []));
 }
 
-/* Returns the cells of the bytes and records of @p item of the statistics. */
-function trafficCells(item) {
-    return [ format.formatBytes(item.sent), format.formatBytes(item.received),
-        String(item.records) ];
+/* The most rows of the tables of the peers and of the services. */
+const ROWS_SHOWN = 10;
+
+/* Returns the sums of the members of the totals @p where (inside or outside) of the hours
+ * @p hours. */
+function sumTotals(hours, where) {
+    const sum = { records: 0, sent: 0, received: 0, packets_sent: 0, packets_received: 0 };
+
+    for (const hour of hours)
+        for (const key of Object.keys(sum))
+            sum[key] += (hour[where] || {})[key] || 0;
+
+    return sum;
 }
 
-/* Returns the table of the exact totals @p inside and @p outside the monitored networks, either
- * of which may be missing. */
-function totalsTable(inside, outside) {
-    return elements.listTable(
-        [ _('Where the peer is'), _('Flow records'), _('Sent'), _('Received') ],
-        [ [ _('Inside the monitored networks'), inside ],
-            [ _('Outside the monitored networks'), outside ] ],
-        ([ title, item ]) => {
-            const total = item || {};
+/* Returns the rows of the table @p member (peers or services) of the hours @p hours, one for each
+ * key made by @p keyOf, with the sums of sent, received and records. The estimate of a row is
+ * the most bytes that it can stand for: what it counted, its errors in the hours that have it
+ * and, for every hour that does not have it but has the bound @p bound (its table was full), that
+ * bound. The error is the estimate less what it counted. The rows are the @p ROWS_SHOWN with the
+ * highest estimates. */
+function mergeRows(hours, member, keyOf, bound) {
+    const rows = new Map();
 
-            return [ title, String(total.records || 0), format.formatBytes(total.sent),
-                format.formatBytes(total.received) ];
-        });
-}
+    for (const hour of hours)
+        for (const item of hour[member] || []) {
+            const key = keyOf(item);
+            const row = rows.get(key) || { item, sent: 0, received: 0, records: 0, errors: 0,
+                seen: new Set() };
 
-/* Returns the content of the section of the flow statistics @p stats, which may be missing.
- * @p onDetails is called by the button that opens the details of the hours. */
-function flowStatsContent(stats, onDetails) {
-    if (!stats)
-        return E('p', {}, [ _('No flow statistics are kept for this device. Statistics are kept for at most 64 active devices at a time.') ]);
-
-    const titles = [ _('Sent'), _('Received'), _('Flow records') ];
-
-    return E('div', {}, [
-        E('p', {}, [ _('Last 24 hours, since %s. Approximate.').format(
-            format.formatTime(stats.since)) ]),
-        totalsTable(stats.inside, stats.outside),
-        E('h5', {}, [ _('Peers') ]),
-        elements.listTable([ _('Peer') ].concat(titles), stats.peers || [],
-            peer => [ peerCell(peer) ].concat(trafficCells(peer))),
-        E('h5', {}, [ _('Services') ]),
-        elements.listTable([ _('Service') ].concat(titles), stats.services || [],
-            item => [ '%s %d'.format(String(item.protocol).toUpperCase(), item.port) ]
-                .concat(trafficCells(item))),
-        E('p', {}, [ _('Sent and received count only while the peer or service was tracked. A flow record is not one connection.') ]),
-        E('button', { 'class': 'cbi-button', 'click': onDetails }, [
-            _('Details of the last 24 hours') ])
-    ]);
-}
-
-/* The series of the chart of the hours: the table of the totals, the member of the hour, the
- * words and the color. */
-const HOUR_SERIES = [
-    [ 'inside', 'sent', _('Sent, inside'), '#0066ff' ],
-    [ 'inside', 'received', _('Received, inside'), '#00aa00' ],
-    [ 'outside', 'sent', _('Sent, outside'), '#ee7700' ],
-    [ 'outside', 'received', _('Received, outside'), '#9933cc' ]
-];
-
-/* Returns a chart of the exact totals of the hours @p hours (newest first) in bytes, from the
- * oldest of them up to the hour @p current, with 0 for an hour in between that has no data. */
-function hoursChart(hours, current) {
-    const count = Math.round((current - hours[hours.length - 1].start) / 3600) + 1;
-    const lines = HOUR_SERIES.map(([ where, what, , color ]) => {
-        const points = [];
-
-        for (let age = count - 1; age >= 0; age--)
-            points.push([ current - age * 3600, 0 ]);
-        for (const hour of hours) {
-            const index = count - 1 - Math.round((current - hour.start) / 3600);
-
-            if (index >= 0 && index < points.length)
-                points[index][1] = (hour[where] || {})[what] || 0;
+            row.sent += item.sent || 0;
+            row.received += item.received || 0;
+            row.records += item.records || 0;
+            row.errors += item.error || 0;
+            row.seen.add(hour.slot);
+            rows.set(key, row);
         }
 
-        return { points, color };
-    });
+    for (const row of rows.values()) {
+        const missing = hours.filter(hour => !row.seen.has(hour.slot) && hour[bound] !== undefined)
+            .reduce((sum, hour) => sum + hour[bound], 0);
+        const counted = row.sent + row.received;
 
-    return E('div', {}, [
-        chart.chart(lines, v => format.formatBytes(v)),
-        E('div', {}, HOUR_SERIES.flatMap(([ , , title, color ]) => [
-            E('strong', { 'style': 'border-bottom:2px solid ' + color }, [ title ]), ' ' ]))
-    ]);
+        row.estimate = counted + row.errors + missing;
+        row.error = row.estimate - counted;
+    }
+
+    return [ ...rows.values() ].sort((a, b) => b.estimate - a.estimate).slice(0, ROWS_SHOWN);
 }
 
-/* Returns the label of the hour @p hour in the list of hours: its time range, and the word
- * "current" for the hour that starts at @p current. */
-function hourLabel(hour, current) {
-    const range = '%s\u2013%s'.format(format.formatClock(hour.start),
-        format.formatClock(hour.start + 3600));
+/* Returns the totals, the peers and the services of the hours @p hours (newest first, each with
+ * its slot) that start at one of @p selected, or of all of them if that is empty. */
+function mergeHours(hours, selected) {
+    const chosen = selected.length > 0 ? hours.filter(hour => selected.includes(hour.slot))
+        : hours;
 
-    return hour.start === current ? _('%s (current)').format(range) : range;
+    return {
+        totals: { inside: sumTotals(chosen, 'inside'), outside: sumTotals(chosen, 'outside') },
+        peers: mergeRows(chosen, 'peers', peer => peer.ip, 'peers_min_estimate'),
+        services: mergeRows(chosen, 'services', item => item.protocol + '/' + item.port,
+            'services_min_estimate')
+    };
 }
 
-/* Returns the heading @p title of a table of an hour, with the note that the entries with at most
- * the bound @p bound (bytes, or undefined if the table was not full) may be missing. */
-function hourHeading(title, note, bound) {
-    return E('h5', {}, [ title ].concat(bound === undefined ? [] :
-        [ ' ', E('small', {}, [ note.format(format.formatBytes(bound)) ]) ]));
+/* Returns the cells of the bytes and the counters of the row @p row of a merged table. */
+function rowCells(row) {
+    return [ format.formatBytes(row.sent), format.formatBytes(row.received), String(row.records),
+        format.formatBytes(row.estimate), format.formatBytes(row.error) ];
 }
 
-/* Returns the cells of the bytes and the counters of the Space-Saving of @p item. */
-function hourCells(item) {
-    return trafficCells(item).concat([ format.formatBytes(item.estimate),
-        format.formatBytes(item.error) ]);
+/* Returns the table of the exact totals @p totals ({ inside, outside }). */
+function totalsTable(totals) {
+    return elements.listTable(
+        [ _('Where the peer is'), _('Flows'), _('Sent'), _('Received'), _('Packets sent'),
+            _('Packets received') ],
+        [ [ _('Inside the monitored networks'), totals.inside ],
+            [ _('Outside the monitored networks'), totals.outside ] ],
+        ([ title, total ]) => [ title, String(total.records), format.formatBytes(total.sent),
+            format.formatBytes(total.received), String(total.packets_sent),
+            String(total.packets_received) ]);
 }
 
-/* Returns the exact totals, the peers and the services of the hour @p hour. */
-function hourDetails(hour) {
-    const counters = [ _('Sent'), _('Received'), _('Flow records'), _('Estimate'), _('Error') ];
-
-    return E('div', {}, [
-        E('h5', {}, [ _('Totals') ]),
-        totalsTable(hour.inside, hour.outside),
-        hourHeading(_('Peers'), _('Peers with at most %s may be missing from this hour.'),
-            hour.peers_min_estimate),
-        elements.listTable([ _('Peer IP'), _('Current location') ].concat(counters),
-            hour.peers || [],
-            peer => [ peer.ip, peer.location === 'inside' ? _('Inside') : _('Outside') ]
-                .concat(hourCells(peer))),
-        hourHeading(_('Services'), _('Services with at most %s may be missing from this hour.'),
-            hour.services_min_estimate),
-        elements.listTable([ _('Service') ].concat(counters), hour.services || [],
-            item => [ '%s %d'.format(String(item.protocol).toUpperCase(), item.port) ]
-                .concat(hourCells(item)))
-    ]);
-}
-
-/* Returns the content of the dialog of the hours @p hours (newest first), where @p current is
- * the start of the hour that is running, with the buttons @p buttons. */
-function hoursContent(hours, current, buttons) {
-    if (hours.length === 0)
-        return [ E('p', {}, [ _('No flows were counted for this device in the last 24 hours.') ]),
-            buttons ];
-
-    const detail = E('div');
-    const select = E('select', { 'class': 'cbi-input-select' }, hours.map((hour, index) =>
-        E('option', { 'value': String(index) }, [ hourLabel(hour, current) ])));
-    const show = () => detail.replaceChildren(hourDetails(hours[Number(select.value)]));
-
-    select.addEventListener('change', show);
-    show();
+/* Returns the tables of the merged hours @p merge, with the names @p names (by address) that the
+ * device used for the peers. */
+function statTables(merge, names) {
+    const counters = [ _('Sent'), _('Received'), _('Flows'), _('Estimate'), _('Error') ];
 
     return [
-        E('p', {}, [ _('Exact totals per hour. The hours count from the start of the router, so they are not round hours of the clock.') ]),
-        hoursChart(hours, current),
-        E('div', { 'class': 'cbi-section' }, [ E('label', {}, [ _('Hour') ]), ' ', select ]),
-        detail,
-        E('p', {}, [ _('Estimate is the most bytes (sent and received) that an entry can stand for. Error: up to this many of these bytes may belong to peers or services that were dropped from the table to make room. Sent and received count only while the entry was tracked. The current location of a peer follows the monitored networks of now, while the totals keep where the traffic went when it was counted, so they can differ after the networks changed. An hour without data had no flow records. Hours before the device got statistics, before the module started or older than 24 hours are not shown.') ]),
-        buttons
+        E('h5', {}, [ _('Totals') ]),
+        totalsTable(merge.totals),
+        E('h5', {}, [ _('Peers') ]),
+        elements.listTable([ _('Peer'), _('Current location') ].concat(counters), merge.peers,
+            row => [ peerCell({ ip: row.item.ip, names: names[row.item.ip] }),
+                row.item.location === 'inside' ? _('Inside') : _('Outside') ]
+                .concat(rowCells(row))),
+        E('h5', {}, [ _('Services') ]),
+        elements.listTable([ _('Service') ].concat(counters), merge.services,
+            row => [ '%s %d'.format(String(row.item.protocol).toUpperCase(), row.item.port) ]
+                .concat(rowCells(row)))
     ];
+}
+
+/* The series of the chart of the hours: the title, the member of the totals that is summed over
+ * inside and outside, the scale and whether it shows at first. */
+const HOUR_SERIES = [
+    [ _('Bytes sent'), 'sent', 'bytes', true ],
+    [ _('Bytes received'), 'received', 'bytes', true ],
+    [ _('Packets sent'), 'packets_sent', 'packets', true ],
+    [ _('Packets received'), 'packets_received', 'packets', true ],
+    [ _('Flows'), 'records', 'flows', false ]
+];
+
+/* Returns the label of the hour that starts at @p start in the list of hours: its time range, and
+ * the word "current" for the hour that starts at @p current. */
+function hourLabel(start, current) {
+    const range = '%s–%s'.format(format.formatClock(start), format.formatClock(start + 3600));
+
+    return start === current ? _('%s (current)').format(range) : range;
+}
+
+/* Returns the hours @p hours of a reply, each with its slot: the start of the hour on the grid of
+ * hours that ends with the hour @p current. */
+function slotted(hours, current) {
+    return hours.map(hour => Object.assign({}, hour,
+        { slot: current - Math.round((current - hour.start) / 3600) * 3600 }));
+}
+
+/* Returns the starts of the hours on the grid from the oldest of @p hours up to @p current. */
+function hourSlots(hours, current) {
+    const first = Math.min(current, ...hours.map(hour => hour.slot));
+    const slots = [];
+
+    for (let start = first; start <= current; start += 3600)
+        slots.push(start);
+
+    return slots;
+}
+
+/* Returns the values of the series of the chart of the hours @p hours for each of the slots
+ * @p slots, 0 where an hour has no data. */
+function hourColumns(hours, slots) {
+    return HOUR_SERIES.map(([ , member ]) => slots.map(slot => {
+        const hour = hours.find(item => item.slot === slot);
+
+        return hour ? ((hour.inside || {})[member] || 0) + ((hour.outside || {})[member] || 0) : 0;
+    }));
+}
+
+/* Returns the names that the device used for the peers, by address, from the summary @p stats. */
+function peerNames(stats) {
+    const names = {};
+
+    for (const peer of (stats || {}).peers || [])
+        names[peer.ip] = peer.names;
+
+    return names;
+}
+
+/* Returns the options of the chart of the hours, which calls @p onSelect with the selected
+ * hours. */
+function hourChartOptions(onSelect) {
+    const bytes = v => format.formatBytes(v);
+    const count = v => String(Math.round(v));
+
+    return {
+        series: HOUR_SERIES.map(([ label, , scale, shown ], i) => ({
+            label,
+            colorVar: '--marmot-series-' + (i + 1),
+            scale,
+            show: shown,
+            value: scale === 'bytes' ? bytes : count
+        })),
+        scales: {
+            bytes: { side: 'left', format: bytes },
+            packets: { side: 'right', format: count },
+            flows: { side: 'third', format: count }
+        },
+        select: { step: 3600, onSelect }
+    };
+}
+
+/* Returns { el, update } of the statistics of the flows of a device by the hour. The chart of the
+ * hours shows them and the user selects some by a click or a drag on it or by the two lists, and
+ * the tables show the sums of the selected hours, or of all if none is selected. update(reply,
+ * stats) shows the reply @p reply of the call module_device and the summary @p stats of the device
+ * for the names of the peers. */
+function hoursPanel() {
+    const state = { hours: [], slots: [], selected: [], names: {} };
+    const tables = E('div');
+    const from = E('select', { 'class': 'cbi-input-select' });
+    const to = E('select', { 'class': 'cbi-input-select' });
+    const hourChart = chart.timeChart(hourChartOptions(starts => {
+        state.selected = starts;
+        show();
+    }));
+    const empty = E('p');
+    const content = E('div', {}, [
+        E('p', {}, [ _('Exact totals per hour. The hours count from the start of the router, so they are not round hours of the clock.') ]),
+        E('div', { 'class': 'cbi-section' }, [
+            E('label', {}, [ _('From') ]), ' ', from, ' ',
+            E('label', {}, [ _('To') ]), ' ', to, ' ',
+            E('button', { 'class': 'cbi-button', 'click': () => choose([]) },
+                [ _('All hours') ])
+        ]),
+        hourChart.el,
+        tables,
+        E('p', {}, [ _('The peers and services are approximate: a peer or service that was in none of the selected hours\' tables can be missing. Sent and received count only while the row was tracked. Estimate is the most bytes that a row can stand for, Error how much of it may belong to others. The current location of a peer follows the monitored networks of now, while the totals keep where the traffic went when it was counted.') ])
+    ]);
+
+    /* Shows the selection in the two lists and the tables of the selected hours. */
+    function show() {
+        const selected = state.selected;
+
+        from.value = String(selected.length > 0 ? selected[0] : state.slots[0]);
+        to.value = String(selected.length > 0 ? selected[selected.length - 1]
+            : state.slots[state.slots.length - 1]);
+        tables.replaceChildren(...statTables(mergeHours(state.hours, selected), state.names));
+    }
+
+    /* Selects the hours @p starts, also on the chart. */
+    function choose(starts) {
+        state.selected = starts;
+        hourChart.setSelection(starts);
+        show();
+    }
+
+    /* Selects the hours from one list to the other, whichever comes first. */
+    function pick() {
+        const low = Math.min(Number(from.value), Number(to.value));
+        const high = Math.max(Number(from.value), Number(to.value));
+
+        choose(state.slots.filter(slot => slot >= low && slot <= high));
+    }
+
+    from.addEventListener('change', pick);
+    to.addEventListener('change', pick);
+
+    const el = E('div', { 'hidden': true }, [ empty, content ]);
+
+    return {
+        el,
+
+        update(reply, stats) {
+            const current = reply.current;
+            const hours = slotted(reply.hours || [], current);
+            const slots = hours.length > 0 ? hourSlots(hours, current) : [];
+
+            el.hidden = false;
+            empty.hidden = hours.length > 0;
+            // Without the 24 h summary the device got no place among the tracked ones.
+            empty.textContent = stats ? _('No flows were counted for this device in the last 24 hours.')
+                : _('No flow statistics are kept for this device. Statistics are kept for at most 64 active devices at a time.');
+            content.hidden = hours.length === 0;
+            state.hours = hours;
+            state.names = peerNames(stats);
+            state.selected = state.selected.filter(slot => slots.includes(slot));
+
+            if (slots.join() !== state.slots.join()) {
+                const options = () => slots.map(slot =>
+                    E('option', { 'value': String(slot) }, [ hourLabel(slot, current) ]));
+
+                from.replaceChildren(...options());
+                to.replaceChildren(...options());
+            }
+            state.slots = slots;
+
+            hourChart.setData(slots, hourColumns(hours, slots));
+            hourChart.setSelection(state.selected);
+            show();
+        }
+    };
 }
 
 return baseclass.extend({
     osCell,
     modelText,
-    flowStatsContent,
-    hoursContent
+    mergeHours,
+    hoursPanel
 });

@@ -179,6 +179,7 @@ return view.extend({
         this.more.replaceChildren(...rest);
         this.after.replaceChildren(...after);
         this.services_section.hidden = !this.hasFlows;
+        this.flow_section.hidden = !this.hasFlows;
         this.updateServices();
         this.timeline.setData(timelineLanes(device, now), first, now);
     },
@@ -222,6 +223,9 @@ return view.extend({
             this.services_table
         ]));
         this.services_section.hidden = true;
+        this.flow_panel = flows.hoursPanel();
+        this.flow_section = section(_('Flow statistics'), this.flow_panel.el);
+        this.flow_section.hidden = true;
         this.after = E('div');
 
         this.body.replaceChildren(
@@ -229,6 +233,7 @@ return view.extend({
             section(_('Presence and port'), this.timeline.el),
             this.more,
             this.services_section,
+            this.flow_section,
             this.after,
             this.traffic_section,
             E('hr'),
@@ -249,6 +254,8 @@ return view.extend({
             if (reply) {
                 this.hours_reply = reply;
                 this.updateServices();
+                this.flow_panel.update(reply,
+                    ((this.device.modules || {}).flows || {}).stats);
             }
         });
     },
@@ -338,14 +345,8 @@ return view.extend({
                     format.formatTime(item.since) ]))
         ];
 
-        const after = [];
-
-        if (hasFlows)
-            after.push(section(_('Flow statistics'), flows.flowStatsContent(
-                ((device.modules || {}).flows || {}).stats, () => this.showFlowHours())));
-
-        after.push(...alerts.sections(open, past, this.readonly,
-            () => this.load().then(data => this.update(data))));
+        const after = alerts.sections(open, past, this.readonly,
+            () => this.load().then(data => this.update(data)));
 
         return [ content, rest, after ];
     },
@@ -388,26 +389,6 @@ return view.extend({
                 }, [ _('Save') ])
             ])
         ]);
-    },
-
-    /* Shows the details of the flows of the device of the last 24 hours in a dialog. */
-    async showFlowHours() {
-        let reply;
-
-        try {
-            reply = await api.callModuleDevice('flows', this.mac);
-        } catch (e) {
-            elements.notify(_('The flow details could not be read: %s').format(e.message || e),
-                'danger');
-            return;
-        }
-
-        const buttons = E('div', { 'class': 'right' }, [
-            E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, [ _('Close') ])
-        ]);
-
-        ui.showModal(_('Flows of %s').format(this.title.textContent),
-            flows.hoursContent(reply.hours || [], reply.current, buttons));
     },
 
     /* Saves the name, the watched flag, the description and the thresholds of the traffic

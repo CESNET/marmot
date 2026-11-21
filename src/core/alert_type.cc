@@ -41,7 +41,7 @@ constexpr AlertTypeInfo oneOff(AlertType type, std::string_view name, std::strin
             .disregardable = false};
 }
 
-// LuCI repeats the titles in typeLabel() of common.js.
+// LuCI repeats the titles in typeLabel() of marmot/alerts.js.
 constexpr std::array kTypes{
     oneOff(AlertType::kNewDevice, "new_device", "New device", Severity::kInfo),
     condition(AlertType::kDeviceGone, "device_gone", "Device gone", Severity::kWarning),

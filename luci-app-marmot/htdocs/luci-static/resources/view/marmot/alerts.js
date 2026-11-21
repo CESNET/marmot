@@ -1,24 +1,13 @@
 'use strict';
 'require view';
-'require rpc';
 'require poll';
 'require ui';
-'require marmot.common as common';
+'require marmot.api as api';
+'require marmot.alerts as alerts';
+'require marmot.elements as elements';
+'require marmot.format as format';
 
 const PAGE_SIZE = 25;
-
-const callIgnoreList = rpc.declare({
-    object: 'marmot',
-    method: 'ignore_list',
-    expect: { rules: [] }
-});
-
-const callIgnoreDel = rpc.declare({
-    object: 'marmot',
-    method: 'ignore_del',
-    params: [ 'id' ],
-    reject: true
-});
 
 /* Returns the details of @p alert as lines of "name: value". The text comes from the network, so
  * it is only set as text. */
@@ -47,9 +36,9 @@ return view.extend({
 
     render(data) {
         this.readonly = !L.hasViewPermission();
-        this.table = common.makeTable([ _('Severity'), _('Type'), _('Subject'), _('Summary'),
+        this.table = elements.makeTable([ _('Severity'), _('Type'), _('Subject'), _('Summary'),
             _('Details'), _('First'), _('Last'), _('Count'), _('State'), '' ]);
-        this.rules_table = common.makeTable([ _('Type'), _('Subject'), '' ]);
+        this.rules_table = elements.makeTable([ _('Type'), _('Subject'), '' ]);
         this.pager = E('div', { 'class': 'cbi-page-actions' });
 
         const filter = E('select', {
@@ -84,8 +73,8 @@ return view.extend({
      * rules. */
     read(state, offset) {
         return Promise.all([
-            common.callAlerts(state, offset, PAGE_SIZE),
-            L.resolveDefault(callIgnoreList(), [])
+            api.callAlerts(state, offset, PAGE_SIZE),
+            L.resolveDefault(api.callIgnoreList(), [])
         ]);
     },
 
@@ -95,18 +84,18 @@ return view.extend({
         this.total = list.total || 0;
         this.offset = list.offset || 0;
 
-        common.fillTable(this.table, (list.alerts || []).map(alert => [
-            common.severityLabel(alert),
-            common.typeLabel(alert.alert_type),
-            common.subjectText(alert.subject),
-            common.orDash(alert.summary),
+        elements.fillTable(this.table, (list.alerts || []).map(alert => [
+            alerts.severityLabel(alert),
+            alerts.typeLabel(alert.alert_type),
+            alerts.subjectText(alert.subject),
+            format.orDash(alert.summary),
             detailsOf(alert),
-            common.formatTime(alert.first),
-            common.formatTime(alert.last),
+            format.formatTime(alert.first),
+            format.formatTime(alert.last),
             String(alert.count || 1),
-            common.stateText(alert),
+            alerts.stateText(alert),
             E('span', {}, [
-                common.disregardButton(alert, this.readonly,
+                alerts.disregardButton(alert, this.readonly,
                     () => this.goTo(this.state, this.offset)),
                 ' ',
                 E('button', {
@@ -117,9 +106,9 @@ return view.extend({
             ])
         ]), _('No alerts'));
 
-        common.fillTable(this.rules_table, rules.map(rule => [
-            rule.alert_type ? common.typeLabel(rule.alert_type) : _('any type'),
-            rule.subject ? common.subjectText(rule.subject) : _('any subject'),
+        elements.fillTable(this.rules_table, rules.map(rule => [
+            rule.alert_type ? alerts.typeLabel(rule.alert_type) : _('any type'),
+            rule.subject ? alerts.subjectText(rule.subject) : _('any subject'),
             E('button', {
                 'class': 'cbi-button cbi-button-negative',
                 'disabled': this.readonly ? true : null,
@@ -127,7 +116,7 @@ return view.extend({
             }, [ _('Delete') ])
         ]), _('No ignore rules'));
 
-        common.fillPager(this.pager, this.offset, this.total, PAGE_SIZE,
+        elements.fillPager(this.pager, this.offset, this.total, PAGE_SIZE,
             offset => this.goTo(this.state, offset));
     },
 
@@ -145,7 +134,7 @@ return view.extend({
 
         if (subject)
             options.push(E('option', { 'value': 'subject' }, [
-                _('This type for %s').format(common.subjectText(subject))
+                _('This type for %s').format(alerts.subjectText(subject))
             ]));
         options.push(E('option', { 'value': 'type' }, [ _('This type everywhere') ]));
 
@@ -153,7 +142,7 @@ return view.extend({
 
         ui.showModal(_('Ignore alerts'), [
             E('p', {}, [ _('Alerts of the type "%s" are no longer raised.')
-                .format(common.typeLabel(alert.alert_type)) ]),
+                .format(alerts.typeLabel(alert.alert_type)) ]),
             choice,
             E('div', { 'class': 'right' }, [
                 E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, [ _('Cancel') ]),
@@ -172,20 +161,20 @@ return view.extend({
     handleIgnore(type, choice, subject) {
         const subjectArg = choice.value === 'subject' ? subject : undefined;
 
-        return common.callIgnoreAdd(type, subjectArg).then(() => {
+        return api.callIgnoreAdd(type, subjectArg).then(() => {
             ui.hideModal();
             return this.goTo(this.state, this.offset);
         }).catch(e => {
             ui.hideModal();
-            common.notify(_('The ignore rule could not be added: %s').format(e.message || e),
+            elements.notify(_('The ignore rule could not be added: %s').format(e.message || e),
                 'danger');
         });
     },
 
     /* Deletes the ignore rule @p id. */
     handleDelete(id) {
-        return callIgnoreDel(id).then(() => this.goTo(this.state, this.offset)).catch(e =>
-            common.notify(_('The ignore rule could not be deleted: %s').format(e.message || e),
+        return api.callIgnoreDel(id).then(() => this.goTo(this.state, this.offset)).catch(e =>
+            elements.notify(_('The ignore rule could not be deleted: %s').format(e.message || e),
                 'danger'));
     },
 

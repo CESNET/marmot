@@ -2,18 +2,12 @@
 'require form';
 'require tools.widgets as widgets';
 'require poll';
-'require rpc';
 'require uci';
 'require ui';
 'require view';
-'require marmot.common as common';
-
-const callTestNotification = rpc.declare({
-    object: 'marmot',
-    method: 'test_notification',
-    params: [ 'channel' ],
-    reject: true
-});
+'require marmot.api as api';
+'require marmot.elements as elements';
+'require marmot.format as format';
 
 function delay(ms) {
     return new Promise(resolve => setTimeout(resolve, ms));
@@ -330,7 +324,7 @@ function addSwitches(s) {
 
     n.handleAdd = function(ev, name) {
         if (name && name.length > MAX_SWITCH_NAME) {
-            common.notify(_('The name can have at most %d characters.').format(MAX_SWITCH_NAME),
+            elements.notify(_('The name can have at most %d characters.').format(MAX_SWITCH_NAME),
                 'warning');
             return null;
         }
@@ -363,7 +357,7 @@ function addSwitches(s) {
 
 return view.extend({
     load() {
-        return Promise.all([ L.resolveDefault(common.callStatus(), {}), uci.load('marmot') ]);
+        return Promise.all([ L.resolveDefault(api.callStatus(), {}), uci.load('marmot') ]);
     },
 
     render([ status ]) {
@@ -571,7 +565,7 @@ return view.extend({
         for (const module of status.modules || []) {
             const name = module.name;
 
-            const known = common.ownValue(MODULES, name);
+            const known = format.ownValue(MODULES, name);
             const state = '%h'.format(this.moduleText(name));
 
             o = s.taboption('modules', form.Flag, '_mod_' + name,
@@ -624,7 +618,7 @@ return view.extend({
         if (this.modules.snmp)
             addSwitches(s);
 
-        poll.add(() => common.callStatus().then(next => {
+        poll.add(() => api.callStatus().then(next => {
             this.channels = channelsOf(next);
             this.updateDelivery();
         }), 10);
@@ -653,7 +647,7 @@ return view.extend({
         const parts = [ _('%d sent').format(channel.sent || 0) ];
 
         if (channel.last_success)
-            parts.push(_('last success %s').format(common.formatTime(channel.last_success)));
+            parts.push(_('last success %s').format(format.formatTime(channel.last_success)));
         if (channel.last_error)
             parts.push(_('last error: %s').format(channel.last_error));
 
@@ -673,21 +667,22 @@ return view.extend({
         const edited = section.children.some(o => o.getUIElement(section_id)?.isChanged());
 
         if (edited || (changes.marmot || []).length > 0) {
-            common.notify(_('There are unsaved changes. Save and apply them, then send the test.'),
+            elements.notify(
+                _('There are unsaved changes. Save and apply them, then send the test.'),
                 'warning');
             return;
         }
 
-        if (!channelsOf(await common.callStatus())[section_id]) {
-            common.notify(_('Marmotd does not know this channel yet. Save and apply it first.'),
+        if (!channelsOf(await api.callStatus())[section_id]) {
+            elements.notify(_('Marmotd does not know this channel yet. Save and apply it first.'),
                 'warning');
             return;
         }
 
         try {
-            await callTestNotification(section_id);
+            await api.callTestNotification(section_id);
         } catch (e) {
-            common.notify(_('The test failed: %s').format(e.message || e), 'danger');
+            elements.notify(_('The test failed: %s').format(e.message || e), 'danger');
             return;
         }
 
@@ -695,7 +690,7 @@ return view.extend({
         // killed after 15.
         for (let tries = 0; tries < 20; tries++) {
             await delay(1000);
-            const now = channelsOf(await common.callStatus())[section_id];
+            const now = channelsOf(await api.callStatus())[section_id];
 
             if (!now)
                 break;
@@ -703,15 +698,15 @@ return view.extend({
             this.updateDelivery();
 
             if (now.test_state == 'sent') {
-                common.notify(_('The test message was sent.'), 'info');
+                elements.notify(_('The test message was sent.'), 'info');
                 return;
             }
             if (now.test_state == 'failed') {
-                common.notify(_('The test message failed: %s').format(now.test_error), 'danger');
+                elements.notify(_('The test message failed: %s').format(now.test_error), 'danger');
                 return;
             }
         }
 
-        common.notify(_('There is no answer from the service yet.'), 'warning');
+        elements.notify(_('There is no answer from the service yet.'), 'warning');
     }
 });

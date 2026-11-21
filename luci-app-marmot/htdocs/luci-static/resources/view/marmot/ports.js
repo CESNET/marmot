@@ -2,7 +2,11 @@
 'require view';
 'require poll';
 'require ui';
-'require marmot.common as common';
+'require marmot.api as api';
+'require marmot.alerts as alerts';
+'require marmot.chart as chart';
+'require marmot.elements as elements';
+'require marmot.format as format';
 
 const PAGE_SIZE = 100;
 
@@ -79,19 +83,19 @@ function switchHeading(info, unreachable, ports) {
         E('p', {}, [
             _('Address %s').format(info.address),
             ', ',
-            last ? _('last report %s').format(common.formatTime(last)) : _('no report yet')
+            last ? _('last report %s').format(format.formatTime(last)) : _('no report yet')
         ])
     ];
 }
 
-/* Returns the cell of the port @p port, with a mark for each of its alerts @p alerts. The
+/* Returns the cell of the port @p port, with a mark for each of its alerts @p marks. The
  * summary comes from the network, so it is only set as text. */
-function portCell(port, alerts) {
+function portCell(port, marks) {
     const cell = [ port.port ];
 
-    for (const alert of alerts || [])
+    for (const alert of marks || [])
         cell.push(' ', E('span', { 'class': 'label', 'title': alert.summary },
-            [ '%s: %s'.format(common.typeLabel(alert.alert_type), alert.summary) ]));
+            [ '%s: %s'.format(alerts.typeLabel(alert.alert_type), alert.summary) ]));
 
     return E('span', {}, cell);
 }
@@ -99,11 +103,11 @@ function portCell(port, alerts) {
 /* Returns the reply of the first page of the ports, with the ports of all the pages. The
  * switches and the interfaces are those of the first page. */
 async function loadPorts() {
-    const reply = await common.callPorts(0, PAGE_SIZE);
+    const reply = await api.callPorts(0, PAGE_SIZE);
     const pages = [];
 
     for (let offset = PAGE_SIZE; offset < (reply.total || 0); offset += PAGE_SIZE)
-        pages.push(common.callPorts(offset, PAGE_SIZE));
+        pages.push(api.callPorts(offset, PAGE_SIZE));
 
     for (const next of await Promise.all(pages))
         reply.ports = (reply.ports || []).concat(next.ports || []);
@@ -115,8 +119,8 @@ return view.extend({
     load() {
         return Promise.all([
             loadPorts(),
-            L.resolveDefault(common.callAlerts('open', 0, 100), {}),
-            L.resolveDefault(common.callAlerts('all', 0, 100), {})
+            L.resolveDefault(api.callAlerts('open', 0, 100), {}),
+            L.resolveDefault(api.callAlerts('all', 0, 100), {})
         ]);
     },
 
@@ -155,17 +159,17 @@ return view.extend({
             if (switchId)
                 titles.push(_('Neighbor'));
 
-            const table = common.makeTable(titles);
+            const table = elements.makeTable(titles);
 
-            common.fillTable(table, groups[switchId].map(port => ({
+            elements.fillTable(table, groups[switchId].map(port => ({
                 cells: [
                     portCell(port, marks[port.switch + '/' + port.port]),
                     linkText(port),
                     speedText(port),
-                    common.orDash(port.link_now ? port.link_now.duplex : ''),
+                    format.orDash(port.link_now ? port.link_now.duplex : ''),
                     '%d / %d'.format(port.counters.rx_errors, port.counters.tx_errors),
                     devicesText(port.devices)
-                ].concat(switchId ? [ common.orDash(port.neighbor) ] : []),
+                ].concat(switchId ? [ format.orDash(port.neighbor) ] : []),
                 onclick: () => this.showPort(port)
             })), _('No ports'));
 
@@ -199,8 +203,8 @@ return view.extend({
         const module = port.switch ? 'snmp' : 'links';
         const id = port.switch ? port.switch + '/' + port.port : port.port;
         const series = await Promise.all(periods.flatMap(([ period ]) => [
-            common.getSeries(module, id + '/rx', period, 120),
-            common.getSeries(module, id + '/tx', period, 120)
+            api.getSeries(module, id + '/rx', period, 120),
+            api.getSeries(module, id + '/tx', period, 120)
         ]));
 
         periods.forEach(([ , title ], i) => {
@@ -209,7 +213,7 @@ return view.extend({
 
             if (rx || tx)
                 content.push(E('div', { 'class': 'cbi-section' }, [
-                    E('h4', {}, [ title ]), common.trafficChart(rx, tx)
+                    E('h4', {}, [ title ]), chart.trafficChart(rx, tx)
                 ]));
         });
 
@@ -222,13 +226,13 @@ return view.extend({
 
     /* Returns a table of the link changes @p entries, newest first. */
     linkTable(entries) {
-        const table = common.makeTable([ _('Link'), _('Speed'), _('Duplex'), _('Since') ]);
+        const table = elements.makeTable([ _('Link'), _('Speed'), _('Duplex'), _('Since') ]);
 
-        common.fillTable(table, entries.map(entry => [
+        elements.fillTable(table, entries.map(entry => [
             entry.carrier ? _('up') : _('down'),
             entry.speed_mbps ? _('%d Mbit/s').format(entry.speed_mbps) : '-',
-            common.orDash(entry.duplex),
-            common.formatTime(entry.since)
+            format.orDash(entry.duplex),
+            format.formatTime(entry.since)
         ]), _('None'));
 
         return table;

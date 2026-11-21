@@ -1,9 +1,12 @@
 'use strict';
 'require view';
 'require poll';
-'require rpc';
 'require ui';
-'require marmot.common as common';
+'require marmot.api as api';
+'require marmot.alerts as alerts';
+'require marmot.chart as chart';
+'require marmot.elements as elements';
+'require marmot.format as format';
 
 const PROBLEMS_SHOWN = 10;
 const RECENT_SHOWN = 10;
@@ -18,13 +21,6 @@ const MUTE_CHOICES = [
     [ null, _('Until turned back on') ]
 ];
 
-const callNotificationsMute = rpc.declare({
-    object: 'marmot',
-    method: 'notifications_mute',
-    params: [ 'mute', 'minutes' ],
-    reject: true
-});
-
 /* Returns when something last happened to @p alert: it closed, or it opened. */
 function activityOf(alert) {
     return alert.resolved || alert.first;
@@ -34,14 +30,14 @@ function activityOf(alert) {
  * else with the time it opened. The text comes from the network, so it is only set as text. */
 function alertCells(alert, past) {
     const cells = [
-        common.severityLabel(alert),
-        common.typeLabel(alert.alert_type),
-        common.orDash(alert.summary),
-        common.formatTime(past ? activityOf(alert) : alert.first)
+        alerts.severityLabel(alert),
+        alerts.typeLabel(alert.alert_type),
+        format.orDash(alert.summary),
+        format.formatTime(past ? activityOf(alert) : alert.first)
     ];
 
     if (past)
-        cells.push(common.stateText(alert));
+        cells.push(alerts.stateText(alert));
 
     return cells;
 }
@@ -72,7 +68,7 @@ function moduleRunning(status, name) {
 
 /* Returns the message of the module @p module, with the counters of the module flows. */
 function moduleMessage(module) {
-    const message = common.orDash(module.message);
+    const message = format.orDash(module.message);
     const counters = module.counters;
 
     if (module.name !== 'flows' || !module.enabled || !counters)
@@ -92,19 +88,19 @@ return view.extend({
         const jobs = [];
 
         if (moduleRunning(status, 'system'))
-            jobs.push(common.listSeries('system').then(list => {
+            jobs.push(api.listSeries('system').then(list => {
                 if (list === null)
                     return;
                 tiles.system = {};
                 return Promise.all([ 'cpu', 'mem', 'temp' ].filter(id =>
                     list.some(series => series.id === id)).map(id =>
-                        common.getSeries('system', id, 3600, 60).then(series => {
+                        api.getSeries('system', id, 3600, 60).then(series => {
                             tiles.system[id] = series ? series.points : [];
                         })));
             }));
 
         if (moduleRunning(status, 'traffic'))
-            jobs.push(common.listSeries('traffic').then(list => {
+            jobs.push(api.listSeries('traffic').then(list => {
                 if (list === null)
                     return;
                 const sums = {};
@@ -118,7 +114,7 @@ return view.extend({
 
                 const top = Object.keys(sums).sort((a, b) => sums[b] - sums[a]).slice(0, 5);
 
-                return Promise.all(top.map(mac => common.callDevice(mac))).then(devices => {
+                return Promise.all(top.map(mac => api.callDevice(mac))).then(devices => {
                     tiles.talkers = top.map((mac, i) => ({
                         name: devices[i].name || mac,
                         rate: sums[mac]
@@ -127,7 +123,7 @@ return view.extend({
             }));
 
         if (moduleRunning(status, 'wifi'))
-            jobs.push(common.listSeries('wifi').then(list => {
+            jobs.push(api.listSeries('wifi').then(list => {
                 tiles.wifi = list === null ? null : list.filter(series =>
                     series.id.endsWith('/busy') && series.last !== undefined);
             }));
@@ -137,9 +133,9 @@ return view.extend({
 
     /* Reads what the daemon reports. Without the daemon the lists are empty. */
     loadLists() {
-        return common.callStatus().then(status => status.version
-            ? Promise.all([ status, common.callAlerts('open', 0, PROBLEMS_SHOWN),
-                common.callAlerts('resolved', 0, RECENT_SHOWN), common.callPorts(0, 1) ])
+        return api.callStatus().then(status => status.version
+            ? Promise.all([ status, api.callAlerts('open', 0, PROBLEMS_SHOWN),
+                api.callAlerts('resolved', 0, RECENT_SHOWN), api.callPorts(0, 1) ])
             : [ status, {}, {}, {} ]);
     },
 
@@ -154,15 +150,15 @@ return view.extend({
         this.mute = E('div');
         this.tiles = E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:1em' });
         this.summary = E('table', { 'class': 'table' });
-        this.problem_table = common.makeTable([ _('Severity'), _('Type'), _('Summary'),
+        this.problem_table = elements.makeTable([ _('Severity'), _('Type'), _('Summary'),
             _('Since'), '' ]);
         this.problem_note = E('p');
-        this.outage_table = common.makeTable([ _('Down since'), _('Duration') ]);
+        this.outage_table = elements.makeTable([ _('Down since'), _('Duration') ]);
         this.outages = E('div', { 'class': 'cbi-section' }, [ E('h3', {}, [ _('WAN outages') ]),
             this.outage_table ]);
-        this.recent_table = common.makeTable([ _('Severity'), _('Type'), _('Summary'), _('When'),
+        this.recent_table = elements.makeTable([ _('Severity'), _('Type'), _('Summary'), _('When'),
             _('State') ]);
-        this.module_table = common.makeTable([ _('Module'), _('State'), _('Message') ]);
+        this.module_table = elements.makeTable([ _('Module'), _('State'), _('Message') ]);
 
         const root = E('div', {}, [
             E('h2', {}, [ _('Marmot') ]),
@@ -208,7 +204,7 @@ return view.extend({
         const rows = [
             [ _('Devices'), _('%d of %d').format(counters.devices || 0, counters.device_limit || 0) ],
             [ _('Open alerts'), String(counters.open_alerts || 0) ],
-            [ _('Clock'), time.state === 'synced' ? _('synchronized') : common.orDash(time.state) ]
+            [ _('Clock'), time.state === 'synced' ? _('synchronized') : format.orDash(time.state) ]
         ];
         while (this.summary.rows.length > 0)
             this.summary.deleteRow(0);
@@ -222,16 +218,16 @@ return view.extend({
             _('%d open.').format(open.total || 0), ' ',
             E('a', { 'href': L.url('admin/services/marmot/alerts') + '?state=open' },
                 [ _('Alerts') ]));
-        common.fillTable(this.problem_table,
+        elements.fillTable(this.problem_table,
             problems.slice(0, PROBLEMS_SHOWN).map(alert => ({
                 cells: alertCells(alert, false).concat([
-                    common.disregardButton(alert, this.readonly, () => this.refresh())
+                    alerts.disregardButton(alert, this.readonly, () => this.refresh())
                 ]),
                 onclick: () => location.assign(L.url('admin/services/marmot/alerts') +
                     '?state=open')
             })), _('No current problems'));
 
-        common.fillTable(this.recent_table,
+        elements.fillTable(this.recent_table,
             (recent.alerts || []).map(alert => alertCells(alert, true)),
             _('No activity yet'));
 
@@ -240,14 +236,14 @@ return view.extend({
 
         this.outages.style.display = wan ? '' : 'none';
         if (wan)
-            common.fillTable(this.outage_table,
+            elements.fillTable(this.outage_table,
                 outagesOf(wan.up || []).slice(0, 10).map(outage => [
-                    common.formatTime(outage.start),
+                    format.formatTime(outage.start),
                     outage.seconds === null ? _('still down') : '%t'.format(outage.seconds)
                 ]), _('No outages'));
-        common.fillTable(this.module_table, (status.modules || []).map(module => [
-            common.orDash(module.name),
-            module.enabled ? common.orDash(module.state) : _('disabled'),
+        elements.fillTable(this.module_table, (status.modules || []).map(module => [
+            format.orDash(module.name),
+            module.enabled ? format.orDash(module.state) : _('disabled'),
             moduleMessage(module)
         ]), _('No modules'));
     },
@@ -261,13 +257,13 @@ return view.extend({
     },
 
     /* Returns a tile with the last value of a system series and its sparkline of an hour. */
-    seriesTile(title, points, format) {
+    seriesTile(title, points, show) {
         const last = points.length ? points[points.length - 1][1] : null;
 
         return this.tile(title, [
-            E('strong', { 'style': 'font-size:150%' }, [ last === null ? '-' : format(last) ]),
+            E('strong', { 'style': 'font-size:150%' }, [ last === null ? '-' : show(last) ]),
             ' ',
-            common.sparkline(points)
+            chart.sparkline(points)
         ]);
     },
 
@@ -279,9 +275,9 @@ return view.extend({
             const system = tiles.system;
 
             if (system.cpu)
-                shown.push(this.seriesTile(_('CPU'), system.cpu, common.formatPercent));
+                shown.push(this.seriesTile(_('CPU'), system.cpu, format.formatPercent));
             if (system.mem)
-                shown.push(this.seriesTile(_('Memory'), system.mem, common.formatPercent));
+                shown.push(this.seriesTile(_('Memory'), system.mem, format.formatPercent));
             if (system.temp)
                 shown.push(this.seriesTile(_('Temperature'), system.temp,
                     v => '%.1f °C'.format(v)));
@@ -292,7 +288,7 @@ return view.extend({
                 ? E('table', { 'class': 'table' }, tiles.talkers.map(talker =>
                     E('tr', { 'class': 'tr' }, [
                         E('td', { 'class': 'td' }, [ talker.name ]),
-                        E('td', { 'class': 'td right' }, [ common.formatRate(talker.rate) ])
+                        E('td', { 'class': 'td right' }, [ format.formatRate(talker.rate) ])
                     ])))
                 : E('em', {}, [ _('No traffic yet') ]) ]));
 
@@ -301,7 +297,7 @@ return view.extend({
                 E('table', { 'class': 'table' }, tiles.wifi.map(radio =>
                     E('tr', { 'class': 'tr' }, [
                         E('td', { 'class': 'td' }, [ radio.id.split('/')[0] ]),
-                        E('td', { 'class': 'td right' }, [ common.formatPercent(radio.last) ])
+                        E('td', { 'class': 'td right' }, [ format.formatPercent(radio.last) ])
                     ])))
             ]));
 
@@ -326,7 +322,7 @@ return view.extend({
 
         if (mute) {
             this.mute.replaceChildren(E('p', {}, [
-                mute.until ? _('Muted until %s.').format(common.formatTime(mute.until))
+                mute.until ? _('Muted until %s.').format(format.formatTime(mute.until))
                     : _('Muted until turned back on.'), ' ',
                 E('button', {
                     'class': 'cbi-button cbi-button-action',
@@ -355,10 +351,10 @@ return view.extend({
     /* Mutes the notifications for @p minutes, or until they are turned back on without, or lifts
      * the mute if @p mute is false. */
     handleMute(mute, minutes) {
-        return callNotificationsMute(mute, minutes)
+        return api.callNotificationsMute(mute, minutes)
             .then(() => this.loadLists())
             .then(([ s, o, r, p ]) => this.update(s, o, r, p))
-            .catch(e => common.notify(_('The mute could not be changed: %s')
+            .catch(e => elements.notify(_('The mute could not be changed: %s')
                 .format(e.message || e), 'danger'));
     },
 

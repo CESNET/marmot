@@ -1,6 +1,8 @@
 'use strict';
 'require baseclass';
-'require marmot.common as common';
+'require marmot.chart as chart';
+'require marmot.elements as elements';
+'require marmot.format as format';
 
 /* What a label of the observations of the operating system stands for, in words. */
 const OS_LABELS = {
@@ -40,7 +42,7 @@ const MODEL_CONTEXTS = {
 
 /* Returns the label @p label of an observation as words. */
 function osLabelText(label) {
-    return common.ownValue(OS_LABELS, label) || label;
+    return format.ownValue(OS_LABELS, label) || label;
 }
 
 /* Returns the labels of the findings @p findings of a source, the most frequent first. */
@@ -51,7 +53,7 @@ function osLabels(findings) {
 /* Returns the details of the observations @p os of the operating system: a table over all the
  * sources, and the observations that matched nothing. */
 function osDetails(os) {
-    const table = common.makeTable([ _('What it looks like'), _('Seen by'), _('Matches'),
+    const table = elements.makeTable([ _('What it looks like'), _('Seen by'), _('Matches'),
         _('Since'), _('Last seen') ]);
     const rows = [];
     const unmatched = [];
@@ -64,13 +66,13 @@ function osDetails(os) {
 
         for (const item of osLabels(findings))
             rows.push([ osLabelText(item.label), title, String(item.count),
-                common.formatTime(item.first), common.formatTime(item.last) ]);
+                format.formatTime(item.first), format.formatTime(item.last) ]);
         if (findings.unmatched > 0)
             unmatched.push(_('%s %d since %s').format(short, findings.unmatched,
-                common.formatTime(findings.since)));
+                format.formatTime(findings.since)));
     }
 
-    common.fillTable(table, rows, _('None'));
+    elements.fillTable(table, rows, _('None'));
 
     return E('div', { 'style': 'display:none' }, [
         table,
@@ -114,7 +116,7 @@ function osCell(os) {
 
 /* Returns the model @p model of a device as text, with what it was announced for. */
 function modelText(model) {
-    const context = common.ownValue(MODEL_CONTEXTS, model.service);
+    const context = format.ownValue(MODEL_CONTEXTS, model.service);
 
     return context ? '%s (%s)'.format(model.text, context) : '%s (%s)'.format(model.text,
         model.service);
@@ -129,21 +131,22 @@ function peerCell(peer) {
 
 /* Returns the cells of the bytes and records of @p item of the statistics. */
 function trafficCells(item) {
-    return [ common.formatBytes(item.sent), common.formatBytes(item.received),
+    return [ format.formatBytes(item.sent), format.formatBytes(item.received),
         String(item.records) ];
 }
 
 /* Returns the table of the exact totals @p inside and @p outside the monitored networks, either
  * of which may be missing. */
 function totalsTable(inside, outside) {
-    return common.listTable([ _('Where the peer is'), _('Flow records'), _('Sent'), _('Received') ],
+    return elements.listTable(
+        [ _('Where the peer is'), _('Flow records'), _('Sent'), _('Received') ],
         [ [ _('Inside the monitored networks'), inside ],
             [ _('Outside the monitored networks'), outside ] ],
         ([ title, item ]) => {
             const total = item || {};
 
-            return [ title, String(total.records || 0), common.formatBytes(total.sent),
-                common.formatBytes(total.received) ];
+            return [ title, String(total.records || 0), format.formatBytes(total.sent),
+                format.formatBytes(total.received) ];
         });
 }
 
@@ -157,13 +160,13 @@ function flowStatsContent(stats, onDetails) {
 
     return E('div', {}, [
         E('p', {}, [ _('Last 24 hours, since %s. Approximate.').format(
-            common.formatTime(stats.since)) ]),
+            format.formatTime(stats.since)) ]),
         totalsTable(stats.inside, stats.outside),
         E('h5', {}, [ _('Peers') ]),
-        common.listTable([ _('Peer') ].concat(titles), stats.peers || [],
+        elements.listTable([ _('Peer') ].concat(titles), stats.peers || [],
             peer => [ peerCell(peer) ].concat(trafficCells(peer))),
         E('h5', {}, [ _('Services') ]),
-        common.listTable([ _('Service') ].concat(titles), stats.services || [],
+        elements.listTable([ _('Service') ].concat(titles), stats.services || [],
             item => [ '%s %d'.format(String(item.protocol).toUpperCase(), item.port) ]
                 .concat(trafficCells(item))),
         E('p', {}, [ _('Sent and received count only while the peer or service was tracked. A flow record is not one connection.') ]),
@@ -201,7 +204,7 @@ function hoursChart(hours, current) {
     });
 
     return E('div', {}, [
-        common.chart(lines, v => common.formatBytes(v)),
+        chart.chart(lines, v => format.formatBytes(v)),
         E('div', {}, HOUR_SERIES.flatMap(([ , , title, color ]) => [
             E('strong', { 'style': 'border-bottom:2px solid ' + color }, [ title ]), ' ' ]))
     ]);
@@ -210,8 +213,8 @@ function hoursChart(hours, current) {
 /* Returns the label of the hour @p hour in the list of hours: its time range, and the word
  * "current" for the hour that starts at @p current. */
 function hourLabel(hour, current) {
-    const range = '%s\u2013%s'.format(common.formatClock(hour.start),
-        common.formatClock(hour.start + 3600));
+    const range = '%s\u2013%s'.format(format.formatClock(hour.start),
+        format.formatClock(hour.start + 3600));
 
     return hour.start === current ? _('%s (current)').format(range) : range;
 }
@@ -220,13 +223,13 @@ function hourLabel(hour, current) {
  * the bound @p bound (bytes, or undefined if the table was not full) may be missing. */
 function hourHeading(title, note, bound) {
     return E('h5', {}, [ title ].concat(bound === undefined ? [] :
-        [ ' ', E('small', {}, [ note.format(common.formatBytes(bound)) ]) ]));
+        [ ' ', E('small', {}, [ note.format(format.formatBytes(bound)) ]) ]));
 }
 
 /* Returns the cells of the bytes and the counters of the Space-Saving of @p item. */
 function hourCells(item) {
-    return trafficCells(item).concat([ common.formatBytes(item.estimate),
-        common.formatBytes(item.error) ]);
+    return trafficCells(item).concat([ format.formatBytes(item.estimate),
+        format.formatBytes(item.error) ]);
 }
 
 /* Returns the exact totals, the peers and the services of the hour @p hour. */
@@ -238,13 +241,13 @@ function hourDetails(hour) {
         totalsTable(hour.inside, hour.outside),
         hourHeading(_('Peers'), _('Peers with at most %s may be missing from this hour.'),
             hour.peers_min_estimate),
-        common.listTable([ _('Peer IP'), _('Current location') ].concat(counters),
+        elements.listTable([ _('Peer IP'), _('Current location') ].concat(counters),
             hour.peers || [],
             peer => [ peer.ip, peer.location === 'inside' ? _('Inside') : _('Outside') ]
                 .concat(hourCells(peer))),
         hourHeading(_('Services'), _('Services with at most %s may be missing from this hour.'),
             hour.services_min_estimate),
-        common.listTable([ _('Service') ].concat(counters), hour.services || [],
+        elements.listTable([ _('Service') ].concat(counters), hour.services || [],
             item => [ '%s %d'.format(String(item.protocol).toUpperCase(), item.port) ]
                 .concat(hourCells(item)))
     ]);

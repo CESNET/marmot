@@ -1,39 +1,16 @@
 'use strict';
 'require view';
-'require rpc';
 'require poll';
 'require ui';
 'require uci';
-'require marmot.common as common';
+'require marmot.api as api';
+'require marmot.alerts as alerts';
+'require marmot.chart as chart';
+'require marmot.elements as elements';
+'require marmot.format as format';
 'require marmot.flows as flows';
 
 const PAGE_SIZE = 100;
-
-/* The thresholds of the alert type device_traffic, which a device can set for itself: the name in
- * the daemon (the option of the module load_rules is "device_" and the name) and the title. */
-const TRAFFIC_FIELDS = [
-    [ 'download_info_mbps', _('Download info') ],
-    [ 'download_warning_mbps', _('Download warning') ],
-    [ 'download_critical_mbps', _('Download critical') ],
-    [ 'upload_info_mbps', _('Upload info') ],
-    [ 'upload_warning_mbps', _('Upload warning') ],
-    [ 'upload_critical_mbps', _('Upload critical') ]
-];
-
-const callDeviceSet = rpc.declare({
-    object: 'marmot',
-    method: 'device_set',
-    params: [ 'mac', 'name', 'important', 'description' ].concat(
-        TRAFFIC_FIELDS.map(([ field ]) => field)),
-    reject: true
-});
-
-const callForgetDevice = rpc.declare({
-    object: 'marmot',
-    method: 'forget_device',
-    params: [ 'mac' ],
-    reject: true
-});
 
 /* Reads the table of vendors, which is null if it cannot be read. */
 function loadVendors() {
@@ -71,7 +48,7 @@ function portText(device) {
     if (device.ssid)
         return port ? '%s (%s)'.format(device.ssid, port) : device.ssid;
 
-    return common.orDash(port);
+    return format.orDash(port);
 }
 
 /* Returns the cells of a device of the list. */
@@ -87,7 +64,7 @@ function deviceCells(device, vendors) {
         tags.push(E('span', { 'class': 'label' }, [ _('new') ]));
 
     return [
-        common.orDash(device.name),
+        format.orDash(device.name),
         (device.addresses || []).join(', ') || '-',
         vendor ? '%s (%s)'.format(device.mac, vendor) : device.mac,
         portText(device),
@@ -98,8 +75,8 @@ function deviceCells(device, vendors) {
 
 /* Returns the rows of the history of a value as "value, first seen, last seen". */
 function historyTable(items, valueOf) {
-    return common.listTable([ _('Value'), _('First seen'), _('Last seen') ], items, item => [
-        valueOf(item), common.formatTime(item.first), common.formatTime(item.last)
+    return elements.listTable([ _('Value'), _('First seen'), _('Last seen') ], items, item => [
+        valueOf(item), format.formatTime(item.first), format.formatTime(item.last)
     ]);
 }
 
@@ -114,11 +91,11 @@ function alertTable(open, recent, mac) {
     const mine = open.concat(recent.filter(alert => !alert.open)).filter(alert =>
         alert.subject && alert.subject.kind === 'mac' && alert.subject.mac === mac);
 
-    return common.listTable([ _('Type'), _('Summary'), _('Since'), _('State') ], mine, alert => [
-        common.typeLabel(alert.alert_type),
-        common.orDash(alert.summary),
-        common.formatTime(alert.first),
-        common.stateText(alert)
+    return elements.listTable([ _('Type'), _('Summary'), _('Since'), _('State') ], mine, alert => [
+        alerts.typeLabel(alert.alert_type),
+        format.orDash(alert.summary),
+        format.formatTime(alert.first),
+        alerts.stateText(alert)
     ]);
 }
 
@@ -136,7 +113,7 @@ function globalThreshold(field) {
 /* Returns the inputs of the thresholds of the device with the annotation @p annotation, which
  * are disabled if @p readonly. */
 function trafficInputs(annotation, readonly) {
-    return TRAFFIC_FIELDS.map(([ field ]) => E('input', {
+    return api.TRAFFIC_FIELDS.map(([ field ]) => E('input', {
         'class': 'cbi-input-text',
         'type': 'number',
         'min': '1',
@@ -184,14 +161,14 @@ return view.extend({
     },
 
     load() {
-        return Promise.all([ common.callDevices(0, PAGE_SIZE), loadVendors(),
+        return Promise.all([ api.callDevices(0, PAGE_SIZE), loadVendors(),
             L.resolveDefault(uci.load('marmot'), null) ]);
     },
 
     render([ list, vendors ]) {
         this.vendors = vendors;
         this.readonly = !L.hasViewPermission();
-        this.table = common.makeTable([ _('Name'), _('IP address'), _('MAC address'),
+        this.table = elements.makeTable([ _('Name'), _('IP address'), _('MAC address'),
             _('Port or Wi-Fi'), _('State'), _('Tags') ]);
         this.pager = E('div', { 'class': 'cbi-page-actions' });
 
@@ -210,33 +187,33 @@ return view.extend({
         this.total = list.total || 0;
         this.offset = list.offset || 0;
 
-        common.fillTable(this.table, (list.devices || []).map(device => ({
+        elements.fillTable(this.table, (list.devices || []).map(device => ({
             cells: deviceCells(device, this.vendors),
             onclick: () => this.showDevice(device)
         })), _('No devices yet'));
 
-        common.fillPager(this.pager, this.offset, this.total, PAGE_SIZE,
+        elements.fillPager(this.pager, this.offset, this.total, PAGE_SIZE,
             offset => this.goTo(offset));
     },
 
     /* Shows the page that starts at @p offset. */
     goTo(offset) {
-        return common.callDevices(offset, PAGE_SIZE).then(list => this.update(list));
+        return api.callDevices(offset, PAGE_SIZE).then(list => this.update(list));
     },
 
     /* Shows the details of the device of the list row @p row in a dialog. */
     async showDevice(row) {
         const current = this.startDialog();
         const mac = row.mac;
-        const device = await common.callDevice(mac);
+        const device = await api.callDevice(mac);
         const annotation = device.annotation || {};
         const vendor = vendorOf(this.vendors, mac, row.randomized);
         const [ rx, tx, open, recent, status ] = await Promise.all([
-            common.getSeries('traffic', mac + '/rx', 86400, 360),
-            common.getSeries('traffic', mac + '/tx', 86400, 360),
-            L.resolveDefault(common.callAlerts('open', 0, 100), {}),
-            L.resolveDefault(common.callAlerts('all', 0, 100), {}),
-            L.resolveDefault(common.callStatus(), {})
+            api.getSeries('traffic', mac + '/rx', 86400, 360),
+            api.getSeries('traffic', mac + '/tx', 86400, 360),
+            L.resolveDefault(api.callAlerts('open', 0, 100), {}),
+            L.resolveDefault(api.callAlerts('all', 0, 100), {}),
+            L.resolveDefault(api.callStatus(), {})
         ]);
 
         const name = E('input', {
@@ -263,20 +240,20 @@ return view.extend({
 
         const hasFlows = (status.modules || []).some(module => module.name === 'flows');
         const rows = [
-            [ _('Name'), common.orDash(device.name) ],
+            [ _('Name'), format.orDash(device.name) ],
             [ _('MAC address'), vendor ? '%s (%s)'.format(mac, vendor) : mac ],
             [ _('State'), onlineText(device.now_online) ],
-            [ _('First seen'), common.formatTime(device.first_seen) ],
-            [ _('Last seen'), common.formatTime(device.last_seen) ],
-            [ _('Client ID'), common.orDash(device.client_id) ]
+            [ _('First seen'), format.formatTime(device.first_seen) ],
+            [ _('Last seen'), format.formatTime(device.last_seen) ],
+            [ _('Client ID'), format.orDash(device.client_id) ]
         ];
 
         if (device.lease)
             rows.push([ _('Lease'), _('%s until %s').format(device.lease.ip,
-                common.formatTime(device.lease.expires)) ]);
+                format.formatTime(device.lease.expires)) ]);
         if (device.wifi)
             rows.push([ _('Wi-Fi'), _('%s, %d dBm, %d Mbit/s').format(
-                common.orDash(device.wifi.ssid), device.wifi.signal_dbm,
+                format.orDash(device.wifi.ssid), device.wifi.signal_dbm,
                 Math.round(device.wifi.rate_kbps / 1000)) ]);
 
         if (hasFlows) {
@@ -294,25 +271,25 @@ return view.extend({
 
         const content = [
             identity,
-            section(_('Names'), common.listTable([ _('Name'), _('Source') ], device.names || [],
+            section(_('Names'), elements.listTable([ _('Name'), _('Source') ], device.names || [],
                 item => [ item.text, sourceText(item.source) ])),
             section(_('Addresses'), historyTable(device.addrs || [],
                 item => item.owner ? _('%s (owner)').format(item.ip) : item.ip)),
             section(_('Leases'), historyTable(device.leases || [], item => item.ip)),
-            section(_('Presence'), common.listTable([ _('State'), _('Since') ],
+            section(_('Presence'), elements.listTable([ _('State'), _('Since') ],
                 newestFirst(device.online),
-                item => [ onlineText(item.online), common.formatTime(item.since) ])),
-            section(_('Ports'), common.listTable([ _('Port'), _('Since') ],
+                item => [ onlineText(item.online), format.formatTime(item.since) ])),
+            section(_('Ports'), elements.listTable([ _('Port'), _('Since') ],
                 newestFirst(device.attached),
                 item => [ item.switch ? '%s / %s'.format(item.switch, item.port) : item.port,
-                    common.formatTime(item.since) ]))
+                    format.formatTime(item.since) ]))
         ];
 
         if (hasFlows) {
-            content.push(section(_('Services'), common.listTable(
+            content.push(section(_('Services'), elements.listTable(
                 [ _('Port'), _('Banner'), _('First seen'), _('Last seen') ], device.services || [],
-                item => [ String(item.port), common.orDash(item.banner),
-                    common.formatTime(item.first), common.formatTime(item.last) ])));
+                item => [ String(item.port), format.orDash(item.banner),
+                    format.formatTime(item.first), format.formatTime(item.last) ])));
             content.push(section(_('Flow statistics'), flows.flowStatsContent(
                 ((device.modules || {}).flows || {}).stats, () => this.showFlowHours(row))));
         }
@@ -322,7 +299,7 @@ return view.extend({
 
         if (rx || tx)
             content.push(section(_('Traffic of the last 24 hours'),
-                common.trafficChart(rx, tx)));
+                chart.trafficChart(rx, tx)));
 
         content.push(section(_('Notes'), E('div', {}, [
             E('div', {}, [ E('label', {}, [ _('Name') ]), ' ', name ]),
@@ -332,7 +309,7 @@ return view.extend({
 
         content.push(section(_('Traffic alerts'), E('div', {}, [
             E('p', {}, [ _('Rates in Mbit/s from which this device alerts, instead of the global ones. Leave a field empty to use the global value, shown in it. The rate is all the routed traffic of the device. To silence the device, ignore its alerts.') ]),
-            E('table', { 'class': 'table' }, TRAFFIC_FIELDS.map(([ , title ], index) =>
+            E('table', { 'class': 'table' }, api.TRAFFIC_FIELDS.map(([ , title ], index) =>
                 E('tr', { 'class': 'tr' }, [
                     E('td', { 'class': 'td left', 'width': '33%' }, [ title ]),
                     E('td', { 'class': 'td left' }, [ traffic[index] ])
@@ -373,10 +350,10 @@ return view.extend({
         let reply;
 
         try {
-            reply = await common.callModuleDevice('flows', row.mac);
+            reply = await api.callModuleDevice('flows', row.mac);
         } catch (e) {
             if (current())
-                common.notify(_('The flow details could not be read: %s').format(e.message || e),
+                elements.notify(_('The flow details could not be read: %s').format(e.message || e),
                     'danger');
             return;
         }
@@ -402,14 +379,14 @@ return view.extend({
         /* An empty field clears the threshold, a typed one must be from 1 to 100000. */
         if (traffic.some((input, i) => input.value !== '' &&
             (!Number.isInteger(limits[i]) || limits[i] < 1 || limits[i] > 100000)))
-            return Promise.resolve(common.notify(
+            return Promise.resolve(elements.notify(
                 _('A traffic threshold must be a whole number from 1 to 100000.'), 'danger'));
 
-        return callDeviceSet(mac, name.value, important.checked, description.value,
+        return api.callDeviceSet(mac, name.value, important.checked, description.value,
             ...limits).then(() => {
             ui.hideModal();
             return this.goTo(this.offset);
-        }).catch(e => common.notify(
+        }).catch(e => elements.notify(
             _('The device could not be changed: %s').format(e.message || e), 'danger'));
     },
 
@@ -431,13 +408,13 @@ return view.extend({
 
     /* Ignores all alerts of the device @p mac. */
     handleIgnore(mac) {
-        return common.callIgnoreAdd(undefined, { kind: 'mac', mac }).then(() => {
+        return api.callIgnoreAdd(undefined, { kind: 'mac', mac }).then(() => {
             ui.hideModal();
-            common.notify(
+            elements.notify(
                 _('The alerts of %s are ignored.').format(mac), 'info');
         }).catch(e => {
             ui.hideModal();
-            common.notify(_('The ignore rule could not be added: %s').format(e.message || e),
+            elements.notify(_('The ignore rule could not be added: %s').format(e.message || e),
                 'danger');
         });
     },
@@ -460,12 +437,12 @@ return view.extend({
 
     /* Forgets the device @p mac. */
     handleForget(mac) {
-        return callForgetDevice(mac).then(() => {
+        return api.callForgetDevice(mac).then(() => {
             ui.hideModal();
             return this.goTo(this.offset);
         }).catch(e => {
             ui.hideModal();
-            common.notify(_('The device could not be forgotten: %s').format(e.message || e),
+            elements.notify(_('The device could not be forgotten: %s').format(e.message || e),
                 'danger');
         });
     },

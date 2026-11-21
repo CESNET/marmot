@@ -2,7 +2,7 @@
 const js = require('@eslint/js');
 
 /* Declares the name that each "'require ...'" line of a LuCI module binds, "'require ui'" binds
- * ui and "'require marmot.common as common'" binds common, by a global comment at the end of the
+ * ui and "'require marmot.format as format'" binds format, by a global comment at the end of the
  * line, so that the lines and columns of the messages stay right. */
 const luci = {
     processors: {

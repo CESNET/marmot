@@ -57,6 +57,27 @@ function alertTable(open, recent, mac) {
     return table;
 }
 
+/* Returns the lanes of the timeline of the services of the device @p device: a lane for each TCP
+ * port that it is known to serve or that the hours @p hours of the flows say it served, with an
+ * interval for each hour in which it did. */
+function serviceLanes(device, hours) {
+    const ports = new Set((device.services || []).map(item => item.port));
+
+    for (const hour of hours)
+        for (const port of hour.open_ports || [])
+            ports.add(port);
+
+    return [ ...ports ].sort((a, b) => a - b).map(port => ({
+        label: _('TCP %d').format(port),
+        intervals: hours.filter(hour => (hour.open_ports || []).includes(port)).map(hour => ({
+            from: hour.start,
+            to: hour.start + 3600,
+            kind: 'ok',
+            text: _('TCP server observed in this hour')
+        }))
+    }));
+}
+
 /* Returns the global threshold @p field of the module load_rules as text, "off" if it is not set,
  * and "global" if the configuration cannot be read. */
 function globalThreshold(field) {
@@ -123,6 +144,8 @@ return view.extend({
         poll.add(() => this.load().then(next => this.update(next)), 10);
         // The series change once a minute.
         poll.add(() => this.updateTraffic(), 60);
+        // The hours of the flows are up to 1,536 rows, so they are read once a minute.
+        poll.add(() => this.updateHours(), 60);
 
         return E('div', {}, [
             E('p', {}, [ E('a', { 'href': L.url('admin/services/marmot/devices') },
@@ -151,18 +174,24 @@ return view.extend({
         if (problem)
             return;
 
+        this.device = device;
+        this.hasFlows = (status.modules || []).some(module => module.name === 'flows');
+
         if (!this.built)
             this.build(device);
 
         this.title.textContent = device.name || this.mac;
 
-        const [ top, rest ] = this.detailSections(device, open, recent, status);
+        const [ top, rest, after ] = this.detailSections(device, open, recent);
         const now = Date.now() / 1000;
         const first = Math.min(now - 60, ...(device.online || []).concat(device.attached || [])
             .map(entry => entry.since));
 
         this.details.replaceChildren(...top);
         this.more.replaceChildren(...rest);
+        this.after.replaceChildren(...after);
+        this.services_section.hidden = !this.hasFlows;
+        this.updateServices();
         this.timeline.setData(timelineLanes(device, now), first, now);
     },
 
@@ -197,17 +226,61 @@ return view.extend({
         this.timeline = chart.timeline();
         this.details = E('div');
         this.more = E('div');
+        this.services_timeline = chart.timeline();
+        this.services_table = E('div');
+        this.services_section = section(_('Services'), E('div', {}, [
+            this.services_timeline.el,
+            E('p', {}, [ _('Each mark is an hour of the last 24 in which the device answered as a TCP server on the port. An empty hour means it was not observed, not that the port was closed.') ]),
+            this.services_table
+        ]));
+        this.services_section.hidden = true;
+        this.after = E('div');
 
         this.body.replaceChildren(
             this.details,
             section(_('Presence and port'), this.timeline.el),
             this.more,
+            this.services_section,
+            this.after,
             this.traffic_section,
             E('hr'),
             this.settings());
         this.built = true;
 
         this.updateTraffic();
+        this.updateHours();
+    },
+
+    /* Reads the hours of the flows of the device, if the module runs, and shows what depends on
+     * them. */
+    updateHours() {
+        if (!this.built || !this.hasFlows)
+            return Promise.resolve();
+
+        return L.resolveDefault(api.callModuleDevice('flows', this.mac), null).then(reply => {
+            if (reply) {
+                this.hours_reply = reply;
+                this.updateServices();
+            }
+        });
+    },
+
+    /* Shows the timeline and the table of the services of the device. */
+    updateServices() {
+        if (!this.hasFlows)
+            return;
+
+        const hours = (this.hours_reply || {}).hours || [];
+        const now = Date.now() / 1000;
+        const first = Math.min(now - 3600, ...hours.map(hour => hour.start));
+        const last = Math.max(now, ...hours.map(hour => hour.start + 3600));
+
+        this.services_timeline.setData(serviceLanes(this.device, hours), first, last);
+        this.services_table.replaceChildren(elements.listTable(
+            [ _('Port'), _('Banner'), _('First seen'), _('Last seen') ],
+            this.device.services || [],
+            item => [ String(item.port), format.orDash(item.banner),
+                format.formatTime(item.first), format.formatTime(item.last) ]));
     },
 
     /* Shows the traffic series of the last 24 hours in the chart. */
@@ -225,12 +298,13 @@ return view.extend({
     },
 
     /* Returns the sections of the details of the device @p device, with its alerts @p open and
-     * @p recent and the status @p status, as the ones above the timeline and the ones below. */
-    detailSections(device, open, recent, status) {
+     * @p recent, as the ones above the timeline, the ones below it and the ones after the
+     * services. */
+    detailSections(device, open, recent) {
         const mac = this.mac;
         const randomized = (parseInt(mac.substring(0, 2), 16) & 2) !== 0;
         const vendor = vendors.vendorOf(this.vendors, mac, randomized);
-        const hasFlows = (status.modules || []).some(module => module.name === 'flows');
+        const hasFlows = this.hasFlows;
         const rows = [
             [ _('Name'), format.orDash(device.name) ],
             [ _('MAC address'), vendor ? '%s (%s)'.format(mac, vendor) : mac ],
@@ -276,19 +350,16 @@ return view.extend({
                     format.formatTime(item.since) ]))
         ];
 
-        if (hasFlows) {
-            rest.push(section(_('Services'), elements.listTable(
-                [ _('Port'), _('Banner'), _('First seen'), _('Last seen') ], device.services || [],
-                item => [ String(item.port), format.orDash(item.banner),
-                    format.formatTime(item.first), format.formatTime(item.last) ])));
-            rest.push(section(_('Flow statistics'), flows.flowStatsContent(
-                ((device.modules || {}).flows || {}).stats, () => this.showFlowHours())));
-        }
+        const after = [];
 
-        rest.push(section(_('Recent alerts'),
+        if (hasFlows)
+            after.push(section(_('Flow statistics'), flows.flowStatsContent(
+                ((device.modules || {}).flows || {}).stats, () => this.showFlowHours())));
+
+        after.push(section(_('Recent alerts'),
             alertTable(open.alerts || [], recent.alerts || [], mac)));
 
-        return [ content, rest ];
+        return [ content, rest, after ];
     },
 
     /* Returns the settings: the notes, the thresholds of the traffic alerts and the buttons. */

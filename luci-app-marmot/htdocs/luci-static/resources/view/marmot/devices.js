@@ -203,6 +203,9 @@ return view.extend({
         const current = this.startDialog();
         const mac = row.mac;
         const device = await api.callDevice(mac);
+
+        await chart.load();
+
         const annotation = device.annotation || {};
         const vendor = vendorOf(this.vendors, mac, row.randomized);
         const [ rx, tx, open, recent, status ] = await Promise.all([
@@ -296,7 +299,7 @@ return view.extend({
 
         if (rx || tx)
             content.push(section(_('Traffic of the last 24 hours'),
-                chart.trafficChart(rx, tx)));
+                chart.trafficChart(rx, tx).el));
 
         content.push(section(_('Notes'), E('div', {}, [
             E('div', {}, [ E('label', {}, [ _('Name') ]), ' ', name ]),

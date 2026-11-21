@@ -192,6 +192,9 @@ return view.extend({
     /* Shows the link history and the traffic of @p port in a dialog. */
     async showPort(port) {
         const content = [];
+
+        await chart.load();
+
         const history = (port.link || []).slice().reverse();
 
         content.push(E('div', { 'class': 'cbi-section' }, [
@@ -215,7 +218,7 @@ return view.extend({
 
             if (rx || tx)
                 content.push(E('div', { 'class': 'cbi-section' }, [
-                    E('h4', {}, [ title ]), chart.trafficChart(rx, tx)
+                    E('h4', {}, [ title ]), chart.trafficChart(rx, tx).el
                 ]));
         });
 

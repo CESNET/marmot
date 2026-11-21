@@ -53,6 +53,20 @@ function splitGaps(points, step) {
     return parts;
 }
 
+/* Returns @p points ([[time, value], ...], oldest first) with a point without a value between two
+ * pieces that splitGaps() tells apart, so that a gap is not drawn as a line. */
+function withGaps(points, step) {
+    const joined = [];
+
+    for (const part of splitGaps(points, step)) {
+        if (joined.length > 0)
+            joined.push([ (joined[joined.length - 1][0] + part[0][0]) / 2, null ]);
+        joined.push(...part);
+    }
+
+    return joined;
+}
+
 /* The promise of load(), made on the first call. */
 let uplotLoaded = null;
 
@@ -546,22 +560,38 @@ return baseclass.extend({
         }) ]);
     },
 
-    /* Returns a chart of the rx (blue) and tx (green) series with a legend. @p rx and @p tx
-     * are replies of getSeries(), or null. */
+    /* Returns { el, update } of a chart of the received and the sent rate. update(rx, tx) shows
+     * the replies @p rx and @p tx of getSeries(), or null, where two points that are further
+     * apart than 3 steps are not joined. */
     trafficChart(rx, tx) {
-        const blue = '#0066ff';
-        const green = '#00aa00';
+        const chart = this.timeChart({
+            series: [
+                { label: _('Received'), colorVar: '--marmot-series-1', scale: 'rate',
+                    value: v => format.formatRate(v) },
+                { label: _('Sent'), colorVar: '--marmot-series-2', scale: 'rate',
+                    value: v => format.formatRate(v) }
+            ],
+            // At least 1 KiB/s high, so that the ticks of a quiet device are whole bytes.
+            scales: { rate: { side: 'left', top: 1024, format: v => format.formatRate(v) } }
+        });
 
-        return E('div', {}, [
-            this.chart([
-                { points: rx ? rx.points : [], color: blue, step: rx ? rx.step : 0 },
-                { points: tx ? tx.points : [], color: green, step: tx ? tx.step : 0 }
-            ], v => format.formatRate(v)),
-            E('div', {}, [
-                E('strong', { 'style': 'border-bottom:2px solid ' + blue }, [ _('Received') ]),
-                ' ',
-                E('strong', { 'style': 'border-bottom:2px solid ' + green }, [ _('Sent') ])
-            ])
-        ]);
+        const update = (rx, tx) => {
+            const rxPoints = rx ? withGaps(rx.points, rx.step) : [];
+            const txPoints = tx ? withGaps(tx.points, tx.step) : [];
+            const times = [ ...new Set(rxPoints.concat(txPoints).map(p => p[0])) ]
+                .sort((a, b) => a - b);
+            const column = points => {
+                const values = new Map(points);
+
+                // Only null is a gap, a time that only the other series has is spanned.
+                return times.map(t => values.has(t) ? values.get(t) : undefined);
+            };
+
+            chart.setData(times, [ column(rxPoints), column(txPoints) ]);
+        };
+
+        update(rx, tx);
+
+        return { el: chart.el, update };
     }
 });

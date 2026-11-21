@@ -516,9 +516,20 @@ UbusStatus MarmotApi::alerts(const BlobView& request, BlobBuilder& reply) const 
         return fail(reply, UbusStatus::kInvalidArgument,
                     "offset and limit must be counts, state open, resolved or all");
     }
+    std::optional<Subject> subject;
+    if (const auto member = request.find("subject")) {
+        subject = subjectFromBlob(*member);
+        if (!subject || std::holds_alternative<std::monostate>(*subject)) {
+            return fail(reply, UbusStatus::kInvalidArgument, "invalid subject");
+        }
+        if (const auto problem = subjectProblem(*subject)) {
+            return fail(reply, UbusStatus::kInvalidArgument, *problem);
+        }
+    }
     std::vector<const Alert*> matching;
     services_.core.alerts.alerts().forEach([&](uint64_t, const Alert& alert) {
-        if (!state || *state == "all" || inState(*state, alert)) {
+        if ((!subject || alert.subject == *subject) &&
+            (!state || *state == "all" || inState(*state, alert))) {
             matching.push_back(&alert);
         }
     });

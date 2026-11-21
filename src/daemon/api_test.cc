@@ -736,6 +736,26 @@ TEST_CASE("alerts filters by state", "[api]") {
     CHECK(env->callWith("alerts", R"({"state":"other"})").status == UBUS_STATUS_INVALID_ARGUMENT);
 }
 
+TEST_CASE("alerts filters by subject", "[api]") {
+    const auto env = startEnv();
+    openAlerts(*env);
+    const Reply one = env->callWith(
+        "alerts", R"({"subject":{"kind":"mac","mac":"02:00:00:00:00:02"},"limit":1})");
+    CHECK(numberAt(one.view(), {"total"}) == 1);
+    CHECK(itemsAt(one.view(), {"alerts"}).size() == 1);
+    CHECK(numberAt(env->callWith("alerts", R"({"subject":{"kind":"mac","mac":"02:00:00:00:00:02"},)"
+                                           R"("state":"resolved"})")
+                       .view(),
+                   {"total"}) == 0);
+    CHECK(
+        numberAt(env->callWith("alerts", R"({"subject":{"kind":"mac","mac":"02:00:00:00:00:09"}})")
+                     .view(),
+                 {"total"}) == 0);
+    CHECK(env->callWith("alerts", R"({"subject":{"kind":"other"}})").status ==
+          UBUS_STATUS_INVALID_ARGUMENT);
+    CHECK(env->callWith("alerts", R"({"subject":"mac"})").status == UBUS_STATUS_INVALID_ARGUMENT);
+}
+
 TEST_CASE("alert_disregard closes an alert and publishes the event", "[api]") {
     const auto env = startEnv();
     std::vector<AlertDisregarded> events;

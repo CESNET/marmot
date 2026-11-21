@@ -99,7 +99,9 @@ struct ApiServices {
 ///
 /// `alerts` lists the alerts with the latest activity first, which is when one resolved or else
 /// when it opened. Its optional `state` is `open` (unresolved conditions), `resolved` (everything
-/// else, also the one-off events) or `all`, the default. `ignore_list` lists the ignore rules as
+/// else, also the one-off events) or `all`, the default. Its optional `subject` (a table as in
+/// `ignore_add`) keeps only the alerts of that subject, and `total` counts the filtered list.
+/// `ignore_list` lists the ignore rules as
 /// `{"rules":[{"id","alert_type","subject"}]}`, where `alert_type` and `subject` are left out when
 /// the rule does not match on them. There are at most 1000 rules, so the list is not paged.
 ///

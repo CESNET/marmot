@@ -7,9 +7,45 @@ return baseclass.extend({
         return value === undefined || value === null || value === '' ? '-' : value;
     },
 
-    /* Formats the epoch seconds @p seconds as a date and time of the browser. */
+    /* Returns how long ago the epoch seconds @p seconds were, or how far ahead they are, in the
+     * largest whole unit, such as "5 min ago" or "in 2 h". */
+    relativeTime(seconds) {
+        const diff = Math.abs(Date.now() / 1000 - seconds);
+        const future = seconds > Date.now() / 1000;
+
+        if (diff < 60)
+            return _('just now');
+
+        if (diff < 3600) {
+            const minutes = Math.floor(diff / 60);
+
+            return future ? _('in %d min').format(minutes) : _('%d min ago').format(minutes);
+        }
+
+        if (diff < 86400) {
+            const hours = Math.floor(diff / 3600);
+
+            return future ? _('in %d h').format(hours) : _('%d h ago').format(hours);
+        }
+
+        const days = Math.floor(diff / 86400);
+
+        return future ? _('in %d d').format(days) : _('%d d ago').format(days);
+    },
+
+    /* Formats the epoch seconds @p seconds as a date and time of the browser, without seconds,
+     * followed by the time since then, which is kept on one line in a narrow column. */
     formatTime(seconds) {
-        return seconds ? new Date(seconds * 1000).toLocaleString() : '-';
+        if (!seconds)
+            return '-';
+
+        return '%s (%s)'.format(new Date(seconds * 1000).toLocaleString([], {
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit'
+        }), this.relativeTime(seconds).replace(/ /g, '\u00a0'));
     },
 
     /* Formats the epoch seconds @p seconds as a short date and time of the browser, for the
@@ -31,14 +67,21 @@ return baseclass.extend({
         });
     },
 
-    /* Formats @p value (bytes per second) with a binary prefix, such as "1.5 KiB/s". */
+    /* Formats @p value (bytes per second) with a binary prefix, such as "1.5 KiB/s", or as
+     * bytes below 1024. */
     formatRate(value) {
-        return '%1024.1mB/s'.format(value || 0);
+        if (!(value >= 1024))
+            return '%d B/s'.format(Math.round(value || 0));
+
+        return '%1024.1mB/s'.format(value);
     },
 
-    /* Formats @p value (bytes) with a binary prefix, such as "1.50 MiB". */
+    /* Formats @p value (bytes) with a binary prefix, such as "1.50 MiB", or as bytes below 1024. */
     formatBytes(value) {
-        return '%1024.2mB'.format(value || 0);
+        if (!(value >= 1024))
+            return '%d B'.format(Math.round(value || 0));
+
+        return '%1024.2mB'.format(value);
     },
 
     /* Formats @p value (percent) without decimals. */

@@ -1,16 +1,56 @@
 'use strict';
 'require baseclass';
 'require ui';
+'require marmot.format as format';
 
 // The styles of the views, loaded once with the first view that needs this module.
 if (!document.querySelector('link[href$="marmot/marmot.css"]'))
     document.head.appendChild(E('link', { 'rel': 'stylesheet',
         'href': L.resource('marmot/marmot.css') }));
 
+/* The kind of the badge of a state of a module. */
+const MODULE_KINDS = {
+    running: 'ok',
+    error: 'danger',
+    stopped: 'warning'
+};
+
 return baseclass.extend({
     /* Shows @p text as a notification of the kind @p type, which is info, warning or danger. */
     notify(text, type) {
         ui.addNotification(null, E('p', {}, [ text ]), type);
+    },
+
+    /* Returns the badge of the kind @p kind (danger, warning, ok, info or muted) with the text
+     * @p text, which is only set as text. */
+    badge(kind, text) {
+        return E('span', { 'class': 'marmot-badge marmot-badge-' + kind }, [ text ]);
+    },
+
+    /* Returns the badge of the state of the module @p module. */
+    moduleBadge(module) {
+        if (!module.enabled)
+            return this.badge('muted', _('disabled'));
+
+        return this.badge(format.ownValue(MODULE_KINDS, module.state) || 'info',
+            format.orDash(module.state));
+    },
+
+    /* Returns the badge of the presence @p online (true, false or undefined). */
+    presenceBadge(online) {
+        if (online === undefined)
+            return '-';
+
+        return online ? this.badge('ok', _('online')) : this.badge('muted', _('offline'));
+    },
+
+    /* Returns the badge of the state @p state of the clock. */
+    clockBadge(state) {
+        if (state === undefined || state === null || state === '')
+            return '-';
+
+        return state === 'synced' ? this.badge('ok', _('synchronized'))
+            : this.badge('warning', state);
     },
 
     /* Returns a table with the header cells @p titles, for the rows to be added to. */

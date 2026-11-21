@@ -5,6 +5,24 @@
 'require marmot.elements as elements';
 'require marmot.format as format';
 
+/* The kind of the badge of a severity. */
+const SEVERITY_KINDS = {
+    critical: 'danger',
+    warning: 'warning',
+    info: 'info'
+};
+
+/* The kind of the badge of a state of an alert, by the closure of a closed alert. */
+const STATE_KINDS = {
+    open: 'danger',
+    pending: 'warning',
+    recovered: 'ok',
+    untracked: 'muted',
+    ignored: 'muted',
+    disregarded: 'muted',
+    event: 'info'
+};
+
 return baseclass.extend({
     /* Returns the button that disregards the open alert @p alert, or an empty text if it cannot be
      * disregarded. @p readonly disables it, and @p done is called after the alert was
@@ -75,6 +93,14 @@ return baseclass.extend({
         return _('event');
     },
 
+    /* Returns the badge of the state of @p alert. */
+    stateBadge(alert) {
+        const key = alert.open ? (alert.resolution_pending ? 'pending' : 'open')
+            : (alert.resolved ? alert.closure : 'event');
+
+        return elements.badge(format.ownValue(STATE_KINDS, key) || 'ok', this.stateText(alert));
+    },
+
     /* Returns the alert type @p type as words, such as "New device". The labels are the
      * titles of src/core/alert_type.cc. */
     typeLabel(type) {
@@ -120,6 +146,11 @@ return baseclass.extend({
         }
     },
 
+    /* Returns the kind of the badge of the severity @p severity. */
+    severityKind(severity) {
+        return format.ownValue(SEVERITY_KINDS, severity) || 'muted';
+    },
+
     /* Returns the label of the severity of @p alert, with the highest one it reached if that is
      * above the current one. */
     severityLabel(alert) {
@@ -127,7 +158,7 @@ return baseclass.extend({
         const higher = order.indexOf(alert.peak) > order.indexOf(alert.severity);
 
         return E('span', {}, [
-            E('span', { 'class': 'label' }, [ format.orDash(alert.severity) ]),
+            elements.badge(this.severityKind(alert.severity), format.orDash(alert.severity)),
             higher ? ' ' + _('highest: %s').format(alert.peak) : ''
         ]);
     }

@@ -25,3 +25,87 @@ tr.marmot-link {
 .marmot-number {
 	width: 8em;
 }
+
+/* The colours of the badges, a tinted background with a text colour that reads on it. */
+:root {
+	--marmot-danger-bg: #fde2e2;
+	--marmot-danger-fg: #8a1c1c;
+	--marmot-warning-bg: #fdefc3;
+	--marmot-warning-fg: #7a4a05;
+	--marmot-ok-bg: #d9f2de;
+	--marmot-ok-fg: #1c5b2a;
+	--marmot-info-bg: #dbe8fb;
+	--marmot-info-fg: #1c4a8a;
+	--marmot-muted-bg: #e6e8eb;
+	--marmot-muted-fg: #4a5058;
+}
+
+:root[data-darkmode="true"] {
+	--marmot-danger-bg: #5a2020;
+	--marmot-danger-fg: #ffc9c9;
+	--marmot-warning-bg: #5a4412;
+	--marmot-warning-fg: #ffe4a1;
+	--marmot-ok-bg: #1e4a2a;
+	--marmot-ok-fg: #c0f0c9;
+	--marmot-info-bg: #1f3b66;
+	--marmot-info-fg: #c3d9fa;
+	--marmot-muted-bg: #3b4048;
+	--marmot-muted-fg: #d3d6da;
+}
+
+/* A state as a coloured word with an icon, so that the colour is not the only sign. */
+.marmot-badge {
+	display: inline-block;
+	padding: 0.1em 0.6em;
+	border-radius: 1em;
+	white-space: nowrap;
+}
+
+.marmot-badge::before {
+	margin-right: 0.4em;
+}
+
+.marmot-badge-danger {
+	background: var(--marmot-danger-bg);
+	color: var(--marmot-danger-fg);
+}
+
+.marmot-badge-danger::before {
+	content: "\2716";
+}
+
+.marmot-badge-warning {
+	background: var(--marmot-warning-bg);
+	color: var(--marmot-warning-fg);
+}
+
+.marmot-badge-warning::before {
+	content: "\25B2";
+}
+
+.marmot-badge-ok {
+	background: var(--marmot-ok-bg);
+	color: var(--marmot-ok-fg);
+}
+
+.marmot-badge-ok::before {
+	content: "\2714";
+}
+
+.marmot-badge-info {
+	background: var(--marmot-info-bg);
+	color: var(--marmot-info-fg);
+}
+
+.marmot-badge-info::before {
+	content: "\25CF";
+}
+
+.marmot-badge-muted {
+	background: var(--marmot-muted-bg);
+	color: var(--marmot-muted-fg);
+}
+
+.marmot-badge-muted::before {
+	content: "\25CB";
+}

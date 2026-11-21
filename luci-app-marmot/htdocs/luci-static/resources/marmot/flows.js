@@ -105,7 +105,7 @@ function osCell(os) {
     return E('div', {}, [
         E('span', {}, [ summary.length ? summary.join(' \u00b7 ') : _('Not recognised') ]),
         ' ',
-        E('span', { 'class': 'label' }, [ _('experimental') ]),
+        elements.badge('muted', _('experimental')),
         ' ',
         button,
         details

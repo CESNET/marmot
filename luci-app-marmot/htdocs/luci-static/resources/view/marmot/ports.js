@@ -78,7 +78,7 @@ function switchHeading(info, unreachable, ports) {
         E('h3', {}, [
             _('Switch %s').format(title),
             unreachable ? ' ' : '',
-            unreachable ? E('span', { 'class': 'label' }, [ _('Unreachable') ]) : ''
+            unreachable ? elements.badge('danger', _('Unreachable')) : ''
         ]),
         E('p', {}, [
             _('Address %s').format(info.address),
@@ -94,8 +94,10 @@ function portCell(port, marks) {
     const cell = [ port.port ];
 
     for (const alert of marks || [])
-        cell.push(' ', E('span', { 'class': 'label', 'title': alert.summary },
-            [ '%s: %s'.format(alerts.typeLabel(alert.alert_type), alert.summary) ]));
+        cell.push(' ', E('span', { 'title': alert.summary }, [
+            elements.badge(alerts.severityKind(alert.severity),
+                '%s: %s'.format(alerts.typeLabel(alert.alert_type), alert.summary))
+        ]));
 
     return E('span', {}, cell);
 }

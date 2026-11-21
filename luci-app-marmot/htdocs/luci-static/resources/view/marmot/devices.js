@@ -28,11 +28,6 @@ function vendorOf(vendors, mac, randomized) {
     return index === undefined ? '' : vendors.v[index];
 }
 
-/* Returns the presence @p online (true, false or undefined) as text. */
-function onlineText(online) {
-    return online === undefined ? '-' : (online ? _('online') : _('offline'));
-}
-
 /* Returns the source @p source of a name as text. */
 function sourceText(source) {
     return source === 'mdns' ? _('mDNS') : source;
@@ -57,18 +52,18 @@ function deviceCells(device, vendors) {
     const tags = [];
 
     if (device.important)
-        tags.push(E('span', { 'class': 'label' }, [ _('important') ]), ' ');
+        tags.push(elements.badge('info', _('important')), ' ');
     if (device.randomized)
-        tags.push(E('span', { 'class': 'label' }, [ _('randomized') ]), ' ');
+        tags.push(elements.badge('muted', _('randomized')), ' ');
     if (device.first_seen > Date.now() / 1000 - 86400)
-        tags.push(E('span', { 'class': 'label' }, [ _('new') ]));
+        tags.push(elements.badge('info', _('new')));
 
     return [
         format.orDash(device.name),
         (device.addresses || []).join(', ') || '-',
         vendor ? '%s (%s)'.format(device.mac, vendor) : device.mac,
         portText(device),
-        onlineText(device.now_online),
+        elements.presenceBadge(device.now_online),
         E('span', {}, tags)
     ];
 }
@@ -95,7 +90,7 @@ function alertTable(open, recent, mac) {
         alerts.typeLabel(alert.alert_type),
         format.orDash(alert.summary),
         format.formatTime(alert.first),
-        alerts.stateText(alert)
+        alerts.stateBadge(alert)
     ]);
 }
 
@@ -241,7 +236,7 @@ return view.extend({
         const rows = [
             [ _('Name'), format.orDash(device.name) ],
             [ _('MAC address'), vendor ? '%s (%s)'.format(mac, vendor) : mac ],
-            [ _('State'), onlineText(device.now_online) ],
+            [ _('State'), elements.presenceBadge(device.now_online) ],
             [ _('First seen'), format.formatTime(device.first_seen) ],
             [ _('Last seen'), format.formatTime(device.last_seen) ],
             [ _('Client ID'), format.orDash(device.client_id) ]
@@ -277,7 +272,7 @@ return view.extend({
             section(_('Leases'), historyTable(device.leases || [], item => item.ip)),
             section(_('Presence'), elements.listTable([ _('State'), _('Since') ],
                 newestFirst(device.online),
-                item => [ onlineText(item.online), format.formatTime(item.since) ])),
+                item => [ elements.presenceBadge(item.online), format.formatTime(item.since) ])),
             section(_('Ports'), elements.listTable([ _('Port'), _('Since') ],
                 newestFirst(device.attached),
                 item => [ item.switch ? '%s / %s'.format(item.switch, item.port) : item.port,

@@ -37,7 +37,7 @@ function alertCells(alert, past) {
     ];
 
     if (past)
-        cells.push(alerts.stateText(alert));
+        cells.push(alerts.stateBadge(alert));
 
     return cells;
 }
@@ -204,7 +204,7 @@ return view.extend({
         const rows = [
             [ _('Devices'), _('%d of %d').format(counters.devices || 0, counters.device_limit || 0) ],
             [ _('Open alerts'), String(counters.open_alerts || 0) ],
-            [ _('Clock'), time.state === 'synced' ? _('synchronized') : format.orDash(time.state) ]
+            [ _('Clock'), elements.clockBadge(time.state) ]
         ];
         while (this.summary.rows.length > 0)
             this.summary.deleteRow(0);
@@ -243,7 +243,7 @@ return view.extend({
                 ]), _('No outages'));
         elements.fillTable(this.module_table, (status.modules || []).map(module => [
             format.orDash(module.name),
-            module.enabled ? format.orDash(module.state) : _('disabled'),
+            elements.moduleBadge(module),
             moduleMessage(module)
         ]), _('No modules'));
     },

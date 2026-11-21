@@ -25,24 +25,6 @@ const MUTE_CHOICES = [
     [ null, _('Until turned back on') ]
 ];
 
-/* Returns the periods in which the up log @p log (oldest first) of an interface says that it was
- * down, newest first, as { start, seconds }. The last period lasts until now if it is not over,
- * and then has no seconds. */
-function outagesOf(log) {
-    const outages = [];
-
-    log.forEach((entry, i) => {
-        if (entry.up)
-            return;
-
-        const next = log[i + 1];
-
-        outages.push({ start: entry.since, seconds: next ? next.since - entry.since : null });
-    });
-
-    return outages.reverse();
-}
-
 /* Tells whether the module @p name is running. */
 function moduleRunning(status, name) {
     return (status.modules || []).some(module =>
@@ -118,8 +100,8 @@ return view.extend({
     load() {
         return api.callStatus().then(status => status.version
             ? Promise.all([ status, api.callAlerts('open', 0, PROBLEMS_SHOWN),
-                api.callAlerts('resolved', 0, RECENT_SHOWN), api.callPorts(0, 1) ])
-            : [ status, {}, {}, {} ]);
+                api.callAlerts('resolved', 0, RECENT_SHOWN) ])
+            : [ status, {}, {} ]);
     },
 
     render(data) {
@@ -127,25 +109,21 @@ return view.extend({
         this.notices = E('div');
         this.mute = E('div');
         this.tiles = E('div', { 'class': 'marmot-tiles' });
-        this.summary = E('table', { 'class': 'table' });
+        this.status_line = E('p');
         this.problem_table = alerts.alertTable(PROBLEM_COLUMNS);
         this.problem_note = E('p');
-        this.outage_table = elements.makeTable([ _('Down since'), _('Duration') ]);
-        this.outages = E('div', { 'class': 'cbi-section' }, [ E('h3', {}, [ _('WAN outages') ]),
-            this.outage_table ]);
         this.recent_table = alerts.alertTable(RECENT_COLUMNS);
         this.module_table = elements.makeTable([ _('Module'), _('State'), _('Message') ]);
 
         const root = E('div', {}, [
             E('h2', {}, [ _('Marmot') ]),
+            this.status_line,
             this.notices,
-            this.tiles,
-            E('div', { 'class': 'cbi-section' }, [ E('h3', {}, [ _('Network') ]), this.summary ]),
             E('div', { 'class': 'cbi-section' }, [ E('h3', {}, [ _('Notifications') ]),
                 this.mute ]),
             E('div', { 'class': 'cbi-section' }, [ E('h3', {}, [ _('Current problems') ]),
                 this.problem_note, this.problem_table ]),
-            this.outages,
+            this.tiles,
             E('div', { 'class': 'cbi-section' }, [ E('h3', {}, [ _('Recent activity') ]),
                 this.recent_table ]),
             E('div', { 'class': 'cbi-section' }, [ E('h3', {}, [ _('Modules') ]),
@@ -165,7 +143,7 @@ return view.extend({
     },
 
     /* Shows what the daemon reports, in the parts that change. */
-    update([ status, open, recent, ports ]) {
+    update([ status, open, recent ]) {
         const problems = open.alerts || [];
 
         this.status = status;
@@ -174,18 +152,12 @@ return view.extend({
 
         const counters = status.counters || {};
         const time = status.time || {};
-        const rows = [
-            [ _('Devices'), _('%d of %d').format(counters.devices || 0, counters.device_limit || 0) ],
-            [ _('Open alerts'), String(counters.open_alerts || 0) ],
-            [ _('Clock'), elements.clockBadge(time.state) ]
-        ];
-        while (this.summary.rows.length > 0)
-            this.summary.deleteRow(0);
-        for (const [ name, value ] of rows)
-            this.summary.appendChild(E('tr', { 'class': 'tr' }, [
-                E('td', { 'class': 'td left', 'width': '33%' }, [ name ]),
-                E('td', { 'class': 'td left' }, [ value ])
-            ]));
+
+        this.status_line.replaceChildren(
+            _('Devices: %s online of %d').format(format.orDash(counters.devices_online),
+                counters.devices || 0),
+            ' \u00b7 ',
+            _('Clock:'), ' ', elements.clockBadge(time.state));
 
         this.problem_note.replaceChildren(
             _('%d open.').format(open.total || 0), ' ',
@@ -195,23 +167,13 @@ return view.extend({
             problems.slice(0, PROBLEMS_SHOWN), _('No current problems'), {
                 actions: alert => alerts.disregardButton(alert, this.readonly,
                     () => this.load().then(data => this.update(data))),
-                onclick: () => location.assign(L.url('admin/services/marmot/alerts'))
+                onclick: () => location.assign(L.url('admin/services/marmot/alerts')),
+                rowClass: alert => 'marmot-row-' + alert.severity
             });
 
         alerts.fillAlerts(this.recent_table, RECENT_COLUMNS, recent.alerts || [],
             _('No activity yet'));
 
-        const wan_name = ((status.config || {}).wan_interface) || 'wan';
-        const wan = (ports.interfaces || []).find(item => item.network === wan_name);
-
-        this.outages.hidden = !wan;
-        if (wan)
-            elements.fillTable(this.outage_table,
-                outagesOf(wan.up || []).slice(0, 10).map(outage => [
-                    format.formatTime(outage.start),
-                    outage.seconds === null ? _('still down')
-                        : format.formatDuration(outage.seconds)
-                ]), _('No outages'));
         elements.fillTable(this.module_table, (status.modules || []).map(module => [
             format.orDash(module.name),
             elements.moduleBadge(module),
@@ -242,6 +204,15 @@ return view.extend({
     updateTiles(tiles) {
         const shown = [];
 
+        if (tiles.talkers)
+            shown.push(this.tile(_('Top talkers'), [ tiles.talkers.length
+                ? E('table', { 'class': 'table' }, tiles.talkers.map(talker =>
+                    E('tr', { 'class': 'tr' }, [
+                        E('td', { 'class': 'td' }, [ talker.name ]),
+                        E('td', { 'class': 'td right' }, [ format.formatRate(talker.rate) ])
+                    ])))
+                : E('em', {}, [ _('No traffic yet') ]) ]));
+
         if (tiles.system) {
             const system = tiles.system;
 
@@ -253,15 +224,6 @@ return view.extend({
                 shown.push(this.seriesTile(_('Temperature'), system.temp,
                     v => '%.1f °C'.format(v)));
         }
-
-        if (tiles.talkers)
-            shown.push(this.tile(_('Top talkers'), [ tiles.talkers.length
-                ? E('table', { 'class': 'table' }, tiles.talkers.map(talker =>
-                    E('tr', { 'class': 'tr' }, [
-                        E('td', { 'class': 'td' }, [ talker.name ]),
-                        E('td', { 'class': 'td right' }, [ format.formatRate(talker.rate) ])
-                    ])))
-                : E('em', {}, [ _('No traffic yet') ]) ]));
 
         if (tiles.wifi && tiles.wifi.length)
             shown.push(this.tile(_('Wi-Fi channel load'), [

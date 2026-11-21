@@ -72,7 +72,8 @@ return baseclass.extend({
 
     /* Replaces the rows of @p table with @p rows, which are arrays of cells, or shows @p empty.
      * Every cell is passed to E() inside an array, so a string becomes a text node and network
-     * text is never read as markup. A row may be given as { cells, onclick } to make it a link. */
+     * text is never read as markup. A row may be given as { cells, onclick, class } to make it a
+     * link and to add a class to it. */
     fillTable(table, rows, empty) {
         while (table.rows.length > 1)
             table.deleteRow(1);
@@ -88,7 +89,8 @@ return baseclass.extend({
 
         for (const row of rows) {
             const cells = Array.isArray(row) ? row : row.cells;
-            const tr = E('tr', { 'class': 'tr' },
+            const extra = !Array.isArray(row) && row.class ? ' ' + row.class : '';
+            const tr = E('tr', { 'class': 'tr' + extra },
                 cells.map(cell => E('td', { 'class': 'td' }, [ cell ])));
 
             if (!Array.isArray(row) && row.onclick) {

@@ -212,7 +212,7 @@ return baseclass.extend({
 
     /* Fills the table @p table of alerts, made by alertTable() for @p columns, with the alerts
      * @p list, or shows @p empty. @p extra.actions(alert) makes the cells of the column actions,
-     * and @p extra.onclick(alert) makes a row a link. */
+     * @p extra.onclick(alert) makes a row a link, and @p extra.rowClass(alert) gives its class. */
     fillAlerts(table, columns, list, empty, extra) {
         extra = extra || {};
 
@@ -220,7 +220,8 @@ return baseclass.extend({
 
         elements.fillTable(table, list.map(alert => ({
             cells: columns.map(id => defs[id][1](alert)),
-            onclick: extra.onclick && (() => extra.onclick(alert))
+            onclick: extra.onclick && (() => extra.onclick(alert)),
+            class: extra.rowClass && extra.rowClass(alert)
         })), empty);
     }
 });

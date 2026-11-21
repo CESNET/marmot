@@ -144,3 +144,16 @@ tr.marmot-link {
 	white-space: nowrap;
 	z-index: 1;
 }
+
+/* The rows of the current problems, tinted by the severity. */
+.marmot-row-critical > td {
+	background: color-mix(in srgb, var(--marmot-danger-bg) 50%, transparent);
+}
+
+.marmot-row-warning > td {
+	background: color-mix(in srgb, var(--marmot-warning-bg) 50%, transparent);
+}
+
+.marmot-row-info > td {
+	background: color-mix(in srgb, var(--marmot-info-bg) 50%, transparent);
+}

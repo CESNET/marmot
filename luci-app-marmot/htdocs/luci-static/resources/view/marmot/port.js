@@ -74,7 +74,7 @@ function linkTable(entries) {
 
 return view.extend({
     /* Reads the port of the page address and its alerts. The last item is why there is no port:
-     * missing if the daemon answers, else unavailable. */
+     * missing if the daemon has no such port or refused the address, else unavailable. */
     async load() {
         const query = new URLSearchParams(location.search);
 
@@ -95,10 +95,10 @@ return view.extend({
                 return [ null, {}, {}, 'missing' ];
 
             return [ reply.ports[0], open, past ];
-        } catch {
+        } catch (e) {
             const status = await L.resolveDefault(api.callStatus(), {});
 
-            return [ null, {}, {}, status.version ? 'missing' : 'unavailable' ];
+            return [ null, {}, {}, status.version && api.refused(e) ? 'missing' : 'unavailable' ];
         }
     },
 

@@ -96,7 +96,8 @@ function section(title, content) {
 
 return view.extend({
     /* Reads the device of the address in the page address, its alerts and the status. The last
-     * item is why there is no device: missing if the daemon answers, else unavailable. */
+     * item is why there is no device: missing if the daemon answers and refused the address,
+     * else unavailable, which keeps what is shown and what the user typed. */
     async load() {
         this.mac = (new URLSearchParams(location.search).get('mac') || '').toLowerCase();
 
@@ -114,10 +115,16 @@ return view.extend({
                 L.resolveDefault(api.callAlerts('resolved', 0, 25, subject), {}),
                 L.resolveDefault(api.callStatus(), {})
             ]);
-        } catch {
+        } catch (e) {
             const status = await L.resolveDefault(api.callStatus(), {});
 
-            return [ null, {}, {}, status, status.version ? 'missing' : 'unavailable' ];
+            // A daemon that was down when the device was asked for and answers now refused
+            // nothing, so the device is asked for again before the page and the typed input go.
+            const again = status.version && api.refused(e) &&
+                await api.callDevice(this.mac).then(() => null, error => error);
+
+            return [ null, {}, {}, status,
+                again && api.refused(again) ? 'missing' : 'unavailable' ];
         }
     },
 

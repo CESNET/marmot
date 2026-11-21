@@ -149,5 +149,14 @@ return baseclass.extend({
      * series does not exist. */
     getSeries(module, id, period, points) {
         return callMetrics(module, id, period, points).then(reply => reply, () => null);
+    },
+
+    /* Tells whether the failed call @p error was refused by the daemon as not found or as an
+     * invalid argument (ubus status 4 or 2). LuCI names the status only in the message. A daemon
+     * that does not run gives status 4 too, so a caller also asks whether the daemon answers. */
+    refused(error) {
+        const match = /ubus code (\d+)/.exec(String((error && error.message) || ''));
+
+        return match !== null && (match[1] === '4' || match[1] === '2');
     }
 });

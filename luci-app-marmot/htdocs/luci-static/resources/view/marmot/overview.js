@@ -11,6 +11,10 @@
 const PROBLEMS_SHOWN = 10;
 const RECENT_SHOWN = 10;
 
+/* The columns of the tables of the current problems and of the recent activity. */
+const PROBLEM_COLUMNS = [ 'severity', 'type', 'summary', 'since', 'duration', 'actions' ];
+const RECENT_COLUMNS = [ 'severity', 'type', 'summary', 'when', 'duration', 'state' ];
+
 /* The lengths of a mute that can be chosen, in minutes, where null mutes until it is lifted. */
 const MUTE_CHOICES = [
     [ 15, _('15 minutes') ],
@@ -20,27 +24,6 @@ const MUTE_CHOICES = [
     [ 1440, _('24 hours') ],
     [ null, _('Until turned back on') ]
 ];
-
-/* Returns when something last happened to @p alert: it closed, or it opened. */
-function activityOf(alert) {
-    return alert.resolved || alert.first;
-}
-
-/* Returns the cells of an alert, with its state and the time of its activity if @p past is set,
- * else with the time it opened. The text comes from the network, so it is only set as text. */
-function alertCells(alert, past) {
-    const cells = [
-        alerts.severityLabel(alert),
-        alerts.typeLabel(alert.alert_type),
-        format.orDash(alert.summary),
-        format.formatTime(past ? activityOf(alert) : alert.first)
-    ];
-
-    if (past)
-        cells.push(alerts.stateBadge(alert));
-
-    return cells;
-}
 
 /* Returns the periods in which the up log @p log (oldest first) of an interface says that it was
  * down, newest first, as { start, seconds }. The last period lasts until now if it is not over,
@@ -150,14 +133,12 @@ return view.extend({
         this.mute = E('div');
         this.tiles = E('div', { 'class': 'marmot-tiles' });
         this.summary = E('table', { 'class': 'table' });
-        this.problem_table = elements.makeTable([ _('Severity'), _('Type'), _('Summary'),
-            _('Since'), '' ]);
+        this.problem_table = alerts.alertTable(PROBLEM_COLUMNS);
         this.problem_note = E('p');
         this.outage_table = elements.makeTable([ _('Down since'), _('Duration') ]);
         this.outages = E('div', { 'class': 'cbi-section' }, [ E('h3', {}, [ _('WAN outages') ]),
             this.outage_table ]);
-        this.recent_table = elements.makeTable([ _('Severity'), _('Type'), _('Summary'), _('When'),
-            _('State') ]);
+        this.recent_table = alerts.alertTable(RECENT_COLUMNS);
         this.module_table = elements.makeTable([ _('Module'), _('State'), _('Message') ]);
 
         const root = E('div', {}, [
@@ -218,17 +199,15 @@ return view.extend({
             _('%d open.').format(open.total || 0), ' ',
             E('a', { 'href': L.url('admin/services/marmot/alerts') + '?state=open' },
                 [ _('Alerts') ]));
-        elements.fillTable(this.problem_table,
-            problems.slice(0, PROBLEMS_SHOWN).map(alert => ({
-                cells: alertCells(alert, false).concat([
-                    alerts.disregardButton(alert, this.readonly, () => this.refresh())
-                ]),
+        alerts.fillAlerts(this.problem_table, PROBLEM_COLUMNS,
+            problems.slice(0, PROBLEMS_SHOWN), _('No current problems'), {
+                actions: alert => alerts.disregardButton(alert, this.readonly,
+                    () => this.refresh()),
                 onclick: () => location.assign(L.url('admin/services/marmot/alerts') +
                     '?state=open')
-            })), _('No current problems'));
+            });
 
-        elements.fillTable(this.recent_table,
-            (recent.alerts || []).map(alert => alertCells(alert, true)),
+        alerts.fillAlerts(this.recent_table, RECENT_COLUMNS, recent.alerts || [],
             _('No activity yet'));
 
         const wan_name = ((status.config || {}).wan_interface) || 'wan';
@@ -239,7 +218,8 @@ return view.extend({
             elements.fillTable(this.outage_table,
                 outagesOf(wan.up || []).slice(0, 10).map(outage => [
                     format.formatTime(outage.start),
-                    outage.seconds === null ? _('still down') : '%t'.format(outage.seconds)
+                    outage.seconds === null ? _('still down')
+                        : format.formatDuration(outage.seconds)
                 ]), _('No outages'));
         elements.fillTable(this.module_table, (status.modules || []).map(module => [
             format.orDash(module.name),

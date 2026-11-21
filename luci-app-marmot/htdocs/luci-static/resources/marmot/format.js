@@ -67,6 +67,30 @@ return baseclass.extend({
         });
     },
 
+    /* Formats the time span @p seconds with its two largest units, such as "2 h 5 min". A negative
+     * span, after the clock was set back, counts as 0. */
+    formatDuration(seconds) {
+        seconds = Math.max(0, seconds);
+
+        if (seconds < 60)
+            return _('%d s').format(Math.floor(seconds));
+
+        if (seconds < 3600)
+            return _('%d min').format(Math.floor(seconds / 60));
+
+        if (seconds < 86400) {
+            const hours = Math.floor(seconds / 3600);
+            const minutes = Math.floor(seconds % 3600 / 60);
+
+            return minutes ? _('%d h %d min').format(hours, minutes) : _('%d h').format(hours);
+        }
+
+        const days = Math.floor(seconds / 86400);
+        const hours = Math.floor(seconds % 86400 / 3600);
+
+        return hours ? _('%d d %d h').format(days, hours) : _('%d d').format(days);
+    },
+
     /* Formats @p value (bytes per second) with a binary prefix, such as "1.5 KiB/s", or as
      * bytes below 1024. */
     formatRate(value) {

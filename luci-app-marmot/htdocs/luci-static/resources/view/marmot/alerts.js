@@ -5,20 +5,12 @@
 'require marmot.api as api';
 'require marmot.alerts as alerts';
 'require marmot.elements as elements';
-'require marmot.format as format';
 
 const PAGE_SIZE = 25;
 
-/* Returns the details of @p alert as lines of "name: value". The text comes from the network, so
- * it is only set as text. */
-function detailsOf(alert) {
-    const lines = [];
-
-    for (const key of Object.keys(alert.details || {}))
-        lines.push(E('div', {}, [ '%s: %s'.format(key, alert.details[key]) ]));
-
-    return E('div', {}, lines.length ? lines : [ '-' ]);
-}
+/* The columns of the table of alerts. */
+const COLUMNS = [ 'severity', 'type', 'subject', 'summary', 'details', 'first', 'last',
+    'duration', 'count', 'state', 'actions' ];
 
 return view.extend({
     state: 'open',
@@ -36,8 +28,7 @@ return view.extend({
 
     render(data) {
         this.readonly = !L.hasViewPermission();
-        this.table = elements.makeTable([ _('Severity'), _('Type'), _('Subject'), _('Summary'),
-            _('Details'), _('First'), _('Last'), _('Count'), _('State'), '' ]);
+        this.table = alerts.alertTable(COLUMNS);
         this.rules_table = elements.makeTable([ _('Type'), _('Subject'), '' ]);
         this.pager = E('div', { 'class': 'cbi-page-actions' });
 
@@ -84,17 +75,8 @@ return view.extend({
         this.total = list.total || 0;
         this.offset = list.offset || 0;
 
-        elements.fillTable(this.table, (list.alerts || []).map(alert => [
-            alerts.severityLabel(alert),
-            alerts.typeLabel(alert.alert_type),
-            alerts.subjectText(alert.subject),
-            format.orDash(alert.summary),
-            detailsOf(alert),
-            format.formatTime(alert.first),
-            format.formatTime(alert.last),
-            String(alert.count || 1),
-            alerts.stateText(alert),
-            E('span', {}, [
+        alerts.fillAlerts(this.table, COLUMNS, list.alerts || [], _('No alerts'), {
+            actions: alert => E('span', {}, [
                 alerts.disregardButton(alert, this.readonly,
                     () => this.goTo(this.state, this.offset)),
                 ' ',
@@ -104,7 +86,7 @@ return view.extend({
                     'click': () => this.showIgnore(alert)
                 }, [ _('Ignore') ])
             ])
-        ]), _('No alerts'));
+        });
 
         elements.fillTable(this.rules_table, rules.map(rule => [
             rule.alert_type ? alerts.typeLabel(rule.alert_type) : _('any type'),

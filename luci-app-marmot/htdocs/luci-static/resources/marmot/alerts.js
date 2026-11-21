@@ -23,6 +23,17 @@ const STATE_KINDS = {
     event: 'info'
 };
 
+/* Returns the details of @p alert as lines of "name: value". The text comes from the network, so
+ * it is only set as text. */
+function detailsOf(alert) {
+    const lines = [];
+
+    for (const key of Object.keys(alert.details || {}))
+        lines.push(E('div', {}, [ '%s: %s'.format(key, alert.details[key]) ]));
+
+    return E('div', {}, lines.length ? lines : [ '-' ]);
+}
+
 return baseclass.extend({
     /* Returns the button that disregards the open alert @p alert, or an empty text if it cannot be
      * disregarded. @p readonly disables it, and @p done is called after the alert was
@@ -161,5 +172,55 @@ return baseclass.extend({
             elements.badge(this.severityKind(alert.severity), format.orDash(alert.severity)),
             higher ? ' ' + _('highest: %s').format(alert.peak) : ''
         ]);
+    },
+
+    /* Returns how long @p alert lasted, until now if it is open, or '-' for an event. */
+    durationText(alert) {
+        const end = alert.open ? Date.now() / 1000 : alert.resolved;
+
+        return end ? format.formatDuration(end - alert.first) : '-';
+    },
+
+    /* Returns the columns of an alert table, by id, as [ title, cell function ]. The cells of the
+     * column actions are made by @p extra.actions. */
+    columnsOf(extra) {
+        return {
+            severity: [ _('Severity'), alert => this.severityLabel(alert) ],
+            type: [ _('Type'), alert => this.typeLabel(alert.alert_type) ],
+            subject: [ _('Subject'), alert => this.subjectText(alert.subject) ],
+            summary: [ _('Summary'), alert => format.orDash(alert.summary) ],
+            details: [ _('Details'), alert => detailsOf(alert) ],
+            first: [ _('First'), alert => format.formatTime(alert.first) ],
+            // The same as first, under the title that a list of open alerts uses.
+            since: [ _('Since'), alert => format.formatTime(alert.first) ],
+            last: [ _('Last'), alert => format.formatTime(alert.last) ],
+            when: [ _('When'), alert => format.formatTime(alert.resolved || alert.first) ],
+            duration: [ _('Duration'), alert => this.durationText(alert) ],
+            count: [ _('Count'), alert => String(alert.count || 1) ],
+            state: [ _('State'), alert => this.stateBadge(alert) ],
+            actions: [ '', alert => extra.actions(alert) ]
+        };
+    },
+
+    /* Returns an empty table of alerts with the columns @p columns, a list of the ids of
+     * columnsOf(). */
+    alertTable(columns) {
+        const defs = this.columnsOf({});
+
+        return elements.makeTable(columns.map(id => defs[id][0]));
+    },
+
+    /* Fills the table @p table of alerts, made by alertTable() for @p columns, with the alerts
+     * @p list, or shows @p empty. @p extra.actions(alert) makes the cells of the column actions,
+     * and @p extra.onclick(alert) makes a row a link. */
+    fillAlerts(table, columns, list, empty, extra) {
+        extra = extra || {};
+
+        const defs = this.columnsOf(extra);
+
+        elements.fillTable(table, list.map(alert => ({
+            cells: columns.map(id => defs[id][1](alert)),
+            onclick: extra.onclick && (() => extra.onclick(alert))
+        })), empty);
     }
 });

@@ -86,12 +86,12 @@ function alertTable(open, recent, mac) {
     const mine = open.concat(recent.filter(alert => !alert.open)).filter(alert =>
         alert.subject && alert.subject.kind === 'mac' && alert.subject.mac === mac);
 
-    return elements.listTable([ _('Type'), _('Summary'), _('Since'), _('State') ], mine, alert => [
-        alerts.typeLabel(alert.alert_type),
-        format.orDash(alert.summary),
-        format.formatTime(alert.first),
-        alerts.stateBadge(alert)
-    ]);
+    const columns = [ 'type', 'summary', 'since', 'duration', 'state' ];
+    const table = alerts.alertTable(columns);
+
+    alerts.fillAlerts(table, columns, mine, _('None'));
+
+    return table;
 }
 
 /* Returns the global threshold @p field of the module load_rules as text, "off" if it is not set,

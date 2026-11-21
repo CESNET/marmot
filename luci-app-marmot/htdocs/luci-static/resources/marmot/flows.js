@@ -83,8 +83,9 @@ function osDetails(os) {
 }
 
 /* Returns the cell of the operating system of a device from the observations @p os: the most
- * frequent label of every source, and a button that shows the details. */
-function osCell(os) {
+ * frequent label of every source, and a button that shows the details. @p state ({ open }) keeps
+ * whether the details are shown when the cell is made again. */
+function osCell(os, state) {
     const summary = [];
 
     for (const [ source, , short ] of OS_SOURCES) {
@@ -95,12 +96,17 @@ function osCell(os) {
     }
 
     const details = osDetails(os);
-    const button = E('button', { 'class': 'cbi-button' }, [ _('Details') ]);
+    const button = E('button', { 'class': 'cbi-button' });
+    const show = () => {
+        details.hidden = !state.open;
+        button.textContent = state.open ? _('Hide details') : _('Details');
+    };
 
     button.addEventListener('click', () => {
-        details.hidden = !details.hidden;
-        button.textContent = details.hidden ? _('Details') : _('Hide details');
+        state.open = !state.open;
+        show();
     });
+    show();
 
     return E('div', {}, [
         E('span', {}, [ summary.length ? summary.join(' \u00b7 ') : _('Not recognised') ]),

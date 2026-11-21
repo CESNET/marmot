@@ -130,6 +130,8 @@ return view.extend({
 
     render(data) {
         this.readonly = !L.hasViewPermission();
+        // Whether the details of the operating system are shown, kept across the refreshes.
+        this.os_details = { open: false };
         this.title = E('h2');
         this.notice = E('div');
         this.body = E('div');
@@ -354,7 +356,7 @@ return view.extend({
 
         if (hasFlows) {
             if (device.os)
-                rows.push([ _('Operating system'), flows.osCell(device.os) ]);
+                rows.push([ _('Operating system'), flows.osCell(device.os, this.os_details) ]);
             for (const model of device.models || [])
                 rows.push([ _('Model'), flows.modelText(model) ]);
         }

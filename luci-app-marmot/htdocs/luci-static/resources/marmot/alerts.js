@@ -52,6 +52,60 @@ return baseclass.extend({
         }, [ _('Disregard') ]);
     },
 
+    /* Returns the button that asks what the alert @p alert is to be ignored for. @p readonly
+     * disables it, and @p done is called after the rule was added. */
+    ignoreButton(alert, readonly, done) {
+        return E('button', {
+            'class': 'cbi-button',
+            'disabled': readonly ? true : null,
+            'click': () => this.showIgnore(alert, done)
+        }, [ _('Ignore') ]);
+    },
+
+    /* Asks what the alert @p alert is to be ignored for. */
+    showIgnore(alert, done) {
+        const subject = alert.subject && alert.subject.kind !== 'none' ? alert.subject : null;
+        const options = [];
+
+        if (subject)
+            options.push(E('option', { 'value': 'subject' }, [
+                _('This type for %s').format(this.subjectText(subject))
+            ]));
+        options.push(E('option', { 'value': 'type' }, [ _('This type everywhere') ]));
+
+        const choice = E('select', { 'class': 'cbi-input-select' }, options);
+
+        ui.showModal(_('Ignore alerts'), [
+            E('p', {}, [ _('Alerts of the type "%s" are no longer raised.')
+                .format(this.typeLabel(alert.alert_type)) ]),
+            choice,
+            E('div', { 'class': 'right' }, [
+                E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, [ _('Cancel') ]),
+                ' ',
+                E('button', {
+                    'class': 'cbi-button cbi-button-positive',
+                    'click': ui.createHandlerFn(this, 'handleIgnore', alert.alert_type,
+                        choice, subject, done)
+                }, [ _('Ignore') ])
+            ])
+        ]);
+    },
+
+    /* Adds an ignore rule for the type @p type, with the subject @p subject if @p choice says
+     * so, and calls @p done. */
+    handleIgnore(type, choice, subject, done) {
+        const subjectArg = choice.value === 'subject' ? subject : undefined;
+
+        return api.callIgnoreAdd(type, subjectArg).then(() => {
+            ui.hideModal();
+            return done();
+        }).catch(e => {
+            ui.hideModal();
+            elements.notify(_('The ignore rule could not be added: %s').format(e.message || e),
+                'danger');
+        });
+    },
+
     /* Asks before the alert @p alert is disregarded. */
     showDisregard(alert, done) {
         const texts = {
@@ -184,6 +238,34 @@ return baseclass.extend({
             elements.badge(this.severityKind(alert.severity), format.orDash(alert.severity)),
             higher ? ' ' + _('highest: %s').format(alert.peak) : ''
         ]);
+    },
+
+    /* Returns the sections of the newest open alerts @p open and past alerts @p past (replies of
+     * the call alerts) of one subject, with a link to the page of all alerts. @p readonly
+     * disables the buttons, and @p done is called after one changed an alert. */
+    sections(open, past, readonly, done) {
+        const openColumns = [ 'severity', 'type', 'summary', 'details', 'since', 'duration',
+            'count', 'state', 'actions' ];
+        const pastColumns = [ 'severity', 'type', 'summary', 'details', 'first', 'duration',
+            'count', 'state' ];
+        const openTable = this.alertTable(openColumns);
+        const pastTable = this.alertTable(pastColumns);
+
+        this.fillAlerts(openTable, openColumns, open.alerts || [], _('None'), {
+            actions: alert => E('span', {}, [
+                this.disregardButton(alert, readonly, done),
+                ' ',
+                this.ignoreButton(alert, readonly, done)
+            ])
+        });
+        this.fillAlerts(pastTable, pastColumns, past.alerts || [], _('None'));
+
+        return [
+            E('div', { 'class': 'cbi-section' }, [ E('h4', {}, [ _('Open alerts') ]), openTable ]),
+            E('div', { 'class': 'cbi-section' }, [ E('h4', {}, [ _('Past alerts') ]), pastTable ]),
+            E('p', {}, [ E('a', { 'href': L.url('admin/services/marmot/alerts') },
+                [ _('All alerts') ]) ])
+        ];
     },
 
     /* Returns how long @p alert lasted, until now if it is open, or '-' for an event. */

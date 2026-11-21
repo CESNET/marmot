@@ -72,24 +72,6 @@ function linkTable(entries) {
     return table;
 }
 
-/* Returns a table of the alerts of the port @p port, which are its open alerts among @p open and
- * the others among the newest alerts @p recent. */
-function alertTable(open, recent, port) {
-    const mine = open.concat(recent.filter(alert => !alert.open)).filter(alert => {
-        const subject = alert.subject || {};
-
-        return subject.kind === 'port' && (subject.switch || '') === (port.switch || '') &&
-            subject.port === port.port;
-    });
-
-    const columns = [ 'type', 'summary', 'since', 'duration', 'state' ];
-    const table = alerts.alertTable(columns);
-
-    alerts.fillAlerts(table, columns, mine, _('None'));
-
-    return table;
-}
-
 return view.extend({
     /* Reads the port of the page address and its alerts. The last item is why there is no port:
      * missing if the daemon answers, else unavailable. */
@@ -102,16 +84,17 @@ return view.extend({
         await chart.load();
 
         try {
-            const [ reply, open, recent ] = await Promise.all([
+            const subject = { kind: 'port', switch: this.switchId, port: this.port };
+            const [ reply, open, past ] = await Promise.all([
                 api.callPorts(0, 1, this.switchId || undefined, this.port),
-                L.resolveDefault(api.callAlerts('open', 0, 100), {}),
-                L.resolveDefault(api.callAlerts('all', 0, 100), {})
+                L.resolveDefault(api.callAlerts('open', 0, 25, subject), {}),
+                L.resolveDefault(api.callAlerts('resolved', 0, 25, subject), {})
             ]);
 
             if ((reply.ports || []).length === 0)
                 return [ null, {}, {}, 'missing' ];
 
-            return [ reply.ports[0], open, recent ];
+            return [ reply.ports[0], open, past ];
         } catch {
             const status = await L.resolveDefault(api.callStatus(), {});
 
@@ -120,6 +103,7 @@ return view.extend({
     },
 
     render(data) {
+        this.readonly = !L.hasViewPermission();
         this.title = E('h2');
         this.notice = E('div');
         this.body = E('div');
@@ -139,9 +123,9 @@ return view.extend({
         ]);
     },
 
-    /* Shows the port @p port with its alerts @p open and @p recent, or why there is none. The
+    /* Shows the port @p port with its alerts @p open and @p past, or why there is none. The
      * charts are made once, with the first port. */
-    update([ port, open, recent, problem ]) {
+    update([ port, open, past, problem ]) {
         this.notice.replaceChildren(problem === 'unavailable'
             ? E('div', { 'class': 'alert-message warning' }, [ _('Marmot is unavailable.') ])
             : '');
@@ -171,8 +155,8 @@ return view.extend({
         this.details.replaceChildren(this.detailTable(port));
         this.changes.replaceChildren(section(_('Link changes'),
             linkTable(log.slice().reverse())));
-        this.alerts.replaceChildren(section(_('Alerts of this port'),
-            alertTable(open.alerts || [], recent.alerts || [], port)));
+        this.alerts.replaceChildren(...alerts.sections(open, past, this.readonly,
+            () => this.load().then(data => this.update(data))));
         this.timeline.setData([ { label: _('Link'), intervals: chart.intervals(log,
             entry => entry.carrier ? 'ok' : 'danger', linkIntervalText,
             port.link_now !== undefined, port.last_seen || 0, now) } ], first, now);

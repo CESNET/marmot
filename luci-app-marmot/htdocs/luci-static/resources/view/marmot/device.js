@@ -43,20 +43,6 @@ function timelineLanes(device, now) {
     ];
 }
 
-/* Returns a table of the alerts of the device @p mac, which are its open alerts among @p open
- * and the others among the newest alerts @p recent. */
-function alertTable(open, recent, mac) {
-    const mine = open.concat(recent.filter(alert => !alert.open)).filter(alert =>
-        alert.subject && alert.subject.kind === 'mac' && alert.subject.mac === mac);
-
-    const columns = [ 'type', 'summary', 'since', 'duration', 'state' ];
-    const table = alerts.alertTable(columns);
-
-    alerts.fillAlerts(table, columns, mine, _('None'));
-
-    return table;
-}
-
 /* Returns the lanes of the timeline of the services of the device @p device: a lane for each TCP
  * port that it is known to serve or that the hours @p hours of the flows say it served, with an
  * interval for each hour in which it did. */
@@ -119,11 +105,13 @@ return view.extend({
         if (this.vendors === undefined)
             this.vendors = await vendors.load();
 
+        const subject = { kind: 'mac', mac: this.mac };
+
         try {
             return await Promise.all([
                 api.callDevice(this.mac),
-                L.resolveDefault(api.callAlerts('open', 0, 100), {}),
-                L.resolveDefault(api.callAlerts('all', 0, 100), {}),
+                L.resolveDefault(api.callAlerts('open', 0, 25, subject), {}),
+                L.resolveDefault(api.callAlerts('resolved', 0, 25, subject), {}),
                 L.resolveDefault(api.callStatus(), {})
             ]);
         } catch {
@@ -156,9 +144,9 @@ return view.extend({
         ]);
     },
 
-    /* Shows the device @p device with its alerts @p open and @p recent, and the status @p status,
+    /* Shows the device @p device with its alerts @p open and @p past, and the status @p status,
      * or why there is none. The inputs and the chart are made once, with the first device. */
-    update([ device, open, recent, status, problem ]) {
+    update([ device, open, past, status, problem ]) {
         this.notice.replaceChildren(problem === 'unavailable'
             ? E('div', { 'class': 'alert-message warning' }, [ _('Marmot is unavailable.') ])
             : '');
@@ -182,7 +170,7 @@ return view.extend({
 
         this.title.textContent = device.name || this.mac;
 
-        const [ top, rest, after ] = this.detailSections(device, open, recent);
+        const [ top, rest, after ] = this.detailSections(device, open, past);
         const now = Date.now() / 1000;
         const first = Math.min(now - 60, ...(device.online || []).concat(device.attached || [])
             .map(entry => entry.since));
@@ -298,9 +286,9 @@ return view.extend({
     },
 
     /* Returns the sections of the details of the device @p device, with its alerts @p open and
-     * @p recent, as the ones above the timeline, the ones below it and the ones after the
+     * @p past, as the ones above the timeline, the ones below it and the ones after the
      * services. */
-    detailSections(device, open, recent) {
+    detailSections(device, open, past) {
         const mac = this.mac;
         const randomized = (parseInt(mac.substring(0, 2), 16) & 2) !== 0;
         const vendor = vendors.vendorOf(this.vendors, mac, randomized);
@@ -356,8 +344,8 @@ return view.extend({
             after.push(section(_('Flow statistics'), flows.flowStatsContent(
                 ((device.modules || {}).flows || {}).stats, () => this.showFlowHours())));
 
-        after.push(section(_('Recent alerts'),
-            alertTable(open.alerts || [], recent.alerts || [], mac)));
+        after.push(...alerts.sections(open, past, this.readonly,
+            () => this.load().then(data => this.update(data))));
 
         return [ content, rest, after ];
     },

@@ -45,7 +45,7 @@ const callPorts = rpc.declare({
 const callAlerts = rpc.declare({
     object: 'marmot',
     method: 'alerts',
-    params: [ 'state', 'offset', 'limit' ],
+    params: [ 'state', 'offset', 'limit', 'subject' ],
     expect: { '': {} }
 });
 

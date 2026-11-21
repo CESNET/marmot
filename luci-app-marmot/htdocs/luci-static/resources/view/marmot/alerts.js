@@ -59,15 +59,6 @@ return view.extend({
         ]);
     },
 
-    /* Returns the button that asks what the alert @p alert is to be ignored for. */
-    ignoreButton(alert) {
-        return E('button', {
-            'class': 'cbi-button',
-            'disabled': this.readonly ? true : null,
-            'click': () => this.showIgnore(alert)
-        }, [ _('Ignore') ]);
-    },
-
     /* Shows the pages @p open and @p past of alerts, the ignore rules @p rules and the buttons to
      * move between the pages. */
     update([ open, past, rules, openOffset, pastOffset ]) {
@@ -75,12 +66,12 @@ return view.extend({
             actions: alert => E('span', {}, [
                 alerts.disregardButton(alert, this.readonly, () => this.reload()),
                 ' ',
-                this.ignoreButton(alert)
+                alerts.ignoreButton(alert, this.readonly, () => this.reload())
             ])
         });
 
         alerts.fillAlerts(this.past_table, PAST_COLUMNS, past.alerts || [], _('No past alerts'), {
-            actions: alert => this.ignoreButton(alert)
+            actions: alert => alerts.ignoreButton(alert, this.readonly, () => this.reload())
         });
 
         elements.fillTable(this.rules_table, rules.map(rule => [
@@ -106,50 +97,6 @@ return view.extend({
     /* Reads and shows the pages again. */
     reload() {
         return this.load().then(data => this.update(data));
-    },
-
-    /* Asks what the alert @p alert is to be ignored for. */
-    showIgnore(alert) {
-        const subject = alert.subject && alert.subject.kind !== 'none' ? alert.subject : null;
-        const options = [];
-
-        if (subject)
-            options.push(E('option', { 'value': 'subject' }, [
-                _('This type for %s').format(alerts.subjectText(subject))
-            ]));
-        options.push(E('option', { 'value': 'type' }, [ _('This type everywhere') ]));
-
-        const choice = E('select', { 'class': 'cbi-input-select' }, options);
-
-        ui.showModal(_('Ignore alerts'), [
-            E('p', {}, [ _('Alerts of the type "%s" are no longer raised.')
-                .format(alerts.typeLabel(alert.alert_type)) ]),
-            choice,
-            E('div', { 'class': 'right' }, [
-                E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, [ _('Cancel') ]),
-                ' ',
-                E('button', {
-                    'class': 'cbi-button cbi-button-positive',
-                    'click': ui.createHandlerFn(this, 'handleIgnore', alert.alert_type,
-                        choice, subject)
-                }, [ _('Ignore') ])
-            ])
-        ]);
-    },
-
-    /* Adds an ignore rule for the type @p type, with the subject @p subject if @p choice says
-     * so. */
-    handleIgnore(type, choice, subject) {
-        const subjectArg = choice.value === 'subject' ? subject : undefined;
-
-        return api.callIgnoreAdd(type, subjectArg).then(() => {
-            ui.hideModal();
-            return this.reload();
-        }).catch(e => {
-            ui.hideModal();
-            elements.notify(_('The ignore rule could not be added: %s').format(e.message || e),
-                'danger');
-        });
     },
 
     /* Deletes the ignore rule @p id. */

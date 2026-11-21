@@ -109,3 +109,38 @@ tr.marmot-link {
 .marmot-badge-muted::before {
 	content: "\25CB";
 }
+
+/* The colors of the series of a chart. */
+:root {
+	--marmot-series-1: #2f6fdb;
+	--marmot-series-2: #1a9850;
+	--marmot-series-3: #e08a00;
+	--marmot-series-4: #8e44ad;
+	--marmot-series-5: #d6336c;
+	--marmot-series-6: #17a2b8;
+}
+
+:root[data-darkmode="true"] {
+	--marmot-series-1: #6ea0ff;
+	--marmot-series-2: #4cc77f;
+	--marmot-series-3: #ffb347;
+	--marmot-series-4: #c58bff;
+	--marmot-series-5: #ff7aa8;
+	--marmot-series-6: #4fd1e0;
+}
+
+.marmot-chart {
+	max-width: 100%;
+}
+
+/* The tooltip of a timeline, inside the plot. */
+.marmot-chart-tip {
+	position: absolute;
+	padding: 0.3em 0.6em;
+	border-radius: 0.3em;
+	background: var(--marmot-muted-bg);
+	color: var(--marmot-muted-fg);
+	pointer-events: none;
+	white-space: nowrap;
+	z-index: 1;
+}

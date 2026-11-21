@@ -40,6 +40,9 @@ module.exports = [
                 N_: 'readonly',
                 // The globals of the browser that the views use.
                 document: 'readonly',
+                window: 'readonly',
+                getComputedStyle: 'readonly',
+                ResizeObserver: 'readonly',
                 location: 'readonly',
                 fetch: 'readonly',
                 setTimeout: 'readonly',

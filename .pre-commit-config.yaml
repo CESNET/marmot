@@ -17,20 +17,20 @@ repos:
       - id: debug-statements
       - id: destroyed-symlinks
       - id: detect-private-key
-      # Blank context lines in patches are a single space.
+      # Blank context lines in patches are a single space, and vendored files stay as published.
       - id: end-of-file-fixer
-        exclude: &patches '^scripts/host-patches/'
+        exclude: &untouched '^(scripts/host-patches/|luci-app-marmot/.*/uplot/)'
       - id: fix-byte-order-marker
       - id: mixed-line-ending
         args: [--fix, lf]
-        exclude: *patches
+        exclude: *untouched
       - id: pretty-format-json
         args: [--autofix, --no-sort-keys]
         # Generated compact by scripts/gen-oui.py.
         exclude: ^luci-app-marmot/.*/oui\.json$
       - id: requirements-txt-fixer
       - id: trailing-whitespace
-        exclude: *patches
+        exclude: *untouched
 
   - repo: https://github.com/shellcheck-py/shellcheck-py
     rev: v0.11.0.1
@@ -75,3 +75,4 @@ repos:
         language: node
         additional_dependencies: [eslint@10.14.0, '@eslint/js@10.0.1']
         files: ^luci-app-marmot/.*\.c?js$
+        exclude: /uplot/

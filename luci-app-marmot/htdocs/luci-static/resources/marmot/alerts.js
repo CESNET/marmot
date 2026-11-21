@@ -168,6 +168,9 @@ return baseclass.extend({
         if (subject && subject.kind === 'mac')
             return elements.deviceLink(subject.mac, subject.mac);
 
+        if (subject && subject.kind === 'port')
+            return elements.portLink(subject.switch, subject.port, this.subjectText(subject));
+
         return this.subjectText(subject);
     },
 

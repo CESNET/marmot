@@ -447,6 +447,26 @@ return baseclass.extend({
         };
     },
 
+    /* Returns the intervals of the log @p log (oldest first, entries with a since), as
+     * { from, to, kind, text } of timeline(), made by @p kindOf and @p textOf for an entry. Each
+     * runs to the next entry. The last runs to @p now if @p known, the value is still known, else
+     * to @p lastSeen, followed by an interval that is unknown. */
+    intervals(log, kindOf, textOf, known, lastSeen, now) {
+        const intervals = log.map((entry, i) => ({
+            from: entry.since,
+            to: i + 1 < log.length ? log[i + 1].since
+                : (known ? now : Math.max(entry.since, lastSeen)),
+            kind: kindOf(entry),
+            text: textOf(entry)
+        }));
+
+        if (log.length > 0 && !known && intervals[intervals.length - 1].to < now)
+            intervals.push({ from: intervals[intervals.length - 1].to, to: now, kind: 'unknown',
+                text: _('unknown') });
+
+        return intervals;
+    },
+
     /* Returns { el, setData } of a timeline, the bars of intervals in lanes over the time. The
      * lanes of setData(lanes, from, to) are { label, intervals: [{ from, to, kind, text }] } in
      * epoch seconds, where kind is a kind of badge or unknown, and from and to are the ends of

@@ -37,8 +37,9 @@ const callDevice = rpc.declare({
 const callPorts = rpc.declare({
     object: 'marmot',
     method: 'ports',
-    params: [ 'offset', 'limit' ],
-    expect: { '': {} }
+    params: [ 'offset', 'limit', 'switch', 'port' ],
+    expect: { '': {} },
+    reject: true
 });
 
 const callAlerts = rpc.declare({

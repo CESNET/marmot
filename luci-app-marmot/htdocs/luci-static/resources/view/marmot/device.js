@@ -28,33 +28,14 @@ function newestFirst(log) {
     return (log || []).slice().reverse();
 }
 
-/* Returns the intervals of the log @p log of a device (oldest first, entries with a since), as
- * { from, to, kind, text } of the timeline, made by @p kindOf and @p textOf for an entry. Each
- * runs to the next entry. The last runs to @p now if @p known, the value is still known, else to
- * @p lastSeen, followed by an interval that is unknown. */
-function intervalsOf(log, kindOf, textOf, known, lastSeen, now) {
-    const intervals = log.map((entry, i) => ({
-        from: entry.since,
-        to: i + 1 < log.length ? log[i + 1].since : (known ? now : Math.max(entry.since, lastSeen)),
-        kind: kindOf(entry),
-        text: textOf(entry)
-    }));
-
-    if (log.length > 0 && !known && intervals[intervals.length - 1].to < now)
-        intervals.push({ from: intervals[intervals.length - 1].to, to: now, kind: 'unknown',
-            text: _('unknown') });
-
-    return intervals;
-}
-
 /* Returns the lanes of the timeline of the presence and of the port of the device @p device. */
 function timelineLanes(device, now) {
     return [
-        { label: _('Presence'), intervals: intervalsOf(device.online || [],
+        { label: _('Presence'), intervals: chart.intervals(device.online || [],
             entry => entry.online ? 'ok' : 'muted',
             entry => entry.online ? _('online') : _('offline'),
             device.now_online !== undefined, device.last_seen || 0, now) },
-        { label: _('Port'), intervals: intervalsOf(device.attached || [],
+        { label: _('Port'), intervals: chart.intervals(device.attached || [],
             () => 'info',
             entry => entry.switch ? '%s / %s'.format(entry.switch, entry.port) : entry.port,
             device.attached_now !== undefined,

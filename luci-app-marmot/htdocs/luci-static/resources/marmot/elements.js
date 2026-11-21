@@ -35,6 +35,22 @@ return baseclass.extend({
         }, [ text ]);
     },
 
+    /* Returns the address of the page of the port @p port of the switch @p switchId, which is
+     * empty for a router port. */
+    portUrl(switchId, port) {
+        return L.url('admin/services/marmot/port') + '?port=' + encodeURIComponent(port) +
+            (switchId ? '&switch=' + encodeURIComponent(switchId) : '');
+    },
+
+    /* Returns the link to the page of the port @p port of the switch @p switchId with the text
+     * @p text, which does not reach a row that is a link too. */
+    portLink(switchId, port, text) {
+        return E('a', {
+            'href': this.portUrl(switchId, port),
+            'click': ev => ev.stopPropagation()
+        }, [ text ]);
+    },
+
     /* Returns the badge of the kind @p kind (danger, warning, ok, info or muted) with the text
      * @p text, which is only set as text. */
     badge(kind, text) {

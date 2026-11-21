@@ -1,10 +1,8 @@
 'use strict';
 'require view';
 'require poll';
-'require ui';
 'require marmot.api as api';
 'require marmot.alerts as alerts';
-'require marmot.chart as chart';
 'require marmot.elements as elements';
 'require marmot.format as format';
 
@@ -91,7 +89,7 @@ function switchHeading(info, unreachable, ports) {
 /* Returns the cell of the port @p port, with a mark for each of its alerts @p marks. The
  * summary comes from the network, so it is only set as text. */
 function portCell(port, marks) {
-    const cell = [ port.port ];
+    const cell = [ elements.portLink(port.switch, port.port, port.port) ];
 
     for (const alert of marks || [])
         cell.push(' ', E('span', { 'title': alert.summary }, [
@@ -120,7 +118,7 @@ async function loadPorts() {
 return view.extend({
     load() {
         return Promise.all([
-            loadPorts(),
+            L.resolveDefault(loadPorts(), {}),
             L.resolveDefault(api.callAlerts('open', 0, 100), {}),
             L.resolveDefault(api.callAlerts('all', 0, 100), {})
         ]);
@@ -172,7 +170,7 @@ return view.extend({
                     '%d / %d'.format(port.counters.rx_errors, port.counters.tx_errors),
                     devicesText(port.devices)
                 ].concat(switchId ? [ format.orDash(port.neighbor) ] : []),
-                onclick: () => this.showPort(port)
+                onclick: () => location.assign(elements.portUrl(port.switch, port.port))
             })), _('No ports'));
 
             const title = switchId ? _('Switch %s').format(switchId) : _('Router ports');
@@ -187,60 +185,6 @@ return view.extend({
             sections.push(E('em', {}, [ _('No ports yet') ]));
 
         this.content.replaceChildren(...sections);
-    },
-
-    /* Shows the link history and the traffic of @p port in a dialog. */
-    async showPort(port) {
-        const content = [];
-
-        await chart.load();
-
-        const history = (port.link || []).slice().reverse();
-
-        content.push(E('div', { 'class': 'cbi-section' }, [
-            E('h4', {}, [ _('Link changes') ]),
-            this.linkTable(history)
-        ]));
-
-        const periods = [ [ 3600, _('Traffic of the last hour') ],
-            [ 86400, _('Traffic of the last 24 hours') ] ];
-        // The router ports are series of the module links, the ones of a switch of snmp.
-        const module = port.switch ? 'snmp' : 'links';
-        const id = port.switch ? port.switch + '/' + port.port : port.port;
-        const series = await Promise.all(periods.flatMap(([ period ]) => [
-            api.getSeries(module, id + '/rx', period, 120),
-            api.getSeries(module, id + '/tx', period, 120)
-        ]));
-
-        periods.forEach(([ , title ], i) => {
-            const rx = series[2 * i];
-            const tx = series[2 * i + 1];
-
-            if (rx || tx)
-                content.push(E('div', { 'class': 'cbi-section' }, [
-                    E('h4', {}, [ title ]), chart.trafficChart(rx, tx).el
-                ]));
-        });
-
-        content.push(E('div', { 'class': 'right' }, [
-            E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, [ _('Close') ])
-        ]));
-
-        ui.showModal([ port.port ], content);
-    },
-
-    /* Returns a table of the link changes @p entries, newest first. */
-    linkTable(entries) {
-        const table = elements.makeTable([ _('Link'), _('Speed'), _('Duplex'), _('Since') ]);
-
-        elements.fillTable(table, entries.map(entry => [
-            entry.carrier ? _('up') : _('down'),
-            entry.speed_mbps ? _('%d Mbit/s').format(entry.speed_mbps) : '-',
-            format.orDash(entry.duplex),
-            format.formatTime(entry.since)
-        ]), _('None'));
-
-        return table;
     },
 
     handleSaveApply: null,

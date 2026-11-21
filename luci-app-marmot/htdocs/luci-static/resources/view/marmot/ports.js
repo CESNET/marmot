@@ -3,6 +3,7 @@
 'require poll';
 'require marmot.api as api';
 'require marmot.alerts as alerts';
+'require marmot.chart as chart';
 'require marmot.elements as elements';
 'require marmot.format as format';
 
@@ -100,6 +101,37 @@ function portCell(port, marks) {
     return E('span', {}, cell);
 }
 
+/* Returns the periods in which the up log @p log (oldest first) of an interface says that it was
+ * down, newest first, as { start, seconds }. The last period has no seconds if it is not over. */
+function outagesOf(log) {
+    const outages = [];
+
+    log.forEach((entry, i) => {
+        if (entry.up)
+            return;
+
+        const next = log[i + 1];
+
+        outages.push({ start: entry.since, seconds: next ? next.since - entry.since : null });
+    });
+
+    return outages.reverse();
+}
+
+/* Returns the duration of the outage @p outage as text. An outage that is not over lasts until
+ * now while the interface is down now (@p upNow is false). While the state is unknown it lasts
+ * until the last report @p lastSeen, after which nothing is known. */
+function outageDuration(outage, upNow, lastSeen, now) {
+    if (outage.seconds !== null)
+        return format.formatDuration(outage.seconds);
+
+    if (upNow === false)
+        return '%s (%s)'.format(format.formatDuration(now - outage.start), _('still down'));
+
+    return '%s (%s)'.format(format.formatDuration((lastSeen || outage.start) - outage.start),
+        _('last seen down'));
+}
+
 /* Returns the reply of the first page of the ports, with the ports of all the pages. The
  * switches and the interfaces are those of the first page. */
 async function loadPorts() {
@@ -117,24 +149,59 @@ async function loadPorts() {
 
 return view.extend({
     load() {
-        return Promise.all([
+        return chart.load().then(() => Promise.all([
             L.resolveDefault(loadPorts(), {}),
             L.resolveDefault(api.callAlerts('open', 0, 100), {}),
-            L.resolveDefault(api.callAlerts('all', 0, 100), {})
-        ]);
+            L.resolveDefault(api.callAlerts('all', 0, 100), {}),
+            L.resolveDefault(api.callStatus(), {})
+        ]));
     },
 
     render(data) {
         this.content = E('div', {});
+        this.wan_timeline = chart.timeline();
+        this.outage_table = elements.makeTable([ _('Down since'), _('Duration') ]);
+        this.wan = E('div', { 'class': 'cbi-section' }, [
+            E('h3', {}, [ _('WAN interface history') ]),
+            this.wan_timeline.el,
+            this.outage_table,
+            E('p', {}, [ _('This is the up/down log of the interface. The "WAN down" alert also checks the carrier of the WAN port and keeps an outage open across short recoveries, so the two can differ.') ])
+        ]);
         this.update(data);
 
         poll.add(() => this.load().then(next => this.update(next)), 10);
 
-        return E('div', {}, [ E('h2', {}, [ _('Ports') ]), this.content ]);
+        return E('div', {}, [ E('h2', {}, [ _('Ports') ]), this.wan, this.content ]);
+    },
+
+    /* Shows the history of the WAN interface of the interfaces @p interfaces, which is the network
+     * of the status @p status, or hides it if there is none. */
+    updateWan(interfaces, status) {
+        const wan_name = ((status.config || {}).wan_interface) || 'wan';
+        const wan = interfaces.find(item => item.network === wan_name);
+
+        this.wan.hidden = !wan;
+        if (!wan)
+            return;
+
+        const now = Date.now() / 1000;
+        const log = wan.up || [];
+        const first = Math.min(now - 60, ...log.map(entry => entry.since));
+
+        this.wan_timeline.setData([ { label: _('WAN'), intervals: chart.intervals(log,
+            entry => entry.up ? 'ok' : 'danger', entry => entry.up ? _('up') : _('down'),
+            wan.up_now !== undefined, wan.last_seen || 0, now) } ], first, now);
+
+        elements.fillTable(this.outage_table, outagesOf(log).slice(0, 10).map(outage => [
+            format.formatTime(outage.start),
+            outageDuration(outage, wan.up_now, wan.last_seen, now)
+        ]), _('No outages'));
     },
 
     /* Shows the ports, by switch, with the alerts that mark them. */
-    update([ reply, open, recent ]) {
+    update([ reply, open, recent, status ]) {
+        this.updateWan(reply.interfaces || [], status);
+
         const marks = portAlerts(open.alerts || [], recent.alerts || []);
         const unreachable = unreachableSwitches(open.alerts || []);
         const switches = Object.create(null);

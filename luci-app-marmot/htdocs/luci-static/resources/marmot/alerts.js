@@ -162,6 +162,15 @@ return baseclass.extend({
         return format.ownValue(SEVERITY_KINDS, severity) || 'muted';
     },
 
+    /* Returns the cell of the subject @p subject of an alert: a link to the page of the device
+     * for a device, else the text. */
+    subjectCell(subject) {
+        if (subject && subject.kind === 'mac')
+            return elements.deviceLink(subject.mac, subject.mac);
+
+        return this.subjectText(subject);
+    },
+
     /* Returns the label of the severity of @p alert, with the highest one it reached if that is
      * above the current one. */
     severityLabel(alert) {
@@ -187,7 +196,7 @@ return baseclass.extend({
         return {
             severity: [ _('Severity'), alert => this.severityLabel(alert) ],
             type: [ _('Type'), alert => this.typeLabel(alert.alert_type) ],
-            subject: [ _('Subject'), alert => this.subjectText(alert.subject) ],
+            subject: [ _('Subject'), alert => this.subjectCell(alert.subject) ],
             summary: [ _('Summary'), alert => format.orDash(alert.summary) ],
             details: [ _('Details'), alert => detailsOf(alert) ],
             first: [ _('First'), alert => format.formatTime(alert.first) ],

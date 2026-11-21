@@ -21,6 +21,20 @@ return baseclass.extend({
         ui.addNotification(null, E('p', {}, [ text ]), type);
     },
 
+    /* Returns the address of the page of the device @p mac. */
+    deviceUrl(mac) {
+        return L.url('admin/services/marmot/device') + '?mac=' + encodeURIComponent(mac);
+    },
+
+    /* Returns the link to the page of the device @p mac with the text @p text. A click on it does
+     * not reach a row that is a link too, so that the link can be opened in a new tab. */
+    deviceLink(mac, text) {
+        return E('a', {
+            'href': this.deviceUrl(mac),
+            'click': ev => ev.stopPropagation()
+        }, [ text ]);
+    },
+
     /* Returns the badge of the kind @p kind (danger, warning, ok, info or muted) with the text
      * @p text, which is only set as text. */
     badge(kind, text) {

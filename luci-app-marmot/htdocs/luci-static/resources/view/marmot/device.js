@@ -1,0 +1,407 @@
+'use strict';
+'require view';
+'require poll';
+'require ui';
+'require uci';
+'require marmot.api as api';
+'require marmot.alerts as alerts';
+'require marmot.chart as chart';
+'require marmot.elements as elements';
+'require marmot.format as format';
+'require marmot.flows as flows';
+'require marmot.vendors as vendors';
+
+/* Returns the source @p source of a name as text. */
+function sourceText(source) {
+    return source === 'mdns' ? _('mDNS') : source;
+}
+
+/* Returns the rows of the history of a value as "value, first seen, last seen". */
+function historyTable(items, valueOf) {
+    return elements.listTable([ _('Value'), _('First seen'), _('Last seen') ], items, item => [
+        valueOf(item), format.formatTime(item.first), format.formatTime(item.last)
+    ]);
+}
+
+/* Returns the change log @p log, which the daemon lists oldest first, newest first. */
+function newestFirst(log) {
+    return (log || []).slice().reverse();
+}
+
+/* Returns a table of the alerts of the device @p mac, which are its open alerts among @p open
+ * and the others among the newest alerts @p recent. */
+function alertTable(open, recent, mac) {
+    const mine = open.concat(recent.filter(alert => !alert.open)).filter(alert =>
+        alert.subject && alert.subject.kind === 'mac' && alert.subject.mac === mac);
+
+    const columns = [ 'type', 'summary', 'since', 'duration', 'state' ];
+    const table = alerts.alertTable(columns);
+
+    alerts.fillAlerts(table, columns, mine, _('None'));
+
+    return table;
+}
+
+/* Returns the global threshold @p field of the module load_rules as text, "off" if it is not set,
+ * and "global" if the configuration cannot be read. */
+function globalThreshold(field) {
+    const value = uci.get('marmot', 'load_rules', 'device_' + field);
+
+    if (uci.sections('marmot').length === 0)
+        return _('global');
+
+    return value || _('off');
+}
+
+/* Returns the inputs of the thresholds of the device with the annotation @p annotation, which
+ * are disabled if @p readonly. */
+function trafficInputs(annotation, readonly) {
+    return api.TRAFFIC_FIELDS.map(([ field ]) => E('input', {
+        'class': 'cbi-input-text marmot-number',
+        'type': 'number',
+        'min': '1',
+        'max': '100000',
+        'value': annotation[field] || '',
+        'placeholder': globalThreshold(field),
+        'disabled': readonly ? true : null
+    }));
+}
+
+/* Returns a section of the detail with the title @p title. */
+function section(title, content) {
+    return E('div', { 'class': 'cbi-section' }, [ E('h4', {}, [ title ]), content ]);
+}
+
+return view.extend({
+    /* Reads the device of the address in the page address, its alerts and the status. The last
+     * item is why there is no device: missing if the daemon answers, else unavailable. */
+    async load() {
+        this.mac = (new URLSearchParams(location.search).get('mac') || '').toLowerCase();
+
+        await Promise.all([ chart.load(), L.resolveDefault(uci.load('marmot'), null) ]);
+
+        if (this.vendors === undefined)
+            this.vendors = await vendors.load();
+
+        try {
+            return await Promise.all([
+                api.callDevice(this.mac),
+                L.resolveDefault(api.callAlerts('open', 0, 100), {}),
+                L.resolveDefault(api.callAlerts('all', 0, 100), {}),
+                L.resolveDefault(api.callStatus(), {})
+            ]);
+        } catch {
+            const status = await L.resolveDefault(api.callStatus(), {});
+
+            return [ null, {}, {}, status, status.version ? 'missing' : 'unavailable' ];
+        }
+    },
+
+    render(data) {
+        this.readonly = !L.hasViewPermission();
+        this.title = E('h2');
+        this.notice = E('div');
+        this.body = E('div');
+
+        this.update(data);
+
+        poll.add(() => this.load().then(next => this.update(next)), 10);
+        // The series change once a minute.
+        poll.add(() => this.updateTraffic(), 60);
+
+        return E('div', {}, [
+            E('p', {}, [ E('a', { 'href': L.url('admin/services/marmot/devices') },
+                [ '← ' + _('Devices') ]) ]),
+            this.title,
+            this.notice,
+            this.body
+        ]);
+    },
+
+    /* Shows the device @p device with its alerts @p open and @p recent, and the status @p status,
+     * or why there is none. The inputs and the chart are made once, with the first device. */
+    update([ device, open, recent, status, problem ]) {
+        this.notice.replaceChildren(problem === 'unavailable'
+            ? E('div', { 'class': 'alert-message warning' }, [ _('Marmot is unavailable.') ])
+            : '');
+
+        if (problem === 'missing') {
+            this.built = false;
+            this.title.textContent = '';
+            this.body.replaceChildren(E('p', {}, [ _('No such device') ]));
+            return;
+        }
+
+        // The next poll tries again, and what is shown stays.
+        if (problem)
+            return;
+
+        if (!this.built)
+            this.build(device);
+
+        this.title.textContent = device.name || this.mac;
+        this.details.replaceChildren(...this.detailSections(device, open, recent, status));
+    },
+
+    /* Makes the parts that update() does not draw again: the inputs, which keep what the user
+     * typed, and the chart of the traffic. */
+    build(device) {
+        const annotation = device.annotation || {};
+
+        this.name = E('input', {
+            'class': 'cbi-input-text',
+            'type': 'text',
+            'maxlength': '64',
+            'value': annotation.name || '',
+            'disabled': this.readonly ? true : null
+        });
+        this.description = E('input', {
+            'class': 'cbi-input-text',
+            'type': 'text',
+            'maxlength': '128',
+            'value': annotation.description || '',
+            'disabled': this.readonly ? true : null
+        });
+        this.important = E('input', {
+            'type': 'checkbox',
+            'checked': annotation.important ? true : null,
+            'disabled': this.readonly ? true : null
+        });
+        this.traffic_inputs = trafficInputs(annotation, this.readonly);
+        this.traffic = chart.trafficChart(null, null);
+        this.traffic_section = section(_('Traffic of the last 24 hours'), this.traffic.el);
+        this.traffic_section.hidden = true;
+        this.details = E('div');
+
+        this.body.replaceChildren(
+            this.details,
+            this.traffic_section,
+            E('hr'),
+            this.settings());
+        this.built = true;
+
+        this.updateTraffic();
+    },
+
+    /* Shows the traffic series of the last 24 hours in the chart. */
+    updateTraffic() {
+        if (!this.built)
+            return Promise.resolve();
+
+        return Promise.all([
+            api.getSeries('traffic', this.mac + '/rx', 86400, 360),
+            api.getSeries('traffic', this.mac + '/tx', 86400, 360)
+        ]).then(([ rx, tx ]) => {
+            this.traffic_section.hidden = !(rx || tx);
+            this.traffic.update(rx, tx);
+        });
+    },
+
+    /* Returns the sections of the details of the device @p device, with its alerts @p open and
+     * @p recent and the status @p status. */
+    detailSections(device, open, recent, status) {
+        const mac = this.mac;
+        const randomized = (parseInt(mac.substring(0, 2), 16) & 2) !== 0;
+        const vendor = vendors.vendorOf(this.vendors, mac, randomized);
+        const hasFlows = (status.modules || []).some(module => module.name === 'flows');
+        const rows = [
+            [ _('Name'), format.orDash(device.name) ],
+            [ _('MAC address'), vendor ? '%s (%s)'.format(mac, vendor) : mac ],
+            [ _('State'), elements.presenceBadge(device.now_online) ],
+            [ _('First seen'), format.formatTime(device.first_seen) ],
+            [ _('Last seen'), format.formatTime(device.last_seen) ],
+            [ _('Client ID'), format.orDash(device.client_id) ]
+        ];
+
+        if (device.lease)
+            rows.push([ _('Lease'), _('%s until %s').format(device.lease.ip,
+                format.formatTime(device.lease.expires)) ]);
+        if (device.wifi)
+            rows.push([ _('Wi-Fi'), _('%s, %d dBm, %d Mbit/s').format(
+                format.orDash(device.wifi.ssid), device.wifi.signal_dbm,
+                Math.round(device.wifi.rate_kbps / 1000)) ]);
+
+        if (hasFlows) {
+            if (device.os)
+                rows.push([ _('Operating system'), flows.osCell(device.os) ]);
+            for (const model of device.models || [])
+                rows.push([ _('Model'), flows.modelText(model) ]);
+        }
+
+        const identity = E('table', { 'class': 'table' }, rows.map(([ title, value ]) =>
+            E('tr', { 'class': 'tr' }, [
+                E('td', { 'class': 'td left', 'width': '33%' }, [ title ]),
+                E('td', { 'class': 'td left' }, [ value ])
+            ])));
+
+        const content = [
+            identity,
+            section(_('Names'), elements.listTable([ _('Name'), _('Source') ], device.names || [],
+                item => [ item.text, sourceText(item.source) ])),
+            section(_('Addresses'), historyTable(device.addrs || [],
+                item => item.owner ? _('%s (owner)').format(item.ip) : item.ip)),
+            section(_('Leases'), historyTable(device.leases || [], item => item.ip)),
+            section(_('Presence'), elements.listTable([ _('State'), _('Since') ],
+                newestFirst(device.online),
+                item => [ elements.presenceBadge(item.online), format.formatTime(item.since) ])),
+            section(_('Ports'), elements.listTable([ _('Port'), _('Since') ],
+                newestFirst(device.attached),
+                item => [ item.switch ? '%s / %s'.format(item.switch, item.port) : item.port,
+                    format.formatTime(item.since) ]))
+        ];
+
+        if (hasFlows) {
+            content.push(section(_('Services'), elements.listTable(
+                [ _('Port'), _('Banner'), _('First seen'), _('Last seen') ], device.services || [],
+                item => [ String(item.port), format.orDash(item.banner),
+                    format.formatTime(item.first), format.formatTime(item.last) ])));
+            content.push(section(_('Flow statistics'), flows.flowStatsContent(
+                ((device.modules || {}).flows || {}).stats, () => this.showFlowHours())));
+        }
+
+        content.push(section(_('Recent alerts'),
+            alertTable(open.alerts || [], recent.alerts || [], mac)));
+
+        return content;
+    },
+
+    /* Returns the settings: the notes, the thresholds of the traffic alerts and the buttons. */
+    settings() {
+        const mac = this.mac;
+
+        return E('div', {}, [
+            section(_('Notes'), E('div', {}, [
+                E('div', {}, [ E('label', {}, [ _('Name') ]), ' ', this.name ]),
+                E('div', {}, [ E('label', {}, [ _('Description') ]), ' ', this.description ]),
+                E('div', {}, [ this.important, ' ', E('label', {}, [ _('Important') ]) ])
+            ])),
+            section(_('Traffic alerts'), E('div', {}, [
+                E('p', {}, [ _('Rates in Mbit/s from which this device alerts, instead of the global ones. Leave a field empty to use the global value, shown in it. The rate is all the routed traffic of the device. To silence the device, ignore its alerts.') ]),
+                E('table', { 'class': 'table' }, api.TRAFFIC_FIELDS.map(([ , title ], index) =>
+                    E('tr', { 'class': 'tr' }, [
+                        E('td', { 'class': 'td left', 'width': '33%' }, [ title ]),
+                        E('td', { 'class': 'td left' }, [ this.traffic_inputs[index] ])
+                    ])))
+            ])),
+            E('div', { 'class': 'right' }, [
+                E('button', {
+                    'class': 'cbi-button',
+                    'disabled': this.readonly ? true : null,
+                    'click': () => this.confirmIgnore(mac)
+                }, [ _('Ignore alerts') ]),
+                ' ',
+                E('button', {
+                    'class': 'cbi-button cbi-button-negative',
+                    'disabled': this.readonly ? true : null,
+                    'click': () => this.confirmForget(mac)
+                }, [ _('Forget') ]),
+                ' ',
+                E('button', {
+                    'class': 'cbi-button cbi-button-positive',
+                    'disabled': this.readonly ? true : null,
+                    'click': ui.createHandlerFn(this, 'saveDevice')
+                }, [ _('Save') ])
+            ])
+        ]);
+    },
+
+    /* Shows the details of the flows of the device of the last 24 hours in a dialog. */
+    async showFlowHours() {
+        let reply;
+
+        try {
+            reply = await api.callModuleDevice('flows', this.mac);
+        } catch (e) {
+            elements.notify(_('The flow details could not be read: %s').format(e.message || e),
+                'danger');
+            return;
+        }
+
+        const buttons = E('div', { 'class': 'right' }, [
+            E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, [ _('Close') ])
+        ]);
+
+        ui.showModal(_('Flows of %s').format(this.title.textContent),
+            flows.hoursContent(reply.hours || [], reply.current, buttons));
+    },
+
+    /* Saves the name, the important flag, the description and the thresholds of the traffic
+     * alerts of the device. An empty threshold is sent as 0, which clears it. */
+    saveDevice() {
+        const traffic = this.traffic_inputs;
+        const limits = traffic.map(input => input.value === '' ? 0 : Number(input.value));
+
+        /* An empty field clears the threshold, a typed one must be from 1 to 100000. */
+        if (traffic.some((input, i) => input.value !== '' &&
+            (!Number.isInteger(limits[i]) || limits[i] < 1 || limits[i] > 100000)))
+            return Promise.resolve(elements.notify(
+                _('A traffic threshold must be a whole number from 1 to 100000.'), 'danger'));
+
+        return api.callDeviceSet(this.mac, this.name.value, this.important.checked,
+            this.description.value, ...limits).then(() => {
+            elements.notify(_('The device was saved.'), 'info');
+            return this.load().then(data => this.update(data));
+        }).catch(e => elements.notify(
+            _('The device could not be changed: %s').format(e.message || e), 'danger'));
+    },
+
+    /* Asks before all alerts of the device @p mac are ignored. */
+    confirmIgnore(mac) {
+        ui.showModal(_('Ignore alerts'), [
+            E('p', {}, [ _('Ignore all alerts of %s? The rule can be deleted in the alerts view.')
+                .format(mac) ]),
+            E('div', { 'class': 'right' }, [
+                E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, [ _('Cancel') ]),
+                ' ',
+                E('button', {
+                    'class': 'cbi-button cbi-button-positive',
+                    'click': ui.createHandlerFn(this, 'handleIgnore', mac)
+                }, [ _('Ignore') ])
+            ])
+        ]);
+    },
+
+    /* Ignores all alerts of the device @p mac. */
+    handleIgnore(mac) {
+        return api.callIgnoreAdd(undefined, { kind: 'mac', mac }).then(() => {
+            ui.hideModal();
+            elements.notify(
+                _('The alerts of %s are ignored.').format(mac), 'info');
+        }).catch(e => {
+            ui.hideModal();
+            elements.notify(_('The ignore rule could not be added: %s').format(e.message || e),
+                'danger');
+        });
+    },
+
+    /* Asks before the device @p mac is forgotten. */
+    confirmForget(mac) {
+        ui.showModal(_('Forget device'), [
+            E('p', {}, [ _('Remove %s with its name and notes? It is added again when it is seen.')
+                .format(mac) ]),
+            E('div', { 'class': 'right' }, [
+                E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, [ _('Cancel') ]),
+                ' ',
+                E('button', {
+                    'class': 'cbi-button cbi-button-negative',
+                    'click': ui.createHandlerFn(this, 'handleForget', mac)
+                }, [ _('Forget') ])
+            ])
+        ]);
+    },
+
+    /* Forgets the device @p mac and goes to the list of devices. */
+    handleForget(mac) {
+        return api.callForgetDevice(mac).then(() => {
+            location.assign(L.url('admin/services/marmot/devices'));
+        }).catch(e => {
+            ui.hideModal();
+            elements.notify(_('The device could not be forgotten: %s').format(e.message || e),
+                'danger');
+        });
+    },
+
+    handleSaveApply: null,
+    handleSave: null,
+    handleReset: null
+});

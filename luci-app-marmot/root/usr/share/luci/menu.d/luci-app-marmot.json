@@ -58,6 +58,17 @@
       ]
     }
   },
+  "admin/services/marmot/device": {
+    "action": {
+      "type": "view",
+      "path": "marmot/device"
+    },
+    "depends": {
+      "acl": [
+        "luci-app-marmot"
+      ]
+    }
+  },
   "admin/services/marmot/ports": {
     "title": "Ports",
     "order": 4,

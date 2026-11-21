@@ -1,37 +1,12 @@
 'use strict';
 'require view';
 'require poll';
-'require ui';
-'require uci';
 'require marmot.api as api';
-'require marmot.alerts as alerts';
-'require marmot.chart as chart';
 'require marmot.elements as elements';
 'require marmot.format as format';
-'require marmot.flows as flows';
+'require marmot.vendors as vendors';
 
 const PAGE_SIZE = 100;
-
-/* Reads the table of vendors, which is null if it cannot be read. */
-function loadVendors() {
-    return fetch(L.resource('marmot/oui.json')).then(reply => reply.json()).catch(() => null);
-}
-
-/* Returns the name of the vendor of @p mac, or '' if it is not known. A randomized (locally
- * administered) address has none. */
-function vendorOf(vendors, mac, randomized) {
-    if (!vendors || randomized)
-        return '';
-
-    const index = vendors.p[mac.substring(0, 8).replace(/:/g, '').toLowerCase()];
-
-    return index === undefined ? '' : vendors.v[index];
-}
-
-/* Returns the source @p source of a name as text. */
-function sourceText(source) {
-    return source === 'mdns' ? _('mDNS') : source;
-}
 
 /* Returns the text of the port or Wi-Fi network of a device in the list. The port of a switch
  * comes with the switch. */
@@ -47,8 +22,8 @@ function portText(device) {
 }
 
 /* Returns the cells of a device of the list. */
-function deviceCells(device, vendors) {
-    const vendor = vendorOf(vendors, device.mac, device.randomized);
+function deviceCells(device, shown) {
+    const vendor = vendors.vendorOf(shown, device.mac, device.randomized);
     const tags = [];
 
     if (device.important)
@@ -59,7 +34,7 @@ function deviceCells(device, vendors) {
         tags.push(elements.badge('info', _('new')));
 
     return [
-        format.orDash(device.name),
+        elements.deviceLink(device.mac, format.orDash(device.name)),
         (device.addresses || []).join(', ') || '-',
         vendor ? '%s (%s)'.format(device.mac, vendor) : device.mac,
         portText(device),
@@ -68,102 +43,17 @@ function deviceCells(device, vendors) {
     ];
 }
 
-/* Returns the rows of the history of a value as "value, first seen, last seen". */
-function historyTable(items, valueOf) {
-    return elements.listTable([ _('Value'), _('First seen'), _('Last seen') ], items, item => [
-        valueOf(item), format.formatTime(item.first), format.formatTime(item.last)
-    ]);
-}
-
-/* Returns the change log @p log, which the daemon lists oldest first, newest first. */
-function newestFirst(log) {
-    return (log || []).slice().reverse();
-}
-
-/* Returns a table of the alerts of the device @p mac, which are its open alerts among @p open
- * and the others among the newest alerts @p recent. */
-function alertTable(open, recent, mac) {
-    const mine = open.concat(recent.filter(alert => !alert.open)).filter(alert =>
-        alert.subject && alert.subject.kind === 'mac' && alert.subject.mac === mac);
-
-    const columns = [ 'type', 'summary', 'since', 'duration', 'state' ];
-    const table = alerts.alertTable(columns);
-
-    alerts.fillAlerts(table, columns, mine, _('None'));
-
-    return table;
-}
-
-/* Returns the global threshold @p field of the module load_rules as text, "off" if it is not set,
- * and "global" if the configuration cannot be read. */
-function globalThreshold(field) {
-    const value = uci.get('marmot', 'load_rules', 'device_' + field);
-
-    if (uci.sections('marmot').length === 0)
-        return _('global');
-
-    return value || _('off');
-}
-
-/* Returns the inputs of the thresholds of the device with the annotation @p annotation, which
- * are disabled if @p readonly. */
-function trafficInputs(annotation, readonly) {
-    return api.TRAFFIC_FIELDS.map(([ field ]) => E('input', {
-        'class': 'cbi-input-text marmot-number',
-        'type': 'number',
-        'min': '1',
-        'max': '100000',
-        'value': annotation[field] || '',
-        'placeholder': globalThreshold(field),
-        'disabled': readonly ? true : null
-    }));
-}
-
-/* Returns a section of the detail with the title @p title. */
-function section(title, content) {
-    return E('div', { 'class': 'cbi-section' }, [ E('h4', {}, [ title ]), content ]);
-}
-
-/* Tells whether a dialog is open, the class that ui.showModal() sets and ui.hideModal() removes. */
-function dialogOpen() {
-    return document.body.classList.contains('modal-overlay-active');
-}
-
 return view.extend({
     offset: 0,
-
-    /* The generation of the dialogs: asking for a dialog and showing one each start a new one,
-     * so that a late reply can tell that it is outdated. */
-    dialogs: 0,
-
-    /* Starts loading a dialog and returns a function that tells whether its reply still counts:
-     * no dialog was asked for or shown since, and the dialog it was asked from, if any, is still
-     * open. Without that, a reply that comes after the dialog was closed would open it again, or
-     * replace another dialog, such as a confirmation. */
-    startDialog() {
-        const ticket = ++this.dialogs;
-        const fromDialog = dialogOpen();
-
-        return () => ticket === this.dialogs && (!fromDialog || dialogOpen());
-    },
-
-    /* Shows the dialog @p content with the title @p title. Every dialog of the view goes through
-     * here, so that it makes the replies that are still on their way outdated. */
-    showDialog(title, content) {
-        ++this.dialogs;
-        ui.showModal(title, content);
-    },
 
     /* Reads the page of devices that starts at the offset. The table of vendors is read once. */
     load() {
         return Promise.all([ api.callDevices(this.offset, PAGE_SIZE),
-            this.vendors === undefined ? loadVendors() : this.vendors,
-            L.resolveDefault(uci.load('marmot'), null) ]);
+            this.vendors === undefined ? vendors.load() : this.vendors ]);
     },
 
     render(data) {
         this.vendors = data[1];
-        this.readonly = !L.hasViewPermission();
         this.table = elements.makeTable([ _('Name'), _('IP address'), _('MAC address'),
             _('Port or Wi-Fi'), _('State'), _('Tags') ]);
         this.pager = E('div', { 'class': 'cbi-page-actions' });
@@ -184,7 +74,7 @@ return view.extend({
 
         elements.fillTable(this.table, (list.devices || []).map(device => ({
             cells: deviceCells(device, this.vendors),
-            onclick: () => this.showDevice(device)
+            onclick: () => location.assign(elements.deviceUrl(device.mac))
         })), _('No devices yet'));
 
         elements.fillPager(this.pager, this.offset, this.total, PAGE_SIZE,
@@ -196,255 +86,6 @@ return view.extend({
         this.offset = offset;
 
         return this.load().then(data => this.update(data));
-    },
-
-    /* Shows the details of the device of the list row @p row in a dialog. */
-    async showDevice(row) {
-        const current = this.startDialog();
-        const mac = row.mac;
-        const device = await api.callDevice(mac);
-
-        await chart.load();
-
-        const annotation = device.annotation || {};
-        const vendor = vendorOf(this.vendors, mac, row.randomized);
-        const [ rx, tx, open, recent, status ] = await Promise.all([
-            api.getSeries('traffic', mac + '/rx', 86400, 360),
-            api.getSeries('traffic', mac + '/tx', 86400, 360),
-            L.resolveDefault(api.callAlerts('open', 0, 100), {}),
-            L.resolveDefault(api.callAlerts('all', 0, 100), {}),
-            L.resolveDefault(api.callStatus(), {})
-        ]);
-
-        const name = E('input', {
-            'class': 'cbi-input-text',
-            'type': 'text',
-            'maxlength': '64',
-            'value': annotation.name || '',
-            'disabled': this.readonly ? true : null
-        });
-        const description = E('input', {
-            'class': 'cbi-input-text',
-            'type': 'text',
-            'maxlength': '128',
-            'value': annotation.description || '',
-            'disabled': this.readonly ? true : null
-        });
-        const important = E('input', {
-            'type': 'checkbox',
-            'checked': annotation.important ? true : null,
-            'disabled': this.readonly ? true : null
-        });
-
-        const traffic = trafficInputs(annotation, this.readonly);
-
-        const hasFlows = (status.modules || []).some(module => module.name === 'flows');
-        const rows = [
-            [ _('Name'), format.orDash(device.name) ],
-            [ _('MAC address'), vendor ? '%s (%s)'.format(mac, vendor) : mac ],
-            [ _('State'), elements.presenceBadge(device.now_online) ],
-            [ _('First seen'), format.formatTime(device.first_seen) ],
-            [ _('Last seen'), format.formatTime(device.last_seen) ],
-            [ _('Client ID'), format.orDash(device.client_id) ]
-        ];
-
-        if (device.lease)
-            rows.push([ _('Lease'), _('%s until %s').format(device.lease.ip,
-                format.formatTime(device.lease.expires)) ]);
-        if (device.wifi)
-            rows.push([ _('Wi-Fi'), _('%s, %d dBm, %d Mbit/s').format(
-                format.orDash(device.wifi.ssid), device.wifi.signal_dbm,
-                Math.round(device.wifi.rate_kbps / 1000)) ]);
-
-        if (hasFlows) {
-            if (device.os)
-                rows.push([ _('Operating system'), flows.osCell(device.os) ]);
-            for (const model of device.models || [])
-                rows.push([ _('Model'), flows.modelText(model) ]);
-        }
-
-        const identity = E('table', { 'class': 'table' }, rows.map(([ title, value ]) =>
-            E('tr', { 'class': 'tr' }, [
-                E('td', { 'class': 'td left', 'width': '33%' }, [ title ]),
-                E('td', { 'class': 'td left' }, [ value ])
-            ])));
-
-        const content = [
-            identity,
-            section(_('Names'), elements.listTable([ _('Name'), _('Source') ], device.names || [],
-                item => [ item.text, sourceText(item.source) ])),
-            section(_('Addresses'), historyTable(device.addrs || [],
-                item => item.owner ? _('%s (owner)').format(item.ip) : item.ip)),
-            section(_('Leases'), historyTable(device.leases || [], item => item.ip)),
-            section(_('Presence'), elements.listTable([ _('State'), _('Since') ],
-                newestFirst(device.online),
-                item => [ elements.presenceBadge(item.online), format.formatTime(item.since) ])),
-            section(_('Ports'), elements.listTable([ _('Port'), _('Since') ],
-                newestFirst(device.attached),
-                item => [ item.switch ? '%s / %s'.format(item.switch, item.port) : item.port,
-                    format.formatTime(item.since) ]))
-        ];
-
-        if (hasFlows) {
-            content.push(section(_('Services'), elements.listTable(
-                [ _('Port'), _('Banner'), _('First seen'), _('Last seen') ], device.services || [],
-                item => [ String(item.port), format.orDash(item.banner),
-                    format.formatTime(item.first), format.formatTime(item.last) ])));
-            content.push(section(_('Flow statistics'), flows.flowStatsContent(
-                ((device.modules || {}).flows || {}).stats, () => this.showFlowHours(row))));
-        }
-
-        content.push(section(_('Recent alerts'),
-            alertTable(open.alerts || [], recent.alerts || [], mac)));
-
-        if (rx || tx)
-            content.push(section(_('Traffic of the last 24 hours'),
-                chart.trafficChart(rx, tx).el));
-
-        content.push(section(_('Notes'), E('div', {}, [
-            E('div', {}, [ E('label', {}, [ _('Name') ]), ' ', name ]),
-            E('div', {}, [ E('label', {}, [ _('Description') ]), ' ', description ]),
-            E('div', {}, [ important, ' ', E('label', {}, [ _('Important') ]) ])
-        ])));
-
-        content.push(section(_('Traffic alerts'), E('div', {}, [
-            E('p', {}, [ _('Rates in Mbit/s from which this device alerts, instead of the global ones. Leave a field empty to use the global value, shown in it. The rate is all the routed traffic of the device. To silence the device, ignore its alerts.') ]),
-            E('table', { 'class': 'table' }, api.TRAFFIC_FIELDS.map(([ , title ], index) =>
-                E('tr', { 'class': 'tr' }, [
-                    E('td', { 'class': 'td left', 'width': '33%' }, [ title ]),
-                    E('td', { 'class': 'td left' }, [ traffic[index] ])
-                ])))
-        ])));
-
-        content.push(E('div', { 'class': 'right' }, [
-            E('button', {
-                'class': 'cbi-button',
-                'disabled': this.readonly ? true : null,
-                'click': () => this.confirmIgnore(mac)
-            }, [ _('Ignore alerts') ]),
-            ' ',
-            E('button', {
-                'class': 'cbi-button cbi-button-negative',
-                'disabled': this.readonly ? true : null,
-                'click': () => this.confirmForget(mac)
-            }, [ _('Forget') ]),
-            ' ',
-            E('button', {
-                'class': 'cbi-button cbi-button-positive',
-                'disabled': this.readonly ? true : null,
-                'click': ui.createHandlerFn(this, 'saveDevice', mac, name, important,
-                    description, traffic)
-            }, [ _('Save') ]),
-            ' ',
-            E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, [ _('Close') ])
-        ]));
-
-        if (current())
-            this.showDialog([ device.name || mac ], content);
-    },
-
-    /* Replaces the dialog of the device of the list row @p row with the details of its flows of
-     * the last 24 hours. */
-    async showFlowHours(row) {
-        const current = this.startDialog();
-        let reply;
-
-        try {
-            reply = await api.callModuleDevice('flows', row.mac);
-        } catch (e) {
-            if (current())
-                elements.notify(_('The flow details could not be read: %s').format(e.message || e),
-                    'danger');
-            return;
-        }
-        if (!current())
-            return;
-
-        const buttons = E('div', { 'class': 'right' }, [
-            E('button', { 'class': 'cbi-button', 'click': () => this.showDevice(row) },
-                [ _('Back') ]),
-            ' ',
-            E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, [ _('Close') ])
-        ]);
-
-        this.showDialog([ _('Flows of %s').format(row.name || row.mac) ],
-            flows.hoursContent(reply.hours || [], reply.current, buttons));
-    },
-
-    /* Saves the name, the important flag, the description and the traffic thresholds @p traffic
-     * (inputs) of the device @p mac. An empty threshold is sent as 0, which clears it. */
-    saveDevice(mac, name, important, description, traffic) {
-        const limits = traffic.map(input => input.value === '' ? 0 : Number(input.value));
-
-        /* An empty field clears the threshold, a typed one must be from 1 to 100000. */
-        if (traffic.some((input, i) => input.value !== '' &&
-            (!Number.isInteger(limits[i]) || limits[i] < 1 || limits[i] > 100000)))
-            return Promise.resolve(elements.notify(
-                _('A traffic threshold must be a whole number from 1 to 100000.'), 'danger'));
-
-        return api.callDeviceSet(mac, name.value, important.checked, description.value,
-            ...limits).then(() => {
-            ui.hideModal();
-            return this.goTo(this.offset);
-        }).catch(e => elements.notify(
-            _('The device could not be changed: %s').format(e.message || e), 'danger'));
-    },
-
-    /* Asks before all alerts of the device @p mac are ignored. */
-    confirmIgnore(mac) {
-        this.showDialog([ _('Ignore alerts') ], [
-            E('p', {}, [ _('Ignore all alerts of %s? The rule can be deleted in the alerts view.')
-                .format(mac) ]),
-            E('div', { 'class': 'right' }, [
-                E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, [ _('Cancel') ]),
-                ' ',
-                E('button', {
-                    'class': 'cbi-button cbi-button-positive',
-                    'click': ui.createHandlerFn(this, 'handleIgnore', mac)
-                }, [ _('Ignore') ])
-            ])
-        ]);
-    },
-
-    /* Ignores all alerts of the device @p mac. */
-    handleIgnore(mac) {
-        return api.callIgnoreAdd(undefined, { kind: 'mac', mac }).then(() => {
-            ui.hideModal();
-            elements.notify(
-                _('The alerts of %s are ignored.').format(mac), 'info');
-        }).catch(e => {
-            ui.hideModal();
-            elements.notify(_('The ignore rule could not be added: %s').format(e.message || e),
-                'danger');
-        });
-    },
-
-    /* Asks before the device @p mac is forgotten. */
-    confirmForget(mac) {
-        this.showDialog([ _('Forget device') ], [
-            E('p', {}, [ _('Remove %s with its name and notes? It is added again when it is seen.')
-                .format(mac) ]),
-            E('div', { 'class': 'right' }, [
-                E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, [ _('Cancel') ]),
-                ' ',
-                E('button', {
-                    'class': 'cbi-button cbi-button-negative',
-                    'click': ui.createHandlerFn(this, 'handleForget', mac)
-                }, [ _('Forget') ])
-            ])
-        ]);
-    },
-
-    /* Forgets the device @p mac. */
-    handleForget(mac) {
-        return api.callForgetDevice(mac).then(() => {
-            ui.hideModal();
-            return this.goTo(this.offset);
-        }).catch(e => {
-            ui.hideModal();
-            elements.notify(_('The device could not be forgotten: %s').format(e.message || e),
-                'danger');
-        });
     },
 
     handleSaveApply: null,

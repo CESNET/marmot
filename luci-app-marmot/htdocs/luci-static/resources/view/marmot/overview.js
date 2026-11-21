@@ -79,8 +79,10 @@ return view.extend({
 
                 const top = Object.keys(sums).sort((a, b) => sums[b] - sums[a]).slice(0, 5);
 
-                return Promise.all(top.map(mac => api.callDevice(mac))).then(devices => {
+                return Promise.all(top.map(mac =>
+                    L.resolveDefault(api.callDevice(mac), {}))).then(devices => {
                     tiles.talkers = top.map((mac, i) => ({
+                        mac,
                         name: devices[i].name || mac,
                         rate: sums[mac]
                     }));
@@ -208,7 +210,9 @@ return view.extend({
             shown.push(this.tile(_('Top talkers'), [ tiles.talkers.length
                 ? E('table', { 'class': 'table' }, tiles.talkers.map(talker =>
                     E('tr', { 'class': 'tr' }, [
-                        E('td', { 'class': 'td' }, [ talker.name ]),
+                        E('td', { 'class': 'td' }, [
+                            elements.deviceLink(talker.mac, talker.name)
+                        ]),
                         E('td', { 'class': 'td right' }, [ format.formatRate(talker.rate) ])
                     ])))
                 : E('em', {}, [ _('No traffic yet') ]) ]));

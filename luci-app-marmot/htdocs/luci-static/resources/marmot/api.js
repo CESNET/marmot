@@ -30,7 +30,8 @@ const callDevice = rpc.declare({
     object: 'marmot',
     method: 'device',
     params: [ 'mac' ],
-    expect: { '': {} }
+    expect: { '': {} },
+    reject: true
 });
 
 const callPorts = rpc.declare({

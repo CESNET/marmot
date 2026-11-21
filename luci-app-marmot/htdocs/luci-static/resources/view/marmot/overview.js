@@ -115,19 +115,14 @@ return view.extend({
     },
 
     /* Reads what the daemon reports. Without the daemon the lists are empty. */
-    loadLists() {
+    load() {
         return api.callStatus().then(status => status.version
             ? Promise.all([ status, api.callAlerts('open', 0, PROBLEMS_SHOWN),
                 api.callAlerts('resolved', 0, RECENT_SHOWN), api.callPorts(0, 1) ])
             : [ status, {}, {}, {} ]);
     },
 
-    load() {
-        return this.loadLists().then(([ status, open, recent, ports ]) =>
-            this.loadTiles(status).then(tiles => [ status, open, recent, ports, tiles ]));
-    },
-
-    render([ status, open, recent, ports, tiles ]) {
+    render(data) {
         this.readonly = !L.hasViewPermission();
         this.notices = E('div');
         this.mute = E('div');
@@ -157,23 +152,20 @@ return view.extend({
                 this.module_table ])
         ]);
 
-        this.update(status, open, recent, ports);
-        this.updateTiles(tiles);
+        this.update(data);
 
-        poll.add(() => this.refresh(), 10);
+        poll.add(() => this.load().then(next => this.update(next)), 10);
         // The series change once a minute.
-        poll.add(() => this.loadTiles(this.status).then(t => this.updateTiles(t)), 60);
+        const refreshTiles = () => this.loadTiles(this.status).then(t => this.updateTiles(t));
+
+        refreshTiles();
+        poll.add(refreshTiles, 60);
 
         return root;
     },
 
-    /* Reads and shows what the daemon reports. */
-    refresh() {
-        return this.loadLists().then(([ s, o, r, p ]) => this.update(s, o, r, p));
-    },
-
     /* Shows what the daemon reports, in the parts that change. */
-    update(status, open, recent, ports) {
+    update([ status, open, recent, ports ]) {
         const problems = open.alerts || [];
 
         this.status = status;
@@ -202,7 +194,7 @@ return view.extend({
         alerts.fillAlerts(this.problem_table, PROBLEM_COLUMNS,
             problems.slice(0, PROBLEMS_SHOWN), _('No current problems'), {
                 actions: alert => alerts.disregardButton(alert, this.readonly,
-                    () => this.refresh()),
+                    () => this.load().then(data => this.update(data))),
                 onclick: () => location.assign(L.url('admin/services/marmot/alerts') +
                     '?state=open')
             });
@@ -332,8 +324,8 @@ return view.extend({
      * the mute if @p mute is false. */
     handleMute(mute, minutes) {
         return api.callNotificationsMute(mute, minutes)
-            .then(() => this.loadLists())
-            .then(([ s, o, r, p ]) => this.update(s, o, r, p))
+            .then(() => this.load())
+            .then(data => this.update(data))
             .catch(e => elements.notify(_('The mute could not be changed: %s')
                 .format(e.message || e), 'danger'));
     },

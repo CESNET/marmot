@@ -2,6 +2,7 @@
 'require baseclass';
 'require form';
 'require marmot.config.options as options';
+'require marmot.elements as elements';
 'require marmot.format as format';
 
 /* The title and the text of each module that marmotd reports, by its name. */
@@ -90,26 +91,16 @@ const MODULES = {
     }
 };
 
-/* Returns how the module @p name is doing, as text. */
-function moduleText(modules, name) {
-    const module = modules[name];
-
-    if (!module)
-        return _('Not known to marmotd');
-
-    return module.enabled ? (module.message ? '%s: %s'.format(module.state, module.message)
-        : module.state) : _('disabled');
-}
-
 return baseclass.extend({
-    /* Adds the switch of every module that marmotd reports to the Modules tab of @p s. */
-    add(s, status, modules) {
+    /* Adds the switch of every module that marmotd reports to the Modules tab of @p s. The state
+     * of a module is filled in by update(). */
+    add(s, status) {
         // Every module that marmotd reports has its switch.
         for (const module of status.modules || []) {
             const name = module.name;
 
             const known = format.ownValue(MODULES, name);
-            const state = '%h'.format(moduleText(modules, name));
+            const state = '<span class="marmot-module-state" data-module="%h"></span>'.format(name);
 
             const o = s.taboption('modules', form.Flag, '_mod_' + name,
                 known ? known.title : '%h'.format(name),
@@ -117,6 +108,26 @@ return baseclass.extend({
             o.ucioption = 'enabled';
             o.default = o.enabled;
             options.inModule(o, name);
+        }
+    },
+
+    /* Shows how every module is doing, in the elements of the states inside @p root, as the
+     * badge of its state and its message. The message comes from the daemon, so it is only set as
+     * text. */
+    update(status, root) {
+        const modules = {};
+
+        for (const module of status.modules || [])
+            modules[module.name] = module;
+
+        for (const el of root.querySelectorAll('.marmot-module-state')) {
+            const module = format.ownValue(modules, el.getAttribute('data-module'));
+
+            if (!module)
+                el.textContent = _('Not known to marmotd');
+            else
+                el.replaceChildren(elements.moduleBadge(module),
+                    module.message ? ' ' + module.message : '');
         }
     }
 });

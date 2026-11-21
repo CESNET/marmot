@@ -17,13 +17,18 @@ return view.extend({
     offset: 0,
 
     load() {
-        /* A link can ask for a filter, such as ?state=open. */
-        const wanted = new URLSearchParams(location.search).get('state');
+        if (!this.table) {
+            /* A link can ask for a filter, such as ?state=open. */
+            const wanted = new URLSearchParams(location.search).get('state');
 
-        if ([ 'open', 'resolved', 'all' ].includes(wanted))
-            this.state = wanted;
+            if ([ 'open', 'resolved', 'all' ].includes(wanted))
+                this.state = wanted;
+        }
 
-        return this.read(this.state, 0);
+        return Promise.all([
+            api.callAlerts(this.state, this.offset, PAGE_SIZE),
+            L.resolveDefault(api.callIgnoreList(), [])
+        ]);
     },
 
     render(data) {
@@ -44,7 +49,7 @@ return view.extend({
         filter.value = this.state;
         this.update(data);
 
-        poll.add(() => this.goTo(this.state, this.offset), 10);
+        poll.add(() => this.load().then(data => this.update(data)), 10);
 
         return E('div', {}, [
             E('h2', {}, [ _('Alerts') ]),
@@ -60,20 +65,10 @@ return view.extend({
         ]);
     },
 
-    /* Reads the page of alerts of the state @p state that starts at @p offset, and the ignore
-     * rules. */
-    read(state, offset) {
-        return Promise.all([
-            api.callAlerts(state, offset, PAGE_SIZE),
-            L.resolveDefault(api.callIgnoreList(), [])
-        ]);
-    },
-
     /* Shows the page @p list of alerts, the ignore rules @p rules and the buttons to move
      * between the pages. */
     update([ list, rules ]) {
         this.total = list.total || 0;
-        this.offset = list.offset || 0;
 
         alerts.fillAlerts(this.table, COLUMNS, list.alerts || [], _('No alerts'), {
             actions: alert => E('span', {}, [
@@ -105,8 +100,9 @@ return view.extend({
     /* Shows the page of the state @p state that starts at @p offset. */
     goTo(state, offset) {
         this.state = state;
+        this.offset = offset;
 
-        return this.read(state, offset).then(data => this.update(data));
+        return this.load().then(data => this.update(data));
     },
 
     /* Asks what the alert @p alert is to be ignored for. */

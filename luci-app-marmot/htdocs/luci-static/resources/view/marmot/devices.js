@@ -154,21 +154,23 @@ return view.extend({
         ui.showModal(title, content);
     },
 
+    /* Reads the page of devices that starts at the offset. The table of vendors is read once. */
     load() {
-        return Promise.all([ api.callDevices(0, PAGE_SIZE), loadVendors(),
+        return Promise.all([ api.callDevices(this.offset, PAGE_SIZE),
+            this.vendors === undefined ? loadVendors() : this.vendors,
             L.resolveDefault(uci.load('marmot'), null) ]);
     },
 
-    render([ list, vendors ]) {
-        this.vendors = vendors;
+    render(data) {
+        this.vendors = data[1];
         this.readonly = !L.hasViewPermission();
         this.table = elements.makeTable([ _('Name'), _('IP address'), _('MAC address'),
             _('Port or Wi-Fi'), _('State'), _('Tags') ]);
         this.pager = E('div', { 'class': 'cbi-page-actions' });
 
-        this.update(list);
+        this.update(data);
 
-        poll.add(() => this.goTo(this.offset), 10);
+        poll.add(() => this.load().then(next => this.update(next)), 10);
 
         return E('div', {}, [
             E('h2', {}, [ _('Devices') ]),
@@ -177,9 +179,8 @@ return view.extend({
     },
 
     /* Shows the page @p list of devices and the buttons to move between the pages. */
-    update(list) {
+    update([ list ]) {
         this.total = list.total || 0;
-        this.offset = list.offset || 0;
 
         elements.fillTable(this.table, (list.devices || []).map(device => ({
             cells: deviceCells(device, this.vendors),
@@ -192,7 +193,9 @@ return view.extend({
 
     /* Shows the page that starts at @p offset. */
     goTo(offset) {
-        return api.callDevices(offset, PAGE_SIZE).then(list => this.update(list));
+        this.offset = offset;
+
+        return this.load().then(data => this.update(data));
     },
 
     /* Shows the details of the device of the list row @p row in a dialog. */

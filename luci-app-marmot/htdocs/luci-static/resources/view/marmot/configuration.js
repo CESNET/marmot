@@ -17,6 +17,7 @@ return view.extend({
     },
 
     render([ status ]) {
+        this.status = status;
         notifications.setChannels(status);
         this.modules = {};
         for (const module of status.modules || [])
@@ -71,7 +72,7 @@ return view.extend({
 
         notifications.add(s, status);
 
-        modules.add(s, status, this.modules);
+        modules.add(s, status);
 
         advanced.add(s);
 
@@ -83,11 +84,25 @@ return view.extend({
         if (this.modules.snmp)
             switches.add(s);
 
-        poll.add(() => api.callStatus().then(next => {
+        poll.add(() => this.load().then(([ next ]) => {
+            this.status = next;
             notifications.setChannels(next);
             notifications.updateDelivery();
+            modules.update(next, document);
         }), 10);
 
-        return m.render();
+        return m.render().then(node => {
+            modules.update(status, node);
+            return node;
+        });
+    },
+
+    // Saving and resetting draw the form again, which empties the module states.
+    handleSave(ev) {
+        return this.super('handleSave', [ ev ]).then(() => modules.update(this.status, document));
+    },
+
+    handleReset(ev) {
+        return this.super('handleReset', [ ev ]).then(() => modules.update(this.status, document));
     }
 });

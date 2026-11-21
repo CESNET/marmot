@@ -7,10 +7,12 @@
 #include <string_view>
 #include <vector>
 
+#include "core/address.h"
 #include "core/alert_manager.h"
 #include "core/alert_type.h"
 #include "core/clock.h"
 #include "core/core.h"
+#include "core/inventory_types.h"
 #include "core/module.h"
 #include "daemon/config.h"
 #include "daemon/module_manager.h"
@@ -148,8 +150,13 @@ void addCounters(BlobBuilder& out, const StatusInput& input) {
     int64_t open_alerts = 0;
     core.alerts.alerts().forEach(
         [&](uint64_t, const Alert& alert) { open_alerts += isOpen(alert) ? 1 : 0; });
+    int64_t devices_online = 0;
+    core.inventory.devices().forEach([&](const MacAddr&, const Device& device) {
+        devices_online += device.online.current() == true ? 1 : 0;
+    });
     const auto table = out.openTable("counters");
     out.addInt64("devices", static_cast<int64_t>(core.inventory.devices().size()));
+    out.addInt64("devices_online", devices_online);
     out.addInt64("device_limit", static_cast<int64_t>(input.device_limit));
     out.addInt64("annotation_limit", static_cast<int64_t>(input.annotation_limit));
     out.addInt64("devices_dropped", static_cast<int64_t>(core.inventory.devicesDropped()));

@@ -18,6 +18,7 @@
 #include "core/inventory.h"
 #include "core/inventory_types.h"
 #include "core/module.h"
+#include "core/subject.h"
 #include "daemon/config.h"
 #include "daemon/module_manager.h"
 #include "daemon/persistence.h"
@@ -116,6 +117,26 @@ TEST_CASE("the status counts what the Core holds", "[status]") {
     CHECK(numberAt(status, {"counters", "alerts"}) == 1);
     CHECK(numberAt(status, {"counters", "open_alerts"}) == 1);
     CHECK(numberAt(status, {"counters", "ignore_rules"}) == 0);
+}
+
+TEST_CASE("the status counts the devices that are online now", "[status]") {
+    Fixture f;
+    Inventory& inventory = f.core.inventory;
+    inventory.setMonitoredNetworks({NetworkName{.name = "lan"}});
+    inventory.interfaceState(
+        InterfaceState{.network = "lan",
+                       .device = "br-lan",
+                       .up = true,
+                       .prefixes = {IpPrefix::parse("192.168.1.1/24").value_or(IpPrefix{})},
+                       .members = {}});
+    inventory.neighborSeen(mac(2), IpAddr::parse("192.168.1.20").value_or(IpAddr{}), "br-lan");
+    f.timers.advance(std::chrono::hours{2});
+    inventory.expire();
+    inventory.neighborSeen(mac(3), IpAddr::parse("192.168.1.21").value_or(IpAddr{}), "br-lan");
+    CHECK_FALSE(inventory.devices().find(mac(2))->online.current().value_or(true));
+    const BlobBuilder built = f.build();
+    CHECK(numberAt(built.view(), {"counters", "devices"}) == 3);
+    CHECK(numberAt(built.view(), {"counters", "devices_online"}) == 1);
 }
 
 TEST_CASE("the status shows a mute while it holds", "[status]") {

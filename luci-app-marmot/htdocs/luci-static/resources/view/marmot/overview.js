@@ -148,7 +148,7 @@ return view.extend({
         this.readonly = !L.hasViewPermission();
         this.notices = E('div');
         this.mute = E('div');
-        this.tiles = E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:1em' });
+        this.tiles = E('div', { 'class': 'marmot-tiles' });
         this.summary = E('table', { 'class': 'table' });
         this.problem_table = elements.makeTable([ _('Severity'), _('Type'), _('Summary'),
             _('Since'), '' ]);
@@ -234,7 +234,7 @@ return view.extend({
         const wan_name = ((status.config || {}).wan_interface) || 'wan';
         const wan = (ports.interfaces || []).find(item => item.network === wan_name);
 
-        this.outages.style.display = wan ? '' : 'none';
+        this.outages.hidden = !wan;
         if (wan)
             elements.fillTable(this.outage_table,
                 outagesOf(wan.up || []).slice(0, 10).map(outage => [
@@ -250,7 +250,7 @@ return view.extend({
 
     /* Returns a tile with the title @p title and the nodes @p content. */
     tile(title, content) {
-        return E('div', { 'class': 'cbi-section', 'style': 'flex:1 1 14em;margin:0' }, [
+        return E('div', { 'class': 'cbi-section marmot-tile' }, [
             E('h3', {}, [ title ]),
             E('div', {}, content)
         ]);
@@ -261,7 +261,7 @@ return view.extend({
         const last = points.length ? points[points.length - 1][1] : null;
 
         return this.tile(title, [
-            E('strong', { 'style': 'font-size:150%' }, [ last === null ? '-' : show(last) ]),
+            E('strong', { 'class': 'marmot-tile-value' }, [ last === null ? '-' : show(last) ]),
             ' ',
             chart.sparkline(points)
         ]);

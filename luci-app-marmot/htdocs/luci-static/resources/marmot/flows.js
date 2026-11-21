@@ -74,7 +74,7 @@ function osDetails(os) {
 
     elements.fillTable(table, rows, _('None'));
 
-    return E('div', { 'style': 'display:none' }, [
+    return E('div', { 'hidden': true }, [
         table,
         unmatched.length ? E('p', {}, [ _('Not recognised: %s').format(unmatched.join(', ')) ])
             : '',
@@ -98,10 +98,8 @@ function osCell(os) {
     const button = E('button', { 'class': 'cbi-button' }, [ _('Details') ]);
 
     button.addEventListener('click', () => {
-        const hidden = details.style.display === 'none';
-
-        details.style.display = hidden ? '' : 'none';
-        button.textContent = hidden ? _('Hide details') : _('Details');
+        details.hidden = !details.hidden;
+        button.textContent = details.hidden ? _('Details') : _('Hide details');
     });
 
     return E('div', {}, [

@@ -114,11 +114,10 @@ function globalThreshold(field) {
  * are disabled if @p readonly. */
 function trafficInputs(annotation, readonly) {
     return api.TRAFFIC_FIELDS.map(([ field ]) => E('input', {
-        'class': 'cbi-input-text',
+        'class': 'cbi-input-text marmot-number',
         'type': 'number',
         'min': '1',
         'max': '100000',
-        'style': 'width:8em',
         'value': annotation[field] || '',
         'placeholder': globalThreshold(field),
         'disabled': readonly ? true : null

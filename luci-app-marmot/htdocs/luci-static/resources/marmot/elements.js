@@ -2,6 +2,11 @@
 'require baseclass';
 'require ui';
 
+// The styles of the views, loaded once with the first view that needs this module.
+if (!document.querySelector('link[href$="marmot/marmot.css"]'))
+    document.head.appendChild(E('link', { 'rel': 'stylesheet',
+        'href': L.resource('marmot/marmot.css') }));
+
 return baseclass.extend({
     /* Shows @p text as a notification of the kind @p type, which is info, warning or danger. */
     notify(text, type) {
@@ -47,7 +52,7 @@ return baseclass.extend({
                 cells.map(cell => E('td', { 'class': 'td' }, [ cell ])));
 
             if (!Array.isArray(row) && row.onclick) {
-                tr.style.cursor = 'pointer';
+                tr.classList.add('marmot-link');
                 tr.addEventListener('click', row.onclick);
             }
             table.appendChild(tr);

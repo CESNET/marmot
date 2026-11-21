@@ -1,0 +1,27 @@
+/* The styles of the Marmot views. The colours come from the theme where it has them. */
+
+/* A table row that opens a detail. */
+tr.marmot-link {
+	cursor: pointer;
+}
+
+/* The tiles of the overview, side by side while there is room. */
+.marmot-tiles {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 1em;
+}
+
+.marmot-tile {
+	flex: 1 1 14em;
+	margin: 0;
+}
+
+.marmot-tile-value {
+	font-size: 150%;
+}
+
+/* A number input of a few digits. */
+.marmot-number {
+	width: 8em;
+}

@@ -167,8 +167,8 @@ constexpr ResourceSpec kStorageLow{
         return 100.0 * static_cast<double>(sample.flash->free_bytes) /
                static_cast<double>(sample.flash->total_bytes);
     },
-    .before = "The flash has ",
-    .after = " % free"};
+    .before = "Free flash storage is ",
+    .after = " %"};
 
 /// Returns the entry of the rule that @p kSpec describes, with the type of the descriptor.
 template <const ResourceSpec& kSpec>

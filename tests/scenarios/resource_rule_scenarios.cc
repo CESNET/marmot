@@ -159,7 +159,7 @@ TEST_CASE("the flash alerts under the free share and only on samples that carry 
     CHECK(openCount(s, AlertType::kStorageLow) == 0);
     minutes_pass(flash(49), 16);
     REQUIRE(openCount(s, AlertType::kStorageLow) == 1);
-    CHECK(sent(s, AlertType::kStorageLow)[0].summary == "The flash has 5 % free");
+    CHECK(sent(s, AlertType::kStorageLow)[0].summary == "Free flash storage is 5 %");
     // Samples without the flash change nothing, however long they last.
     poll(s, cpu(1), 30);
     CHECK(openCount(s, AlertType::kStorageLow) == 1);

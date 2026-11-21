@@ -39,7 +39,9 @@ count of a condition grows only when it returns inside the flap window.
 
 The closing message says how the alert closed: it recovered, an ignore rule closed it, the
 operator disregarded it, or it is no longer monitored (its device or port is gone, or its rule or
-module was turned off) and its last state is unknown. Every closing is sent, except that of a saved
+module was turned off) and its last state is unknown. The same holds for the alerts that came from
+data of a source module that does not run (`links`, `snmp` or `dhcp` off, failed to start or not
+installed): a rule never decides on such data. Every closing is sent, except that of a saved
 alert that an ignore rule already matches when the daemon starts. The alert list shows the same
 reason.
 

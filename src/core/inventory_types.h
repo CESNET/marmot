@@ -142,7 +142,10 @@ struct Device {
     /// Creates a device with no observations.
     explicit Device(const MacAddr& address) : mac(address) {}
 
-    MacAddr mac;                                       ///< Identity.
+    MacAddr mac;  ///< Identity.
+    /// Fell back to a router port while the switch ports were not reported, until its next switch
+    /// port report (RAM only). A real move to a switch port after that report is not alerted.
+    bool left_switch = false;
     TimePoint first_seen;                              ///< First presence observation.
     TimePoint last_seen;                               ///< Latest presence observation.
     ChangeLog<bool> online{kMaxOnlineEntries};         ///< Presence timeline.

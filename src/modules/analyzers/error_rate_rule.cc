@@ -8,6 +8,9 @@
 #include "core/alert_manager.h"
 #include "core/clock.h"
 #include "core/core.h"
+#include "core/event_bus.h"
+#include "core/events.h"
+#include "core/input.h"
 #include "core/inventory.h"
 #include "core/inventory_types.h"
 #include "core/module.h"
@@ -35,7 +38,15 @@ uint64_t packetsOf(const Counters64& counters) { return counters.rx_packets + co
 
 }  // namespace
 
-ErrorRateRule::ErrorRateRule(Context& context, ModuleStatus& status) : Rule(context, status) {}
+ErrorRateRule::ErrorRateRule(Context& context, ModuleStatus& status) : Rule(context, status) {
+    input_released_ = context.core.bus.subscribe<InputReleased>(
+        [this](const InputReleased& released) { onInputReleased(released); });
+}
+
+void ErrorRateRule::onInputReleased(const InputReleased& released) {
+    std::erase_if(errors_,
+                  [&](const auto& entry) { return inputOf(entry.first) == released.input; });
+}
 
 void ErrorRateRule::configure(OptionReader& options, const ModuleConfig& /*config*/) {
     enabled_ = options.flag("error_rate_enabled", true);

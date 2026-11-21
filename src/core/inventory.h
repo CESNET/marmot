@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -15,6 +16,7 @@
 #include "core/capped.h"
 #include "core/clock.h"
 #include "core/event_bus.h"
+#include "core/input.h"
 #include "core/inventory_types.h"
 #include "core/link_state.h"
 #include "core/subject.h"
@@ -102,6 +104,19 @@ class Inventory {
     void setRemovalHook(std::move_only_function<void(const Subject&)> hook) {
         on_removed_ = std::move(hook);
     }
+
+    /// Tells whether the source of @p input runs. All inputs are available until released.
+    bool inputAvailable(Input input) const { return available_[static_cast<size_t>(input)]; }
+
+    /// Sets whether the source of @p input runs.
+    ///
+    /// When it goes from available to unavailable the live state of the input becomes unknown, as
+    /// after a restart, and the history stays. The router links are the link of the router ports
+    /// and the state of the interfaces, the switch links are the link of the switch ports and the
+    /// attachment of the devices to them, the leases are the current leases of the devices. It
+    /// publishes no event and resolves no alert, Core::setInputAvailable() does.
+    /// @return True if the input was released by this call.
+    bool setInputAvailable(Input input, bool available);
 
     /// Sets the networks whose devices are tracked, from the configuration.
     void setMonitoredNetworks(std::vector<NetworkName> networks);
@@ -325,6 +340,7 @@ class Inventory {
     std::map<std::string, Switch> switches_;         ///< Switches from the configuration.
     std::map<IpAddr, MacAddr> owners_;               ///< Current owner of each address.
     std::vector<NetworkName> monitored_;             ///< From the configuration.
+    std::array<bool, kInputCount> available_;        ///< By Input.
     uint64_t devices_dropped_ = 0;                   ///< For the health report.
     std::move_only_function<void(const Subject&)> on_removed_;  ///< Told about every removal.
 };

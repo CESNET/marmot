@@ -7,6 +7,8 @@
 
 #include "core/alert_type.h"
 #include "core/clock.h"
+#include "core/event_bus.h"
+#include "core/events.h"
 #include "core/inventory_types.h"
 #include "core/module.h"
 #include "core/option_reader.h"
@@ -24,7 +26,8 @@ namespace marmot {
 /// the alert stays as it is, and after a gap of more than three minutes the counters only set a
 /// new baseline. The tick reports the rate of each port, the level that holds as active and the
 /// one that does not as cleared. The rule has the enable flag `error_rate_enabled` (default 1),
-/// and when disabled it resolves what it reported.
+/// and when disabled it resolves what it reported. It drops the counters of the ports whose input
+/// was released (InputReleased).
 class ErrorRateRule final : public Rule {
   public:
     static constexpr AlertType kType = AlertType::kErrorRate;  ///< The type the rule raises.
@@ -43,6 +46,9 @@ class ErrorRateRule final : public Rule {
     void tick() override;
 
   private:
+    /// Forgets the counters of the ports of the input that was released.
+    void onInputReleased(const InputReleased& released);
+
     /// What the tick knows about the counters of a port.
     struct ErrorState {
         /// Creates the state of a port whose rate holds for @p hold, with ticks that are at most
@@ -59,6 +65,7 @@ class ErrorRateRule final : public Rule {
     Duration hold_ = std::chrono::minutes{15};  ///< Option `error_hold_min`.
     /// The counters and the raw level of each port, pruned by the tick.
     std::map<PortRef, ErrorState> errors_;
+    Subscription input_released_;  ///< The subscription to InputReleased.
 };
 
 }  // namespace marmot

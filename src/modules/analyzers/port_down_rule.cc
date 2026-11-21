@@ -6,6 +6,7 @@
 #include "core/core.h"
 #include "core/event_bus.h"
 #include "core/events.h"
+#include "core/input.h"
 #include "core/inventory.h"
 #include "core/inventory_types.h"
 #include "core/module.h"
@@ -28,6 +29,8 @@ PortDownRule::PortDownRule(Context& context, ModuleStatus& status) : Rule(contex
         [this](const LinkChanged& change) { onLinkChanged(change); });
     alert_disregarded_ = context.core.bus.subscribe<AlertDisregarded>(
         [this](const AlertDisregarded& change) { onAlertDisregarded(change); });
+    input_released_ = context.core.bus.subscribe<InputReleased>(
+        [this](const InputReleased& released) { onInputReleased(released); });
 }
 
 void PortDownRule::configure(OptionReader& options, const ModuleConfig& config) {
@@ -64,6 +67,10 @@ void PortDownRule::onAlertDisregarded(const AlertDisregarded& change) {
     if (port != nullptr && change.type == kType) {
         down_.erase(*port);
     }
+}
+
+void PortDownRule::onInputReleased(const InputReleased& released) {
+    std::erase_if(down_, [&](const PortRef& port) { return inputOf(port) == released.input; });
 }
 
 void PortDownRule::reportPortDown(const PortRef& port) {

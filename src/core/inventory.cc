@@ -19,6 +19,7 @@
 #include "core/event_bus.h"
 #include "core/events.h"
 #include "core/history.h"
+#include "core/input.h"
 #include "core/inventory_types.h"
 #include "core/link_state.h"
 #include "core/subject.h"
@@ -115,7 +116,9 @@ Inventory::Inventory(const Clock& clock, EventBus& bus, const Limits& limits)
       max_annotations_(limits.max_annotations),
       restore_annotations_(limits.restore_annotations),
       ports_(kMaxPorts),
-      interfaces_(kMaxInterfaces) {}
+      interfaces_(kMaxInterfaces) {
+    available_.fill(true);
+}
 
 void Inventory::setLimits(const Limits& limits) {
     devices_.setCapacity(limits.max_devices);
@@ -341,16 +344,28 @@ void Inventory::recordAttachment(Device& dev, const PortRef& port, const WifiSta
         dev.wifi->ssid = cutUtf8(station->ssid, kMaxTextBytes);
     }
 
+    // A device that fell back to a router port while the switch was not reported has an unknown
+    // place on the switch again, so that its return is no move.
+    if (dev.left_switch && !port.switch_id.empty()) {
+        dev.attached.setUnknown();
+        dev.left_switch = false;
+    }
     const TimePoint now = clock_.monotonicNow();
     const std::optional<PortRef> current = dev.attached.current();
     // A device behind a switch is also learned on the router port towards the switch. After a
     // restart the newest loaded entry counts, and the hold starts at the process start, which
-    // gives the switch source time to report.
+    // gives the switch source time to report. Without a source of the switch ports the router
+    // port is where the device is.
     const auto* newest = dev.attached.newest();
-    const bool on_switch = newest != nullptr && !newest->value.switch_id.empty() &&
+    const bool switch_ports = inputAvailable(Input::kSwitchLinks);
+    const bool was_on_switch = newest != nullptr && !newest->value.switch_id.empty();
+    const bool on_switch = switch_ports && was_on_switch &&
                            now - std::max(dev.attached_seen, start_) < kAttachmentHold;
     if (station == nullptr && port.switch_id.empty() && on_switch) {
         return;
+    }
+    if (!switch_ports && was_on_switch && port.switch_id.empty()) {
+        dev.left_switch = true;
     }
     if (dev.attached.report(port, now)) {
         bus_.publish(AttachmentChanged{.mac = dev.mac, .before = current, .after = port});
@@ -712,6 +727,44 @@ void Inventory::correctTimes(Duration correction) {
     });
 }
 
+bool Inventory::setInputAvailable(Input input, bool available) {
+    bool& slot = available_[static_cast<size_t>(input)];
+    const bool released = slot && !available;
+    slot = available;
+    if (!released) {
+        return false;
+    }
+    const auto on_switch = [](const PortRef& port) { return !port.switch_id.empty(); };
+    switch (input) {
+        case Input::kRouterLinks:
+            ports_.forEach([&](const PortRef& ref, Port& port) {
+                if (!on_switch(ref)) {
+                    port.link.setUnknown();
+                }
+            });
+            interfaces_.forEach(
+                [](const std::string&, Interface& interface) { interface.up.setUnknown(); });
+            break;
+        case Input::kSwitchLinks:
+            ports_.forEach([&](const PortRef& ref, Port& port) {
+                if (on_switch(ref)) {
+                    port.link.setUnknown();
+                }
+            });
+            devices_.forEach([&](const MacAddr&, Device& dev) {
+                const std::optional<PortRef> current = dev.attached.current();
+                if (current && on_switch(*current)) {
+                    dev.attached.setUnknown();
+                }
+            });
+            break;
+        case Input::kLeases:
+            devices_.forEach([](const MacAddr&, Device& dev) { dev.lease.reset(); });
+            break;
+    }
+    return true;
+}
+
 bool Inventory::restoreDevice(Device dev) {
     const MacAddr mac = dev.mac;
     if (devices_.find(mac) != nullptr || devices_.full()) {
@@ -723,6 +776,7 @@ bool Inventory::restoreDevice(Device dev) {
     dev.attached.setUnknown();
     dev.lease.reset();
     dev.wifi.reset();
+    dev.left_switch = false;
     const Device* stored = devices_.insert(mac, std::move(dev));
     restoreOwnership(*stored, owned);
     return true;

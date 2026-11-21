@@ -30,6 +30,7 @@
 #include "core/core.h"
 #include "core/event_bus.h"
 #include "core/events.h"
+#include "core/input.h"
 #include "core/inventory.h"
 #include "core/inventory_types.h"
 #include "core/link_state.h"
@@ -802,6 +803,7 @@ TEST_CASE("the source says so when netifd is not there and recovers", "[links]")
     CHECK(env.source.status().message.empty());
     CHECK(env.source.status().last_data.has_value());
     CHECK(env.source.alertTypes().empty());
+    CHECK(env.source.inputs() == std::vector<Input>{Input::kRouterLinks});
     env.source.reload(ModuleConfig{});
 }
 

@@ -230,10 +230,11 @@ const MODULES = {
     links: {
         title: _('Interfaces (links)'),
         text: _('Reads the networks and the router ports with their link state, counters and the ' +
-            'WAN rate. When it is off, they stop updating. Some alerts can still be raised from ' +
-            'the last known state. Discovery can go on with the last known networks. After a ' +
-            'restart of marmotd with the module off, only known devices on managed switches may ' +
-            'still be seen.')
+            'WAN rate. When it is off, they stop updating. The alerts about them ("Port down", ' +
+            '"Speed changed", "High error rate", "WAN down" and "WAN saturated") are closed as ' +
+            'no longer monitored and nothing is raised from the last known state. Discovery can ' +
+            'go on with the last known networks. After a restart of marmotd with the module ' +
+            'off, only known devices on managed switches may still be seen.')
     },
     neighbors: {
         title: _('Neighbors (neighbors)'),
@@ -247,8 +248,9 @@ const MODULES = {
     dhcp: {
         title: _('DHCP leases (dhcp)'),
         text: _('Reads the DHCP leases with their host names and client IDs. When it is off, ' +
-            'they stop updating, so a valid IPv4 address may raise a false "IP address without ' +
-            'lease" and a device with a randomized MAC address may raise an extra "New device".')
+            'they stop updating. "IP address without lease" is closed as no longer monitored ' +
+            'and not raised, so a valid IPv4 address raises no false one. A device with a ' +
+            'randomized MAC address may still raise an extra "New device".')
     },
     wifi: {
         title: _('Wi-Fi (wifi)'),
@@ -302,9 +304,10 @@ const MODULES = {
     snmp: {
         title: _('Switches (snmp)'),
         text: _('Polls the managed switches over SNMP for their ports, LLDP neighbors and the ' +
-            'switch port of each device. When it is off, the switches and their ports keep their ' +
-            'last state and some alerts can still be raised from it. An open "Switch ' +
-            'unreachable" is closed as no longer monitored.')
+            'switch port of each device. When it is off, the switch ports are no longer ' +
+            'monitored. The alerts about them ("Port down", "Speed changed", "High error rate" ' +
+            'and "Switch unreachable") are closed as no longer monitored, and a device that ' +
+            'falls back to its router port raises no false "Device moved".')
     }
 };
 

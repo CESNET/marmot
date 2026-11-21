@@ -14,6 +14,7 @@
 #include "core/alert_manager.h"
 #include "core/alert_type.h"
 #include "core/core.h"
+#include "core/input.h"
 #include "core/inventory.h"
 #include "core/module.h"
 #include "daemon/config.h"
@@ -64,6 +65,10 @@ class RecordingModule final : public Module {
     std::vector<AlertType> alertTypes() const override { return types_; }
 
     std::vector<std::string> sectionTypes() const override { return section_types; }
+
+    std::vector<Input> inputs() const override { return provided; }
+
+    std::vector<Input> provided;  ///< What inputs() returns.
 
     std::vector<std::string> section_types;  ///< What sectionTypes() returns.
     int starts = 0;                          ///< Calls of start().
@@ -290,6 +295,20 @@ TEST_CASE("the alert types are those of the modules that are enabled", "[modules
     CHECK(f.manager.alertTypes({}) == std::set<AlertType>{AlertType::kScan, AlertType::kPortDown});
     CHECK(f.manager.alertTypes({setting("beta", false)}) == std::set<AlertType>{AlertType::kScan});
     CHECK(f.manager.alertTypes({setting("alpha", false), setting("beta", false)}).empty());
+}
+
+TEST_CASE("the inputs are those of the modules that are enabled or that run", "[modules]") {
+    Fixture f;
+    f.alpha->provided = {Input::kRouterLinks};
+    f.beta->provided = {Input::kSwitchLinks, Input::kLeases};
+    CHECK(f.manager.inputs({}) ==
+          std::set<Input>{Input::kRouterLinks, Input::kSwitchLinks, Input::kLeases});
+    CHECK(f.manager.inputs({setting("beta", false)}) == std::set<Input>{Input::kRouterLinks});
+    CHECK(f.manager.runningInputs().empty());
+
+    f.beta->fail_start = true;
+    f.manager.apply({});
+    CHECK(f.manager.runningInputs() == std::set<Input>{Input::kRouterLinks});
 }
 
 TEST_CASE("a module name that is registered twice is refused and reported", "[modules]") {

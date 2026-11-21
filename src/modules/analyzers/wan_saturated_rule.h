@@ -63,14 +63,19 @@ class WanSaturatedRule final : public Rule {
 
     /// Handles the rates of a dump.
     void onWan(const WanSample& sample);
+    /// Forgets the levels and the holds of the directions if the router links were released, so
+    /// that the first fresh sample starts a hold.
+    void onInputReleased(const InputReleased& released);
 
     bool enabled_ = true;    ///< Option `wan_saturated_enabled`.
     uint64_t percent_ = 95;  ///< Option `wan_percent`.
+    Duration wan_hold_{};    ///< Option `wan_saturated_hold_min`.
     /// The download and the upload.
     std::array<Direction, 2> directions_{Direction("download", &WanSample::rx_bytes_per_s),
                                          Direction("upload", &WanSample::tx_bytes_per_s)};
-    std::string wan_interface_;  ///< Option `wan_interface` of the configuration.
-    Subscription wan_;           ///< The subscription to WanSample.
+    std::string wan_interface_;    ///< Option `wan_interface` of the configuration.
+    Subscription wan_;             ///< The subscription to WanSample.
+    Subscription input_released_;  ///< The subscription to InputReleased.
 };
 
 }  // namespace marmot

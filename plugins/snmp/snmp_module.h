@@ -16,6 +16,7 @@
 #include "core/address.h"
 #include "core/alert_type.h"
 #include "core/clock.h"
+#include "core/input.h"
 #include "core/module.h"
 #include "core/series.h"
 #include "snmp/poller.h"
@@ -93,6 +94,9 @@ class SnmpModule final : public Module {
 
     /// Returns the alert type of an unreachable switch, the only one that the module raises.
     std::vector<AlertType> alertTypes() const override { return {AlertType::kSwitchUnreachable}; }
+
+    /// Returns the input of the switch ports and of the attachments to them, which it provides.
+    std::vector<Input> inputs() const override { return {Input::kSwitchLinks}; }
 
     /// Returns the ids of the series of all the ports of all switches.
     std::vector<std::string> seriesIds() const override;

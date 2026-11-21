@@ -14,6 +14,7 @@
 #include "core/alert_manager.h"
 #include "core/clock.h"
 #include "core/core.h"
+#include "core/input.h"
 #include "core/inventory.h"
 #include "core/inventory_types.h"
 #include "core/module.h"
@@ -261,6 +262,11 @@ TEST_CASE("the first read ignores a device that is not known", "[dhcp]") {
     CHECK(env.core.inventory.devices().size() == 0);
     CHECK(env.counter("leases") == 1);
     env.finish();
+}
+
+TEST_CASE("the source provides the leases", "[dhcp]") {
+    Env env;
+    CHECK(env.source.inputs() == std::vector<Input>{Input::kLeases});
 }
 
 TEST_CASE("a new lease is presence, an unchanged one is not, a renewed one is", "[dhcp]") {

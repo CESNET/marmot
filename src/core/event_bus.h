@@ -127,7 +127,7 @@ class EventBus {
                std::vector<Slot<AlertDisregarded>>, std::vector<Slot<InterfaceChanged>>,
                std::vector<Slot<ServiceOpened>>, std::vector<Slot<SystemSample>>,
                std::vector<Slot<TrafficSample>>, std::vector<Slot<RadioSample>>,
-               std::vector<Slot<WanSample>>>
+               std::vector<Slot<WanSample>>, std::vector<Slot<InputReleased>>>
         slots_;                 ///< Subscribers in subscription order, per event type.
     unsigned dispatching_ = 0;  ///< Nesting depth of publish() calls, only for the contract.
     uint64_t next_id_ = 1;      ///< Next subscription id.

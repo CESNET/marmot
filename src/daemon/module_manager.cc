@@ -16,6 +16,7 @@
 #include "core/alert_type.h"
 #include "core/clock.h"
 #include "core/core.h"
+#include "core/input.h"
 #include "core/module.h"
 #include "core/plugin.h"
 #include "core/timer.h"
@@ -192,6 +193,28 @@ std::set<AlertType> ModuleManager::alertTypes(const std::vector<ModuleSetting>& 
         }
     }
     return types;
+}
+
+std::set<Input> ModuleManager::inputs(const std::vector<ModuleSetting>& settings) const {
+    std::set<Input> result;
+    for (const auto& entry : entries_) {
+        if (enabledBy(settings, entry->module->name())) {
+            const std::vector<Input> own = entry->module->inputs();
+            result.insert(own.begin(), own.end());
+        }
+    }
+    return result;
+}
+
+std::set<Input> ModuleManager::runningInputs() const {
+    std::set<Input> result;
+    for (const auto& entry : entries_) {
+        if (entry->running) {
+            const std::vector<Input> own = entry->module->inputs();
+            result.insert(own.begin(), own.end());
+        }
+    }
+    return result;
 }
 
 std::set<std::string> ModuleManager::sectionTypes() const {

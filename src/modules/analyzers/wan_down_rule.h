@@ -48,6 +48,8 @@ class WanDownRule final : public Rule {
     void onLinkChanged(const LinkChanged& change);
     /// Handles the change of an interface.
     void onInterfaceChanged(const InterfaceChanged& change);
+    /// Forgets what was reported if the router links were released.
+    void onInputReleased(const InputReleased& released);
     /// Reports the state of the WAN, if it is known.
     void checkWan();
 
@@ -56,6 +58,7 @@ class WanDownRule final : public Rule {
     std::optional<bool> wan_down_;    ///< What was last reported for the WAN, to count the changes.
     Subscription link_changed_;       ///< The subscription to LinkChanged.
     Subscription interface_changed_;  ///< The subscription to InterfaceChanged.
+    Subscription input_released_;     ///< The subscription to InputReleased.
 };
 
 }  // namespace marmot

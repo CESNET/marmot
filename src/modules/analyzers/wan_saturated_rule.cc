@@ -8,6 +8,7 @@
 #include "core/core.h"
 #include "core/event_bus.h"
 #include "core/events.h"
+#include "core/input.h"
 #include "core/module.h"
 #include "core/option_reader.h"
 #include "core/subject.h"
@@ -28,13 +29,15 @@ double percentOf(double part, double total) { return total > 0 ? 100.0 * part / 
 WanSaturatedRule::WanSaturatedRule(Context& context, ModuleStatus& status) : Rule(context, status) {
     wan_ =
         context.core.bus.subscribe<WanSample>([this](const WanSample& sample) { onWan(sample); });
+    input_released_ = context.core.bus.subscribe<InputReleased>(
+        [this](const InputReleased& released) { onInputReleased(released); });
 }
 
 void WanSaturatedRule::configure(OptionReader& options, const ModuleConfig& config) {
     AlertManager& alerts = context().core.alerts;
     enabled_ = options.flag("wan_saturated_enabled", true);
     percent_ = options.number("wan_percent", 1, 100, 95);
-    const Duration wan_hold = options.hold("wan_saturated_hold_min");
+    wan_hold_ = options.hold("wan_saturated_hold_min");
     directions_[0].bytes_per_s = options.number("wan_download_mbps", 1, 100000, 0) * kBytesPerMbit;
     directions_[1].bytes_per_s = options.number("wan_upload_mbps", 1, 100000, 0) * kBytesPerMbit;
 
@@ -45,17 +48,26 @@ void WanSaturatedRule::configure(OptionReader& options, const ModuleConfig& conf
         return alert.type == kType && alert.subject != Subject{NetworkName{.name = wan_interface_}};
     });
     for (Direction& direction : directions_) {
-        direction.sustained.setHold(wan_hold);
+        direction.sustained.setHold(wan_hold_);
         if (renamed) {
-            direction.sustained = Sustained(wan_hold, kMaxWanGap);
+            direction.sustained = Sustained(wan_hold_, kMaxWanGap);
         }
         // A direction that is not evaluated any more resolves what it reported.
         if (!enabled_ || direction.bytes_per_s == 0) {
             alerts.resolveUntracked([&](const Alert& alert) {
                 return alert.type == kType && alert.key == direction.name;
             });
-            direction.sustained = Sustained(wan_hold, kMaxWanGap);
+            direction.sustained = Sustained(wan_hold_, kMaxWanGap);
         }
+    }
+}
+
+void WanSaturatedRule::onInputReleased(const InputReleased& released) {
+    if (released.input != Input::kRouterLinks) {
+        return;
+    }
+    for (Direction& direction : directions_) {
+        direction.sustained = Sustained(wan_hold_, kMaxWanGap);
     }
 }
 

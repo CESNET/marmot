@@ -7,6 +7,7 @@
 #include "core/core.h"
 #include "core/event_bus.h"
 #include "core/events.h"
+#include "core/input.h"
 #include "core/inventory.h"
 #include "core/inventory_types.h"
 #include "core/link_state.h"
@@ -23,6 +24,8 @@ WanDownRule::WanDownRule(Context& context, ModuleStatus& status) : Rule(context,
         [this](const LinkChanged& change) { onLinkChanged(change); });
     interface_changed_ = context.core.bus.subscribe<InterfaceChanged>(
         [this](const InterfaceChanged& change) { onInterfaceChanged(change); });
+    input_released_ = context.core.bus.subscribe<InputReleased>(
+        [this](const InputReleased& released) { onInputReleased(released); });
 }
 
 void WanDownRule::configure(OptionReader& options, const ModuleConfig& config) {
@@ -55,6 +58,12 @@ void WanDownRule::onLinkChanged(const LinkChanged& change) {
 void WanDownRule::onInterfaceChanged(const InterfaceChanged& change) {
     if (enabled_ && change.network.name == wan_) {
         checkWan();
+    }
+}
+
+void WanDownRule::onInputReleased(const InputReleased& released) {
+    if (released.input == Input::kRouterLinks) {
+        wan_down_.reset();
     }
 }
 

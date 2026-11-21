@@ -18,6 +18,7 @@
 #include "core/clock.h"
 #include "core/core.h"
 #include "core/events.h"
+#include "core/input.h"
 #include "core/inventory.h"
 #include "core/module.h"
 #include "core/random_id.h"
@@ -191,9 +192,20 @@ void Daemon::onStorageReady() {
     std::ranges::move(notifier_.configure(config_.notifiers), std::back_inserter(config_.warnings));
     persistence_.resolveOrphans(modules_.alertTypes(config_.modules));
     warnUnclaimed(config_);
-    modules_.apply(config_, options_.uci_confdir);
+    applyModules(config_);
 
     logInfo("started");
+}
+
+void Daemon::applyModules(const Config& config) {
+    const auto provide = [this](const std::set<Input>& provided) {
+        for (const Input input : kAllInputs) {
+            core_.setInputAvailable(input, provided.contains(input));
+        }
+    };
+    provide(modules_.inputs(config.modules));
+    modules_.apply(config, options_.uci_confdir);
+    provide(modules_.runningInputs());
 }
 
 void Daemon::warnUnclaimed(Config& config) const {
@@ -243,8 +255,11 @@ void Daemon::applyConfig(Config& next) {
     persistence_.setBudgets(next.inventory_max_kib, next.alerts_max_kib);
     const PersistenceConfig settings = persistenceConfig(options_, next);
     persistence_.setIntervals(settings.snapshot_interval, settings.important_interval);
-    modules_.apply(next, options_.uci_confdir);
+    // Before the storage is ready no module is registered yet, and onStorageReady() applies the
+    // configuration of then. An input released now would stay released without a transition, so
+    // the restored alerts from it would not be closed.
     if (modules_loaded_) {
+        applyModules(next);
         warnUnclaimed(next);
         std::ranges::move(notifier_.configure(next.notifiers), std::back_inserter(next.warnings));
     }

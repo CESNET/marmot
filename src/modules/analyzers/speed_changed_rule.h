@@ -24,7 +24,9 @@ namespace marmot {
 /// The user can disregard an open `speed_changed` alert (the event AlertDisregarded). That makes
 /// the current speed of the port its baseline, or, while the link is down, the next valid report
 /// does. The change is saved with the next important snapshot. The rule has the enable flag
-/// `speed_changed_enabled` (default 1), and when disabled it resolves what it reported.
+/// `speed_changed_enabled` (default 1), and when disabled it resolves what it reported. It drops
+/// the baselines of the ports whose input was released (InputReleased), so that the first fresh
+/// report is the baseline.
 class SpeedChangedRule final : public Rule {
   public:
     static constexpr AlertType kType = AlertType::kSpeedChanged;  ///< The type the rule raises.
@@ -47,6 +49,9 @@ class SpeedChangedRule final : public Rule {
     void onLinkChanged(const LinkChanged& change);
     /// Handles the disregard of an alert.
     void onAlertDisregarded(const AlertDisregarded& change);
+    /// Forgets the baselines of the ports of the input that was released, so that the first
+    /// fresh report becomes the baseline.
+    void onInputReleased(const InputReleased& released);
     /// Sets the baseline of @p port to @p speed, unless that adds a port beyond the bound.
     void setBaseline(const PortRef& port, uint32_t speed);
     /// Reports that the link of @p port runs at @p speed, which differs from its baseline @p was.
@@ -57,6 +62,7 @@ class SpeedChangedRule final : public Rule {
     std::map<PortRef, uint32_t> baselines_;
     Subscription link_changed_;       ///< The subscription to LinkChanged.
     Subscription alert_disregarded_;  ///< The subscription to AlertDisregarded.
+    Subscription input_released_;     ///< The subscription to InputReleased.
 };
 
 }  // namespace marmot

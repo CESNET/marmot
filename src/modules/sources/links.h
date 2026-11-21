@@ -15,6 +15,7 @@
 
 #include "core/alert_type.h"
 #include "core/clock.h"
+#include "core/input.h"
 #include "core/inventory.h"
 #include "core/inventory_types.h"
 #include "core/link_state.h"
@@ -140,6 +141,7 @@ class LinksSource final : public Module {
     void stop() override;
     ModuleStatus status() const override;
     std::vector<AlertType> alertTypes() const override { return {}; }
+    std::vector<Input> inputs() const override { return {Input::kRouterLinks}; }
     std::vector<std::string> seriesIds() const override;
     const Series* series(std::string_view id) const override;
 

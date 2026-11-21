@@ -13,6 +13,7 @@
 #include "core/alert_type.h"
 #include "core/clock.h"
 #include "core/core.h"
+#include "core/input.h"
 #include "core/options.h"
 #include "core/series.h"
 #include "core/timer.h"
@@ -105,6 +106,12 @@ class Module {
     /// Returns the alert types that the module raises, so that alerts of other types can be
     /// told apart as orphans of a module that is gone.
     virtual std::vector<AlertType> alertTypes() const = 0;
+
+    /// Returns the inputs that the module provides while it runs, none by default.
+    ///
+    /// A fixed declaration, like alertTypes(). It is called also for a module that is switched
+    /// off, which is how the daemon tells that nobody provides an input.
+    virtual std::vector<Input> inputs() const { return {}; }
 
     /// Returns the ids of the measurement series that the module keeps, none by default.
     virtual std::vector<std::string> seriesIds() const { return {}; }

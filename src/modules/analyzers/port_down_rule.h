@@ -19,7 +19,8 @@ namespace marmot {
 /// `wan_down`. The tick reports the ports that are down again. The user can disregard an open
 /// `port_down` alert (the event AlertDisregarded), which then stays closed until the link has come
 /// back and goes down again. The rule has the enable flag `port_down_enabled` (default 1), and
-/// when disabled it resolves what it reported.
+/// when disabled it resolves what it reported. It forgets the ports whose input was released
+/// (InputReleased), the Core closed their alerts.
 class PortDownRule final : public Rule {
   public:
     static constexpr AlertType kType = AlertType::kPortDown;  ///< The type the rule raises.
@@ -40,6 +41,8 @@ class PortDownRule final : public Rule {
     void onLinkChanged(const LinkChanged& change);
     /// Handles the disregard of an alert.
     void onAlertDisregarded(const AlertDisregarded& change);
+    /// Forgets the ports of the input that was released.
+    void onInputReleased(const InputReleased& released);
     /// Reports that the port @p port is down.
     void reportPortDown(const PortRef& port);
 
@@ -49,6 +52,7 @@ class PortDownRule final : public Rule {
     std::set<PortRef> down_;
     Subscription link_changed_;       ///< The subscription to LinkChanged.
     Subscription alert_disregarded_;  ///< The subscription to AlertDisregarded.
+    Subscription input_released_;     ///< The subscription to InputReleased.
 };
 
 }  // namespace marmot

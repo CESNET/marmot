@@ -62,6 +62,13 @@ class Daemon {
     void fillStatus(BlobBuilder& out);
     /// Applies the settings of @p next that a reload can change.
     void applyConfig(Config& next);
+    /// Starts, reloads and stops the modules for @p config and sets which inputs are provided.
+    ///
+    /// The inputs of the enabled modules are available before the modules are applied, so that an
+    /// input that nobody provides is released before the rules start or reload, and the inputs
+    /// of the modules that run are the ones available afterwards, so that a module that failed to
+    /// start provides nothing. It is not done at the shutdown, open alerts carry over a restart.
+    void applyModules(const Config& config);
     /// Adds a warning to @p config for each section type that no loaded module claims.
     void warnUnclaimed(Config& config) const;
     /// Ends the loop with a failure.

@@ -7,6 +7,8 @@
 #include "core/address.h"
 #include "core/alert_type.h"
 #include "core/clock.h"
+#include "core/event_bus.h"
+#include "core/events.h"
 #include "core/inventory_types.h"
 #include "core/module.h"
 #include "core/option_reader.h"
@@ -19,9 +21,11 @@ namespace marmot {
 ///
 /// An address that its device uses without a lease keeps the condition, which is reported on
 /// every tick while it holds. The tick does nothing until the wall time is usable, because the
-/// expiry of a lease is a wall time. The rule has the enable flag `ip_without_lease_enabled`
-/// (default 1), and when disabled it resolves what it reported. `lease_grace_min` (default 30,
-/// from 1 to 1440) is how long an address is used without a lease before it alerts.
+/// expiry of a lease is a wall time, and while no source provides the leases (Input::kLeases),
+/// because without it every address would be unleased. The rule has the enable flag
+/// `ip_without_lease_enabled` (default 1), and when disabled it resolves what it reported.
+/// `lease_grace_min` (default 30, from 1 to 1440) is how long an address is used without a lease
+/// before it alerts.
 class IpWithoutLeaseRule final : public Rule {
   public:
     static constexpr AlertType kType = AlertType::kIpWithoutLease;  ///< The type the rule raises.
@@ -45,6 +49,9 @@ class IpWithoutLeaseRule final : public Rule {
         bool active;      ///< Whether `ip_without_lease` was reported for it.
     };
 
+    /// Forgets the unleased addresses if the leases were released.
+    void onInputReleased(const InputReleased& released);
+
     /// Tells whether the online device @p device uses the address @p ip, which it owns and has
     /// seen recently, without a current lease at @p now.
     bool unleased(const Device& device, const IpAddr& ip, TimePoint now) const;
@@ -54,6 +61,7 @@ class IpWithoutLeaseRule final : public Rule {
     /// The unleased addresses by device and address, from the open alerts at the start. Every tick
     /// drops the ones that no longer hold, so it is bounded by the addresses of the Inventory.
     std::map<std::pair<MacAddr, IpAddr>, Unleased> unleased_;
+    Subscription input_released_;  ///< The subscription to InputReleased.
 };
 
 }  // namespace marmot

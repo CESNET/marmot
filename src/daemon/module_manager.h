@@ -10,6 +10,7 @@
 #include "core/alert_type.h"
 #include "core/clock.h"
 #include "core/core.h"
+#include "core/input.h"
 #include "core/module.h"
 #include "core/plugin.h"
 #include "core/timer.h"
@@ -73,6 +74,16 @@ class ModuleManager {
     ///
     /// For the orphan cleanup at the start and the cleanup on a reload.
     std::set<AlertType> alertTypes(const std::vector<ModuleSetting>& settings) const;
+
+    /// Returns the inputs of the modules that @p settings enable.
+    ///
+    /// For setting the availability of the inputs before apply().
+    std::set<Input> inputs(const std::vector<ModuleSetting>& settings) const;
+
+    /// Returns the inputs of the modules that run, so not those of a module that failed to start.
+    ///
+    /// For setting the availability of the inputs after apply().
+    std::set<Input> runningInputs() const;
 
     /// Returns the section types that the loaded modules claim, enabled or not.
     std::set<std::string> sectionTypes() const;

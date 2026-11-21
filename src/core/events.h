@@ -7,6 +7,7 @@
 
 #include "core/address.h"
 #include "core/alert_type.h"
+#include "core/input.h"
 #include "core/link_state.h"
 #include "core/subject.h"
 
@@ -68,6 +69,15 @@ struct LinkChanged {
 struct AlertDisregarded {
     AlertType type = AlertType::kNewDevice;  ///< The type of the alert.
     Subject subject;                         ///< What the alert was about.
+};
+
+/// The source of an input stopped, so the Inventory no longer holds live state of it
+/// (Core::setInputAvailable()).
+///
+/// The state that a rule keeps about the input is stale. A rule drops it, and what it reported
+/// from it is already closed.
+struct InputReleased {
+    Input input = Input::kRouterLinks;  ///< The input that is no longer provided.
 };
 
 /// A logical interface went up or down.

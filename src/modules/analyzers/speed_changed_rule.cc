@@ -13,6 +13,7 @@
 #include "core/core.h"
 #include "core/event_bus.h"
 #include "core/events.h"
+#include "core/input.h"
 #include "core/inventory.h"
 #include "core/inventory_types.h"
 #include "core/link_state.h"
@@ -46,8 +47,13 @@ std::optional<uint32_t> speedBefore(const Alert& alert) {
 
 SpeedChangedRule::SpeedChangedRule(Context& context, ModuleStatus& status) : Rule(context, status) {
     // The baseline of a port is its newest valid speed in the saved log, or the speed that an open
-    // alert says it was.
-    context.core.inventory.ports().forEach([&](const PortRef& ref, const Port& port) {
+    // alert says it was. A port whose input is released has no baseline, the saved log is older
+    // than the gap.
+    const Inventory& inventory = context.core.inventory;
+    inventory.ports().forEach([&](const PortRef& ref, const Port& port) {
+        if (!inventory.inputAvailable(inputOf(ref))) {
+            return;
+        }
         for (const auto& entry : port.link) {
             if (entry.value.carrier && entry.value.speed_mbps > 0) {
                 setBaseline(ref, entry.value.speed_mbps);
@@ -65,6 +71,8 @@ SpeedChangedRule::SpeedChangedRule(Context& context, ModuleStatus& status) : Rul
         [this](const LinkChanged& change) { onLinkChanged(change); });
     alert_disregarded_ = context.core.bus.subscribe<AlertDisregarded>(
         [this](const AlertDisregarded& change) { onAlertDisregarded(change); });
+    input_released_ = context.core.bus.subscribe<InputReleased>(
+        [this](const InputReleased& released) { onInputReleased(released); });
 }
 
 void SpeedChangedRule::configure(OptionReader& options, const ModuleConfig& /*config*/) {
@@ -105,6 +113,11 @@ void SpeedChangedRule::onAlertDisregarded(const AlertDisregarded& change) {
     } else {
         baselines_.erase(*port);
     }
+}
+
+void SpeedChangedRule::onInputReleased(const InputReleased& released) {
+    std::erase_if(baselines_,
+                  [&](const auto& entry) { return inputOf(entry.first) == released.input; });
 }
 
 void SpeedChangedRule::setBaseline(const PortRef& port, uint32_t speed) {

@@ -11,6 +11,7 @@
 #include "core/alert_manager.h"
 #include "core/clock.h"
 #include "core/event_bus.h"
+#include "core/input.h"
 #include "core/inventory.h"
 #include "core/timer.h"
 
@@ -95,6 +96,17 @@ class Core {
     /// wall offset since the previous correction, or since setLoadOffset() or the construction for
     /// the first one. Until the first call devices are not aged out.
     void onWallTimeUsable();
+
+    /// Sets whether the source of @p input runs, and releases the input if it stopped.
+    ///
+    /// A rule never decides on data whose source does not run. So when the input goes from
+    /// available to unavailable, its live state in the Inventory becomes unknown
+    /// (Inventory::setInputAvailable()), the open alerts that were reported from it are closed as
+    /// untracked, and InputReleased is published, which tells the rules to drop what they keep.
+    /// The history stays. The daemon calls it when the configuration changes and at the start,
+    /// never at the shutdown, so that open alerts carry over a restart. An input that becomes
+    /// available again needs nothing else, fresh reports make its state known.
+    void setInputAvailable(Input input, bool available);
 
     /// Tells whether onWallTimeUsable() has run.
     bool wallTimeUsable() const { return wall_time_usable_; }

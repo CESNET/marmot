@@ -8,6 +8,9 @@
 #include "core/alert_manager.h"
 #include "core/clock.h"
 #include "core/core.h"
+#include "core/event_bus.h"
+#include "core/events.h"
+#include "core/input.h"
 #include "core/inventory.h"
 #include "core/inventory_types.h"
 #include "core/module.h"
@@ -27,6 +30,14 @@ IpWithoutLeaseRule::IpWithoutLeaseRule(Context& context, ModuleStatus& status)
         if (mac != nullptr && ip) {
             unleased_[{*mac, *ip}] = Unleased{.since = now, .active = true};
         }
+    }
+    input_released_ = context.core.bus.subscribe<InputReleased>(
+        [this](const InputReleased& released) { onInputReleased(released); });
+}
+
+void IpWithoutLeaseRule::onInputReleased(const InputReleased& released) {
+    if (released.input == Input::kLeases) {
+        unleased_.clear();
     }
 }
 
@@ -52,7 +63,7 @@ bool IpWithoutLeaseRule::unleased(const Device& device, const IpAddr& ip, TimePo
 
 void IpWithoutLeaseRule::tick() {
     Core& core = context().core;
-    if (!enabled_ || !core.wallTimeUsable()) {
+    if (!enabled_ || !core.wallTimeUsable() || !core.inventory.inputAvailable(Input::kLeases)) {
         return;
     }
     const TimePoint now = context().clock.monotonicNow();

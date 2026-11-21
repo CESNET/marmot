@@ -20,6 +20,7 @@
 #include "core/alert_manager.h"
 #include "core/alert_type.h"
 #include "core/clock.h"
+#include "core/input.h"
 #include "core/inventory.h"
 #include "core/inventory_types.h"
 #include "core/link_state.h"
@@ -216,6 +217,11 @@ struct Env {
         std::ofstream(dir + "/address") << address.toString() << "\n";
     }
 };
+
+TEST_CASE("the module provides the switch links", "[snmp_module]") {
+    const SnmpModule module;
+    CHECK(module.inputs() == std::vector<Input>{Input::kSwitchLinks});
+}
 
 TEST_CASE("a poll reports the switch, its ports and the devices on them", "[snmp_module]") {
     Env env;

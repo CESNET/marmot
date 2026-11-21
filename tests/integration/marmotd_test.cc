@@ -309,6 +309,54 @@ TEST_CASE("a reload that disables a module closes its open alerts as untracked",
     CHECK(json.find(R"("closure":"untracked")") != std::string::npos);
 }
 
+/// Returns the line of the saved alert @p id of the type @p type about @p subject, a JSON object
+/// without braces around the subject.
+std::string savedAlert(int id, const std::string& type, const std::string& subject) {
+    return R"({"type":"alert","id":)" + std::to_string(id) + R"(,"alert_type":")" + type +
+           R"(","severity":"warning","subject":{)" + subject +
+           R"(},"key":"","summary":"x","details":{},"first":1,"last":1,"count":1})" + "\n";
+}
+
+TEST_CASE("a start without the source of an input closes the alerts that came from it",
+          "[marmotd]") {
+    const auto bus = startBus();
+    Marmotd daemon(*bus, kConfig);
+    daemon.markTimeSynced();
+    REQUIRE(daemon.start());
+    CHECK(daemon.stop() == 0);
+    // Open alerts of the last run: a router port, the WAN, a switch port (no plugin provides the
+    // switch ports), an address without a lease and a CPU that is not an input. The ports and the
+    // device are in the inventory, so that only the missing source closes the alerts.
+    daemon.write("state/inventory.jsonl",
+                 slurp(daemon.state("inventory.jsonl")) +
+                     R"({"type":"port","switch":"","port":"lan1","link":[]})"
+                     "\n"
+                     R"({"type":"port","switch":"sw1","port":"Gi1/0/1","link":[]})"
+                     "\n"
+                     R"({"type":"device","mac":"02:00:00:00:00:01"})"
+                     "\n");
+    daemon.write(
+        "state/alerts.jsonl",
+        slurp(daemon.state("alerts.jsonl")) +
+            savedAlert(5, "port_down", R"("kind":"port","switch":"","port":"lan1")") +
+            savedAlert(6, "wan_down", R"("kind":"network","network":"wan")") +
+            savedAlert(7, "port_down", R"("kind":"port","switch":"sw1","port":"Gi1/0/1")") +
+            savedAlert(8, "ip_without_lease", R"("kind":"mac","mac":"02:00:00:00:00:01")") +
+            savedAlert(9, "cpu_high", R"("kind":"none")"));
+    daemon.write("conf/marmot", std::string(kConfig) +
+                                    "config module 'links'\n\toption enabled '0'\n"
+                                    "config module 'dhcp'\n\toption enabled '0'\n");
+    REQUIRE(daemon.start());
+
+    const BlobBuilder open = daemon.call("alerts", R"({"state":"open"})");
+    CHECK(numberAt(open.view(), {"total"}) == 1);
+    const BlobBuilder resolved = daemon.call("alerts", R"({"state":"resolved"})");
+    CHECK(numberAt(resolved.view(), {"total"}) == 4);
+    const std::string json = resolved.toJson();
+    CHECK(json.find(R"("closure":"recovered")") == std::string::npos);
+    CHECK(json.find(R"("closure":"untracked")") != std::string::npos);
+}
+
 TEST_CASE("a reload reports what it ignored", "[marmotd]") {
     const auto bus = startBus();
     Marmotd daemon(*bus, kConfig);
@@ -680,6 +728,32 @@ TEST_CASE("marmotd lists the lease, the stations and the series of mocked servic
     checkLease(home);
     checkStation(home);
     checkMetrics(home);
+}
+
+TEST_CASE("a reload that switches a source off closes the alerts that came from it", "[marmotd]") {
+    const auto bus = startBus();
+    Marmotd daemon(*bus, kConfig);
+    daemon.markTimeSynced();
+    REQUIRE(daemon.start());
+    CHECK(daemon.stop() == 0);
+    // An open alert of a router port that the inventory knows.
+    daemon.write("state/inventory.jsonl",
+                 slurp(daemon.state("inventory.jsonl")) +
+                     R"({"type":"port","switch":"","port":"lan1","link":[]})"
+                     "\n");
+    daemon.write("state/alerts.jsonl",
+                 slurp(daemon.state("alerts.jsonl")) +
+                     savedAlert(5, "port_down", R"("kind":"port","switch":"","port":"lan1")"));
+    REQUIRE(daemon.start());
+    // The source links runs, so the alert is kept.
+    CHECK(numberAt(daemon.call("alerts", R"({"state":"open"})").view(), {"total"}) == 1);
+
+    daemon.write("conf/marmot",
+                 std::string(kConfig) + "config module 'links'\n\toption enabled '0'\n");
+    daemon.call("reload");
+    CHECK(numberAt(daemon.call("alerts", R"({"state":"open"})").view(), {"total"}) == 0);
+    const std::string resolved = daemon.call("alerts", R"({"state":"resolved"})").toJson();
+    CHECK(resolved.find(R"("closure":"untracked")") != std::string::npos);
 }
 
 TEST_CASE("marmotd exits with an error when there is no ubusd", "[marmotd]") {

@@ -15,6 +15,7 @@
 #include "core/address.h"
 #include "core/alert_type.h"
 #include "core/clock.h"
+#include "core/input.h"
 #include "core/module.h"
 #include "core/timer.h"
 #include "openwrt/blob.h"
@@ -111,6 +112,7 @@ class DhcpSource final : public Module {
     void stop() override;
     ModuleStatus status() const override;
     std::vector<AlertType> alertTypes() const override { return {}; }
+    std::vector<Input> inputs() const override { return {Input::kLeases}; }
 
   private:
     /// Takes the lease file from the option `lease_file` of @p config.

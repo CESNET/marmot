@@ -110,9 +110,9 @@ function add(s) {
     options.addNumber(s, 'advanced', 'max_devices', _('Most devices'),
         _('The device limit of the inventory, lowered to what the memory holds.'), 2, 0,
         _('by memory'));
-    options.addNumber(s, 'advanced', 'inventory_max_kib', _('Inventory size'),
+    options.addNumber(s, 'advanced', 'inventory_max_kib', _('Inventory file size'),
         _('The size of the inventory file, in KiB.'), 64, 0, _('5 % of the storage'));
-    options.addNumber(s, 'advanced', 'alerts_max_kib', _('Alerts size'),
+    options.addNumber(s, 'advanced', 'alerts_max_kib', _('Alert file size'),
         _('The size of the alerts file, in KiB.'), 64, 0, _('2.5 % of the storage'));
     options.addNumber(s, 'advanced', 'offline_after_min', _('Offline after'),
         _('Minutes without a sighting until a device is offline.'), 2, 1440, 10);

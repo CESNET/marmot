@@ -68,3 +68,10 @@ repos:
         language: python
         additional_dependencies: [cpplint==2.0.2]
         types_or: [c, c++]
+      - id: eslint
+        name: eslint
+        # The configuration is looked up next to each file.
+        entry: eslint
+        language: node
+        additional_dependencies: [eslint@10.14.0, '@eslint/js@10.0.1']
+        files: ^luci-app-marmot/.*\.c?js$

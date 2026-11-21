@@ -230,10 +230,19 @@ return baseclass.extend({
 
         const parts = [ _('%d sent').format(channel.sent || 0) ];
 
-        if (channel.last_success)
-            parts.push(_('last success %s').format(format.formatTime(channel.last_success)));
-        if (channel.last_error)
-            parts.push(_('last error: %s').format(channel.last_error));
+        // Only the newer of the last delivery and the last failure. A failure wins a tie, and one
+        // without a time, so that a problem is never hidden.
+        const delivered = channel.last_success;
+        const failed = channel.last_error && !(delivered && channel.last_error_time &&
+            delivered > channel.last_error_time);
+
+        if (failed)
+            parts.push(channel.last_error_time
+                ? _('last failed %s: %s').format(format.formatTime(channel.last_error_time),
+                    channel.last_error)
+                : _('last failed: %s').format(channel.last_error));
+        else if (delivered)
+            parts.push(_('last delivered %s').format(format.formatTime(delivered)));
 
         return parts.join(', ');
     },

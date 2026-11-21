@@ -189,14 +189,13 @@ return view.extend({
 
         this.problem_note.replaceChildren(
             _('%d open.').format(open.total || 0), ' ',
-            E('a', { 'href': L.url('admin/services/marmot/alerts') + '?state=open' },
+            E('a', { 'href': L.url('admin/services/marmot/alerts') },
                 [ _('Alerts') ]));
         alerts.fillAlerts(this.problem_table, PROBLEM_COLUMNS,
             problems.slice(0, PROBLEMS_SHOWN), _('No current problems'), {
                 actions: alert => alerts.disregardButton(alert, this.readonly,
                     () => this.load().then(data => this.update(data))),
-                onclick: () => location.assign(L.url('admin/services/marmot/alerts') +
-                    '?state=open')
+                onclick: () => location.assign(L.url('admin/services/marmot/alerts'))
             });
 
         alerts.fillAlerts(this.recent_table, RECENT_COLUMNS, recent.alerts || [],

@@ -101,6 +101,15 @@ std::vector<Row> top(const std::map<Key, Row>& merged, size_t count) {
     return rows;
 }
 
+/// Adds the counters of @p part to @p sum.
+void accumulate(FlowStats::Total& sum, const FlowStats::Total& part) {
+    sum.records += part.records;
+    sum.sent += part.sent;
+    sum.received += part.received;
+    sum.packets_sent += part.packets_sent;
+    sum.packets_received += part.packets_received;
+}
+
 }  // namespace
 
 void FlowStats::add(const Inventory& inventory, std::span<const FlowRecord> flows, TimePoint now) {
@@ -157,6 +166,8 @@ void FlowStats::count(const MacAddr& mac, const FlowRecord& flow, bool source, b
     ++total.records;
     total.sent += sent;
     total.received += received;
+    total.packets_sent += source ? flow.packets : flow.packets_rev;
+    total.packets_received += source ? flow.packets_rev : flow.packets;
     const IpAddr& peer = source ? flow.dst_ip : flow.src_ip;
     track(bucket.peers, peer, sent, received);
     if (const std::optional<ServiceKey> service = source ? serviceOf(flow) : std::nullopt) {
@@ -256,12 +267,8 @@ std::optional<FlowStats::Summary> FlowStats::summary(const MacAddr& mac, TimePoi
             continue;
         }
         oldest = std::min(oldest.value_or(bucket.hour), bucket.hour);
-        result.inside.records += bucket.totals[0].records;
-        result.inside.sent += bucket.totals[0].sent;
-        result.inside.received += bucket.totals[0].received;
-        result.outside.records += bucket.totals[1].records;
-        result.outside.sent += bucket.totals[1].sent;
-        result.outside.received += bucket.totals[1].received;
+        accumulate(result.inside, bucket.totals[0]);
+        accumulate(result.outside, bucket.totals[1]);
         merge(peers, bucket.peers);
         merge(services, bucket.services);
     }

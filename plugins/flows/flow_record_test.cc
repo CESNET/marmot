@@ -26,7 +26,8 @@ using test::TestRecord;
 
 constexpr std::string_view kBasic =
     "ipaddr SRC_IP,ipaddr DST_IP,macaddr SRC_MAC,macaddr DST_MAC,uint16 SRC_PORT,uint16 "
-    "DST_PORT,uint8 PROTOCOL,uint8 TCP_FLAGS_REV,uint64 BYTES,uint64 BYTES_REV";
+    "DST_PORT,uint8 PROTOCOL,uint8 TCP_FLAGS_REV,uint64 BYTES,uint64 BYTES_REV,uint32 "
+    "PACKETS,uint32 PACKETS_REV";
 constexpr std::string_view kOptional =
     ",uint16 TCP_SYN_SIZE,uint8 IP_TTL,string TLS_SNI,string HTTP_REQUEST_AGENT,string "
     "DNSSD_RESPONSES,bytes IDP_CONTENT_REV";
@@ -52,6 +53,8 @@ struct Flow {
     uint8_t flags_rev = 0;                                ///< TCP_FLAGS_REV.
     uint64_t bytes = 0;                                   ///< BYTES.
     uint64_t bytes_rev = 0;                               ///< BYTES_REV.
+    uint32_t packets = 0;                                 ///< PACKETS.
+    uint32_t packets_rev = 0;                             ///< PACKETS_REV.
     uint8_t ip_ttl = 0;                                   ///< IP_TTL.
     std::string tls_sni;                                  ///< TLS_SNI.
     std::string http_agent;                               ///< HTTP_REQUEST_AGENT.
@@ -81,6 +84,8 @@ TestRecord recordOf(const FlowLayout& layout, const Flow& flow) {
     record.setNumber<uint8_t>(layout.tcp_flags_rev, flow.flags_rev);
     record.setNumber<uint64_t>(layout.bytes, flow.bytes);
     record.setNumber<uint64_t>(layout.bytes_rev, flow.bytes_rev);
+    record.setNumber<uint32_t>(layout.packets, flow.packets);
+    record.setNumber<uint32_t>(layout.packets_rev, flow.packets_rev);
     if (layout.syn_size) {
         record.setNumber<uint16_t>(*layout.syn_size, flow.syn_size);
     }
@@ -140,6 +145,8 @@ TEST_CASE("the basic fields are decoded, for IPv4 and IPv6", "[flow]") {
     flow.flags_rev = kSynAck;
     flow.bytes = 0x1122334455667788;
     flow.bytes_rev = 77;
+    flow.packets = 0x01020304;
+    flow.packets_rev = 5;
     flow.ip_ttl = 64;
     FlowRecord record = decoded(layout, flow);
     CHECK(record.src_ip == IpAddr::parse("192.168.1.10"));
@@ -153,6 +160,8 @@ TEST_CASE("the basic fields are decoded, for IPv4 and IPv6", "[flow]") {
     CHECK(record.tcp_flags_rev == kSynAck);
     CHECK(record.bytes == 0x1122334455667788);
     CHECK(record.bytes_rev == 77);
+    CHECK(record.packets == 0x01020304);
+    CHECK(record.packets_rev == 5);
     CHECK(record.ip_ttl == 64);
     CHECK(record.server_banner.empty());
     CHECK(record.tls_sni.empty());

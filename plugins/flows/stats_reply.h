@@ -13,7 +13,8 @@
 
 namespace marmot::flows {
 
-/// Adds the table @p key with the totals @p total: `{"records", "sent", "received"}`.
+/// Adds the table @p key with the totals @p total: `{"records", "sent", "received",
+/// "packets_sent", "packets_received"}`.
 void addTotal(BlobBuilder& out, std::string_view key, const FlowStats::Total& total);
 
 /// Adds the counters of @p row, which are the same for a peer and a service: `estimate`, `error`,

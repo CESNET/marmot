@@ -29,7 +29,8 @@ namespace marmot::flows::test {
 /// The format of the producer: the basic fields of ipfixprobe, the optional ones that the plugin
 /// reads and some that it does not use.
 inline constexpr const char* kProducerFormat =
-    "uint64 BYTES,uint64 BYTES_REV,time TIME_FIRST,ipaddr SRC_IP,ipaddr DST_IP,macaddr SRC_MAC,"
+    "uint64 BYTES,uint64 BYTES_REV,uint32 PACKETS,uint32 PACKETS_REV,time TIME_FIRST,ipaddr "
+    "SRC_IP,ipaddr DST_IP,macaddr SRC_MAC,"
     "macaddr DST_MAC,uint16 SRC_PORT,uint16 DST_PORT,uint8 PROTOCOL,uint8 TCP_FLAGS_REV,"
     "uint8 IP_TTL,uint16 TCP_SYN_SIZE,string TLS_SNI,string HTTP_REQUEST_AGENT,"
     "string DNSSD_QUERIES,string DNSSD_RESPONSES,bytes IDP_CONTENT,bytes IDP_CONTENT_REV";
@@ -87,6 +88,8 @@ struct Sample {
     uint16_t syn_size = 0;                        ///< TCP_SYN_SIZE.
     uint64_t bytes = 0;                           ///< BYTES.
     uint64_t bytes_rev = 0;                       ///< BYTES_REV.
+    uint32_t packets = 0;                         ///< PACKETS.
+    uint32_t packets_rev = 0;                     ///< PACKETS_REV.
     uint8_t ip_ttl = 0;                           ///< IP_TTL.
     std::string tls_sni;                          ///< TLS_SNI.
     std::string http_agent;                       ///< HTTP_REQUEST_AGENT.
@@ -144,6 +147,8 @@ class RecordWriter {
         put("TCP_SYN_SIZE", &sample.syn_size, sizeof sample.syn_size);
         put("BYTES", &sample.bytes, sizeof sample.bytes);
         put("BYTES_REV", &sample.bytes_rev, sizeof sample.bytes_rev);
+        put("PACKETS", &sample.packets, sizeof sample.packets);
+        put("PACKETS_REV", &sample.packets_rev, sizeof sample.packets_rev);
         put("IP_TTL", &sample.ip_ttl, sizeof sample.ip_ttl);
         putVar("TLS_SNI", sample.tls_sni);
         putVar("HTTP_REQUEST_AGENT", sample.http_agent);
@@ -213,10 +218,11 @@ inline bool produce(const std::string& ifc_spec, const std::vector<Sample>& samp
 /// The format of a producer without the payload fields.
 inline constexpr const char* kPlainFormat =
     "ipaddr SRC_IP,ipaddr DST_IP,macaddr SRC_MAC,macaddr DST_MAC,uint16 SRC_PORT,"
-    "uint16 DST_PORT,uint8 PROTOCOL,uint8 TCP_FLAGS_REV,uint64 BYTES,uint64 BYTES_REV";
+    "uint16 DST_PORT,uint8 PROTOCOL,uint8 TCP_FLAGS_REV,uint64 BYTES,uint64 BYTES_REV,uint32 "
+    "PACKETS,uint32 PACKETS_REV";
 
 /// Size of the static part of kPlainFormat.
-inline constexpr size_t kPlainBytes = 16 + 16 + 6 + 6 + 2 + 2 + 1 + 1 + 8 + 8;
+inline constexpr size_t kPlainBytes = 16 + 16 + 6 + 6 + 2 + 2 + 1 + 1 + 8 + 8 + 4 + 4;
 
 /// Writes @p count records of @p size zero bytes each in @p format.
 ///

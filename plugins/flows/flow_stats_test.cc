@@ -162,6 +162,34 @@ TEST_CASE("the hours of a day are merged and the top is ordered by estimate and 
     }
 }
 
+TEST_CASE("the totals of an hour and of the summary count the packets of the device",
+          "[flow_stats]") {
+    Env env;
+    FlowRecord first = flow(12, 0, "10.0.0.1", 10, 20);
+    first.packets = 3;
+    first.packets_rev = 4;
+    FlowRecord second = flow(12, 11, "192.168.1.11", 1, 2);
+    second.packets = 5;
+    second.packets_rev = 6;
+    env.add(first, at(10, 5));
+    env.add(second, at(11, 5));
+
+    const auto found = env.stats.hours(env.inventory, deviceMac(12), at(11, 60));
+    REQUIRE(found.size() == 2);
+    CHECK(found[1].outside.packets_sent == 3);
+    CHECK(found[1].outside.packets_received == 4);
+    CHECK(found[1].inside.packets_sent == 0);
+    CHECK(found[0].inside.packets_sent == 5);
+    CHECK(found[0].inside.packets_received == 6);
+    const FlowStats::Summary summary = env.summary(12, at(11, 60));
+    CHECK(summary.outside.packets_sent == 3);
+    CHECK(summary.inside.packets_received == 6);
+    // The other device of the flow sees it the other way round.
+    const FlowStats::Summary other = env.summary(11, at(11, 60));
+    CHECK(other.inside.packets_sent == 6);
+    CHECK(other.inside.packets_received == 5);
+}
+
 TEST_CASE("a flow between two devices counts for both, seen from each side", "[flow_stats]") {
     Env env;
     FlowRecord record = flow(12, 11, "192.168.1.11", 100, 300);

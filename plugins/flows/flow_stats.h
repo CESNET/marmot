@@ -55,10 +55,11 @@ struct Counted {
 /// monotonic time, the slot is the hour modulo 24, and a slot that was stamped with another hour
 /// is cleared when it is used, so nothing runs on a timer. A bucket has the exact totals of the
 /// records for the peers inside and outside, and the heaviest peers and services by weighted
-/// Space-Saving with at most kTableSize entries each. The weight of a record is its bytes in both
-/// directions. A key that is tracked adds the weight to its estimate. A new key takes a free
-/// entry, or replaces the entry with the smallest estimate when the table is full, and then
-/// starts at that estimate plus its weight with that estimate as its error.
+/// Space-Saving with at most kTableSize entries each. The totals count the packets too, the peers
+/// and the services do not. The weight of a record is its bytes in both directions. A key that is
+/// tracked adds the weight to its estimate. A new key takes a free entry, or replaces the entry
+/// with the smallest estimate when the table is full, and then starts at that estimate plus its
+/// weight with that estimate as its error.
 ///
 /// At most kMaxDevices devices are kept, and the ones that are tracked stay: a new device gets a
 /// place only when the device with the oldest activity has been idle for more than an hour.
@@ -88,11 +89,13 @@ class FlowStats {
     static constexpr size_t kMaxSnis = 3;         ///< Names kept for a peer.
     static constexpr size_t kTopCount = 10;       ///< Peers, and services, in a summary.
 
-    /// Records, bytes sent and bytes received.
+    /// Records, bytes and packets sent and received.
     struct Total {
-        uint64_t records = 0;   ///< Flow records.
-        uint64_t sent = 0;      ///< Bytes sent by the device.
-        uint64_t received = 0;  ///< Bytes received by the device.
+        uint64_t records = 0;           ///< Flow records.
+        uint64_t sent = 0;              ///< Bytes sent by the device.
+        uint64_t received = 0;          ///< Bytes received by the device.
+        uint64_t packets_sent = 0;      ///< Packets sent by the device.
+        uint64_t packets_received = 0;  ///< Packets received by the device.
     };
 
     using PeerRow = Counted<IpAddr, uint64_t>;         ///< A peer in a summary.

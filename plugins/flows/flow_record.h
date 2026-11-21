@@ -88,6 +88,8 @@ struct FlowRecord {
     uint8_t tcp_flags_rev = 0;  ///< TCP flags from destination to source.
     uint64_t bytes = 0;         ///< Bytes from source to destination.
     uint64_t bytes_rev = 0;     ///< Bytes from destination to source.
+    uint32_t packets = 0;       ///< Packets from source to destination.
+    uint32_t packets_rev = 0;   ///< Packets from destination to source.
     uint8_t ip_ttl = 0;         ///< The largest TTL of the packets from the source.
     std::string server_banner;  ///< SSH banner sent by the server, without line end.
     /// TLS server name, printable ASCII, often empty. A name of more than kMaxTextBytes keeps
@@ -113,8 +115,9 @@ inline bool sourceIsClient(const FlowRecord& flow) {
 struct FlowLayout {
     /// Resolves the fields in @p format, or returns why a required one is missing or wrong.
     ///
-    /// The addresses, ports, protocol, the byte counts and the TCP flags of the reverse direction
-    /// are required, the other fields are not. Without TCP_SYN_SIZE no service is learned.
+    /// The addresses, ports, protocol, the byte and packet counts and the TCP flags of the reverse
+    /// direction are required, the other fields are not. Without TCP_SYN_SIZE no service is
+    /// learned.
     static std::expected<FlowLayout, std::string> create(std::string_view format);
 
     /// Returns the names of the optional fields that the format lacks.
@@ -131,6 +134,8 @@ struct FlowLayout {
     Field tcp_flags_rev;              ///< TCP_FLAGS_REV.
     Field bytes;                      ///< BYTES.
     Field bytes_rev;                  ///< BYTES_REV.
+    Field packets;                    ///< PACKETS.
+    Field packets_rev;                ///< PACKETS_REV.
     std::optional<Field> syn_size;    ///< TCP_SYN_SIZE, if the format has it.
     std::optional<Field> ip_ttl;      ///< IP_TTL, if the format has it.
     std::optional<Field> tls_sni;     ///< TLS_SNI, if the format has it.

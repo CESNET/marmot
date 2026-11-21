@@ -60,14 +60,16 @@ namespace marmot::flows {
 /// It keeps statistics of the traffic of the devices (see FlowStats) and adds them to the reply
 /// of the `device` call, in the table `modules.flows`, as the member `stats` when there are any
 /// for the device:
-/// `{"since", "inside": {"records", "sent", "received"}, "outside": {...}, "peers": [{"ip",
+/// `{"since", "inside": {"records", "sent", "received", "packets_sent", "packets_received"},
+/// "outside": {...}, "peers": [{"ip",
 /// "names", "estimate", "error", "sent", "received", "records"}], "services": [{"protocol",
 /// "port", "estimate", "error", "sent", "received", "records"}]}`. The times are epoch seconds,
 /// and `since` is the start of an hour counted from the boot of the router, so it is not a round
-/// hour of the clock. The bytes are those of the device (`sent` by it), `inside` and `outside`
-/// tell where the peers are, the lists hold the 10 heaviest by `estimate`, and the figures are
-/// approximate (see FlowStats::Summary). The status counter `stats_untracked` is the number of
-/// records that were not counted because all the places for devices were taken by active ones.
+/// hour of the clock. The bytes and packets are those of the device (`sent` by it, the peers and
+/// services have no packet counts), `inside` and `outside` tell where the peers are, the lists hold
+/// the 10 heaviest by `estimate`, and the figures are approximate (see FlowStats::Summary). The
+/// status counter `stats_untracked` is the number of records that were not counted because all the
+/// places for devices were taken by active ones.
 ///
 /// The call `module_device` answers `{"current", "hours": [...]}`. The `current` is the start of
 /// the hour that is running, in epoch seconds, and `hours` are the hours of the last 24 that hold
@@ -76,7 +78,8 @@ namespace marmot::flows {
 /// `{"start", "inside", "outside", "peers", "services"}`, with `start` in epoch seconds (the
 /// hours count from the boot of the router, so they are no round hours of the clock, and so is
 /// `current`), `inside` and
-/// `outside` the exact totals (`records`, `sent`, `received`), and the tracked peers
+/// `outside` the exact totals (`records`, `sent`, `received`, `packets_sent`, `packets_received`),
+/// and the tracked peers
 /// (`ip`, `location`, which is `inside` or `outside` as the networks are monitored at the time
 /// of the call, and the counters) and services (`protocol`, `port` and the counters), each with
 /// `estimate`, `error`, `sent`, `received` and `records` and sorted by `estimate`. When the table

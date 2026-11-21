@@ -34,7 +34,8 @@ TEST_CASE("a summary is serialized with its totals, peers and services", "[stats
                             Clock::WallTime{} + seconds{1500});
     FlowStats::Summary summary;
     summary.since = TimePoint{} + seconds{100};
-    summary.inside = {.records = 3, .sent = 30, .received = 300};
+    summary.inside = {
+        .records = 3, .sent = 30, .received = 300, .packets_sent = 4, .packets_received = 5};
     summary.outside = {.records = 1, .sent = 10, .received = 20};
     summary.peers.push_back({.row = {.error = 5,
                                      .sent = 100,
@@ -52,6 +53,9 @@ TEST_CASE("a summary is serialized with its totals, peers and services", "[stats
     CHECK(numberAt(view, {"stats", "inside", "records"}) == 3);
     CHECK(numberAt(view, {"stats", "inside", "received"}) == 300);
     CHECK(numberAt(view, {"stats", "outside", "sent"}) == 10);
+    CHECK(numberAt(view, {"stats", "inside", "packets_sent"}) == 4);
+    CHECK(numberAt(view, {"stats", "inside", "packets_received"}) == 5);
+    CHECK(numberAt(view, {"stats", "outside", "packets_sent"}) == 0);
     const auto peers = itemsAt(view, {"stats", "peers"});
     REQUIRE(peers.size() == 1);
     CHECK(stringAt(peers[0], {"ip"}) == "10.0.0.1");
@@ -71,7 +75,8 @@ TEST_CASE("the hours are serialized newest first with the bounds of full tables"
                             Clock::WallTime{} + seconds{1500});
     std::vector<FlowStats::HourSummary> hours(2);
     hours[0].start = TimePoint{} + seconds{3600};
-    hours[0].inside = {.records = 2, .sent = 5, .received = 6};
+    hours[0].inside = {
+        .records = 2, .sent = 5, .received = 6, .packets_sent = 7, .packets_received = 8};
     hours[0].peers.push_back({.row = {.error = 3,
                                       .sent = 10,
                                       .received = 20,
@@ -92,6 +97,8 @@ TEST_CASE("the hours are serialized newest first with the bounds of full tables"
     REQUIRE(items.size() == 2);
     CHECK(numberAt(items[0], {"start"}) == 4600);
     CHECK(numberAt(items[0], {"inside", "sent"}) == 5);
+    CHECK(numberAt(items[0], {"inside", "packets_sent"}) == 7);
+    CHECK(numberAt(items[0], {"inside", "packets_received"}) == 8);
     CHECK(numberAt(items[0], {"outside", "records"}) == 0);
     CHECK(numberAt(items[0], {"peers_min_estimate"}) == 33);
     CHECK_FALSE(hasAt(items[0], {"services_min_estimate"}));

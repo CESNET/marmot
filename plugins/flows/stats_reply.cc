@@ -15,6 +15,8 @@ void addTotal(BlobBuilder& out, std::string_view key, const FlowStats::Total& to
     out.addInt64("records", static_cast<int64_t>(total.records));
     out.addInt64("sent", static_cast<int64_t>(total.sent));
     out.addInt64("received", static_cast<int64_t>(total.received));
+    out.addInt64("packets_sent", static_cast<int64_t>(total.packets_sent));
+    out.addInt64("packets_received", static_cast<int64_t>(total.packets_received));
 }
 
 void addHours(BlobBuilder& out, const std::vector<FlowStats::HourSummary>& hours, TimePoint current,

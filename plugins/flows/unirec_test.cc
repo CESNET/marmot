@@ -28,7 +28,7 @@ TEST_CASE("the layout places static fields by size and variable ones behind them
     const auto layout = UnirecLayout::create(kFormat);
     REQUIRE(layout.has_value());
     CHECK(layout->staticSize() == 4 + 2 + 1 + 4 + 4);
-    const Field a = fieldOf(*layout, "A", UrType::kOther);
+    const Field a = fieldOf(*layout, "A", UrType::kUint32);
     CHECK(a.offset == 0);
     CHECK(a.size == 4);
     CHECK_FALSE(a.variable);
@@ -78,7 +78,7 @@ TEST_CASE("a field that another format defined is absent from this one", "[unire
 TEST_CASE("values are read from a record at an odd address", "[unirec]") {
     const auto layout = UnirecLayout::create(kFormat);
     REQUIRE(layout.has_value());
-    const Field a = fieldOf(*layout, "A", UrType::kOther);
+    const Field a = fieldOf(*layout, "A", UrType::kUint32);
     const Field b = fieldOf(*layout, "B", UrType::kUint16);
     const Field c = fieldOf(*layout, "C", UrType::kUint8);
     const Field s = fieldOf(*layout, "S", UrType::kString);
@@ -115,7 +115,7 @@ TEST_CASE("an empty variable length field reads as empty", "[unirec]") {
 TEST_CASE("reads outside the record fail", "[unirec]") {
     const auto layout = UnirecLayout::create(kFormat);
     REQUIRE(layout.has_value());
-    const Field a = fieldOf(*layout, "A", UrType::kOther);
+    const Field a = fieldOf(*layout, "A", UrType::kUint32);
     const Field s = fieldOf(*layout, "S", UrType::kString);
     TestRecord record(*layout);
     record.setVariable(s, "text");

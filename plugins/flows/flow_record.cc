@@ -289,6 +289,8 @@ std::expected<FlowLayout, std::string> FlowLayout::create(std::string_view forma
                     .tcp_flags_rev = {},
                     .bytes = {},
                     .bytes_rev = {},
+                    .packets = {},
+                    .packets_rev = {},
                     .syn_size = std::nullopt,
                     .ip_ttl = std::nullopt,
                     .tls_sni = std::nullopt,
@@ -314,6 +316,8 @@ std::expected<FlowLayout, std::string> FlowLayout::create(std::string_view forma
     flow.tcp_flags_rev = need("TCP_FLAGS_REV", UrType::kUint8);
     flow.bytes = need("BYTES", UrType::kUint64);
     flow.bytes_rev = need("BYTES_REV", UrType::kUint64);
+    flow.packets = need("PACKETS", UrType::kUint32);
+    flow.packets_rev = need("PACKETS_REV", UrType::kUint32);
     const auto want = [&](std::string_view name, UrType type) {
         auto field = flow.layout.find(name, type);
         if (!field && error.empty()) {
@@ -375,10 +379,12 @@ std::expected<FlowRecord, std::string_view> decodeFlow(const FlowLayout& layout,
     const auto flags_rev = view.number<uint8_t>(layout.tcp_flags_rev);
     const auto bytes = view.number<uint64_t>(layout.bytes);
     const auto bytes_rev = view.number<uint64_t>(layout.bytes_rev);
+    const auto packets = view.number<uint32_t>(layout.packets);
+    const auto packets_rev = view.number<uint32_t>(layout.packets_rev);
     const auto ip_ttl =
         layout.ip_ttl ? view.number<uint8_t>(*layout.ip_ttl) : std::optional<uint8_t>(0);
     if (!src_ip || !dst_ip || !src_mac || !dst_mac || !src_port || !dst_port || !protocol ||
-        !syn_size || !flags_rev || !bytes || !bytes_rev || !ip_ttl) {
+        !syn_size || !flags_rev || !bytes || !bytes_rev || !packets || !packets_rev || !ip_ttl) {
         return std::unexpected("a basic field is outside the record");
     }
     FlowRecord flow{.src_ip = *src_ip,
@@ -392,6 +398,8 @@ std::expected<FlowRecord, std::string_view> decodeFlow(const FlowLayout& layout,
                     .tcp_flags_rev = *flags_rev,
                     .bytes = *bytes,
                     .bytes_rev = *bytes_rev,
+                    .packets = *packets,
+                    .packets_rev = *packets_rev,
                     .ip_ttl = *ip_ttl,
                     .server_banner = "",
                     .tls_sni = "",

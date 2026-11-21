@@ -37,13 +37,6 @@
 
 namespace marmot::flows {
 
-namespace {
-
-/// Ends the summary of a scan: the alert folds the further findings of the scan into itself.
-constexpr const char* kFurther = ", further findings add to the count";
-
-}  // namespace
-
 std::expected<void, std::string> FlowsModule::start(Context& context) {
     start_error_.clear();
     last_data_.reset();
@@ -236,8 +229,8 @@ void FlowsModule::raiseScan(const ScanFinding& finding) {
     if (finding.kind == ScanKind::kVertical) {
         const std::string host = finding.host.toString();
         key = "ports";
-        summary = name + " probed " + count + " TCP ports of " + host + " within " + window +
-                  " minutes" + kFurther;
+        summary =
+            name + " probed " + count + " TCP ports of " + host + " within " + window + " minutes";
         details.push_back({"kind", "ports"});
         details.push_back({"target", host});
     } else {
@@ -245,7 +238,7 @@ void FlowsModule::raiseScan(const ScanFinding& finding) {
         const std::string where = finding.inside ? "inside" : "outside";
         key = "hosts:" + where;
         summary = name + " probed TCP port " + port + " on " + count + " hosts " + where +
-                  " the monitored networks within " + window + " minutes" + kFurther;
+                  " the monitored networks within " + window + " minutes";
         details.push_back({"kind", "hosts"});
         details.push_back({"target", port});
         details.push_back({"location", where});

@@ -465,8 +465,7 @@ TEST_CASE("the module raises the alert of a scan with its key and summary", "[mo
     REQUIRE(alerts.size() == 1);
     CHECK(alerts[0].subject == Subject(MacAddr{.bytes = {2, 0, 0, 0, 0, 12}}));
     CHECK(alerts[0].key == "ports");
-    CHECK(alerts[0].summary.find("probed 3 TCP ports of 192.168.1.11 within 5 minutes") !=
-          std::string::npos);
+    CHECK(alerts[0].summary.ends_with("probed 3 TCP ports of 192.168.1.11 within 5 minutes"));
     CHECK(module.status().counters["scan_findings"] == 1);
     CHECK(module.status().counters["scan_untracked"] == 0);
     CHECK(module.status().counters["stats_untracked"] == 0);
@@ -521,8 +520,8 @@ TEST_CASE("the module raises the alert of a scan of many hosts outside", "[modul
     const std::vector<Alert> alerts = scanAlerts(env);
     REQUIRE(alerts.size() == 1);
     CHECK(alerts[0].key == "hosts:outside");
-    CHECK(alerts[0].summary.find("probed TCP port 23 on 2 hosts outside the monitored networks") !=
-          std::string::npos);
+    CHECK(alerts[0].summary.ends_with(
+        "probed TCP port 23 on 2 hosts outside the monitored networks within 5 minutes"));
     module.stop();
 }
 

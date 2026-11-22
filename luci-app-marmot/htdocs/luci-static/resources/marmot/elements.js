@@ -116,8 +116,11 @@ return baseclass.extend({
     /* Replaces the rows of @p table with @p rows, which are arrays of cells, or shows @p empty.
      * Every cell is passed to E() inside an array, so a string becomes a text node and network
      * text is never read as markup. A row may be given as { cells, onclick, class } to make it a
-     * link and to add a class to it. */
+     * link and to add a class to it. Every cell gets the title of its column as data-title,
+     * which the theme shows as a label when it hides the header on a small screen. */
     fillTable(table, rows, empty) {
+        const titles = Array.from(table.rows[0].cells, th => th.textContent || null);
+
         while (table.rows.length > 1)
             table.deleteRow(1);
 
@@ -134,7 +137,8 @@ return baseclass.extend({
             const cells = Array.isArray(row) ? row : row.cells;
             const extra = !Array.isArray(row) && row.class ? ' ' + row.class : '';
             const tr = E('tr', { 'class': 'tr' + extra },
-                cells.map(cell => E('td', { 'class': 'td' }, [ cell ])));
+                cells.map((cell, i) => E('td', { 'class': 'td', 'data-title': titles[i] },
+                    [ cell ])));
 
             if (!Array.isArray(row) && row.onclick) {
                 tr.classList.add('marmot-link');

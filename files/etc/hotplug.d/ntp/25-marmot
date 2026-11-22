@@ -2,10 +2,16 @@
 # Called by /usr/sbin/ntpd-hotplug of busybox ntpd with ACTION set to step, stratum, periodic or
 # unsync. Once the time was set (step) or a server with a stratum answered, marmotd may trust the
 # wall time, which it learns from this marker. The directory is a tmpfs, so the marker is gone
-# after a reboot, when the time has to be synced again.
+# after a reboot, when the time has to be synced again. ntpd runs periodic every 11 minutes, also
+# while it is not synced (stratum 16), so a marmotd installed after the sync still learns of it.
 
 case "$ACTION" in
 step | stratum)
     mkdir -p /var/run/marmot && : >/var/run/marmot/time-synced
+    ;;
+periodic)
+    if [ "${stratum:-16}" -lt 16 ]; then
+        mkdir -p /var/run/marmot && : >/var/run/marmot/time-synced
+    fi
     ;;
 esac

@@ -46,9 +46,10 @@ function deviceCells(device, shown) {
 return view.extend({
     offset: 0,
 
-    /* Reads the page of devices that starts at the offset. The table of vendors is read once. */
+    /* Reads the page of devices that starts at the offset, which is null while the daemon does
+     * not answer. The table of vendors is read once. */
     load() {
-        return Promise.all([ api.callDevices(this.offset, PAGE_SIZE),
+        return Promise.all([ L.resolveDefault(api.callDevices(this.offset, PAGE_SIZE), null),
             this.vendors === undefined ? vendors.load() : this.vendors ]);
     },
 
@@ -57,6 +58,7 @@ return view.extend({
         this.table = elements.makeTable([ _('Name'), _('IP address'), _('MAC address'),
             _('Port or Wi-Fi'), _('State'), _('Tags') ]);
         this.pager = E('div', { 'class': 'cbi-page-actions marmot-pager' });
+        this.notice = E('div');
 
         this.update(data);
 
@@ -64,12 +66,17 @@ return view.extend({
 
         return E('div', {}, [
             E('h2', {}, [ _('Devices') ]),
+            this.notice,
             E('div', { 'class': 'cbi-section' }, [ this.table, this.pager ])
         ]);
     },
 
     /* Shows the page @p list of devices and the buttons to move between the pages. */
-    update([ list ]) {
+    update([ reply ]) {
+        const list = reply || {};
+
+        this.notice.replaceChildren(reply === null
+            ? E('div', { 'class': 'alert-message warning' }, [ _('Marmot is unavailable.') ]) : '');
         this.total = list.total || 0;
 
         elements.fillTable(this.table, (list.devices || []).map(device => ({

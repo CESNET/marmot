@@ -98,11 +98,13 @@ return view.extend({
         return Promise.all(jobs).then(() => tiles);
     },
 
-    /* Reads what the daemon reports. Without the daemon the lists are empty. */
+    /* Reads what the daemon reports. Without the daemon the status is empty and so are the
+     * lists. */
     load() {
-        return api.callStatus().then(status => status.version
-            ? Promise.all([ status, api.callAlerts('open', 0, PROBLEMS_SHOWN),
-                api.callAlerts('resolved', 0, RECENT_SHOWN) ])
+        return L.resolveDefault(api.callStatus(), {}).then(status => status.version
+            ? Promise.all([ status,
+                L.resolveDefault(api.callAlerts('open', 0, PROBLEMS_SHOWN), {}),
+                L.resolveDefault(api.callAlerts('resolved', 0, RECENT_SHOWN), {}) ])
             : [ status, {}, {} ]);
     },
 
@@ -302,7 +304,7 @@ return view.extend({
 
         if (!status.version)
             notices.push(E('div', { 'class': 'alert-message warning' }, [
-                _('marmotd is not running.')
+                _('Marmot is unavailable.')
             ]));
 
         // Time that is not synchronized and storage that is unavailable are in the warnings.

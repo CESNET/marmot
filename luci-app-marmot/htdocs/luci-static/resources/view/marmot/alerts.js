@@ -20,20 +20,21 @@ return view.extend({
     pastOffset: 0,
 
     /* Reads the page of the open alerts, the page of the past alerts (the daemon lists all the
-     * others as resolved) and the ignore rules. */
+     * others as resolved) and the ignore rules. Without the daemon the pages are null. */
     load() {
         const openOffset = this.openOffset;
         const pastOffset = this.pastOffset;
 
         return Promise.all([
-            api.callAlerts('open', openOffset, PAGE_SIZE),
-            api.callAlerts('resolved', pastOffset, PAGE_SIZE),
+            L.resolveDefault(api.callAlerts('open', openOffset, PAGE_SIZE), null),
+            L.resolveDefault(api.callAlerts('resolved', pastOffset, PAGE_SIZE), null),
             L.resolveDefault(api.callIgnoreList(), [])
         ]).then(([ open, past, rules ]) => [ open, past, rules, openOffset, pastOffset ]);
     },
 
     render(data) {
         this.readonly = !L.hasViewPermission();
+        this.notice = E('div');
         this.open_table = alerts.alertTable(OPEN_COLUMNS);
         this.open_pager = E('div', { 'class': 'cbi-page-actions marmot-pager' });
         this.past_table = alerts.alertTable(PAST_COLUMNS);
@@ -46,6 +47,7 @@ return view.extend({
 
         return E('div', {}, [
             E('h2', {}, [ _('Alerts') ]),
+            this.notice,
             E('div', { 'class': 'cbi-section' }, [
                 E('h3', {}, [ _('Open alerts') ]), this.open_table, this.open_pager
             ]),
@@ -60,8 +62,13 @@ return view.extend({
     },
 
     /* Shows the pages @p open and @p past of alerts, the ignore rules @p rules and the buttons to
-     * move between the pages. */
+     * move between the pages. The pages are null while the daemon does not answer. */
     update([ open, past, rules, openOffset, pastOffset ]) {
+        this.notice.replaceChildren(open === null || past === null
+            ? E('div', { 'class': 'alert-message warning' }, [ _('Marmot is unavailable.') ]) : '');
+        open = open || {};
+        past = past || {};
+
         alerts.fillAlerts(this.open_table, OPEN_COLUMNS, open.alerts || [], _('No open alerts'), {
             actions: alert => E('span', {}, [
                 alerts.disregardButton(alert, this.readonly, () => this.reload()),

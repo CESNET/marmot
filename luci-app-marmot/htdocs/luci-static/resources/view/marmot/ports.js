@@ -154,6 +154,7 @@ return view.extend({
         this.content = E('div', {});
         this.wan_timeline = chart.timeline();
         this.outage_table = elements.makeTable([ _('Down since'), _('Duration') ]);
+        this.notice = E('div');
         this.wan = E('div', { 'class': 'cbi-section' }, [
             E('h3', {}, [ _('WAN interface history') ]),
             this.wan_timeline.el,
@@ -164,7 +165,8 @@ return view.extend({
 
         poll.add(() => this.load().then(next => this.update(next)), 10);
 
-        return E('div', {}, [ E('h2', {}, [ _('Ports') ]), this.content, this.wan ]);
+        return E('div', {}, [ E('h2', {}, [ _('Ports') ]), this.notice, this.content,
+            this.wan ]);
     },
 
     /* Shows the history of the WAN interface of the interfaces @p interfaces, which is the network
@@ -193,6 +195,8 @@ return view.extend({
 
     /* Shows the ports, by switch, with the alerts that mark them. */
     update([ reply, open, recent, status ]) {
+        this.notice.replaceChildren(status.version ? '' :
+            E('div', { 'class': 'alert-message warning' }, [ _('Marmot is unavailable.') ]));
         this.updateWan(reply.interfaces || [], status);
 
         const marks = portAlerts(open.alerts || [], recent.alerts || []);
@@ -241,7 +245,7 @@ return view.extend({
             sections.push(E('div', { 'class': 'cbi-section' }, heading.concat([ table ])));
         }
 
-        if (sections.length === 0)
+        if (sections.length === 0 && status.version)
             sections.push(E('em', {}, [ _('No ports yet') ]));
 
         this.content.replaceChildren(...sections);

@@ -96,7 +96,15 @@ return view.extend({
 
         return m.render().then(node => {
             modules.update(status, node);
-            return node;
+
+            // The Modules and Switches tabs are made from the status.
+            return status.version ? node : E('div', {}, [
+                E('div', { 'class': 'alert-message warning' }, [
+                    _('Marmot is unavailable. The state of the modules and the managed switches ' +
+                        'is shown while it runs.')
+                ]),
+                node
+            ]);
         });
     },
 

@@ -2,11 +2,14 @@
 
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 
 #include "core/alert_manager.h"
@@ -48,7 +51,26 @@ struct ResourceSpec {
     std::optional<double> (*value)(const SystemSample& sample);
     std::string_view before;  ///< The summary up to the value.
     std::string_view after;   ///< The summary after the value.
+    /// Whether the summary shows one decimal of the value, which is in tenths then (rounded
+    /// down, so that it shows below the threshold if it is), not a whole number.
+    bool decimal = false;
 };
+
+/// What made a rule qualify, the value and the threshold it was over.
+struct ResourceReading {
+    double value;        ///< The value of the sample.
+    uint64_t threshold;  ///< The threshold of the rule then.
+};
+
+/// Returns @p value as text, with one decimal if @p decimal and as a whole number otherwise.
+/// A value in tenths shows exactly, @p value is a multiple of 0.1 then.
+std::string valueText(double value, bool decimal) {
+    if (!decimal) {
+        return whole(value);
+    }
+    const std::lldiv_t tenths = std::lldiv(std::llround(value * 10), 10);
+    return std::to_string(tenths.quot) + "." + std::to_string(tenths.rem);
+}
 
 /// One threshold rule of `resource_rules`, described by a ResourceSpec.
 ///
@@ -71,7 +93,7 @@ class ResourceRule final : public Rule {
         sustained_.setHold(hold);
         if (!enabled_) {
             resolveOpen(context().core.alerts, spec_.type);
-            sustained_ = Sustained(hold, spec_.max_gap);
+            sustained_.reset();
         }
     }
 
@@ -84,27 +106,38 @@ class ResourceRule final : public Rule {
         }
         const auto threshold = static_cast<double>(threshold_);
         const bool raw = spec_.below ? *value < threshold : *value >= threshold;
-        const std::optional<bool> changed = sustained_.update(raw, context().clock.monotonicNow());
+        std::optional<ResourceReading> qualifying;
+        if (raw) {
+            qualifying = ResourceReading{.value = *value, .threshold = threshold_};
+        }
+        const std::optional<bool> changed =
+            sustained_.update(qualifying, context().clock.monotonicNow());
         const std::optional<bool> level = sustained_.level();
         if (!level) {
             return;
         }
+        // The text is the reading that qualified, which may be above the current value.
+        std::string summary;
+        Details details;
+        if (const auto& reading = sustained_.reading(); *level && reading) {
+            const std::string shown = valueText(reading->value, spec_.decimal);
+            summary = std::string(spec_.before).append(shown).append(spec_.after);
+            details = {{"value", shown}, {"threshold", std::to_string(reading->threshold)}};
+        }
         // The settled level is reported on every sample, so that an ignore rule that is added or
         // removed takes effect without waiting for the next change.
-        context().core.alerts.set(
-            spec_.type, std::monostate{}, "", *level,
-            std::string(spec_.before).append(whole(*value)).append(spec_.after),
-            {{"value", whole(*value)}, {"threshold", std::to_string(threshold_)}});
+        context().core.alerts.set(spec_.type, std::monostate{}, "", *level, std::move(summary),
+                                  std::move(details));
         if (changed == true) {
             countAlert(context().clock.monotonicNow());
         }
     }
 
-    const ResourceSpec& spec_;  ///< What the rule is.
-    bool enabled_ = true;       ///< The enable flag.
-    uint64_t threshold_ = 0;    ///< The level, in the unit of the rule.
-    Sustained sustained_;       ///< Holds the raw level.
-    Subscription sample_;       ///< The subscription to SystemSample.
+    const ResourceSpec& spec_;                     ///< What the rule is.
+    bool enabled_ = true;                          ///< The enable flag.
+    uint64_t threshold_ = 0;                       ///< The level, in the unit of the rule.
+    SustainedReading<ResourceReading> sustained_;  ///< Holds the raw level and its reading.
+    Subscription sample_;                          ///< The subscription to SystemSample.
 };
 
 /// The rule `cpu_high`.
@@ -118,7 +151,7 @@ constexpr ResourceSpec kCpuHigh{
     .max_gap = kMaxSampleGap,
     .below = false,
     .value = [](const SystemSample& sample) { return sample.cpu_percent; },
-    .before = "CPU load is ",
+    .before = "CPU load was ",
     .after = " %"};
 
 /// The rule `ram_high`.
@@ -132,7 +165,7 @@ constexpr ResourceSpec kRamHigh{
     .max_gap = kMaxSampleGap,
     .below = false,
     .value = [](const SystemSample& sample) { return sample.mem_percent; },
-    .before = "Memory in use is ",
+    .before = "Memory in use was ",
     .after = " %"};
 
 /// The rule `temperature_high`.
@@ -146,11 +179,12 @@ constexpr ResourceSpec kTemperatureHigh{
     .max_gap = kMaxSampleGap,
     .below = false,
     .value = [](const SystemSample& sample) { return sample.temperature_c; },
-    .before = "Temperature is ",
+    .before = "Temperature was ",
     .after = " C"};
 
-/// The rule `storage_low`, whose value is the free share of the flash. A sample without a flash
-/// or with a flash of size 0 carries none.
+/// The rule `storage_low`, whose value is the free share of the flash in tenths of a percent,
+/// rounded down. A sample without a flash, with a flash of size 0 or one too large to count in
+/// tenths carries none.
 constexpr ResourceSpec kStorageLow{
     .type = AlertType::kStorageLow,
     .enabled = "storage_low_enabled",
@@ -161,14 +195,16 @@ constexpr ResourceSpec kStorageLow{
     .max_gap = kMaxFlashGap,
     .below = true,
     .value = [](const SystemSample& sample) -> std::optional<double> {
-        if (!sample.flash || sample.flash->total_bytes == 0) {
+        if (!sample.flash || sample.flash->total_bytes == 0 ||
+            sample.flash->free_bytes > UINT64_MAX / 1000) {
             return std::nullopt;
         }
-        return 100.0 * static_cast<double>(sample.flash->free_bytes) /
-               static_cast<double>(sample.flash->total_bytes);
+        const uint64_t tenths = sample.flash->free_bytes * 1000 / sample.flash->total_bytes;
+        return static_cast<double>(tenths) / 10.0;
     },
-    .before = "Free flash storage is ",
-    .after = " %"};
+    .before = "Free flash storage was ",
+    .after = " %",
+    .decimal = true};
 
 /// Returns the entry of the rule that @p kSpec describes, with the type of the descriptor.
 template <const ResourceSpec& kSpec>

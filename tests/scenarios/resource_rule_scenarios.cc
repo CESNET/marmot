@@ -94,7 +94,7 @@ TEST_CASE("a CPU load over the threshold for the hold time alerts and a low one 
     const std::vector<Alert> alerts = sent(s, AlertType::kCpuHigh);
     REQUIRE(alerts.size() == 1);
     CHECK(alerts[0].subject == Subject{std::monostate{}});
-    CHECK(alerts[0].summary == "CPU load is 96 %");
+    CHECK(alerts[0].summary == "CPU load was 96 %");
     REQUIRE(alerts[0].details.size() == 2);
     CHECK(alerts[0].details[0].key == "value");
     CHECK(alerts[0].details[0].value == "96");
@@ -125,8 +125,8 @@ TEST_CASE("the memory and the temperature have their own thresholds", "[resource
     poll(s, SystemSample{.mem_percent = 91, .temperature_c = 96.4}, 16);
     CHECK(openCount(s, AlertType::kRamHigh) == 1);
     CHECK(openCount(s, AlertType::kTemperatureHigh) == 1);
-    CHECK(sent(s, AlertType::kRamHigh)[0].summary == "Memory in use is 91 %");
-    CHECK(sent(s, AlertType::kTemperatureHigh)[0].summary == "Temperature is 96 C");
+    CHECK(sent(s, AlertType::kRamHigh)[0].summary == "Memory in use was 91 %");
+    CHECK(sent(s, AlertType::kTemperatureHigh)[0].summary == "Temperature was 96 C");
 }
 
 TEST_CASE("a sample without a value decides nothing about it", "[resource_rules]") {
@@ -159,7 +159,7 @@ TEST_CASE("the flash alerts under the free share and only on samples that carry 
     CHECK(openCount(s, AlertType::kStorageLow) == 0);
     minutes_pass(flash(49), 16);
     REQUIRE(openCount(s, AlertType::kStorageLow) == 1);
-    CHECK(sent(s, AlertType::kStorageLow)[0].summary == "Free flash storage is 5 %");
+    CHECK(sent(s, AlertType::kStorageLow)[0].summary == "Free flash storage was 4.9 %");
     // Samples without the flash change nothing, however long they last.
     poll(s, cpu(1), 30);
     CHECK(openCount(s, AlertType::kStorageLow) == 1);
@@ -469,6 +469,100 @@ TEST_CASE("a flash of zero size decides nothing", "[resource_rules]") {
     CHECK_FALSE(s.core->alerts.find(1)->resolving_since.has_value());
     CHECK(s.notified.size() == notified);
     CHECK(counted(rules) == 1);
+}
+
+/// Checks that a rule of @p type whose level settled while an ignore rule held it opens the alert
+/// with @p summary and the threshold @p threshold when the ignore rule goes, although the value
+/// is @p low by then and the option @p option was set to @p edit in between.
+void expectReopen(Scenario& s, AlertType type, const SystemSample& high, const SystemSample& low,
+                  const std::pair<std::string, std::string>& edit, const std::string& summary,
+                  const std::string& threshold) {
+    Rules rules(s);
+    const auto rule = s.core->alerts.addIgnore(type, std::nullopt);
+    REQUIRE(rule.has_value());
+    poll(s, high, 16);
+    CHECK(openCount(s, type) == 0);
+
+    // The value falls inside the hold and the threshold is changed.
+    poll(s, low, 5);
+    rules.analyzer.reload(ModuleConfig{.options = {{edit.first, {edit.second}}}});
+    poll(s, low, 5);
+    s.core->alerts.removeIgnore(rule.value_or(0));
+    poll(s, low, 1);
+
+    REQUIRE(openCount(s, type) == 1);
+    const Alert alert = sent(s, type).empty() ? Alert{} : sent(s, type)[0];
+    CHECK(alert.summary == summary);
+    REQUIRE(alert.details.size() == 2);
+    CHECK(alert.details[1].value == threshold);
+}
+
+TEST_CASE("an alert that opens after an ignore rule shows the last qualifying reading",
+          "[resource_rules]") {
+    Scenario s;
+    SECTION("cpu_high") {
+        expectReopen(s, AlertType::kCpuHigh, cpu(99), cpu(10), {"cpu_percent", "99"},
+                     "CPU load was 99 %", "95");
+    }
+    SECTION("ram_high") {
+        expectReopen(s, AlertType::kRamHigh, SystemSample{.mem_percent = 95},
+                     SystemSample{.mem_percent = 10}, {"ram_percent", "99"},
+                     "Memory in use was 95 %", "90");
+    }
+    SECTION("temperature_high") {
+        expectReopen(s, AlertType::kTemperatureHigh, SystemSample{.temperature_c = 99},
+                     SystemSample{.temperature_c = 20}, {"temperature_c", "120"},
+                     "Temperature was 99 C", "95");
+    }
+    SECTION("storage_low") {
+        expectReopen(s, AlertType::kStorageLow, flash(49), flash(500), {"flash_free_percent", "3"},
+                     "Free flash storage was 4.9 %", "5");
+    }
+}
+
+TEST_CASE("a restart forgets the reading of a level that settled before", "[resource_rules]") {
+    Scenario s;
+    const auto rule = s.core->alerts.addIgnore(AlertType::kCpuHigh, std::nullopt);
+    REQUIRE(rule.has_value());
+    {
+        Rules rules(s);
+        poll(s, cpu(99), 16);
+    }
+    s.restart();
+    Rules rules(s);
+    poll(s, cpu(97), 16);
+    CHECK(openCount(s, AlertType::kCpuHigh) == 0);
+    s.core->alerts.removeIgnore(rule.value_or(0));
+    poll(s, cpu(97), 1);
+    REQUIRE(sent(s, AlertType::kCpuHigh).size() == 1);
+    CHECK(sent(s, AlertType::kCpuHigh)[0].summary == "CPU load was 97 %");
+}
+
+TEST_CASE("the free flash is shown in tenths rounded down, under the threshold",
+          "[resource_rules]") {
+    Scenario s;
+    Rules rules(s);
+    const auto big = [](uint64_t free_bytes) {
+        return SystemSample{.flash = StorageSample{.total_bytes = 10000, .free_bytes = free_bytes}};
+    };
+    // 5.00 % is not under the threshold of 5 %.
+    poll(s, big(500), 16);
+    CHECK(openCount(s, AlertType::kStorageLow) == 0);
+    // 4.99 % is, and shows as 4.9 %.
+    poll(s, big(499), 16);
+    REQUIRE(sent(s, AlertType::kStorageLow).size() == 1);
+    CHECK(sent(s, AlertType::kStorageLow)[0].summary == "Free flash storage was 4.9 %");
+    CHECK(sent(s, AlertType::kStorageLow)[0].details[0].value == "4.9");
+}
+
+TEST_CASE("a flash too large to count in tenths decides nothing", "[resource_rules]") {
+    Scenario s;
+    Rules rules(s);
+    poll(s,
+         SystemSample{.flash = StorageSample{.total_bytes = UINT64_MAX,
+                                             .free_bytes = UINT64_MAX / 1000 + 1}},
+         20);
+    CHECK(s.notified.empty());
 }
 
 TEST_CASE("the status message lists the ignored options in the order of the rules",

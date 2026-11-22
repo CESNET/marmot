@@ -67,7 +67,8 @@ return view.extend({
                 alerts.disregardButton(alert, this.readonly, () => this.reload()),
                 ' ',
                 alerts.ignoreButton(alert, this.readonly, () => this.reload())
-            ])
+            ]),
+            rowClass: alert => alerts.rowClass(alert)
         });
 
         alerts.fillAlerts(this.past_table, PAST_COLUMNS, past.alerts || [], _('No past alerts'), {

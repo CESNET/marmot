@@ -228,6 +228,11 @@ return baseclass.extend({
         return this.subjectText(subject);
     },
 
+    /* Returns the class that tints the row of the open alert @p alert by its severity. */
+    rowClass(alert) {
+        return 'marmot-row-' + alert.severity;
+    },
+
     /* Returns the label of the severity of @p alert, with the highest one it reached if that is
      * above the current one. */
     severityLabel(alert) {
@@ -256,7 +261,8 @@ return baseclass.extend({
                 this.disregardButton(alert, readonly, done),
                 ' ',
                 this.ignoreButton(alert, readonly, done)
-            ])
+            ]),
+            rowClass: alert => this.rowClass(alert)
         });
         this.fillAlerts(pastTable, pastColumns, past.alerts || [], _('None'));
 

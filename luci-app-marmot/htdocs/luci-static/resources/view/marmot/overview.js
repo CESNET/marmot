@@ -171,7 +171,7 @@ return view.extend({
                 actions: alert => alerts.disregardButton(alert, this.readonly,
                     () => this.load().then(data => this.update(data))),
                 onclick: () => location.assign(L.url('admin/services/marmot/alerts')),
-                rowClass: alert => 'marmot-row-' + alert.severity
+                rowClass: alert => alerts.rowClass(alert)
             });
 
         alerts.fillAlerts(this.recent_table, RECENT_COLUMNS, recent.alerts || [],

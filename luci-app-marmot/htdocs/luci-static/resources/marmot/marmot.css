@@ -33,6 +33,14 @@ tr.marmot-link {
 	padding: 0 1em;
 }
 
+/* On a small screen, where the theme lays out a row as cells of half the width, the value of a
+ * history row takes the whole width, with the times below it. */
+@media screen and (max-device-width: 600px) {
+	.marmot-history .td:first-child {
+		flex-basis: 100%;
+	}
+}
+
 /* A number input of a few digits. */
 .marmot-number {
 	width: 8em;

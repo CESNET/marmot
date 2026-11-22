@@ -16,11 +16,15 @@ function sourceText(source) {
     return source === 'mdns' ? _('mDNS') : source;
 }
 
-/* Returns the rows of the history of a value as "value, first seen, last seen". */
+/* Returns the rows of the history of a value as "value, first seen, last seen". On a small
+ * screen the value has a line of its own. */
 function historyTable(items, valueOf) {
-    return elements.listTable([ _('Value'), _('First seen'), _('Last seen') ], items, item => [
-        valueOf(item), format.formatTime(item.first), format.formatTime(item.last)
-    ]);
+    const table = elements.listTable([ _('Value'), _('First seen'), _('Last seen') ], items,
+        item => [ valueOf(item), format.formatTime(item.first), format.formatTime(item.last) ]);
+
+    table.classList.add('marmot-history');
+
+    return table;
 }
 
 /* Returns the change log @p log, which the daemon lists oldest first, newest first. */

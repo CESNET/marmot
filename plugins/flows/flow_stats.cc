@@ -62,10 +62,9 @@ void track(std::vector<Entry>& table, const Key& key, uint64_t sent, uint64_t re
         return;
     }
     Entry entry{.error = 0, .sent = sent, .received = received, .records = 1, .key = key};
+    // The table grows with its entries. A vector doubles its capacity, so a full table holds
+    // exactly kTableSize places, a power of two.
     if (table.size() < FlowStats::kTableSize) {
-        if (table.empty()) {
-            table.reserve(FlowStats::kTableSize);
-        }
         table.push_back(entry);
         return;
     }

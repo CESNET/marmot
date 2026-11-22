@@ -49,22 +49,28 @@ class WanSaturatedRule final : public Rule {
     /// source `links`, every minute.
     static constexpr Duration kMaxWanGap = 3 * std::chrono::seconds{60};
 
+    /// What made a direction qualify, the share of the speed that it was computed from.
+    struct WanReading {
+        double percent;        ///< The share of the speed in percent.
+        uint64_t bytes_per_s;  ///< The speed of the WAN then.
+    };
+
     /// One direction of the WAN.
     struct Direction {
         /// Creates a direction that is called @p direction_name and reads @p direction_rate.
         Direction(std::string_view direction_name, double WanSample::* direction_rate)
             : name(direction_name), rate(direction_rate), sustained(Duration{}, kMaxWanGap) {}
 
-        std::string_view name;     ///< The key of its alert.
-        double WanSample::* rate;  ///< The rate of the WAN in this direction.
-        uint64_t bytes_per_s = 0;  ///< The speed of the WAN, 0 if not set.
-        Sustained sustained;       ///< Holds the saturation.
+        std::string_view name;                   ///< The key of its alert.
+        double WanSample::* rate;                ///< The rate of the WAN in this direction.
+        uint64_t bytes_per_s = 0;                ///< The speed of the WAN, 0 if not set.
+        SustainedReading<WanReading> sustained;  ///< Holds the saturation and its reading.
     };
 
     /// Handles the rates of a dump.
     void onWan(const WanSample& sample);
-    /// Forgets the levels and the holds of the directions if the router links were released, so
-    /// that the first fresh sample starts a hold.
+    /// Forgets the levels, the holds and the readings of the directions if the router links were
+    /// released, so that the first fresh sample starts a hold.
     void onInputReleased(const InputReleased& released);
 
     bool enabled_ = true;    ///< Option `wan_saturated_enabled`.

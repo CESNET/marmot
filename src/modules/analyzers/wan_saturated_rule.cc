@@ -2,6 +2,7 @@
 
 #include <optional>
 #include <string>
+#include <utility>
 
 #include "core/alert_manager.h"
 #include "core/clock.h"
@@ -50,14 +51,14 @@ void WanSaturatedRule::configure(OptionReader& options, const ModuleConfig& conf
     for (Direction& direction : directions_) {
         direction.sustained.setHold(wan_hold_);
         if (renamed) {
-            direction.sustained = Sustained(wan_hold_, kMaxWanGap);
+            direction.sustained.reset();
         }
         // A direction that is not evaluated any more resolves what it reported.
         if (!enabled_ || direction.bytes_per_s == 0) {
             alerts.resolveUntracked([&](const Alert& alert) {
                 return alert.type == kType && alert.key == direction.name;
             });
-            direction.sustained = Sustained(wan_hold_, kMaxWanGap);
+            direction.sustained.reset();
         }
     }
 }
@@ -67,7 +68,7 @@ void WanSaturatedRule::onInputReleased(const InputReleased& released) {
         return;
     }
     for (Direction& direction : directions_) {
-        direction.sustained = Sustained(wan_hold_, kMaxWanGap);
+        direction.sustained.reset();
     }
 }
 
@@ -82,18 +83,27 @@ void WanSaturatedRule::onWan(const WanSample& sample) {
         }
         const double percent =
             percentOf(sample.*direction.rate, static_cast<double>(direction.bytes_per_s));
-        const std::optional<bool> changed =
-            direction.sustained.update(percent >= static_cast<double>(percent_), now);
+        std::optional<WanReading> qualifying;
+        if (percent >= static_cast<double>(percent_)) {
+            qualifying = WanReading{.percent = percent, .bytes_per_s = direction.bytes_per_s};
+        }
+        const std::optional<bool> changed = direction.sustained.update(qualifying, now);
         const std::optional<bool> level = direction.sustained.level();
         if (!level) {
             continue;
         }
-        const std::string speed = std::to_string(direction.bytes_per_s / kBytesPerMbit);
-        context().core.alerts.set(
-            kType, NetworkName{.name = wan_interface_}, direction.name, *level,
-            "WAN " + std::string(direction.name) + " is at " + whole(percent) + " % of " + speed +
-                " Mbit/s",
-            {{"direction", std::string(direction.name)}, {"percent", whole(percent)}});
+        // The text is the reading that qualified, with the speed it was computed from.
+        std::string summary;
+        Details details;
+        if (const auto& reading = direction.sustained.reading(); *level && reading) {
+            const std::string speed = std::to_string(reading->bytes_per_s / kBytesPerMbit);
+            summary = "WAN " + std::string(direction.name) + " was at " + whole(reading->percent) +
+                      " % of " + speed + " Mbit/s";
+            details = {{"direction", std::string(direction.name)},
+                       {"percent", whole(reading->percent)}};
+        }
+        context().core.alerts.set(kType, NetworkName{.name = wan_interface_}, direction.name,
+                                  *level, std::move(summary), std::move(details));
         if (changed == true) {
             countAlert(now);
         }

@@ -17,6 +17,7 @@
 #include "core/core.h"
 #include "core/event_bus.h"
 #include "core/events.h"
+#include "core/input.h"
 #include "core/inventory.h"
 #include "core/inventory_types.h"
 #include "core/module.h"
@@ -76,6 +77,16 @@ std::vector<Alert> sent(const Scenario& s, AlertType type) {
     return found;
 }
 
+/// Returns the value of the detail @p key of @p alert, empty if it has none.
+std::string detailOf(const Alert& alert, const std::string& key) {
+    for (const Detail& detail : alert.details) {
+        if (detail.key == key) {
+            return detail.value;
+        }
+    }
+    return "";
+}
+
 /// Makes the Inventory know the devices 1 and 2.
 void addDevices(Scenario& s) {
     s.core->inventory.neighborSeen(mac(1), ip("192.168.1.11"), "br-lan");
@@ -111,10 +122,68 @@ TEST_CASE("a saturated direction alerts after the hold time and a quiet one reso
     REQUIRE(alerts.size() == 1);
     CHECK(alerts[0].subject == Subject{NetworkName{.name = "wan"}});
     CHECK(alerts[0].key == "download");
+    CHECK(alerts[0].summary == "WAN download was at 96 % of 100 Mbit/s");
+    CHECK(detailOf(alerts[0], "percent") == "96");
 
     dumps(s, Load{.rx = 1}, 16);
     s.advance(minutes{6});
     CHECK(openCount(s, AlertType::kWanSaturated) == 0);
+}
+
+TEST_CASE("wan_saturated reopens after an ignore rule with the last reading and its speed",
+          "[load_rules]") {
+    Scenario s;
+    Rules rules(s);
+    const auto rule = s.core->alerts.addIgnore(AlertType::kWanSaturated, std::nullopt);
+    REQUIRE(rule.has_value());
+    dumps(s, Load{.rx = 96}, 16);
+    CHECK(openCount(s, AlertType::kWanSaturated) == 0);
+
+    // The load falls inside the hold and the speed of the WAN is edited.
+    dumps(s, Load{.rx = 1}, 5);
+    rules.analyzer.reload(
+        ModuleConfig{.options = {{"wan_download_mbps", {"200"}}, {"wan_upload_mbps", {"10"}}}});
+    dumps(s, Load{.rx = 1}, 5);
+    s.core->alerts.removeIgnore(rule.value_or(0));
+    dumps(s, Load{.rx = 1}, 1);
+
+    REQUIRE(openCount(s, AlertType::kWanSaturated) == 1);
+    const std::vector<Alert> alerts = sent(s, AlertType::kWanSaturated);
+    REQUIRE(alerts.size() == 1);
+    CHECK(alerts[0].summary == "WAN download was at 96 % of 100 Mbit/s");
+}
+
+TEST_CASE("wan_saturated uses a fresh reading after the router links are released or a restart",
+          "[load_rules]") {
+    Scenario s;
+    const auto rule = s.core->alerts.addIgnore(AlertType::kWanSaturated, std::nullopt);
+    REQUIRE(rule.has_value());
+    {
+        Rules rules(s);
+        dumps(s, Load{.rx = 96}, 16);
+        // The level settled, the release forgets it and the reading, and a new hold starts.
+        s.core->bus.publish(InputReleased{.input = Input::kRouterLinks});
+        dumps(s, Load{.rx = 97}, 16);
+        s.core->alerts.removeIgnore(rule.value_or(0));
+        dumps(s, Load{.rx = 1}, 1);
+        REQUIRE(sent(s, AlertType::kWanSaturated).size() == 1);
+        CHECK(sent(s, AlertType::kWanSaturated)[0].summary ==
+              "WAN download was at 97 % of 100 Mbit/s");
+    }
+
+    // After a restart the same holds for the alert that an ignore rule closed.
+    const auto again = s.core->alerts.addIgnore(AlertType::kWanSaturated, std::nullopt);
+    REQUIRE(again.has_value());
+    s.core->alerts.resolveUntracked(
+        [](const Alert& alert) { return alert.type == AlertType::kWanSaturated; });
+    s.restart();
+    s.notified.clear();
+    Rules rules(s);
+    dumps(s, Load{.rx = 98}, 16);
+    s.core->alerts.removeIgnore(again.value_or(0));
+    dumps(s, Load{.rx = 1}, 1);
+    REQUIRE(sent(s, AlertType::kWanSaturated).size() == 1);
+    CHECK(sent(s, AlertType::kWanSaturated)[0].summary == "WAN download was at 98 % of 100 Mbit/s");
 }
 
 TEST_CASE("each direction is its own alert", "[load_rules]") {
@@ -1071,16 +1140,6 @@ void sampleAt(Scenario& s, TimePoint start, int seconds, double tx) {
     s.core->bus.publish(TrafficSample{
         .devices = {DeviceRate{.mac = mac(1), .rx_bytes_per_s = 0, .tx_bytes_per_s = tx * kMbit}},
         .seconds = 60});
-}
-
-/// Returns the value of the detail @p key of @p alert, empty if it has none.
-std::string detailOf(const Alert& alert, const std::string& key) {
-    for (const Detail& detail : alert.details) {
-        if (detail.key == key) {
-            return detail.value;
-        }
-    }
-    return "";
 }
 
 /// Plays the upload samples 50, 91, 8.7, 6.0, 2.7, 0.3 and 0.3 Mbit/s of the device 1 at

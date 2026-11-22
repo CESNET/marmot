@@ -145,16 +145,17 @@ tr.marmot-link {
 	z-index: 1;
 }
 
-/* The rows of the current problems, tinted by the severity. */
-.marmot-row-critical > td {
+/* The rows of the open alerts, tinted by the severity. The tint is on the row, which a small screen
+ * lays out as a box of wrapped cells, and the selector outweighs the stripes of some themes. */
+table.table tr.tr.marmot-row-critical {
 	background: color-mix(in srgb, var(--marmot-danger-bg) 50%, transparent);
 }
 
-.marmot-row-warning > td {
+table.table tr.tr.marmot-row-warning {
 	background: color-mix(in srgb, var(--marmot-warning-bg) 50%, transparent);
 }
 
-.marmot-row-info > td {
+table.table tr.tr.marmot-row-info {
 	background: color-mix(in srgb, var(--marmot-info-bg) 50%, transparent);
 }
 

@@ -5,11 +5,13 @@ tr.marmot-link {
 	cursor: pointer;
 }
 
-/* The tiles of the overview, side by side while there is room. */
+/* The tiles of the overview, side by side while there is room, apart from the next section as a
+ * table is. */
 .marmot-tiles {
 	display: flex;
 	flex-wrap: wrap;
 	gap: 1em;
+	margin-bottom: 1.5em;
 }
 
 .marmot-tile {

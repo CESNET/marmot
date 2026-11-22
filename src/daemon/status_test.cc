@@ -133,7 +133,9 @@ TEST_CASE("the status counts the devices that are online now", "[status]") {
     f.timers.advance(std::chrono::hours{2});
     inventory.expire();
     inventory.neighborSeen(mac(3), IpAddr::parse("192.168.1.21").value_or(IpAddr{}), "br-lan");
-    CHECK_FALSE(inventory.devices().find(mac(2))->online.current().value_or(true));
+    const Device* device = inventory.device(mac(2));
+    REQUIRE(device != nullptr);
+    CHECK_FALSE(device->online.current().value_or(true));
     const BlobBuilder built = f.build();
     CHECK(numberAt(built.view(), {"counters", "devices"}) == 3);
     CHECK(numberAt(built.view(), {"counters", "devices_online"}) == 1);

@@ -230,7 +230,9 @@ TEST_CASE("releasing the router links makes their live state unknown and keeps t
     CHECK_FALSE(inventory.ports().find(routerPort("lan1"))->link.current().has_value());
     CHECK(inventory.ports().find(routerPort("lan1"))->link.size() == 1);
     CHECK(inventory.ports().find(switchPort("Gi1/0/1"))->link.current().has_value());
-    CHECK_FALSE(inventory.interfaces().find("lan")->up.current().has_value());
+    const Interface* lan = inventory.interfaces().find("lan");
+    REQUIRE(lan != nullptr);
+    CHECK_FALSE(lan->up.current().has_value());
     CHECK_FALSE(inventory.inputAvailable(Input::kRouterLinks));
     CHECK(inventory.inputAvailable(Input::kSwitchLinks));
 }

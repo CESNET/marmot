@@ -25,7 +25,8 @@ namespace marmot {
 /// Only counters that were refreshed since the previous tick count. While the source is silent
 /// the alert stays as it is, and after a gap of more than three minutes the counters only set a
 /// new baseline. The tick reports the rate of each port, the level that holds as active and the
-/// one that does not as cleared. The rule has the enable flag `error_rate_enabled` (default 1),
+/// one that does not as cleared, with the counts and the interval of the last observation that
+/// qualified. The rule has the enable flag `error_rate_enabled` (default 1),
 /// and when disabled it resolves what it reported. It drops the counters of the ports whose input
 /// was released (InputReleased).
 class ErrorRateRule final : public Rule {
@@ -49,6 +50,13 @@ class ErrorRateRule final : public Rule {
     /// Forgets the counters of the ports of the input that was released.
     void onInputReleased(const InputReleased& released);
 
+    /// What made a port qualify, the counts of its counters and the time they were counted over.
+    struct ErrorReading {
+        uint64_t errors;    ///< The errors counted.
+        uint64_t packets;   ///< The packets counted.
+        Duration interval;  ///< Between the two observations of the counters.
+    };
+
     /// What the tick knows about the counters of a port.
     struct ErrorState {
         /// Creates the state of a port whose rate holds for @p hold, with ticks that are at most
@@ -57,7 +65,7 @@ class ErrorRateRule final : public Rule {
 
         std::optional<Counters64> last;  ///< Counters at the previous observation.
         std::optional<TimePoint> seen;   ///< When the port was last seen at that observation.
-        Sustained sustained;             ///< Holds the raw level of the rate.
+        SustainedReading<ErrorReading> sustained;  ///< Holds the raw level and its reading.
     };
 
     bool enabled_ = true;                       ///< Option `error_rate_enabled`.

@@ -14,6 +14,7 @@
 #include "core/clock.h"
 #include "core/core.h"
 #include "core/events.h"
+#include "core/input.h"
 #include "core/inventory.h"
 #include "core/inventory_types.h"
 #include "core/link_state.h"
@@ -464,7 +465,7 @@ TEST_CASE("errors on enough of the packets for the hold time alert and a clean l
     const std::vector<Alert> alerts = sent(s, AlertType::kErrorRate);
     REQUIRE(alerts.size() == 1);
     CHECK(alerts[0].subject == Subject{routerPort("lan1")});
-    CHECK(alerts[0].summary == "Errors on lan1: 20 of 1000 packets in a minute");
+    CHECK(alerts[0].summary == "20 errors and 1000 packets on lan1 over 1 min");
 
     steps(s, 25, Tally{.errors = 0, .packets = 1000}, total);
     CHECK(openCount(s, AlertType::kErrorRate) == 0);
@@ -531,6 +532,152 @@ TEST_CASE("the error share and the hold are options", "[link_rules]") {
     CHECK(openCount(s, AlertType::kErrorRate) == 0);
     REQUIRE(s.notified.size() == 1);
     CHECK(s.notified[0].closure == Closure::kUntracked);
+}
+
+/// Reports the counters of @p port every @p step for @p count observations, each adding
+/// @p per_observation to the counters in @p total.
+void observe(Scenario& s, const PortRef& port, int count, Duration step,
+             const Tally& per_observation, Tally& total) {
+    for (int i = 0; i < count; ++i) {
+        total.errors += per_observation.errors;
+        total.packets += per_observation.packets;
+        s.core->inventory.portState(port, kUp1000, counters(total.errors, total.packets));
+        s.advance(step);
+    }
+}
+
+/// Returns the name that the summaries give @p port.
+std::string nameOf(const PortRef& port) { return port.switch_id.empty() ? "lan1" : "sw1 lan1"; }
+
+/// Checks that counters of @p port that come every two minutes make an error rate over 2 min.
+void expectTwoMinutes(const PortRef& port) {
+    Scenario s;
+    Rules rules(s, ModuleConfig{.options = {{"error_hold_min", {"1"}}}});
+    Tally total;
+    observe(s, port, 4, minutes{2}, Tally{.errors = 20, .packets = 1000}, total);
+    REQUIRE(openCount(s, AlertType::kErrorRate) == 1);
+    const std::vector<Alert> alerts = sent(s, AlertType::kErrorRate);
+    REQUIRE(alerts.size() == 1);
+    CHECK(alerts[0].summary == "20 errors and 1000 packets on " + nameOf(port) + " over 2 min");
+    REQUIRE(alerts[0].details.back().key == "seconds");
+    CHECK(alerts[0].details.back().value == "120");
+}
+
+TEST_CASE("the error rate says over how long the counters were counted", "[link_rules]") {
+    SECTION("a port of the router") { expectTwoMinutes(routerPort("lan1")); }
+    SECTION("a port of a switch") { expectTwoMinutes(switchPort("lan1")); }
+}
+
+TEST_CASE("an interval under a minute is shown in seconds", "[link_rules]") {
+    Scenario s;
+    Rules rules(s, ModuleConfig{.options = {{"error_hold_min", {"1"}}}});
+    Tally total;
+    // The ticks come every minute from the start, the counters at 55, 100 and 155 seconds.
+    s.advance(std::chrono::seconds{55});
+    observe(s, routerPort("lan1"), 1, std::chrono::seconds{45},
+            Tally{.errors = 20, .packets = 1000}, total);
+    observe(s, routerPort("lan1"), 1, std::chrono::seconds{55},
+            Tally{.errors = 20, .packets = 1000}, total);
+    observe(s, routerPort("lan1"), 1, std::chrono::seconds{55},
+            Tally{.errors = 20, .packets = 1000}, total);
+    s.advance(std::chrono::seconds{30});
+    const std::vector<Alert> alerts = sent(s, AlertType::kErrorRate);
+    REQUIRE(alerts.size() == 1);
+    CHECK(alerts[0].summary == "20 errors and 1000 packets on lan1 over 55 s");
+    CHECK(alerts[0].details.back().value == "55");
+}
+
+TEST_CASE("an interval of a minute and a half is shown exactly", "[link_rules]") {
+    Scenario s;
+    Rules rules(s, ModuleConfig{.options = {{"error_hold_min", {"1"}}}});
+    Tally total;
+    const Tally faulty{.errors = 20, .packets = 1000};
+    // The counters come every 90 seconds, the ticks every minute.
+    observe(s, routerPort("lan1"), 4, std::chrono::seconds{90}, faulty, total);
+    const std::vector<Alert> alerts = sent(s, AlertType::kErrorRate);
+    REQUIRE(alerts.size() == 1);
+    CHECK(alerts[0].summary == "20 errors and 1000 packets on lan1 over 1 min 30 s");
+    CHECK(alerts[0].details.back().value == "90");
+}
+
+TEST_CASE("error_rate reopens after an ignore rule with the last reading", "[link_rules]") {
+    Scenario s;
+    Rules rules(s);
+    Tally total;
+    const auto rule = s.core->alerts.addIgnore(AlertType::kErrorRate, routerPort("lan1"));
+    REQUIRE(rule.has_value());
+    steps(s, 3, Tally{.errors = 0, .packets = 1000}, total);
+    steps(s, 20, Tally{.errors = 20, .packets = 1000}, total);
+    CHECK(openCount(s, AlertType::kErrorRate) == 0);
+
+    // The errors stop inside the hold and the share is raised.
+    steps(s, 5, Tally{.errors = 0, .packets = 1000}, total);
+    rules.analyzer.reload(ModuleConfig{.options = {{"error_percent", {"100"}}}});
+    steps(s, 5, Tally{.errors = 0, .packets = 1000}, total);
+    s.core->alerts.removeIgnore(rule.value_or(0));
+    steps(s, 1, Tally{.errors = 0, .packets = 1000}, total);
+
+    REQUIRE(openCount(s, AlertType::kErrorRate) == 1);
+    const std::vector<Alert> alerts = sent(s, AlertType::kErrorRate);
+    REQUIRE(alerts.size() == 1);
+    CHECK(alerts[0].summary == "20 errors and 1000 packets on lan1 over 1 min");
+}
+
+/// Checks that the reading of the port @p port from before the release of @p input is not the one
+/// that an alert shows when it opens after it.
+void expectFreshAfterRelease(const PortRef& port, Input input) {
+    Scenario s;
+    const auto rule = s.core->alerts.addIgnore(AlertType::kErrorRate, port);
+    REQUIRE(rule.has_value());
+    Rules rules(s, ModuleConfig{.options = {{"error_hold_min", {"1"}}}});
+    Tally total;
+    observe(s, port, 5, minutes{1}, Tally{.errors = 20, .packets = 1000}, total);
+    // The release forgets the port with its level and its reading.
+    s.core->bus.publish(InputReleased{.input = input});
+    observe(s, port, 5, minutes{1}, Tally{.errors = 30, .packets = 1000}, total);
+    s.core->alerts.removeIgnore(rule.value_or(0));
+    observe(s, port, 1, minutes{1}, Tally{.errors = 0, .packets = 1000}, total);
+    REQUIRE(sent(s, AlertType::kErrorRate).size() == 1);
+    CHECK(sent(s, AlertType::kErrorRate)[0].summary ==
+          "30 errors and 1000 packets on " + nameOf(port) + " over 1 min");
+}
+
+TEST_CASE("error_rate uses a fresh reading after a release of its input", "[link_rules]") {
+    SECTION("a port of the router") {
+        expectFreshAfterRelease(routerPort("lan1"), Input::kRouterLinks);
+    }
+    SECTION("a port of a switch") {
+        expectFreshAfterRelease(switchPort("lan1"), Input::kSwitchLinks);
+    }
+}
+
+/// Checks that after a restart the alert of @p port that an ignore rule held shows the counts
+/// of the new run.
+void expectFreshAfterRestart(const PortRef& port) {
+    const ModuleConfig config{.options = {{"error_hold_min", {"1"}}}};
+    Scenario s;
+    const auto rule = s.core->alerts.addIgnore(AlertType::kErrorRate, port);
+    REQUIRE(rule.has_value());
+    {
+        Rules rules(s, config);
+        Tally total;
+        observe(s, port, 5, minutes{1}, Tally{.errors = 20, .packets = 1000}, total);
+    }
+    s.restart();
+    s.notified.clear();
+    Rules rules(s, config);
+    Tally restarted;
+    observe(s, port, 5, minutes{1}, Tally{.errors = 40, .packets = 1000}, restarted);
+    s.core->alerts.removeIgnore(rule.value_or(0));
+    observe(s, port, 1, minutes{1}, Tally{.errors = 0, .packets = 1000}, restarted);
+    REQUIRE(sent(s, AlertType::kErrorRate).size() == 1);
+    CHECK(sent(s, AlertType::kErrorRate)[0].summary ==
+          "40 errors and 1000 packets on " + nameOf(port) + " over 1 min");
+}
+
+TEST_CASE("error_rate uses a fresh reading after a restart", "[link_rules]") {
+    SECTION("a port of the router") { expectFreshAfterRestart(routerPort("lan1")); }
+    SECTION("a port of a switch") { expectFreshAfterRestart(switchPort("lan1")); }
 }
 
 TEST_CASE("a loaded error_rate alert is folded while the errors last and resolved after",

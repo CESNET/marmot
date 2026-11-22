@@ -1,5 +1,6 @@
 #include "modules/analyzers/error_rate_rule.h"
 
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -35,6 +36,24 @@ uint64_t errorsOf(const Counters64& counters) { return counters.rx_errors + coun
 
 /// Returns the sum of the received and sent packets of @p counters.
 uint64_t packetsOf(const Counters64& counters) { return counters.rx_packets + counters.tx_packets; }
+
+/// Returns @p interval in whole seconds.
+int64_t secondsOf(Duration interval) {
+    return std::chrono::round<std::chrono::seconds>(interval).count();
+}
+
+/// Returns @p interval as text, as exact as the details: "45 s", "2 min" or "1 min 30 s".
+std::string intervalText(Duration interval) {
+    const int64_t seconds = secondsOf(interval);
+    if (seconds < 60) {
+        return std::to_string(seconds) + " s";
+    }
+    std::string text = std::to_string(seconds / 60) + " min";
+    if (seconds % 60 != 0) {
+        text += " " + std::to_string(seconds % 60) + " s";
+    }
+    return text;
+}
 
 }  // namespace
 
@@ -77,6 +96,7 @@ void ErrorRateRule::tick() {
         }
         // After a gap in the observations the baseline is dropped, as at the first look.
         const bool gap = state.seen && port.last_seen - *state.seen > kMaxTickGap;
+        const Duration interval = state.seen ? port.last_seen - *state.seen : Duration{};
         const std::optional<Counters64> before = gap ? std::nullopt : state.last;
         state.last = port.counters;
         state.seen = port.last_seen;
@@ -89,16 +109,24 @@ void ErrorRateRule::tick() {
         }
         const uint64_t errors = errorsOf(port.counters) - errorsOf(*before);
         const uint64_t packets = packetsOf(port.counters) - packetsOf(*before);
-        const bool raw = errors >= kMinErrors && errors * 100 >= percent_ * packets;
-        const std::optional<bool> changed = state.sustained.update(raw, now);
+        std::optional<ErrorReading> qualifying;
+        if (errors >= kMinErrors && errors * 100 >= percent_ * packets) {
+            qualifying = ErrorReading{.errors = errors, .packets = packets, .interval = interval};
+        }
+        const std::optional<bool> changed = state.sustained.update(qualifying, now);
         if (const std::optional<bool> level = state.sustained.level()) {
+            // The text is the reading that qualified, which may be older than this sample.
+            std::string summary;
             Details details = portDetails(ref);
-            details.push_back({"errors", std::to_string(errors)});
-            details.push_back({"packets", std::to_string(packets)});
-            core.alerts.set(kType, ref, "", *level,
-                            "Errors on " + portText(ref) + ": " + std::to_string(errors) + " of " +
-                                std::to_string(packets) + " packets in a minute",
-                            std::move(details));
+            if (const auto& reading = state.sustained.reading(); *level && reading) {
+                summary = std::to_string(reading->errors) + " errors and " +
+                          std::to_string(reading->packets) + " packets on " + portText(ref) +
+                          " over " + intervalText(reading->interval);
+                details.push_back({"errors", std::to_string(reading->errors)});
+                details.push_back({"packets", std::to_string(reading->packets)});
+                details.push_back({"seconds", std::to_string(secondsOf(reading->interval))});
+            }
+            core.alerts.set(kType, ref, "", *level, std::move(summary), std::move(details));
             if (changed == true) {
                 countAlert(now);
             }

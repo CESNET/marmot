@@ -350,8 +350,8 @@ TEST_CASE("a file that cannot be written or was damaged is a warning", "[status]
     const std::string text = status.toJson();
     CHECK(itemsAt(status.view(), {"warnings"}).size() == 3);
     CHECK(text.find("cannot save inventory.jsonl: not enough free space") != std::string::npos);
-    CHECK(text.find("the alerts file was damaged, see persistence") != std::string::npos);
-    CHECK(text.find("the user file was damaged, see persistence") != std::string::npos);
+    CHECK(text.find("alerts.jsonl was damaged, what could be read is kept") != std::string::npos);
+    CHECK(text.find("user.jsonl is damaged and kept for recovery") != std::string::npos);
 }
 
 TEST_CASE("a damaged inventory file is a warning", "[status]") {
@@ -360,7 +360,7 @@ TEST_CASE("a damaged inventory file is a warning", "[status]") {
     f.health.inventory.load = LoadState::kCorrupt;
     const BlobBuilder status = f.build();
     CHECK(itemsAt(status.view(), {"warnings"}).size() == 1);
-    CHECK(status.toJson().find("the inventory file was damaged, see persistence") !=
+    CHECK(status.toJson().find("inventory.jsonl was damaged, what could be read is kept") !=
           std::string::npos);
 }
 

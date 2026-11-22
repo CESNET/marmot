@@ -232,8 +232,15 @@ std::vector<std::string> collectWarnings(const StatusInput& input) {
     warnings.insert(warnings.end(), input.modules.errors.begin(), input.modules.errors.end());
     if (input.persistence.storage == StorageState::kReady) {
         const auto warn = [&](const std::string& name, const FileHealth& health) {
-            if (health.load == LoadState::kCorrupt) {
-                warnings.push_back("the " + name + " file was damaged, see persistence");
+            if (health.load == LoadState::kCorrupt && name == "user") {
+                warnings.emplace_back(
+                    "user.jsonl is damaged and kept for recovery, names, notes, ignore rules "
+                    "and the mute cannot be changed until it is fixed or removed and marmotd "
+                    "restarted");
+            } else if (health.load == LoadState::kCorrupt) {
+                warnings.push_back(name +
+                                   ".jsonl was damaged, what could be read is kept and the next "
+                                   "save replaces it");
             }
             if (!health.write_error.empty()) {
                 warnings.push_back("cannot save " + name + ".jsonl: " + health.write_error);

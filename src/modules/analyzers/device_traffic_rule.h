@@ -64,14 +64,40 @@ class DeviceTrafficRule final : public Rule {
     /// upload, each info, warning, critical.
     using TrafficMbps = std::array<uint64_t, kTrafficFields.size()>;
 
+    /// What made a level qualify, as a rate over one threshold.
+    struct TrafficReading {
+        bool download;       ///< The direction, the download if both were over.
+        double rate;         ///< In Mbit/s, of that direction.
+        uint64_t threshold;  ///< In Mbit/s, the one of the level and the direction then.
+    };
+
+    /// The alert of the last run that an entry follows.
+    struct RestoredAlert {
+        uint64_t id;   ///< The id of the alert.
+        size_t level;  ///< The level of its severity.
+    };
+
     /// What the rule follows of one device.
     struct TrafficEntry {
-        /// Creates an entry whose levels hold for @p hold.
-        explicit TrafficEntry(Duration hold)
-            : levels{Sustained(hold, kMaxTrafficGap), Sustained(hold, kMaxTrafficGap),
-                     Sustained(hold, kMaxTrafficGap)} {}
+        /// Creates an entry whose levels hold for @p hold, followed from the alert of the last
+        /// run @p restored_alert if it has one.
+        TrafficEntry(Duration hold, std::optional<RestoredAlert> restored_alert)
+            : levels{SustainedReading<TrafficReading>(hold, kMaxTrafficGap),
+                     SustainedReading<TrafficReading>(hold, kMaxTrafficGap),
+                     SustainedReading<TrafficReading>(hold, kMaxTrafficGap)},
+              restored(restored_alert) {}
 
-        std::array<Sustained, kLevels> levels;  ///< Holds the raw level of each level.
+        /// Holds the raw level of each level and the reading that made it qualify.
+        std::array<SustainedReading<TrafficReading>, kLevels> levels;
+        /// The open alert of the last run that the entry follows, none for a new incident or once
+        /// the protection ended. While it is set and its level is undecided, a report that would
+        /// close the alert or lower it below that level waits. The protection ends with the first
+        /// report that goes through, when that level has settled, and when the alert is not open
+        /// any more (an ignore rule closed it, for one).
+        std::optional<RestoredAlert> restored;
+        /// The level that the rule reported last, none after it reported the device as quiet. The
+        /// detections are counted against it.
+        std::optional<size_t> reported;
     };
 
     /// Handles the rates of a dump.
@@ -79,10 +105,10 @@ class DeviceTrafficRule final : public Rule {
     /// Takes the rates @p rx and @p tx of the device @p mac.
     void checkDevice(const MacAddr& mac, double rx, double tx);
     /// Reports the alert of the device with the severity of the highest settled level of @p entry,
-    /// or as not active if there is none, on every sample. Does nothing while a level above the
-    /// active one is still unknown. @p before is the active level before this sample.
-    void reportDevice(const MacAddr& mac, const TrafficEntry& entry, double rx, double tx,
-                      const TrafficMbps& mbps, std::optional<size_t> before);
+    /// or as not active if there is none, on every sample, with the reading of that level. For
+    /// an entry of a restored alert it holds back a report that closes the alert or lowers it
+    /// while the level of that alert is still unknown.
+    void reportDevice(const MacAddr& mac, TrafficEntry& entry);
     /// Returns the highest level of @p entry that settled on, if any.
     static std::optional<size_t> activeLevel(const TrafficEntry& entry);
 

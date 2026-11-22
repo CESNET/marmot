@@ -1,3 +1,4 @@
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -263,7 +264,7 @@ TEST_CASE("a device over a threshold alerts after the hold time with the severit
     REQUIRE(alerts.size() == 1);
     CHECK(alerts[0].subject == Subject{mac(1)});
     CHECK(alerts[0].severity == Severity::kWarning);
-    CHECK(alerts[0].summary.ends_with("downloads at 60 Mbit/s"));
+    CHECK(alerts[0].summary.ends_with("downloaded at 60 Mbit/s"));
     REQUIRE(alerts[0].details.size() == 3);
     CHECK(alerts[0].details[0].value == "download");
     CHECK(alerts[0].details[2].value == "50");
@@ -285,7 +286,7 @@ TEST_CASE("the upload has its own thresholds", "[load_rules]") {
     const std::vector<Alert> alerts = sent(s, AlertType::kDeviceTraffic);
     REQUIRE(alerts.size() == 1);
     CHECK(alerts[0].severity == Severity::kCritical);
-    CHECK(alerts[0].summary.ends_with("uploads at 25 Mbit/s"));
+    CHECK(alerts[0].summary.ends_with("uploaded at 25 Mbit/s"));
 }
 
 /// The options of the three download levels at 10, 50 and 90 Mbit/s.
@@ -310,7 +311,7 @@ TEST_CASE("a rise through the levels changes one alert and never resolves it", "
     const Alert alert = openTraffic(s);
     CHECK(alert.key.empty());
     CHECK(alert.peak == Severity::kCritical);
-    CHECK(alert.summary.ends_with("downloads at 95 Mbit/s"));
+    CHECK(alert.summary.ends_with("downloaded at 95 Mbit/s"));
     CHECK(s.core->alerts.alerts().size() == 1);
     // One opening and no resolution, the two rises are changes.
     CHECK(sent(s, AlertType::kDeviceTraffic).size() == 1);
@@ -334,7 +335,7 @@ TEST_CASE("a fall to a lower level changes the alert and keeps the peak", "[load
     REQUIRE(s.changed.size() == 1);
     CHECK(s.changed[0].severity == Severity::kWarning);
     CHECK(s.changed[0].peak == Severity::kCritical);
-    CHECK(s.changed[0].summary.ends_with("downloads at 60 Mbit/s"));
+    CHECK(s.changed[0].summary.ends_with("downloaded at 60 Mbit/s"));
     CHECK(sent(s, AlertType::kDeviceTraffic).size() == 1);
 }
 
@@ -1042,6 +1043,353 @@ TEST_CASE("a stopped analyzer that starts again works as a new one", "[load_rule
     CHECK(openCount(s, AlertType::kWanSaturated) == 1);
     CHECK(openCount(s, AlertType::kDeviceTraffic) == 1);
     CHECK(openCount(s, AlertType::kWifiChannelOverloaded) == 1);
+}
+
+/// Names the device 1 client1 and gives it the thresholds of 2, 5 and 10 Mbit/s in both
+/// directions.
+void annotateClient1(Scenario& s) {
+    UserAnnotation note{.name = "client1", .watched = false, .description = ""};
+    note.download_info_mbps = 2;
+    note.download_warning_mbps = 5;
+    note.download_critical_mbps = 10;
+    note.upload_info_mbps = 2;
+    note.upload_warning_mbps = 5;
+    note.upload_critical_mbps = 10;
+    REQUIRE(s.core->inventory.annotate(mac(1), note));
+}
+
+/// Returns the options of the device traffic rule that set its hold to @p hold_min minutes.
+ModuleConfig deviceHold(const char* hold_min) {
+    return ModuleConfig{.options = {{"device_traffic_hold_min", {hold_min}}}};
+}
+
+/// Publishes a TrafficSample of the device 1 with the upload of @p tx Mbit/s and no download at
+/// the monotonic time @p start plus @p seconds.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+void sampleAt(Scenario& s, TimePoint start, int seconds, double tx) {
+    s.advance(start + std::chrono::seconds(seconds) - s.clock.monotonicNow());
+    s.core->bus.publish(TrafficSample{
+        .devices = {DeviceRate{.mac = mac(1), .rx_bytes_per_s = 0, .tx_bytes_per_s = tx * kMbit}},
+        .seconds = 60});
+}
+
+/// Returns the value of the detail @p key of @p alert, empty if it has none.
+std::string detailOf(const Alert& alert, const std::string& key) {
+    for (const Detail& detail : alert.details) {
+        if (detail.key == key) {
+            return detail.value;
+        }
+    }
+    return "";
+}
+
+/// Plays the upload samples 50, 91, 8.7, 6.0, 2.7, 0.3 and 0.3 Mbit/s of the device 1 at
+/// 0, 60, 120, 179, 239, 299 and 359 seconds after the start, with the hold of 1 minute that the
+/// rules get at 125 seconds instead of 15 minutes.
+struct Replay {
+    /// Plays the samples up to and including the one at @p seconds.
+    void playTo(int seconds) {
+        while (next < kSamples.size() && kSamples[next].first <= seconds) {
+            const auto& [at, tx] = kSamples[next++];
+            if (at == 179) {
+                s.advance(start + std::chrono::seconds(125) - s.clock.monotonicNow());
+                rules.analyzer.reload(deviceHold("1"));
+            }
+            sampleAt(s, start, at, tx);
+        }
+    }
+
+    static constexpr std::array<std::pair<int, double>, 7> kSamples = {
+        {{0, 50}, {60, 91}, {120, 8.7}, {179, 6.0}, {239, 2.7}, {299, 0.3}, {359, 0.3}}};
+
+    Scenario& s;      ///< The scenario.
+    Rules& rules;     ///< The analyzer.
+    TimePoint start;  ///< The time of the first sample.
+    size_t next = 0;  ///< The next sample.
+};
+
+TEST_CASE("a fresh incident reports its highest settled level and describes the reading",
+          "[load_rules]") {
+    Scenario s;
+    addDevices(s);
+    annotateClient1(s);
+    Rules rules(s, ModuleConfig{});
+    Replay replay{.s = s, .rules = rules, .start = s.clock.monotonicNow()};
+
+    replay.playTo(120);
+    CHECK(s.notified.empty());
+
+    // Warning opens on the 6 Mbit/s upload although critical is still undecided.
+    replay.playTo(179);
+    REQUIRE(s.notified.size() == 1);
+    const Alert opened = s.notified[0];
+    CHECK(opened.severity == Severity::kWarning);
+    CHECK(opened.summary == "client1 uploaded at 6 Mbit/s");
+    CHECK(detailOf(opened, "direction") == "upload");
+    CHECK(detailOf(opened, "rate") == "6");
+    CHECK(detailOf(opened, "threshold") == "5");
+    CHECK(counted(rules) == 1);
+
+    // Critical settles false and warning is still true.
+    replay.playTo(239);
+    CHECK(s.changed.empty());
+    CHECK(openLevels(s) == std::vector<std::string>{"warning"});
+    CHECK(counted(rules) == 1);
+
+    // Warning settles false, info has the reading of 2.7 Mbit/s of 239 seconds.
+    replay.playTo(299);
+    REQUIRE(s.changed.size() == 1);
+    CHECK(s.changed[0].id == opened.id);
+    CHECK(s.changed[0].severity == Severity::kInfo);
+    CHECK(s.changed[0].summary == "client1 uploaded at 3 Mbit/s");
+    CHECK(detailOf(s.changed[0], "direction") == "upload");
+    CHECK(detailOf(s.changed[0], "rate") == "3");
+    CHECK(detailOf(s.changed[0], "threshold") == "2");
+    CHECK(counted(rules) == 2);
+
+    replay.playTo(359);
+    s.advance(minutes{6});
+    CHECK(openLevels(s).empty());
+    REQUIRE(s.notified.size() == 2);
+    CHECK(s.notified[1].closure == Closure::kRecovered);
+    CHECK(s.notified[1].id == opened.id);
+    CHECK(s.notified[1].peak == Severity::kWarning);
+    CHECK(s.core->alerts.alerts().size() == 1);
+    CHECK(counted(rules) == 2);
+}
+
+TEST_CASE("a restored critical incident waits for its higher level and keeps the readings",
+          "[load_rules]") {
+    Scenario s;
+    addDevices(s);
+    annotateClient1(s);
+    {
+        Rules rules(s, ModuleConfig{});
+        traffic(s, DeviceLoad{.rx1 = 0, .tx1 = 95}, 16);
+        REQUIRE(openLevels(s) == std::vector<std::string>{"critical"});
+    }
+    s.restart();
+    s.notified.clear();
+    Rules rules(s, ModuleConfig{});
+    const uint64_t id = openTraffic(s).id;
+    Replay replay{.s = s, .rules = rules, .start = s.clock.monotonicNow()};
+
+    // Info and warning settled at 179 seconds, but critical is undecided.
+    replay.playTo(179);
+    CHECK(openLevels(s) == std::vector<std::string>{"critical"});
+    CHECK(s.changed.empty());
+    CHECK(counted(rules) == 0);
+
+    replay.playTo(239);
+    REQUIRE(s.changed.size() == 1);
+    CHECK(s.changed[0].severity == Severity::kWarning);
+    CHECK(s.changed[0].summary == "client1 uploaded at 6 Mbit/s");
+    CHECK(detailOf(s.changed[0], "threshold") == "5");
+    CHECK(counted(rules) == 1);
+
+    replay.playTo(299);
+    REQUIRE(s.changed.size() == 2);
+    CHECK(s.changed[1].severity == Severity::kInfo);
+    CHECK(s.changed[1].summary == "client1 uploaded at 3 Mbit/s");
+    CHECK(detailOf(s.changed[1], "threshold") == "2");
+    CHECK(counted(rules) == 2);
+
+    replay.playTo(359);
+    s.advance(minutes{6});
+    CHECK(openLevels(s).empty());
+    REQUIRE(s.notified.size() == 1);
+    CHECK(s.notified[0].id == id);
+    CHECK(s.notified[0].closure == Closure::kRecovered);
+    CHECK(s.notified[0].peak == Severity::kCritical);
+    CHECK(s.changed[0].id == id);
+    CHECK(s.changed[1].id == id);
+    CHECK(s.core->alerts.alerts().size() == 1);
+}
+
+TEST_CASE("a restored info alert rises to the warning that settles while critical is undecided",
+          "[load_rules]") {
+    Scenario s;
+    addDevices(s);
+    annotateClient1(s);
+    {
+        Rules rules(s, ModuleConfig{});
+        traffic(s, DeviceLoad{.rx1 = 0, .tx1 = 3}, 16);
+        REQUIRE(openLevels(s) == std::vector<std::string>{"info"});
+    }
+    s.restart();
+    s.notified.clear();
+    Rules rules(s, deviceHold("3"));
+    const uint64_t id = openTraffic(s).id;
+    const TimePoint start = s.clock.monotonicNow();
+    // Around 7 Mbit/s with a spike over 10 Mbit/s every two minutes, so critical never settles.
+    const std::array<double, 5> rates = {7, 7, 12, 7, 12};
+    for (size_t i = 0; i < rates.size(); ++i) {
+        sampleAt(s, start, static_cast<int>(i) * 60, rates[i]);
+    }
+    REQUIRE(s.changed.size() == 1);
+    CHECK(s.changed[0].id == id);
+    CHECK(s.changed[0].severity == Severity::kWarning);
+    CHECK(s.changed[0].summary == "client1 uploaded at 7 Mbit/s");
+    CHECK(detailOf(s.changed[0], "threshold") == "5");
+    CHECK(counted(rules) == 1);
+}
+
+TEST_CASE("a restored alert that an ignore rule closed counts the levels that become reportable",
+          "[load_rules]") {
+    Scenario s;
+    addDevices(s);
+    annotateClient1(s);
+    {
+        Rules rules(s, ModuleConfig{});
+        traffic(s, DeviceLoad{.rx1 = 0, .tx1 = 95}, 16);
+        REQUIRE(openLevels(s) == std::vector<std::string>{"critical"});
+    }
+    s.restart();
+    Rules rules(s, ModuleConfig{});
+    const auto rule = s.core->alerts.addIgnore(AlertType::kDeviceTraffic, mac(1));
+    REQUIRE(rule.has_value());
+    s.notified.clear();
+    Replay replay{.s = s, .rules = rules, .start = s.clock.monotonicNow()};
+
+    // The closed alert protects nothing, so warning is counted when it settles.
+    replay.playTo(179);
+    CHECK(counted(rules) == 1);
+    replay.playTo(239);
+    CHECK(counted(rules) == 1);
+    // Warning falls to info.
+    replay.playTo(299);
+    CHECK(counted(rules) == 2);
+    CHECK(openLevels(s).empty());
+    CHECK(s.notified.empty());
+    CHECK(s.changed.empty());
+}
+
+TEST_CASE("a restored critical alert falls to info once critical settles, warning or not",
+          "[load_rules]") {
+    Scenario s;
+    addDevices(s);
+    annotateClient1(s);
+    {
+        Rules rules(s, ModuleConfig{});
+        traffic(s, DeviceLoad{.rx1 = 0, .tx1 = 95}, 16);
+        REQUIRE(openLevels(s) == std::vector<std::string>{"critical"});
+    }
+    s.restart();
+    s.notified.clear();
+    Rules rules(s, deviceHold("3"));
+    const uint64_t id = openTraffic(s).id;
+    const TimePoint start = s.clock.monotonicNow();
+    // The upload alternates over and under the warning threshold, so warning never decides.
+    const std::array<double, 7> rates = {3, 7, 3, 7, 3, 7, 3};
+    for (size_t i = 0; i < rates.size(); ++i) {
+        sampleAt(s, start, static_cast<int>(i) * 60, rates[i]);
+    }
+    REQUIRE(s.changed.size() == 1);
+    CHECK(s.changed[0].id == id);
+    CHECK(s.changed[0].severity == Severity::kInfo);
+    CHECK(s.changed[0].summary == "client1 uploaded at 7 Mbit/s");
+    CHECK(detailOf(s.changed[0], "threshold") == "2");
+}
+
+TEST_CASE("a restored alert that is closed no longer holds back a fresh warning", "[load_rules]") {
+    Scenario s;
+    addDevices(s);
+    annotateClient1(s);
+    {
+        Rules rules(s, ModuleConfig{});
+        traffic(s, DeviceLoad{.rx1 = 0, .tx1 = 95}, 16);
+        REQUIRE(openLevels(s) == std::vector<std::string>{"critical"});
+    }
+    s.restart();
+    Rules rules(s, deviceHold("3"));
+    const auto rule = s.core->alerts.addIgnore(AlertType::kDeviceTraffic, mac(1));
+    REQUIRE(rule.has_value());
+    s.notified.clear();
+    const TimePoint start = s.clock.monotonicNow();
+    // Warning settles at 180 seconds while spikes keep critical undecided.
+    const std::array<double, 5> rates = {7, 7, 12, 7, 12};
+    for (size_t i = 0; i < 4; ++i) {
+        sampleAt(s, start, static_cast<int>(i) * 60, rates[i]);
+    }
+    CHECK(s.notified.empty());
+    s.core->alerts.removeIgnore(rule.value_or(0));
+    sampleAt(s, start, 240, rates[4]);
+    REQUIRE(s.notified.size() == 1);
+    CHECK(s.notified[0].severity == Severity::kWarning);
+    CHECK(s.notified[0].summary == "client1 uploaded at 12 Mbit/s");
+    CHECK(detailOf(s.notified[0], "threshold") == "5");
+}
+
+TEST_CASE("a spike that restarts the top level does not hold back a fresh warning",
+          "[load_rules]") {
+    Scenario s;
+    addDevices(s);
+    annotateClient1(s);
+    Rules rules(s, deviceHold("3"));
+    const TimePoint start = s.clock.monotonicNow();
+    // Around 7 Mbit/s with a spike over 10 Mbit/s every two minutes, so critical never settles.
+    const std::array<double, 9> rates = {7, 7, 12, 7, 12, 7, 12, 7, 12};
+    for (size_t i = 0; i < 3; ++i) {
+        sampleAt(s, start, static_cast<int>(i) * 60, rates[i]);
+    }
+    CHECK(s.notified.empty());
+    for (size_t i = 3; i < rates.size(); ++i) {
+        sampleAt(s, start, static_cast<int>(i) * 60, rates[i]);
+    }
+    REQUIRE(s.notified.size() == 1);
+    CHECK(s.notified[0].severity == Severity::kWarning);
+    CHECK(s.notified[0].summary == "client1 uploaded at 7 Mbit/s");
+    CHECK(detailOf(s.notified[0], "threshold") == "5");
+    CHECK(s.changed.empty());
+    CHECK(counted(rules) == 1);
+}
+
+TEST_CASE("a rise that settles while an ignore rule holds is counted and shown later",
+          "[load_rules]") {
+    Scenario s;
+    addDevices(s);
+    Rules rules(s, threeLevels());
+    const auto rule = s.core->alerts.addIgnore(AlertType::kDeviceTraffic, mac(1));
+    REQUIRE(rule.has_value());
+    traffic(s, DeviceLoad{.rx1 = 20}, 16);
+    CHECK(counted(rules) == 1);
+    traffic(s, DeviceLoad{.rx1 = 60}, 16);
+    CHECK(counted(rules) == 2);
+    CHECK(openLevels(s).empty());
+
+    s.core->alerts.removeIgnore(rule.value_or(0));
+    traffic(s, DeviceLoad{.rx1 = 1}, 1);
+    REQUIRE(openLevels(s) == std::vector<std::string>{"warning"});
+    CHECK(openTraffic(s).summary.ends_with("downloaded at 60 Mbit/s"));
+    CHECK(detailOf(openTraffic(s), "threshold") == "50");
+    CHECK(counted(rules) == 2);
+}
+
+TEST_CASE("device_traffic reopens after an ignore rule with the last reading and its threshold",
+          "[load_rules]") {
+    Scenario s;
+    addDevices(s);
+    Rules rules(s, downloadAt("50"));
+    traffic(s, DeviceLoad{.rx1 = 60}, 16);
+    REQUIRE(openLevels(s) == std::vector<std::string>{"warning"});
+    const auto rule = s.core->alerts.addIgnore(AlertType::kDeviceTraffic, mac(1));
+    REQUIRE(rule.has_value());
+    traffic(s, DeviceLoad{.rx1 = 60}, 1);
+    CHECK(openLevels(s).empty());
+
+    // The rate falls inside the hold and the threshold of the device is raised.
+    traffic(s, DeviceLoad{.rx1 = 1}, 5);
+    UserAnnotation note{.name = "", .watched = false, .description = ""};
+    note.download_warning_mbps = 90;
+    REQUIRE(s.core->inventory.annotate(mac(1), note));
+    traffic(s, DeviceLoad{.rx1 = 1}, 5);
+    s.core->alerts.removeIgnore(rule.value_or(0));
+    traffic(s, DeviceLoad{.rx1 = 1}, 1);
+
+    REQUIRE(openLevels(s) == std::vector<std::string>{"warning"});
+    CHECK(openTraffic(s).summary.ends_with("downloaded at 60 Mbit/s"));
+    CHECK(detailOf(openTraffic(s), "rate") == "60");
+    CHECK(detailOf(openTraffic(s), "threshold") == "50");
 }
 
 }  // namespace

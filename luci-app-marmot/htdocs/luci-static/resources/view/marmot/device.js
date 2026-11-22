@@ -79,6 +79,7 @@ function globalThreshold(field) {
  * are disabled if @p readonly. */
 function trafficInputs(annotation, readonly) {
     return api.TRAFFIC_FIELDS.map(([ field ]) => E('input', {
+        'id': 'marmot-' + field,
         'class': 'cbi-input-text marmot-number',
         'type': 'number',
         'min': '1',
@@ -87,6 +88,19 @@ function trafficInputs(annotation, readonly) {
         'placeholder': globalThreshold(field),
         'disabled': readonly ? true : null
     }));
+}
+
+/* Returns the field of a form for the input @p input, in the markup of a LuCI form, with the
+ * title @p title and, if given, the description @p description under the input. @p field, if
+ * given, is what holds the input, such as the wrapper of a checkbox. */
+function valueField(title, input, field, description) {
+    return E('div', { 'class': 'cbi-value' }, [
+        E('label', { 'class': 'cbi-value-title', 'for': input.id }, [ title ]),
+        E('div', { 'class': 'cbi-value-field' }, [
+            field || input,
+            description ? E('div', { 'class': 'cbi-value-description' }, [ description ]) : ''
+        ])
+    ]);
 }
 
 /* Returns a section of the detail with the title @p title. */
@@ -214,6 +228,7 @@ return view.extend({
         const annotation = device.annotation || {};
 
         this.name = E('input', {
+            'id': 'marmot-name',
             'class': 'cbi-input-text',
             'type': 'text',
             'maxlength': '64',
@@ -221,6 +236,7 @@ return view.extend({
             'disabled': this.readonly ? true : null
         });
         this.description = E('input', {
+            'id': 'marmot-description',
             'class': 'cbi-input-text',
             'type': 'text',
             'maxlength': '128',
@@ -228,6 +244,7 @@ return view.extend({
             'disabled': this.readonly ? true : null
         });
         this.watched = E('input', {
+            'id': 'marmot-watched',
             'type': 'checkbox',
             'checked': annotation.watched ? true : null,
             'disabled': this.readonly ? true : null
@@ -394,20 +411,24 @@ return view.extend({
         const mac = this.mac;
 
         return E('div', {}, [
-            section(_('Notes'), E('div', {}, [
-                E('div', {}, [ E('label', {}, [ _('Name') ]), ' ', this.name ]),
-                E('div', {}, [ E('label', {}, [ _('Description') ]), ' ', this.description ]),
-                E('div', {}, [ this.watched, ' ', E('label', {}, [ _('Watch this device: alert when it goes offline') ]) ])
-            ])),
-            section(_('Traffic alerts'), E('div', {}, [
-                E('p', {}, [ _('Rates in Mbit/s from which this device alerts, instead of the global ones. Leave a field empty to use the global value, shown in it. The rate is all the routed traffic of the device. To silence the device, ignore its alerts.') ]),
-                E('table', { 'class': 'table' }, api.TRAFFIC_FIELDS.map(([ , title ], index) =>
-                    E('tr', { 'class': 'tr' }, [
-                        E('td', { 'class': 'td left', 'width': '33%' }, [ title ]),
-                        E('td', { 'class': 'td left' }, [ this.traffic_inputs[index] ])
-                    ])))
-            ])),
-            E('div', { 'class': 'right' }, [
+            E('div', { 'class': 'cbi-section' }, [
+                E('h3', {}, [ _('Notes') ]),
+                E('div', { 'class': 'cbi-section-node' }, [
+                    valueField(_('Name'), this.name),
+                    valueField(_('Description'), this.description),
+                    valueField(_('Watch this device'), this.watched,
+                        E('div', { 'class': 'cbi-checkbox' }, [ this.watched ]),
+                        _('Alert when it goes offline.'))
+                ])
+            ]),
+            E('div', { 'class': 'cbi-section' }, [
+                E('h3', {}, [ _('Traffic alerts') ]),
+                E('div', { 'class': 'cbi-section-descr' }, [ _('Rates in Mbit/s from which this device alerts, instead of the global ones. Leave a field empty to use the global value, shown in it. The rate is all the routed traffic of the device. To silence the device, ignore its alerts.') ]),
+                E('div', { 'class': 'cbi-section-node' },
+                    api.TRAFFIC_FIELDS.map(([ , title ], index) =>
+                        valueField(title, this.traffic_inputs[index])))
+            ]),
+            E('div', { 'class': 'right marmot-actions' }, [
                 E('button', {
                     'class': 'cbi-button',
                     'disabled': this.readonly ? true : null,

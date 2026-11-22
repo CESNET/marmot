@@ -168,3 +168,8 @@ tr.marmot-link {
 	font-size: 85%;
 	opacity: 0.7;
 }
+
+/* The buttons below a form of a page, apart from the form and from the footer. */
+.marmot-actions {
+	margin: 1.5em 0;
+}

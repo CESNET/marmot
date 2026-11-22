@@ -158,6 +158,7 @@ return view.extend({
         this.status_line.replaceChildren(
             _('Devices: %s online of %d').format(format.orDash(counters.devices_online),
                 counters.devices || 0),
+            counters.device_limit ? ' ' + _('(limit %d)').format(counters.device_limit) : '',
             ' \u00b7 ',
             _('Clock:'), ' ', elements.clockBadge(time.state));
 

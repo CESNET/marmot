@@ -62,7 +62,7 @@ return view.extend({
                 _('Expecting: %s').format(_('an absolute path'));
 
         options.addNumber(s, 'general', 'hold_min', _('Hold time'),
-            _('Measured problems (CPU, memory, temperature, storage, WAN and device traffic, port errors, Wi-Fi channel) must last this long before they alert, and must be gone this long before they clear.'),
+            _('Measured problems (CPU, memory, temperature, storage, WAN and device traffic, port errors, Wi-Fi channel) must last this long before they alert, and must be gone this long before they clear. In minutes.'),
             1, 1440, 15);
 
         options.inModule(options.addNumber(s, 'general', 'wan_download_mbps',

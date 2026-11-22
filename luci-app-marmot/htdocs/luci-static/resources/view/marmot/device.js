@@ -264,7 +264,7 @@ return view.extend({
         this.services_table = E('div');
         this.services_hours = E('div', {}, [
             this.services_timeline.el,
-            E('p', {}, [ _('Each mark is an hour of the last 24 in which the device answered as a TCP server on the port. An empty hour means it was not observed, not that the port was closed.') ])
+            E('p', {}, [ _('Each mark is an hour of the last 24 in which the device answered as a TCP server on the port. An empty hour means it was not observed, not that the port was closed. The hours are kept in memory only, so they start empty again when Marmot or its flows module restarts. The table below is kept across restarts.') ])
         ]);
         this.services_section = section(_('Services'), E('div', {}, [
             this.services_hours,

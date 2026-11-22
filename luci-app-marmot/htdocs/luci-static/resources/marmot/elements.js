@@ -66,12 +66,16 @@ return baseclass.extend({
             format.orDash(module.state));
     },
 
-    /* Returns the badge of the presence @p online (true, false or undefined). */
-    presenceBadge(online) {
+    /* Returns the badge of the presence @p online (true, false or undefined). A watched device
+     * that is offline is a danger. */
+    presenceBadge(online, watched) {
         if (online === undefined)
             return '-';
 
-        return online ? this.badge('ok', _('online')) : this.badge('muted', _('offline'));
+        if (online)
+            return this.badge('ok', _('online'));
+
+        return this.badge(watched ? 'danger' : 'muted', _('offline'));
     },
 
     /* Returns the badge of the state @p state of the clock. */

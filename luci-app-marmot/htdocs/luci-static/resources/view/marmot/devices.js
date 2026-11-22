@@ -38,7 +38,7 @@ function deviceCells(device, shown) {
         (device.addresses || []).join(', ') || '-',
         vendor ? '%s (%s)'.format(device.mac, vendor) : device.mac,
         portText(device),
-        elements.presenceBadge(device.now_online),
+        elements.presenceBadge(device.now_online, device.watched),
         E('span', {}, tags)
     ];
 }

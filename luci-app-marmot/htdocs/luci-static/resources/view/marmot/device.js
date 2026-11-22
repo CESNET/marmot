@@ -32,7 +32,7 @@ function newestFirst(log) {
 function timelineLanes(device, now) {
     return [
         { label: _('Presence'), intervals: chart.intervals(device.online || [],
-            entry => entry.online ? 'ok' : 'muted',
+            entry => entry.online ? 'ok' : (device.watched ? 'danger' : 'muted'),
             entry => entry.online ? _('online') : _('offline'),
             device.now_online !== undefined, device.last_seen || 0, now) },
         { label: _('Port'), intervals: chart.intervals(device.attached || [],
@@ -340,7 +340,8 @@ return view.extend({
         const rows = [
             [ _('Name'), format.orDash(device.name) ],
             [ _('MAC address'), vendor ? '%s (%s)'.format(mac, vendor) : mac ],
-            [ _('State'), elements.presenceBadge(device.now_online) ],
+            [ _('State'), elements.presenceBadge(device.now_online,
+                device.watched) ],
             [ _('First seen'), format.formatTime(device.first_seen) ],
             [ _('Last seen'), format.formatTime(device.last_seen) ],
             [ _('Client ID'), format.orDash(device.client_id) ]

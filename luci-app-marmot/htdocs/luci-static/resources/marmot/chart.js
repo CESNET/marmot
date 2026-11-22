@@ -259,10 +259,28 @@ function makeTimeChart(el, options, chart, width) {
     return new window.uPlot(opts, chart.data, el);
 }
 
-/* Returns the colour of the bars of the kind @p kind in the timeline, with the colour @p text of
- * the text as the base of the kind unknown. */
-function barColor(kind, text) {
-    return cssVar('--marmot-' + kind + '-fg') || withAlpha(text, 0.25);
+/* Returns the colours of the bars of the kind @p kind in the timeline as { fill, edge }: the
+ * background and the text colour of the badge of the kind. The kind unknown has a faint fill of
+ * the colour @p text of the text and no edge. */
+function barColors(kind, text) {
+    return {
+        fill: cssVar('--marmot-' + kind + '-bg') || withAlpha(text, 0.25),
+        edge: cssVar('--marmot-' + kind + '-fg')
+    };
+}
+
+/* Draws the bar of @p width at @p x from @p y that is @p height high, in the colours @p colors.
+ * The edge is a pixel of the screen wide, but at most half the bar, so that it stays inside. */
+function drawBar(ctx, colors, x, y, width, height) {
+    const line = Math.min(window.devicePixelRatio || 1, width / 2, height / 2);
+
+    ctx.fillStyle = colors.fill;
+    ctx.fillRect(x, y, width, height);
+    if (colors.edge) {
+        ctx.lineWidth = line;
+        ctx.strokeStyle = colors.edge;
+        ctx.strokeRect(x + line / 2, y + line / 2, width - line, height - line);
+    }
 }
 
 /* Draws the bars of the intervals of the lanes @p lanes in @p u, the first lane on top. */
@@ -297,9 +315,8 @@ function drawLanes(u, lanes, text) {
         // top of its neighbours, so that it stays visible.
         bars.sort((a, b) => b.width - a.width);
         for (const bar of bars) {
-            fills[bar.kind] = fills[bar.kind] || barColor(bar.kind, text);
-            u.ctx.fillStyle = fills[bar.kind];
-            u.ctx.fillRect(bar.x0, top + margin, Math.max(bar.width, 2),
+            fills[bar.kind] = fills[bar.kind] || barColors(bar.kind, text);
+            drawBar(u.ctx, fills[bar.kind], bar.x0, top + margin, Math.max(bar.width, 2),
                 bottom - top - 2 * margin);
         }
     });

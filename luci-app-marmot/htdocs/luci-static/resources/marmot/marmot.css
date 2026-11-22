@@ -23,6 +23,16 @@ tr.marmot-link {
 	font-size: 150%;
 }
 
+/* The pager of a list, with the range centred between the buttons. */
+.marmot-pager {
+	display: flex;
+	align-items: center;
+}
+
+.marmot-pager-range {
+	padding: 0 1em;
+}
+
 /* A number input of a few digits. */
 .marmot-number {
 	width: 8em;

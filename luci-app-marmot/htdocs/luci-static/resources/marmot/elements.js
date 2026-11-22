@@ -150,7 +150,7 @@ return baseclass.extend({
 
     /* Fills the element @p el with the buttons to move between the pages of @p size items, for
      * the page that starts at @p offset of @p total items. @p goTo is called with the offset of
-     * the page to show. */
+     * the page to show. @p el has the classes cbi-page-actions and marmot-pager. */
     fillPager(el, offset, total, size, goTo) {
         const last = Math.min(offset + size, total);
 
@@ -160,9 +160,9 @@ return baseclass.extend({
                 'disabled': offset > 0 ? null : true,
                 'click': () => goTo(Math.max(0, offset - size))
             }, [ _('Previous') ]),
-            ' ',
-            offset < total ? _('%d to %d of %d').format(offset + 1, last, total) : '',
-            ' ',
+            E('span', { 'class': 'marmot-pager-range' }, [
+                offset < total ? _('%d to %d of %d').format(offset + 1, last, total) : ''
+            ]),
             E('button', {
                 'class': 'cbi-button',
                 'disabled': last < total ? null : true,

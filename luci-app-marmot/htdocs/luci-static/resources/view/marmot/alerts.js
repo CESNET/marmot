@@ -35,9 +35,9 @@ return view.extend({
     render(data) {
         this.readonly = !L.hasViewPermission();
         this.open_table = alerts.alertTable(OPEN_COLUMNS);
-        this.open_pager = E('div', { 'class': 'cbi-page-actions' });
+        this.open_pager = E('div', { 'class': 'cbi-page-actions marmot-pager' });
         this.past_table = alerts.alertTable(PAST_COLUMNS);
-        this.past_pager = E('div', { 'class': 'cbi-page-actions' });
+        this.past_pager = E('div', { 'class': 'cbi-page-actions marmot-pager' });
         this.rules_table = elements.makeTable([ _('Type'), _('Subject'), '' ]);
 
         this.update(data);

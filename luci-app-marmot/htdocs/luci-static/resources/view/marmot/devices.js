@@ -56,7 +56,7 @@ return view.extend({
         this.vendors = data[1];
         this.table = elements.makeTable([ _('Name'), _('IP address'), _('MAC address'),
             _('Port or Wi-Fi'), _('State'), _('Tags') ]);
-        this.pager = E('div', { 'class': 'cbi-page-actions' });
+        this.pager = E('div', { 'class': 'cbi-page-actions marmot-pager' });
 
         this.update(data);
 

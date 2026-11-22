@@ -1,6 +1,8 @@
 #include "modules/analyzers/wifi_channel_overloaded_rule.h"
 
 #include <optional>
+#include <string>
+#include <utility>
 #include <variant>
 
 #include "core/alert_manager.h"
@@ -48,16 +50,28 @@ void WifiChannelOverloadedRule::onRadio(const RadioSample& sample) {
         entry = radios_.try_emplace(sample.phy, hold_, kMaxRadioGap).first;
     }
     const TimePoint now = context().clock.monotonicNow();
-    const std::optional<bool> changed =
-        entry->second.update(sample.busy_percent >= static_cast<double>(busy_percent_), now);
+    std::optional<RadioReading> qualifying;
+    if (sample.busy_percent >= static_cast<double>(busy_percent_)) {
+        qualifying = RadioReading{.busy_percent = sample.busy_percent,
+                                  .busy_percent_threshold = busy_percent_};
+    }
+    const std::optional<bool> changed = entry->second.update(qualifying, now);
     const std::optional<bool> level = entry->second.level();
     if (!level) {
         return;
     }
-    context().core.alerts.set(kType, std::monostate{}, sample.phy, *level,
-                              "The Wi-Fi channel of " + sample.phy + " is busy " +
-                                  whole(sample.busy_percent) + " % of the time",
-                              {{"phy", sample.phy}, {"busy", whole(sample.busy_percent)}});
+    // The text is the reading that qualified, which may be above the current load.
+    std::string summary;
+    Details details;
+    if (const auto& reading = entry->second.reading(); *level && reading) {
+        summary = "The Wi-Fi channel of " + sample.phy + " was busy " +
+                  whole(reading->busy_percent) + " % of the time";
+        details = {{"phy", sample.phy},
+                   {"busy", whole(reading->busy_percent)},
+                   {"threshold", std::to_string(reading->busy_percent_threshold)}};
+    }
+    context().core.alerts.set(kType, std::monostate{}, sample.phy, *level, std::move(summary),
+                              std::move(details));
     if (changed == true) {
         countAlert(now);
     }

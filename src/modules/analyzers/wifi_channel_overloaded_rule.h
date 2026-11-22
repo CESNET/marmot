@@ -46,6 +46,12 @@ class WifiChannelOverloadedRule final : public Rule {
     /// the source `wifi`, every 10 seconds.
     static constexpr Duration kMaxRadioGap = 3 * std::chrono::seconds{10};
 
+    /// What made a radio qualify, the busy share and the threshold it was over.
+    struct RadioReading {
+        double busy_percent;              ///< The share of the time that the channel was busy.
+        uint64_t busy_percent_threshold;  ///< Option `wifi_busy_percent` then.
+    };
+
     /// Handles the load of the channel of a radio.
     void onRadio(const RadioSample& sample);
 
@@ -53,7 +59,7 @@ class WifiChannelOverloadedRule final : public Rule {
     uint64_t busy_percent_ = 90;  ///< Option `wifi_busy_percent`.
     Duration hold_{};             ///< Option `wifi_channel_overloaded_hold_min`.
     /// The radios, at most kMaxRadios.
-    std::map<std::string, Sustained> radios_;
+    std::map<std::string, SustainedReading<RadioReading>> radios_;
     Subscription radio_;  ///< The subscription to RadioSample.
 };
 

@@ -664,6 +664,57 @@ TEST_CASE("a busy channel alerts per radio and a free one resolves", "[load_rule
     CHECK(openCount(s, AlertType::kWifiChannelOverloaded) == 0);
 }
 
+/// Publishes a RadioSample of @p percent for phy0 every 10 seconds, for @p minutes_count minutes.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+void radio(Scenario& s, double percent, int minutes_count) {
+    for (int i = 0; i < minutes_count * 6; ++i) {
+        s.core->bus.publish(RadioSample{.phy = "phy0", .busy_percent = percent});
+        s.advance(std::chrono::seconds{10});
+    }
+}
+
+TEST_CASE("wifi_channel_overloaded reopens after an ignore rule with the last reading",
+          "[load_rules]") {
+    Scenario s;
+    Rules rules(s, ModuleConfig{});
+    const auto rule = s.core->alerts.addIgnore(AlertType::kWifiChannelOverloaded, std::nullopt);
+    REQUIRE(rule.has_value());
+    radio(s, 97, 16);
+    CHECK(openCount(s, AlertType::kWifiChannelOverloaded) == 0);
+
+    // The channel calms down inside the hold and the threshold is raised.
+    radio(s, 10, 5);
+    rules.analyzer.reload(ModuleConfig{.options = {{"wifi_busy_percent", {"100"}}}});
+    radio(s, 10, 5);
+    s.core->alerts.removeIgnore(rule.value_or(0));
+    radio(s, 10, 1);
+
+    REQUIRE(openCount(s, AlertType::kWifiChannelOverloaded) == 1);
+    const std::vector<Alert> alerts = sent(s, AlertType::kWifiChannelOverloaded);
+    REQUIRE(alerts.size() == 1);
+    CHECK(alerts[0].summary == "The Wi-Fi channel of phy0 was busy 97 % of the time");
+    CHECK(detailOf(alerts[0], "busy") == "97");
+    CHECK(detailOf(alerts[0], "threshold") == "90");
+}
+
+TEST_CASE("wifi_channel_overloaded uses a fresh reading after a restart", "[load_rules]") {
+    Scenario s;
+    const auto rule = s.core->alerts.addIgnore(AlertType::kWifiChannelOverloaded, std::nullopt);
+    REQUIRE(rule.has_value());
+    {
+        Rules rules(s, ModuleConfig{});
+        radio(s, 99, 16);
+    }
+    s.restart();
+    Rules rules(s, ModuleConfig{});
+    radio(s, 94, 16);
+    s.core->alerts.removeIgnore(rule.value_or(0));
+    radio(s, 10, 1);
+    const std::vector<Alert> alerts = sent(s, AlertType::kWifiChannelOverloaded);
+    REQUIRE(alerts.size() == 1);
+    CHECK(alerts[0].summary == "The Wi-Fi channel of phy0 was busy 94 % of the time");
+}
+
 TEST_CASE("a loaded channel alert is folded and then resolved", "[load_rules]") {
     Scenario s;
     {
@@ -875,15 +926,6 @@ TEST_CASE("radio samples that stop in between do not add up to the hold time", "
     busy(5, 6);
     s.advance(minutes{6});
     CHECK(openCount(s, AlertType::kWifiChannelOverloaded) == 0);
-}
-
-/// Publishes a RadioSample of @p percent for phy0 every 10 seconds, for @p minutes_count minutes.
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-void radio(Scenario& s, double percent, int minutes_count) {
-    for (int i = 0; i < minutes_count * 6; ++i) {
-        s.core->bus.publish(RadioSample{.phy = "phy0", .busy_percent = percent});
-        s.advance(std::chrono::seconds{10});
-    }
 }
 
 /// The options of the Wi-Fi rule with a hold of @p hold minutes.

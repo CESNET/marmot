@@ -297,7 +297,10 @@ return baseclass.extend({
         try {
             await api.callTestNotification(section_id);
         } catch (e) {
-            elements.notify(_('The test failed: %s').format(e.message || e), 'danger');
+            // The daemon refuses a test with status 8 while one of the channel is running.
+            elements.notify(/ubus code 8\b/.test(String(e && e.message))
+                ? _('A test of this channel is still running.')
+                : _('The test failed: %s').format(api.errorText(e)), 'danger');
             return;
         }
 

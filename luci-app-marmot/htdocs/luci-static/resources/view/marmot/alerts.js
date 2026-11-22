@@ -110,7 +110,7 @@ return view.extend({
     /* Deletes the ignore rule @p id. */
     handleDelete(id) {
         return api.callIgnoreDel(id).then(() => this.reload()).catch(e =>
-            elements.notify(_('The ignore rule could not be deleted: %s').format(e.message || e),
+            elements.notify(_('The ignore rule could not be deleted: %s').format(api.errorText(e)),
                 'danger'));
     },
 

@@ -101,7 +101,7 @@ return baseclass.extend({
             return done();
         }).catch(e => {
             ui.hideModal();
-            elements.notify(_('The ignore rule could not be added: %s').format(e.message || e),
+            elements.notify(_('The ignore rule could not be added: %s').format(api.errorText(e)),
                 'danger');
         });
     },
@@ -134,7 +134,7 @@ return baseclass.extend({
             return done();
         }).catch(e => {
             ui.hideModal();
-            elements.notify(_('The alert could not be disregarded: %s').format(e.message || e),
+            elements.notify(_('The alert could not be disregarded: %s').format(api.errorText(e)),
                 'danger');
         });
     },

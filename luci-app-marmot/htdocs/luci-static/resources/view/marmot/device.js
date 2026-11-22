@@ -471,7 +471,7 @@ return view.extend({
             elements.notify(_('The device was saved.'), 'info');
             return this.load().then(data => this.update(data));
         }).catch(e => elements.notify(
-            _('The device could not be changed: %s').format(e.message || e), 'danger'));
+            _('The device could not be changed: %s').format(api.errorText(e)), 'danger'));
     },
 
     /* Asks before all alerts of the device @p mac are ignored. */
@@ -498,7 +498,7 @@ return view.extend({
                 _('The alerts of %s are ignored.').format(mac), 'info');
         }).catch(e => {
             ui.hideModal();
-            elements.notify(_('The ignore rule could not be added: %s').format(e.message || e),
+            elements.notify(_('The ignore rule could not be added: %s').format(api.errorText(e)),
                 'danger');
         });
     },
@@ -525,7 +525,7 @@ return view.extend({
             location.assign(L.url('admin/services/marmot/devices'));
         }).catch(e => {
             ui.hideModal();
-            elements.notify(_('The device could not be forgotten: %s').format(e.message || e),
+            elements.notify(_('The device could not be forgotten: %s').format(api.errorText(e)),
                 'danger');
         });
     },

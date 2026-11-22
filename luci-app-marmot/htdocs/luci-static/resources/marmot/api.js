@@ -158,5 +158,17 @@ return baseclass.extend({
         const match = /ubus code (\d+)/.exec(String((error && error.message) || ''));
 
         return match !== null && (match[1] === '4' || match[1] === '2');
+    },
+
+    /* Returns the text of the failed call @p error for the user: the first line of its message,
+     * as LuCI adds a stack trace to the rest. The status 8 is the daemon refusing a change, which
+     * LuCI gives without the reason, so that is explained. */
+    errorText(error) {
+        const text = String((error && error.message) || error);
+
+        if (/ubus code 8\b/.test(text))
+            return _('Marmot cannot store the change now. Its storage may be unavailable, its user file damaged or a limit reached, the warnings on the Overview tell which.');
+
+        return text.split('\n')[0];
     }
 });

@@ -310,7 +310,7 @@ return view.extend({
             .then(() => this.load())
             .then(data => this.update(data))
             .catch(e => elements.notify(_('The mute could not be changed: %s')
-                .format(e.message || e), 'danger'));
+                .format(api.errorText(e)), 'danger'));
     },
 
     /* Shows the warnings of the daemon. */

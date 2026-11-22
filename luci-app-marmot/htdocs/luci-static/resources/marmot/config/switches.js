@@ -6,6 +6,12 @@
 /* The longest name of a switch, which is the name of its section. */
 const MAX_SWITCH_NAME = 64;
 
+/* Returns the value of the option that this is, for a cell of the grid, or its placeholder (the
+ * default) if it is not set. */
+function defaultText(section_id) {
+    return '%h'.format(this.cfgvalue(section_id) ?? this.placeholder);
+}
+
 /* Adds the list of the switches of the module snmp to the Switches tab of @p s. */
 function add(s) {
     const o = s.taboption('switches', form.SectionValue, '_switches', form.GridSection,
@@ -16,6 +22,7 @@ function add(s) {
     n.anonymous = false;
     n.nodescriptions = true;
     n.addbtntitle = _('Add switch');
+    elements.namePlaceholder(n, _('Name'));
     n.modaltitle = section_id => _('Switch') + ' » ' + section_id;
     n.description = _('The managed switches that the module snmp polls. The name of a row is the ' +
         'name of the switch in Marmot.');
@@ -46,6 +53,7 @@ function add(s) {
     f = n.option(form.Value, 'port', _('Port'), _('The UDP port of the agent.'));
     f.datatype = 'range(1,65535)';
     f.placeholder = '161';
+    f.textvalue = defaultText;
     f.optional = true;
 
     f = n.option(form.Value, 'interval_s', _('Interval'),
@@ -53,6 +61,7 @@ function add(s) {
             .format(10, 120));
     f.datatype = 'and(uinteger,range(10,120))';
     f.placeholder = '60';
+    f.textvalue = defaultText;
     f.optional = true;
 }
 

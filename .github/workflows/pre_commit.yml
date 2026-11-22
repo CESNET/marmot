@@ -18,6 +18,12 @@ jobs:
     timeout-minutes: 60
     container: ubuntu:26.04
     steps:
+      # The container runs as root, so the runner cannot delete what earlier jobs left in the home
+      # and temp folders it mounts from the host. Only entries owned by root are removed, the
+      # runner's own files of this job are not.
+      - name: Remove the leftovers of earlier jobs
+        run: find "$HOME" "$RUNNER_TEMP" -mindepth 1 -maxdepth 1 -user root -exec rm -rf {} +
+
       - name: Install tools
         run: |
           apt-get update

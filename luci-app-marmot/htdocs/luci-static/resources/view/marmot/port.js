@@ -18,15 +18,6 @@ function section(title, content) {
     return E('div', { 'class': 'cbi-section' }, [ E('h4', {}, [ title ]), content ]);
 }
 
-/* Returns the state of the link of @p port as a badge. */
-function linkBadge(port) {
-    if (!port.link_now)
-        return elements.badge('muted', _('unknown'));
-
-    return port.link_now.carrier ? elements.badge('ok', _('up'))
-        : elements.badge('danger', _('down'));
-}
-
 /* Returns the speed of @p port as text. */
 function speedText(port) {
     const speed = port.link_now && port.link_now.carrier ? port.link_now.speed_mbps : 0;
@@ -63,7 +54,7 @@ function linkTable(entries) {
     const table = elements.makeTable([ _('Link'), _('Speed'), _('Duplex'), _('Since') ]);
 
     elements.fillTable(table, entries.map(entry => [
-        entry.carrier ? _('up') : _('down'),
+        elements.linkBadge(entry),
         entry.speed_mbps ? _('%d Mbit/s').format(entry.speed_mbps) : '-',
         format.orDash(entry.duplex),
         format.formatTime(entry.since)
@@ -210,7 +201,7 @@ return view.extend({
     detailTable(port) {
         const counters = port.counters || {};
         const rows = [
-            [ _('Link'), linkBadge(port) ],
+            [ _('Link'), elements.linkBadge(port.link_now) ],
             [ _('Speed'), speedText(port) ],
             [ _('Duplex'), format.orDash(port.link_now ? port.link_now.duplex : '') ],
             [ _('Errors'), '%d / %d'.format(counters.rx_errors || 0, counters.tx_errors || 0) ],

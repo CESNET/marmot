@@ -9,14 +9,6 @@
 
 const PAGE_SIZE = 100;
 
-/* Returns the state of the link of @p port as text. */
-function linkText(port) {
-    if (!port.link_now)
-        return '-';
-
-    return port.link_now.carrier ? _('up') : _('down');
-}
-
 /* Returns the speed of @p port as text. */
 function speedText(port) {
     const speed = port.link_now && port.link_now.carrier ? port.link_now.speed_mbps : 0;
@@ -118,7 +110,7 @@ function outagesOf(log) {
     return outages.reverse();
 }
 
-/* Returns the duration of the outage @p outage as text. An outage that is not over lasts until
+/* Returns the duration of the outage @p outage, with a badge while it is not over. It lasts until
  * now while the interface is down now (@p upNow is false). While the state is unknown it lasts
  * until the last report @p lastSeen, after which nothing is known. */
 function outageDuration(outage, upNow, lastSeen, now) {
@@ -126,10 +118,11 @@ function outageDuration(outage, upNow, lastSeen, now) {
         return format.formatDuration(outage.seconds);
 
     if (upNow === false)
-        return '%s (%s)'.format(format.formatDuration(now - outage.start), _('still down'));
+        return E('span', {}, [ format.formatDuration(now - outage.start), ' ',
+            elements.badge('danger', _('still down')) ]);
 
-    return '%s (%s)'.format(format.formatDuration((lastSeen || outage.start) - outage.start),
-        _('last seen down'));
+    return E('span', {}, [ format.formatDuration((lastSeen || outage.start) - outage.start), ' ',
+        elements.badge('muted', _('last seen down')) ]);
 }
 
 /* Returns the reply of the first page of the ports, with the ports of all the pages. The
@@ -171,7 +164,7 @@ return view.extend({
 
         poll.add(() => this.load().then(next => this.update(next)), 10);
 
-        return E('div', {}, [ E('h2', {}, [ _('Ports') ]), this.wan, this.content ]);
+        return E('div', {}, [ E('h2', {}, [ _('Ports') ]), this.content, this.wan ]);
     },
 
     /* Shows the history of the WAN interface of the interfaces @p interfaces, which is the network
@@ -231,7 +224,7 @@ return view.extend({
             elements.fillTable(table, groups[switchId].map(port => ({
                 cells: [
                     portCell(port, marks[port.switch + '/' + port.port]),
-                    linkText(port),
+                    elements.linkBadge(port.link_now),
                     speedText(port),
                     format.orDash(port.link_now ? port.link_now.duplex : ''),
                     '%d / %d'.format(port.counters.rx_errors, port.counters.tx_errors),

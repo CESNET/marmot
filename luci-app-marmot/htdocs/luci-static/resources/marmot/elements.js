@@ -78,6 +78,15 @@ return baseclass.extend({
         return this.badge(watched ? 'danger' : 'muted', _('offline'));
     },
 
+    /* Returns the badge of the link state @p link ({ carrier, ... }) of a port, or of an unknown
+     * one if there is none. */
+    linkBadge(link) {
+        if (!link)
+            return this.badge('muted', _('unknown'));
+
+        return link.carrier ? this.badge('ok', _('up')) : this.badge('danger', _('down'));
+    },
+
     /* Returns the badge of the state @p state of the clock. */
     clockBadge(state) {
         if (state === undefined || state === null || state === '')

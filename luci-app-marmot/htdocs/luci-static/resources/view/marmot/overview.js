@@ -5,6 +5,7 @@
 'require marmot.api as api';
 'require marmot.alerts as alerts';
 'require marmot.chart as chart';
+'require marmot.config.modules as modules';
 'require marmot.elements as elements';
 'require marmot.format as format';
 
@@ -180,7 +181,7 @@ return view.extend({
             _('No activity yet'));
 
         elements.fillTable(this.module_table, (status.modules || []).map(module => [
-            format.orDash(module.name),
+            module.name ? modules.title(module.name) : '-',
             elements.moduleBadge(module),
             moduleMessage(module)
         ]), _('No modules'));
@@ -247,14 +248,25 @@ return view.extend({
     /* Shows whether the notifications are muted, with the control that changes it. The control is
      * built again only when the mute changes, so that a poll keeps the choice of the user. */
     updateMute(status) {
-        const key = status.version ? JSON.stringify(status.mute || null) : 'none';
+        // The daemon reads the channels once the storage is ready, so they are unknown before.
+        const known = status.version && (status.storage || {}).state !== 'waiting';
+        const channels = (status.channels || []).some(channel => channel.enabled);
+        const key = known ? JSON.stringify([ channels, status.mute || null ]) : 'none';
 
         if (key === this.mute_key)
             return;
         this.mute_key = key;
 
-        if (!status.version) {
+        if (!known) {
             this.mute.replaceChildren('-');
+            return;
+        }
+
+        if (!channels) {
+            this.mute.replaceChildren(E('p', {}, [
+                _('No notification channel is enabled. The alerts are recorded and logged. A ' +
+                    'channel is added or enabled under Configuration \u2192 Notifications.')
+            ]));
             return;
         }
 
@@ -273,7 +285,10 @@ return view.extend({
             return;
         }
 
-        const choice = E('select', { 'class': 'cbi-input-select' }, MUTE_CHOICES.map(
+        const choice = E('select', {
+            'class': 'cbi-input-select',
+            'disabled': this.readonly ? true : null
+        }, MUTE_CHOICES.map(
             ([ minutes, label ]) => E('option', { 'value': minutes || '' }, [ label ])));
 
         this.mute.replaceChildren(E('p', {}, [

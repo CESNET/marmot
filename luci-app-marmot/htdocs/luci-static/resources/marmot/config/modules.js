@@ -92,6 +92,13 @@ const MODULES = {
 };
 
 return baseclass.extend({
+    /* Returns the title of the module @p name, or the name if it has none. */
+    title(name) {
+        const known = format.ownValue(MODULES, name);
+
+        return known ? known.title : name;
+    },
+
     /* Adds the switch of every module that marmotd reports to the Modules tab of @p s. The state
      * of a module comes first, filled in by update(), then the description. */
     add(s, status) {

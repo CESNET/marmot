@@ -1,6 +1,7 @@
 #include "modules/analyzers/sustained.h"
 
 #include <chrono>
+#include <optional>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -126,6 +127,82 @@ TEST_CASE("a gap keeps the settled level and delays its change", "[sustained]") 
     CHECK_FALSE(sustained.update(false, clock.monotonicNow()).has_value());
     clock.advance(seconds{30});
     CHECK(sustained.update(false, clock.monotonicNow()) == false);
+}
+
+TEST_CASE("a settled true level has the last qualifying reading", "[sustained]") {
+    ManualClock clock;
+    SustainedReading<int> sustained(minutes{2}, hours{1});
+    CHECK_FALSE(sustained.reading().has_value());
+    sustained.update(7, clock.monotonicNow());
+    clock.advance(minutes{1});
+    sustained.update(8, clock.monotonicNow());
+    clock.advance(minutes{1});
+    // The sample that settles the level is the reading, not an earlier one.
+    CHECK(sustained.update(9, clock.monotonicNow()) == true);
+    CHECK(sustained.level() == true);
+    CHECK(sustained.reading() == 9);
+    // A sample that does not qualify keeps the reading while the level is true.
+    clock.advance(minutes{1});
+    CHECK_FALSE(sustained.update(std::nullopt, clock.monotonicNow()).has_value());
+    CHECK(sustained.reading() == 9);
+}
+
+TEST_CASE("the reading is cleared when the level settles false", "[sustained]") {
+    ManualClock clock;
+    SustainedReading<int> sustained(minutes{1}, hours{1});
+    sustained.update(5, clock.monotonicNow());
+    clock.advance(minutes{1});
+    REQUIRE(sustained.update(5, clock.monotonicNow()) == true);
+    clock.advance(minutes{1});
+    sustained.update(std::nullopt, clock.monotonicNow());
+    clock.advance(minutes{1});
+    CHECK(sustained.update(std::nullopt, clock.monotonicNow()) == false);
+    CHECK_FALSE(sustained.reading().has_value());
+}
+
+TEST_CASE("a recovery that restarts keeps the reading and takes a new one", "[sustained]") {
+    ManualClock clock;
+    SustainedReading<int> sustained(minutes{2}, hours{1});
+    sustained.update(5, clock.monotonicNow());
+    clock.advance(minutes{2});
+    REQUIRE(sustained.update(5, clock.monotonicNow()) == true);
+    clock.advance(minutes{1});
+    sustained.update(std::nullopt, clock.monotonicNow());
+    CHECK(sustained.reading() == 5);
+    // The level comes back before the recovery settled.
+    clock.advance(minutes{1});
+    CHECK_FALSE(sustained.update(6, clock.monotonicNow()).has_value());
+    CHECK(sustained.level() == true);
+    CHECK(sustained.reading() == 6);
+}
+
+TEST_CASE("a level that settled false has no reading until it settles true", "[sustained]") {
+    ManualClock clock;
+    SustainedReading<int> sustained(minutes{1}, hours{1});
+    sustained.update(std::nullopt, clock.monotonicNow());
+    clock.advance(minutes{1});
+    REQUIRE(sustained.update(std::nullopt, clock.monotonicNow()) == false);
+    clock.advance(minutes{1});
+    sustained.update(3, clock.monotonicNow());
+    clock.advance(minutes{1});
+    CHECK(sustained.update(4, clock.monotonicNow()) == true);
+    CHECK(sustained.reading() == 4);
+}
+
+TEST_CASE("reset forgets the level and the reading and keeps the hold", "[sustained]") {
+    ManualClock clock;
+    SustainedReading<int> sustained(minutes{5}, hours{1});
+    sustained.setHold(minutes{1});
+    sustained.update(5, clock.monotonicNow());
+    clock.advance(minutes{1});
+    REQUIRE(sustained.update(5, clock.monotonicNow()) == true);
+    sustained.reset();
+    CHECK_FALSE(sustained.level().has_value());
+    CHECK_FALSE(sustained.reading().has_value());
+    clock.advance(minutes{1});
+    sustained.update(2, clock.monotonicNow());
+    clock.advance(minutes{1});
+    CHECK(sustained.update(2, clock.monotonicNow()) == true);
 }
 
 }  // namespace

@@ -96,6 +96,21 @@ return baseclass.extend({
             : this.badge('warning', state);
     },
 
+    /* Makes the add box of the named sections of @p section show @p text in its name input. */
+    namePlaceholder(section, text) {
+        const render = section.renderSectionAdd;
+
+        section.renderSectionAdd = function(extraClass) {
+            const el = render.call(this, extraClass);
+            const input = el.querySelector('.cbi-section-create-name');
+
+            if (input)
+                input.placeholder = text;
+
+            return el;
+        };
+    },
+
     /* Returns a table with the header cells @p titles, for the rows to be added to. */
     makeTable(titles) {
         return E('table', { 'class': 'table' }, [

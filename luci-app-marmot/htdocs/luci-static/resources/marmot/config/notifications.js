@@ -57,6 +57,15 @@ function validLogin(section_id, value) {
         _('Expecting: %s').format(_('at most %d bytes').format(MAX_LOGIN_BYTES));
 }
 
+/* Returns the label of the value of the list option that this is, for a cell of the grid, or the
+ * value itself if it has none. */
+function choiceText(section_id) {
+    const value = this.cfgvalue(section_id) ?? this.default;
+    const choices = this.transformChoices() || {};
+
+    return '%h'.format(choices[value] ?? value);
+}
+
 /* The most recipients of an e-mail channel. */
 const MAX_RECIPIENTS = 10;
 
@@ -93,6 +102,8 @@ return baseclass.extend({
             return tdEl;
         };
 
+        elements.namePlaceholder(n, _('Name'));
+
         n.modaltitle = section_id => _('Notification channel') + ' » ' + section_id;
 
         o = n.option(form.Flag, 'enabled', _('Enabled'));
@@ -109,6 +120,7 @@ return baseclass.extend({
             o.value('email', _('E-mail'));
         o.default = 'discord';
         o.rmempty = false;
+        o.textvalue = choiceText;
         // The type decides whether http:// is allowed, so the URL is checked again.
         o.onchange = function(ev, section_id) {
             const url = this.section.getUIElement(section_id, 'url');
@@ -118,9 +130,12 @@ return baseclass.extend({
         };
 
         o = n.option(form.Value, 'url', _('Webhook URL'),
-            _('The address of the webhook. Mattermost and a generic webhook also accept http:// ' +
-                'for a server in the local network, the messages then cross the network ' +
-                'unencrypted.'));
+            _('The address of the webhook, which has a secret token in it. In Discord: Server ' +
+                'Settings \u2192 Integrations \u2192 Webhooks \u2192 New Webhook \u2192 Copy ' +
+                'Webhook URL. In Slack: an app with Incoming Webhooks. In Mattermost: ' +
+                'Integrations \u2192 Incoming Webhooks. ' +
+                'Mattermost and a generic webhook also accept http:// for a server in the ' +
+                'local network, the messages then cross the network unencrypted.'));
         o.rmempty = false;
         o.modalonly = true;
         for (const type of [ 'discord', 'slack', 'mattermost', 'webhook' ])
@@ -205,6 +220,7 @@ return baseclass.extend({
         o.value('warning', _('Warning'));
         o.value('critical', _('Critical'));
         o.default = 'info';
+        o.textvalue = choiceText;
 
         o = n.option(form.ListValue, 'detail_level', _('Details'),
             _('Minimal sends no addresses, host names or details, only the alert and a device by ' +
@@ -215,7 +231,8 @@ return baseclass.extend({
         o.modalonly = true;
 
         o = n.option(form.DummyValue, '_delivery', _('Delivery'));
-        o.renderWidget = (section_id) => E('span', {
+        // The cell of the list and the dialog show the same, which updateDelivery() refreshes.
+        o.renderWidget = o.textvalue = (section_id) => E('span', {
             'class': 'marmot-delivery',
             'data-channel': section_id
         }, [ this.deliveryText(section_id) ]);
@@ -243,6 +260,11 @@ return baseclass.extend({
                 : _('last failed: %s').format(channel.last_error));
         else if (delivered)
             parts.push(_('last delivered %s').format(format.formatTime(delivered)));
+        // A test message is no delivery, so it is shown when there is nothing else to show.
+        else if (channel.test_state === 'sent')
+            parts.push(_('test message sent'));
+        else if (channel.test_state === 'failed')
+            parts.push(_('test message failed: %s').format(channel.test_error));
 
         return parts.join(', ');
     },

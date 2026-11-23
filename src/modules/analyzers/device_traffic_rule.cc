@@ -7,6 +7,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -35,6 +36,12 @@ namespace {
 constexpr std::array<Severity, 3> kLevelSeverities = {Severity::kInfo, Severity::kWarning,
                                                       Severity::kCritical};
 
+/// The key of the alert of each direction, which is also what its details call it.
+constexpr std::array<std::string_view, 2> kDirectionKeys = {"download", "upload"};
+
+/// What the text of the alert of each direction says the device does.
+constexpr std::array<std::string_view, 2> kDirectionVerbs = {"downloading", "uploading"};
+
 /// Returns the level of @p severity, the highest one if it is not a level of the rule.
 size_t levelOf(Severity severity) {
     const auto* const found = std::ranges::find(kLevelSeverities, severity);
@@ -48,9 +55,12 @@ DeviceTrafficRule::DeviceTrafficRule(Context& context, ModuleStatus& status)
     : Rule(context, status) {
     // What the last run reported is carried on, so that the first settled level resolves it.
     for (const Alert& alert : openAlerts(context.core.alerts, kType)) {
-        if (const auto* mac = std::get_if<MacAddr>(&alert.subject)) {
-            devices_.try_emplace(*mac, Duration{},
-                                 RestoredAlert{.id = alert.id, .level = levelOf(alert.severity)});
+        const auto* mac = std::get_if<MacAddr>(&alert.subject);
+        const auto* key = std::ranges::find(kDirectionKeys, alert.key);
+        if (mac != nullptr && key != kDirectionKeys.end()) {
+            const auto direction = static_cast<size_t>(key - kDirectionKeys.begin());
+            devices_.try_emplace(*mac, Duration{}).first->second.directions[direction].restored =
+                RestoredAlert{.id = alert.id, .level = levelOf(alert.severity)};
         }
     }
     traffic_ = context.core.bus.subscribe<TrafficSample>(
@@ -66,8 +76,10 @@ void DeviceTrafficRule::configure(OptionReader& options, const ModuleConfig& /*c
     }
     // A level without a threshold settles as off, which resolves its alert.
     for (auto& [mac, entry] : devices_) {
-        for (SustainedReading<TrafficReading>& level : entry.levels) {
-            level.setHold(hold_);
+        for (DirectionState& state : entry.directions) {
+            for (SustainedReading<Rate>& level : state.levels) {
+                level.setHold(hold_);
+            }
         }
     }
 }
@@ -99,131 +111,104 @@ void DeviceTrafficRule::checkDevice(const MacAddr& mac, double rx, double tx) {
             mbps[i] = (note->second.*kTrafficFields[i].field).value_or(mbps[i]);
         }
     }
-    // The reading of each level that qualifies, with the directions that are over.
-    std::array<std::optional<TrafficReading>, kLevels> qualifying;
-    for (size_t level = 0; level < kLevels; ++level) {
-        const uint64_t download = mbps[level];
-        const uint64_t upload = mbps[kLevels + level];
-        TrafficReading reading{};
-        if (download > 0 && rx >= static_cast<double>(download * kBytesPerMbit)) {
-            reading.download =
-                Rate{.mbps = rx / static_cast<double>(kBytesPerMbit), .threshold = download};
-        }
-        if (upload > 0 && tx >= static_cast<double>(upload * kBytesPerMbit)) {
-            reading.upload =
-                Rate{.mbps = tx / static_cast<double>(kBytesPerMbit), .threshold = upload};
-        }
-        if (reading.download || reading.upload) {
-            reading.either = !reading.upload || (reading.download &&
-                                                 reading.download->mbps >= reading.upload->mbps)
-                                 ? *reading.download
-                                 : *reading.upload;
-            qualifying[level] = reading;
+    // The reading of each level of each direction that qualifies, with the threshold of that
+    // direction.
+    const std::array<double, kDirections> rates = {rx, tx};
+    std::array<std::array<std::optional<Rate>, kLevels>, kDirections> qualifying;
+    bool any_raw = false;
+    for (size_t direction = 0; direction < kDirections; ++direction) {
+        for (size_t level = 0; level < kLevels; ++level) {
+            const uint64_t threshold = mbps[(direction * kLevels) + level];
+            if (threshold > 0 &&
+                rates[direction] >= static_cast<double>(threshold * kBytesPerMbit)) {
+                qualifying[direction][level] =
+                    Rate{.mbps = rates[direction] / static_cast<double>(kBytesPerMbit),
+                         .threshold = threshold};
+                any_raw = true;
+            }
         }
     }
-    const bool any_raw = std::ranges::any_of(
-        qualifying,
-        [](const std::optional<TrafficReading>& reading) { return reading.has_value(); });
     auto found = devices_.find(mac);
     if (found == devices_.end()) {
         // A device that is not over a threshold has nothing to hold.
         if (!any_raw || devices_.size() >= kMaxDevices) {
             return;
         }
-        found = devices_.try_emplace(mac, hold_, std::nullopt).first;
+        found = devices_.try_emplace(mac, hold_).first;
     }
     TrafficEntry& entry = found->second;
     const TimePoint now = context().clock.monotonicNow();
-    for (size_t level = 0; level < kLevels; ++level) {
-        entry.levels[level].update(qualifying[level], now);
+    bool all_off = true;
+    for (size_t direction = 0; direction < kDirections; ++direction) {
+        DirectionState& state = entry.directions[direction];
+        for (size_t level = 0; level < kLevels; ++level) {
+            state.levels[level].update(qualifying[direction][level], now);
+            all_off = all_off && state.levels[level].level() == false;
+        }
+        reportDirection(mac, direction, state);
     }
-    reportDevice(mac, entry);
-    const bool all_off = std::ranges::all_of(
-        entry.levels,
-        [](const SustainedReading<TrafficReading>& level) { return level.level() == false; });
     if (all_off && !any_raw) {
         devices_.erase(found);
     }
 }
 
-DeviceTrafficRule::TrafficReading DeviceTrafficRule::combine(const TrafficReading& kept,
-                                                             const TrafficReading& sample) {
-    const auto lower = [](const Rate& a, const Rate& b) { return b.mbps < a.mbps ? b : a; };
-    TrafficReading run{.download = std::nullopt,
-                       .upload = std::nullopt,
-                       .either = lower(kept.either, sample.either)};
-    if (kept.download && sample.download) {
-        run.download = lower(*kept.download, *sample.download);
-    }
-    if (kept.upload && sample.upload) {
-        run.upload = lower(*kept.upload, *sample.upload);
-    }
-    return run;
+DeviceTrafficRule::Rate DeviceTrafficRule::lowest(const Rate& kept, const Rate& sample) {
+    return sample.mbps < kept.mbps ? sample : kept;
 }
 
-std::optional<size_t> DeviceTrafficRule::activeLevel(const TrafficEntry& entry) {
+std::optional<size_t> DeviceTrafficRule::activeLevel(const DirectionState& state) {
     std::optional<size_t> active;
     for (size_t level = 0; level < kLevels; ++level) {
-        if (entry.levels[level].level() == true) {
+        if (state.levels[level].level() == true) {
             active = level;
         }
     }
     return active;
 }
 
-void DeviceTrafficRule::reportDevice(const MacAddr& mac, TrafficEntry& entry) {
+void DeviceTrafficRule::reportDirection(const MacAddr& mac, size_t direction,
+                                        DirectionState& state) {
     AlertManager& alerts = context().core.alerts;
-    const std::optional<size_t> active = activeLevel(entry);
-    if (entry.restored) {
+    const std::string key(kDirectionKeys[direction]);
+    const std::optional<size_t> active = activeLevel(state);
+    if (state.restored) {
         // The level that the alert of the last run is open for may not be known yet. Until it
         // settles, a report that closes the alert or lowers it below that level waits, so that
         // the alert is not closed or lowered too early. One that keeps or raises the level goes
-        // through. A new incident has no such alert and reports at once, and so does a device
+        // through. A new incident has no such alert and reports at once, and so does a direction
         // whose alert is closed.
-        const Alert* alert = alerts.find(entry.restored->id);
+        const Alert* alert = alerts.find(state.restored->id);
         const bool open = alert != nullptr && isOpen(*alert);
-        if (open && !entry.levels[entry.restored->level].level() &&
-            (!active || *active < entry.restored->level)) {
+        if (open && !state.levels[state.restored->level].level() &&
+            (!active || *active < state.restored->level)) {
             return;
         }
-        entry.restored.reset();
+        state.restored.reset();
     }
     if (!active) {
-        alerts.set(kType, mac, "", false);
-        entry.reported.reset();
+        alerts.set(kType, mac, key, false);
+        state.reported.reset();
         return;
     }
     // A level that settled true has the reading that made it qualify.
-    const std::optional<TrafficReading>& reading = entry.levels[*active].reading();
-    if (!reading) {
+    const std::optional<Rate>& rate = state.levels[*active].reading();
+    if (!rate) {
         return;
     }
-    // The direction that held the level through the run, the download if both did.
-    Rate rate = reading->either;
-    std::string verb = "downloading or uploading";
-    std::string direction = "download or upload";
-    if (reading->download) {
-        rate = *reading->download;
-        verb = "downloading";
-        direction = "download";
-    } else if (reading->upload) {
-        rate = *reading->upload;
-        verb = "uploading";
-        direction = "upload";
-    }
-    const Duration hold = entry.levels[*active].settledHold();
-    alerts.set(kType, mac, "", true,
-               context().core.inventory.displayName(mac) + " " + verb + " over " +
-                   wholeDown(rate.mbps) + " Mbit/s for " + holdText(hold),
-               {{"direction", direction},
-                {"rate", wholeDown(rate.mbps)},
-                {"threshold", std::to_string(rate.threshold)},
+    const Duration hold = state.levels[*active].settledHold();
+    alerts.set(kType, mac, key, true,
+               context().core.inventory.displayName(mac) + " " +
+                   std::string(kDirectionVerbs[direction]) + " over " + wholeDown(rate->mbps) +
+                   " Mbit/s for " + holdText(hold),
+               {{"direction", key},
+                {"rate", wholeDown(rate->mbps)},
+                {"threshold", std::to_string(rate->threshold)},
                 {"hold_min", holdMinutes(hold)}},
                kLevelSeverities[*active]);
     // A level counts when it becomes reportable, also if an ignore rule keeps it from opening.
-    if (active != entry.reported) {
+    if (active != state.reported) {
         countAlert(context().clock.monotonicNow());
-        entry.reported = active;
+        state.reported = active;
     }
 }
 

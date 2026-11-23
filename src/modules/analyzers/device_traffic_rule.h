@@ -32,9 +32,10 @@ namespace marmot {
 /// annotation, each of which replaces the global one and falls back to it if not set. There is
 /// no enable flag, with no threshold the rule does nothing, and an ignore rule on a device
 /// silences it. Each level holds for `device_traffic_hold_min` (default: the hold time of the
-/// configuration). A device has one alert, whose severity is the highest level that has
-/// settled. A rise or a fall of the level changes the severity of the open alert, and the alert
-/// remembers the highest one it reached. A device that is not in a sample had no traffic.
+/// configuration). The download and the upload of a device are separate: each has its own alert
+/// (the key `download` or `upload`) with the severity of the highest level of that direction that
+/// has settled. A rise or a fall of the level changes the severity of the open alert, and the
+/// alert remembers the highest one it reached. A device that is not in a sample had no traffic.
 class DeviceTrafficRule final : public Rule {
   public:
     static constexpr AlertType kType = AlertType::kDeviceTraffic;  ///< The type the rule raises.
@@ -64,72 +65,71 @@ class DeviceTrafficRule final : public Rule {
     /// upload, each info, warning, critical.
     using TrafficMbps = std::array<uint64_t, kTrafficFields.size()>;
 
-    /// A rate over a threshold.
+    /// The two directions of a device, the index into the states of an entry.
+    static constexpr size_t kDirections = 2;
+
+    /// A rate over a threshold, what a run of samples that made a level qualify has in common: the
+    /// lowest rate of the run, so that the level held at least at that rate.
     struct Rate {
         double mbps;         ///< In Mbit/s.
         uint64_t threshold;  ///< In Mbit/s, the one of the level and the direction then.
     };
 
-    /// What a run of samples that made a level qualify has in common: the lowest rate of each
-    /// kind of the run, so that the level held at least at that rate.
-    struct TrafficReading {
-        /// The lowest download of the run, unset if one sample was not over the threshold of the
-        /// download.
-        std::optional<Rate> download;
-        std::optional<Rate> upload;  ///< The same for the upload.
-        /// The lowest over the samples of the larger direction that was over its threshold in
-        /// each, which holds when neither direction alone did.
-        Rate either;
-    };
+    /// Returns the lower of the rates @p kept and @p sample, @p kept if they are equal.
+    static Rate lowest(const Rate& kept, const Rate& sample);
 
-    /// Puts the reading @p sample of a sample together with the reading @p kept of the run.
-    static TrafficReading combine(const TrafficReading& kept, const TrafficReading& sample);
-
-    /// The alert of the last run that an entry follows.
+    /// The alert of the last run that a direction follows.
     struct RestoredAlert {
         uint64_t id;   ///< The id of the alert.
         size_t level;  ///< The level of its severity.
     };
 
-    /// What the rule follows of one device.
-    struct TrafficEntry {
-        /// Creates an entry whose levels hold for @p hold, followed from the alert of the last
-        /// run @p restored_alert if it has one.
-        TrafficEntry(Duration hold, std::optional<RestoredAlert> restored_alert)
-            : levels{SustainedReading<TrafficReading>(hold, kMaxTrafficGap, combine),
-                     SustainedReading<TrafficReading>(hold, kMaxTrafficGap, combine),
-                     SustainedReading<TrafficReading>(hold, kMaxTrafficGap, combine)},
-              restored(restored_alert) {}
+    /// What the rule follows of one direction of a device, with its own alert.
+    struct DirectionState {
+        /// Creates a state whose levels hold for @p hold.
+        explicit DirectionState(Duration hold)
+            : levels{SustainedReading<Rate>(hold, kMaxTrafficGap, lowest),
+                     SustainedReading<Rate>(hold, kMaxTrafficGap, lowest),
+                     SustainedReading<Rate>(hold, kMaxTrafficGap, lowest)} {}
 
-        /// Holds the raw level of each level and the reading that made it qualify.
-        std::array<SustainedReading<TrafficReading>, kLevels> levels;
-        /// The open alert of the last run that the entry follows, none for a new incident or once
-        /// the protection ended. While it is set and its level is undecided, a report that would
-        /// close the alert or lower it below that level waits. The protection ends with the first
-        /// report that goes through, when that level has settled, and when the alert is not open
-        /// any more (an ignore rule closed it, for one).
+        /// Holds the raw level of each level and the lowest rate that made it qualify.
+        std::array<SustainedReading<Rate>, kLevels> levels;
+        /// The open alert of the last run that the direction follows, none for a new incident or
+        /// once the protection ended. While it is set and its level is undecided, a report that
+        /// would close the alert or lower it below that level waits. The protection ends with the
+        /// first report that goes through, when that level has settled, and when the alert is not
+        /// open any more (an ignore rule closed it, for one).
         std::optional<RestoredAlert> restored;
-        /// The level that the rule reported last, none after it reported the device as quiet. The
-        /// detections are counted against it.
+        /// The level that the rule reported last, none after it reported the direction as quiet.
+        /// The detections are counted against it.
         std::optional<size_t> reported;
+    };
+
+    /// What the rule follows of one device, the download and then the upload.
+    struct TrafficEntry {
+        /// Creates an entry whose levels hold for @p hold.
+        explicit TrafficEntry(Duration hold)
+            : directions{DirectionState(hold), DirectionState(hold)} {}
+
+        std::array<DirectionState, kDirections> directions;  ///< The state of each direction.
     };
 
     /// Handles the rates of a dump.
     void onTraffic(const TrafficSample& sample);
     /// Takes the rates @p rx and @p tx of the device @p mac.
     void checkDevice(const MacAddr& mac, double rx, double tx);
-    /// Reports the alert of the device with the severity of the highest settled level of @p entry,
-    /// or as not active if there is none, on every sample, with the reading of that level. For
-    /// an entry of a restored alert it holds back a report that closes the alert or lowers it
-    /// while the level of that alert is still unknown.
-    void reportDevice(const MacAddr& mac, TrafficEntry& entry);
-    /// Returns the highest level of @p entry that settled on, if any.
-    static std::optional<size_t> activeLevel(const TrafficEntry& entry);
+    /// Reports the alert of the direction @p direction of the device with the severity of the
+    /// highest settled level of @p state, or as not active if there is none, on every sample, with
+    /// the reading of that level. For a state of a restored alert it holds back a report that
+    /// closes the alert or lowers it while the level of that alert is still unknown.
+    void reportDirection(const MacAddr& mac, size_t direction, DirectionState& state);
+    /// Returns the highest level of @p state that settled on, if any.
+    static std::optional<size_t> activeLevel(const DirectionState& state);
 
     TrafficMbps mbps_{};  ///< The global thresholds.
     Duration hold_{};     ///< Option `device_traffic_hold_min`.
-    /// The devices that may have an alert, at most kMaxDevices. An entry is dropped when all its
-    /// levels settled as off.
+    /// The devices that may have an alert, at most kMaxDevices. An entry is dropped when all the
+    /// levels of both directions settled as off.
     std::map<MacAddr, TrafficEntry> devices_;
     Subscription traffic_;  ///< The subscription to TrafficSample.
 };

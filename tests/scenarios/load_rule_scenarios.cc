@@ -393,7 +393,7 @@ TEST_CASE("a rise through the levels changes one alert and never resolves it", "
 
     REQUIRE(openLevels(s) == std::vector<std::string>{"critical"});
     const Alert alert = openTraffic(s);
-    CHECK(alert.key.empty());
+    CHECK(alert.key == "download");
     CHECK(alert.peak == Severity::kCritical);
     CHECK(alert.summary.ends_with("downloading over 95 Mbit/s for 15 min"));
     CHECK(s.core->alerts.alerts().size() == 1);
@@ -1254,6 +1254,7 @@ TEST_CASE("a fresh incident reports its highest settled level and describes the 
     const Alert opened = s.notified[0];
     CHECK(opened.severity == Severity::kWarning);
     CHECK(opened.summary == "client1 uploading over 6 Mbit/s for 1 min");
+    CHECK(opened.key == "upload");
     CHECK(detailOf(opened, "direction") == "upload");
     CHECK(detailOf(opened, "rate") == "6");
     CHECK(detailOf(opened, "threshold") == "5");
@@ -1511,67 +1512,163 @@ TEST_CASE("the run goes on through a recovery that restarts while the level is t
     CHECK(s.notified[0].summary.ends_with("uploading over 3 Mbit/s for 2 min"));
 }
 
-TEST_CASE("alternating directions show either direction at the lowest of the larger one",
-          "[load_rules]") {
-    Scenario s;
-    addDevices(s);
-    Rules rules(s, ModuleConfig{.options = {{"device_download_info_mbps", {"2"}},
-                                            {"device_upload_info_mbps", {"2"}},
-                                            {"device_traffic_hold_min", {"2"}}}});
-    const TimePoint start = s.clock.monotonicNow();
-    // The download is over in the first and last samples and the upload in the second.
-    const std::array<std::pair<double, double>, 3> rates = {{{9, 0}, {0, 7}, {5, 0}}};
-    for (size_t i = 0; i < rates.size(); ++i) {
-        s.advance(start + std::chrono::seconds(static_cast<int>(i) * 60) - s.clock.monotonicNow());
-        s.core->bus.publish(
-            TrafficSample{.devices = {DeviceRate{.mac = mac(1),
-                                                 .rx_bytes_per_s = rates[i].first * kMbit,
-                                                 .tx_bytes_per_s = rates[i].second * kMbit}},
-                          .seconds = 60});
-    }
-    REQUIRE(s.notified.size() == 1);
-    CHECK(s.notified[0].summary.ends_with("downloading or uploading over 5 Mbit/s for 2 min"));
-    CHECK(detailOf(s.notified[0], "direction") == "download or upload");
-}
-
 /// Publishes a TrafficSample of the device 1 every minute with each (download, upload) pair of
 /// @p rates in Mbit/s.
-void publishPairs(Scenario& s, const std::array<std::pair<double, double>, 3>& rates) {
-    const TimePoint start = s.clock.monotonicNow();
-    for (size_t i = 0; i < rates.size(); ++i) {
-        s.advance(start + std::chrono::seconds(static_cast<int>(i) * 60) - s.clock.monotonicNow());
-        s.core->bus.publish(
-            TrafficSample{.devices = {DeviceRate{.mac = mac(1),
-                                                 .rx_bytes_per_s = rates[i].first * kMbit,
-                                                 .tx_bytes_per_s = rates[i].second * kMbit}},
-                          .seconds = 60});
+void publishPairs(Scenario& s, const std::vector<std::pair<double, double>>& rates) {
+    for (const auto& [rx, tx] : rates) {
+        s.core->bus.publish(TrafficSample{
+            .devices = {DeviceRate{
+                .mac = mac(1), .rx_bytes_per_s = rx * kMbit, .tx_bytes_per_s = tx * kMbit}},
+            .seconds = 60});
+        s.advance(minutes{1});
     }
 }
 
-TEST_CASE("both directions over their threshold in one sample count by the larger one",
-          "[load_rules]") {
-    Scenario s;
-    addDevices(s);
-    Rules rules(s, ModuleConfig{.options = {{"device_download_info_mbps", {"2"}},
-                                            {"device_upload_info_mbps", {"2"}},
-                                            {"device_traffic_hold_min", {"2"}}}});
-    // The larger direction of each sample is 9, 7 and 5 Mbit/s, and neither held the run alone.
-    publishPairs(s, {{{9, 0}, {3, 7}, {0, 5}}});
-    REQUIRE(s.notified.size() == 1);
-    CHECK(s.notified[0].summary.ends_with("downloading or uploading over 5 Mbit/s for 2 min"));
+/// Returns the open alert of the device traffic rule with the key @p key, or an empty one.
+Alert openDirection(const Scenario& s, const std::string& key) {
+    Alert found;
+    s.core->alerts.alerts().forEach([&](uint64_t, const Alert& alert) {
+        if (alert.type == AlertType::kDeviceTraffic && alert.key == key && isOpen(alert)) {
+            found = alert;
+        }
+    });
+    return found;
 }
 
-TEST_CASE("both directions over their threshold in every sample show the download",
+TEST_CASE("both directions over their thresholds open two alerts with their own readings",
           "[load_rules]") {
+    Scenario s;
+    addDevices(s);
+    annotateClient1(s);
+    Rules rules(s, deviceHold("2"));
+    // The download is over the warning threshold of 5 and the upload over the critical one of 10.
+    publishPairs(s, {{6, 12}, {6, 12}, {6, 12}});
+    REQUIRE(s.notified.size() == 2);
+    const Alert download = openDirection(s, "download");
+    const Alert upload = openDirection(s, "upload");
+    CHECK(download.severity == Severity::kWarning);
+    CHECK(download.summary == "client1 downloading over 6 Mbit/s for 2 min");
+    CHECK(detailOf(download, "direction") == "download");
+    CHECK(detailOf(download, "threshold") == "5");
+    CHECK(upload.severity == Severity::kCritical);
+    CHECK(upload.summary == "client1 uploading over 12 Mbit/s for 2 min");
+    CHECK(detailOf(upload, "direction") == "upload");
+    CHECK(detailOf(upload, "threshold") == "10");
+    CHECK(download.id != upload.id);
+    CHECK(counted(rules) == 2);
+}
+
+TEST_CASE("each direction compares with its own threshold", "[load_rules]") {
+    Scenario s;
+    addDevices(s);
+    // The download needs 10 Mbit/s and the upload 2 Mbit/s, the device does 5 Mbit/s of each.
+    Rules rules(s, ModuleConfig{.options = {{"device_download_info_mbps", {"10"}},
+                                            {"device_upload_info_mbps", {"2"}},
+                                            {"device_traffic_hold_min", {"2"}}}});
+    publishPairs(s, {{5, 5}, {5, 5}, {5, 5}});
+    REQUIRE(s.notified.size() == 1);
+    CHECK(s.notified[0].key == "upload");
+    CHECK(s.notified[0].summary.ends_with("uploading over 5 Mbit/s for 2 min"));
+    CHECK(detailOf(s.notified[0], "threshold") == "2");
+    CHECK(counted(rules) == 1);
+}
+
+TEST_CASE("bursts of the download and the upload that alternate alert neither", "[load_rules]") {
     Scenario s;
     addDevices(s);
     Rules rules(s, ModuleConfig{.options = {{"device_download_info_mbps", {"2"}},
                                             {"device_upload_info_mbps", {"2"}},
                                             {"device_traffic_hold_min", {"2"}}}});
-    publishPairs(s, {{{9, 4}, {3, 8}, {5, 6}}});
+    // Each direction is over its threshold for one minute at a time, under a hold of two.
+    publishPairs(s, {{9, 0}, {0, 9}, {9, 0}, {0, 9}, {9, 0}, {0, 9}});
+    CHECK(s.notified.empty());
+    CHECK(counted(rules) == 0);
+}
+
+TEST_CASE("one direction recovers while the other keeps its incident", "[load_rules]") {
+    Scenario s;
+    addDevices(s);
+    annotateClient1(s);
+    Rules rules(s, deviceHold("2"));
+    publishPairs(s, {{6, 12}, {6, 12}, {6, 12}});
+    const Alert download = openDirection(s, "download");
+    REQUIRE(download.id != 0);
+    REQUIRE(openDirection(s, "upload").id != 0);
+
+    publishPairs(s, {{6, 0}, {6, 0}, {6, 0}});
+    s.advance(minutes{6});
+    CHECK(openDirection(s, "upload").id == 0);
+    const Alert kept = openDirection(s, "download");
+    CHECK(kept.id == download.id);
+    CHECK(kept.severity == Severity::kWarning);
+    CHECK(s.core->alerts.alerts().size() == 2);
+}
+
+TEST_CASE("a restored upload alert and a fresh download alert do not affect each other",
+          "[load_rules]") {
+    Scenario s;
+    addDevices(s);
+    annotateClient1(s);
+    {
+        Rules rules(s, ModuleConfig{});
+        traffic(s, DeviceLoad{.rx1 = 0, .tx1 = 95}, 16);
+        REQUIRE(openDirection(s, "upload").severity == Severity::kCritical);
+    }
+    s.restart();
+    s.notified.clear();
+    Rules rules(s, deviceHold("3"));
+    const uint64_t id = openDirection(s, "upload").id;
+    // The download is over the warning threshold. The upload spikes over the critical one, so
+    // that its level is undecided while info settles, which would lower the restored alert.
+    publishPairs(s, {{6, 3}, {6, 12}, {6, 3}, {6, 12}});
     REQUIRE(s.notified.size() == 1);
-    CHECK(s.notified[0].summary.ends_with("downloading over 3 Mbit/s for 2 min"));
-    CHECK(detailOf(s.notified[0], "direction") == "download");
+    CHECK(s.notified[0].key == "download");
+    CHECK(s.notified[0].severity == Severity::kWarning);
+    CHECK(s.changed.empty());
+    CHECK(openDirection(s, "upload").id == id);
+    CHECK(openDirection(s, "upload").severity == Severity::kCritical);
+    CHECK(counted(rules) == 1);
+}
+
+TEST_CASE("an open alert of an older build without a direction is not followed", "[load_rules]") {
+    Scenario s;
+    addDevices(s);
+    s.core->alerts.set(AlertType::kDeviceTraffic, mac(1), "", true, "client1 downloading", {});
+    REQUIRE(openCount(s, AlertType::kDeviceTraffic) == 1);
+    Rules rules(s, downloadAt("50"));
+    traffic(s, DeviceLoad{.rx1 = 0, .tx1 = 0}, 16);
+    s.advance(minutes{6});
+    CHECK(openCount(s, AlertType::kDeviceTraffic) == 1);
+    CHECK(openDirection(s, "download").id == 0);
+}
+
+TEST_CASE("an ignore rule of the device silences both directions", "[load_rules]") {
+    Scenario s;
+    addDevices(s);
+    annotateClient1(s);
+    Rules rules(s, ModuleConfig{});
+    const auto rule = s.core->alerts.addIgnore(AlertType::kDeviceTraffic, mac(1));
+    REQUIRE(rule.has_value());
+    traffic(s, DeviceLoad{.rx1 = 12, .tx1 = 12}, 16);
+    CHECK(s.notified.empty());
+    CHECK(openLevels(s).empty());
+    // The detections are counted all the same.
+    CHECK(counted(rules) == 2);
+}
+
+TEST_CASE("an entry is followed until both directions settled off", "[load_rules]") {
+    Scenario s;
+    addDevices(s);
+    Rules rules(s, ModuleConfig{.options = {{"device_download_info_mbps", {"2"}},
+                                            {"device_upload_info_mbps", {"2"}},
+                                            {"device_traffic_hold_min", {"2"}}}});
+    // Only the upload is over, so the download settles off first.
+    publishPairs(s, {{0, 8}, {0, 8}, {0, 8}});
+    REQUIRE(openLevels(s).size() == 1);
+    // The device goes quiet and the open upload alert is still resolved.
+    publishPairs(s, {{0, 0}, {0, 0}, {0, 0}});
+    s.advance(minutes{6});
+    CHECK(openLevels(s).empty());
 }
 
 TEST_CASE("a spike that restarts the top level does not hold back a fresh warning",

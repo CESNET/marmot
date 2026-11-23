@@ -323,13 +323,6 @@ return view.extend({
             ]));
 
         // Time that is not synchronized and storage that is unavailable are in the warnings.
-        const system = (status.modules || []).find(module => module.name === 'system');
-
-        if (system && system.state === 'running' && system.message === 'flash almost full')
-            notices.push(E('div', { 'class': 'alert-message warning' }, [
-                _('The flash storage is almost full.')
-            ]));
-
         for (const warning of status.warnings || [])
             notices.push(E('div', { 'class': 'alert-message warning' }, [ warning ]));
 

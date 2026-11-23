@@ -293,16 +293,7 @@ TEST_CASE("the storage is read every sixth poll", "[system]") {
     CHECK(f.counter("flash_free_kib") == 500);
     f.timers.advance(seconds{10});
     CHECK(f.counter("flash_free_kib") == 99);
-    CHECK(f.source->status().message == "flash almost full");
-    f.flash.free_bytes = 100 * kKiB;
-    f.timers.advance(seconds{60});
-    CHECK(f.source->status().message.empty());
-    // A flash that cannot be read says nothing, the old warning does not stay.
-    f.flash.free_bytes = 99 * kKiB;
-    f.timers.advance(seconds{60});
-    CHECK(f.source->status().message == "flash almost full");
-    f.fs_fails = true;
-    f.timers.advance(seconds{60});
+    // A nearly full flash is the business of the storage_low alert, the module says nothing.
     CHECK(f.source->status().message.empty());
 }
 

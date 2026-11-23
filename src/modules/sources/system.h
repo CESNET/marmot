@@ -35,10 +35,8 @@ struct SystemPaths {
 /// each as a series for an hour at 10 s and for a day at 5 min. The series are `cpu` and `mem`
 /// (percent), `load` (the load average of one minute) and `temp` (degrees Celsius, only on a
 /// router that has thermal zones). Every poll it also publishes the readings as a SystemSample.
-/// Every minute it reads the size and the free space of the flash
-/// and of `/tmp` into counters. A value that cannot be read or parsed is left out and counted as
-/// `read_errors`. The message `flash almost full` is shown while less than 10 % of the flash is
-/// free.
+/// Every minute it reads the size and the free space of the flash and of `/tmp` into counters.
+/// A value that cannot be read or parsed is left out and counted as `read_errors`.
 class SystemSource final : public Module {
   public:
     /// How often the values are read.

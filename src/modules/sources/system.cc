@@ -28,9 +28,6 @@ namespace {
 /// The most entries of the thermal directory that are looked at, far above what a router has.
 constexpr size_t kMaxEntries = 64;
 
-/// The flash is almost full when less than 1 in this many bytes is free.
-constexpr uint64_t kAlmostFullDivisor = 10;
-
 /// Parses all of @p text as a number, or returns std::nullopt.
 template <typename Number>
 std::optional<Number> parseNumber(std::string_view text) {
@@ -250,12 +247,7 @@ std::optional<StorageSample> SystemSource::pollStorage() {
         sample = StorageSample{.total_bytes = flash->total_bytes, .free_bytes = flash->free_bytes};
         status_.counters["flash_total_kib"] = flash->total_bytes / 1024;
         status_.counters["flash_free_kib"] = flash->free_bytes / 1024;
-        status_.message.clear();
-        if (flash->free_bytes < flash->total_bytes / kAlmostFullDivisor) {
-            status_.message = "flash almost full";
-        }
     } else {
-        status_.message.clear();
         readError();
     }
     if (const auto tmp = paths_.fs_stat(paths_.tmp)) {

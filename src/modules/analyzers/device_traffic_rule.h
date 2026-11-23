@@ -64,12 +64,26 @@ class DeviceTrafficRule final : public Rule {
     /// upload, each info, warning, critical.
     using TrafficMbps = std::array<uint64_t, kTrafficFields.size()>;
 
-    /// What made a level qualify, as a rate over one threshold.
-    struct TrafficReading {
-        bool download;       ///< The direction, the download if both were over.
-        double rate;         ///< In Mbit/s, of that direction.
+    /// A rate over a threshold.
+    struct Rate {
+        double mbps;         ///< In Mbit/s.
         uint64_t threshold;  ///< In Mbit/s, the one of the level and the direction then.
     };
+
+    /// What a run of samples that made a level qualify has in common: the lowest rate of each
+    /// kind of the run, so that the level held at least at that rate.
+    struct TrafficReading {
+        /// The lowest download of the run, unset if one sample was not over the threshold of the
+        /// download.
+        std::optional<Rate> download;
+        std::optional<Rate> upload;  ///< The same for the upload.
+        /// The lowest over the samples of the larger direction that was over its threshold in
+        /// each, which holds when neither direction alone did.
+        Rate either;
+    };
+
+    /// Puts the reading @p sample of a sample together with the reading @p kept of the run.
+    static TrafficReading combine(const TrafficReading& kept, const TrafficReading& sample);
 
     /// The alert of the last run that an entry follows.
     struct RestoredAlert {
@@ -82,9 +96,9 @@ class DeviceTrafficRule final : public Rule {
         /// Creates an entry whose levels hold for @p hold, followed from the alert of the last
         /// run @p restored_alert if it has one.
         TrafficEntry(Duration hold, std::optional<RestoredAlert> restored_alert)
-            : levels{SustainedReading<TrafficReading>(hold, kMaxTrafficGap),
-                     SustainedReading<TrafficReading>(hold, kMaxTrafficGap),
-                     SustainedReading<TrafficReading>(hold, kMaxTrafficGap)},
+            : levels{SustainedReading<TrafficReading>(hold, kMaxTrafficGap, combine),
+                     SustainedReading<TrafficReading>(hold, kMaxTrafficGap, combine),
+                     SustainedReading<TrafficReading>(hold, kMaxTrafficGap, combine)},
               restored(restored_alert) {}
 
         /// Holds the raw level of each level and the reading that made it qualify.

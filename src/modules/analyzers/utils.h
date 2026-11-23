@@ -17,6 +17,11 @@ inline std::string wholeDown(double value) {
     return std::to_string(static_cast<int64_t>(std::floor(value)));
 }
 
+/// Returns the hold time @p hold in whole minutes, as text.
+inline std::string holdMinutes(Duration hold) {
+    return std::to_string(std::chrono::duration_cast<std::chrono::minutes>(hold).count());
+}
+
 /// Returns the hold time @p hold in whole minutes as text: "15 min", "1 h" or "1 h 30 min".
 inline std::string holdText(Duration hold) {
     const int64_t minutes = std::chrono::duration_cast<std::chrono::minutes>(hold).count();

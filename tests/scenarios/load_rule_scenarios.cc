@@ -333,8 +333,8 @@ TEST_CASE("a device over a threshold alerts after the hold time with the severit
     REQUIRE(alerts.size() == 1);
     CHECK(alerts[0].subject == Subject{mac(1)});
     CHECK(alerts[0].severity == Severity::kWarning);
-    CHECK(alerts[0].summary.ends_with("downloaded at 60 Mbit/s"));
-    REQUIRE(alerts[0].details.size() == 3);
+    CHECK(alerts[0].summary.ends_with("downloading over 60 Mbit/s for 15 min"));
+    REQUIRE(alerts[0].details.size() == 4);
     CHECK(alerts[0].details[0].value == "download");
     CHECK(alerts[0].details[2].value == "50");
 
@@ -355,7 +355,7 @@ TEST_CASE("the upload has its own thresholds", "[load_rules]") {
     const std::vector<Alert> alerts = sent(s, AlertType::kDeviceTraffic);
     REQUIRE(alerts.size() == 1);
     CHECK(alerts[0].severity == Severity::kCritical);
-    CHECK(alerts[0].summary.ends_with("uploaded at 25 Mbit/s"));
+    CHECK(alerts[0].summary.ends_with("uploading over 25 Mbit/s for 15 min"));
 }
 
 /// The options of the three download levels at 10, 50 and 90 Mbit/s.
@@ -380,7 +380,7 @@ TEST_CASE("a rise through the levels changes one alert and never resolves it", "
     const Alert alert = openTraffic(s);
     CHECK(alert.key.empty());
     CHECK(alert.peak == Severity::kCritical);
-    CHECK(alert.summary.ends_with("downloaded at 95 Mbit/s"));
+    CHECK(alert.summary.ends_with("downloading over 95 Mbit/s for 15 min"));
     CHECK(s.core->alerts.alerts().size() == 1);
     // One opening and no resolution, the two rises are changes.
     CHECK(sent(s, AlertType::kDeviceTraffic).size() == 1);
@@ -404,7 +404,7 @@ TEST_CASE("a fall to a lower level changes the alert and keeps the peak", "[load
     REQUIRE(s.changed.size() == 1);
     CHECK(s.changed[0].severity == Severity::kWarning);
     CHECK(s.changed[0].peak == Severity::kCritical);
-    CHECK(s.changed[0].summary.ends_with("downloaded at 60 Mbit/s"));
+    CHECK(s.changed[0].summary.ends_with("downloading over 60 Mbit/s for 15 min"));
     CHECK(sent(s, AlertType::kDeviceTraffic).size() == 1);
 }
 
@@ -1225,7 +1225,7 @@ TEST_CASE("a fresh incident reports its highest settled level and describes the 
     REQUIRE(s.notified.size() == 1);
     const Alert opened = s.notified[0];
     CHECK(opened.severity == Severity::kWarning);
-    CHECK(opened.summary == "client1 uploaded at 6 Mbit/s");
+    CHECK(opened.summary == "client1 uploading over 6 Mbit/s for 1 min");
     CHECK(detailOf(opened, "direction") == "upload");
     CHECK(detailOf(opened, "rate") == "6");
     CHECK(detailOf(opened, "threshold") == "5");
@@ -1242,9 +1242,10 @@ TEST_CASE("a fresh incident reports its highest settled level and describes the 
     REQUIRE(s.changed.size() == 1);
     CHECK(s.changed[0].id == opened.id);
     CHECK(s.changed[0].severity == Severity::kInfo);
-    CHECK(s.changed[0].summary == "client1 uploaded at 3 Mbit/s");
+    CHECK(s.changed[0].summary == "client1 uploading over 2 Mbit/s for 1 min");
     CHECK(detailOf(s.changed[0], "direction") == "upload");
-    CHECK(detailOf(s.changed[0], "rate") == "3");
+    CHECK(detailOf(s.changed[0], "rate") == "2");
+    CHECK(detailOf(s.changed[0], "hold_min") == "1");
     CHECK(detailOf(s.changed[0], "threshold") == "2");
     CHECK(counted(rules) == 2);
 
@@ -1284,14 +1285,14 @@ TEST_CASE("a restored critical incident waits for its higher level and keeps the
     replay.playTo(239);
     REQUIRE(s.changed.size() == 1);
     CHECK(s.changed[0].severity == Severity::kWarning);
-    CHECK(s.changed[0].summary == "client1 uploaded at 6 Mbit/s");
+    CHECK(s.changed[0].summary == "client1 uploading over 6 Mbit/s for 1 min");
     CHECK(detailOf(s.changed[0], "threshold") == "5");
     CHECK(counted(rules) == 1);
 
     replay.playTo(299);
     REQUIRE(s.changed.size() == 2);
     CHECK(s.changed[1].severity == Severity::kInfo);
-    CHECK(s.changed[1].summary == "client1 uploaded at 3 Mbit/s");
+    CHECK(s.changed[1].summary == "client1 uploading over 2 Mbit/s for 1 min");
     CHECK(detailOf(s.changed[1], "threshold") == "2");
     CHECK(counted(rules) == 2);
 
@@ -1330,7 +1331,7 @@ TEST_CASE("a restored info alert rises to the warning that settles while critica
     REQUIRE(s.changed.size() == 1);
     CHECK(s.changed[0].id == id);
     CHECK(s.changed[0].severity == Severity::kWarning);
-    CHECK(s.changed[0].summary == "client1 uploaded at 7 Mbit/s");
+    CHECK(s.changed[0].summary == "client1 uploading over 7 Mbit/s for 3 min");
     CHECK(detailOf(s.changed[0], "threshold") == "5");
     CHECK(counted(rules) == 1);
 }
@@ -1388,7 +1389,7 @@ TEST_CASE("a restored critical alert falls to info once critical settles, warnin
     REQUIRE(s.changed.size() == 1);
     CHECK(s.changed[0].id == id);
     CHECK(s.changed[0].severity == Severity::kInfo);
-    CHECK(s.changed[0].summary == "client1 uploaded at 7 Mbit/s");
+    CHECK(s.changed[0].summary == "client1 uploading over 3 Mbit/s for 3 min");
     CHECK(detailOf(s.changed[0], "threshold") == "2");
 }
 
@@ -1417,8 +1418,132 @@ TEST_CASE("a restored alert that is closed no longer holds back a fresh warning"
     sampleAt(s, start, 240, rates[4]);
     REQUIRE(s.notified.size() == 1);
     CHECK(s.notified[0].severity == Severity::kWarning);
-    CHECK(s.notified[0].summary == "client1 uploaded at 12 Mbit/s");
+    CHECK(s.notified[0].summary == "client1 uploading over 7 Mbit/s for 3 min");
     CHECK(detailOf(s.notified[0], "threshold") == "5");
+}
+
+TEST_CASE("a level that rises step by step shows the lowest rate of each run", "[load_rules]") {
+    Scenario s;
+    addDevices(s);
+    annotateClient1(s);
+    Rules rules(s, deviceHold("2"));
+    const TimePoint start = s.clock.monotonicNow();
+    // Info starts at 3 Mbit/s, 13 Mbit/s settles it, and 6 Mbit/s settles warning later.
+    sampleAt(s, start, 0, 3);
+    sampleAt(s, start, 60, 13);
+    CHECK(s.notified.empty());
+    sampleAt(s, start, 120, 6);
+    REQUIRE(s.notified.size() == 1);
+    CHECK(s.notified[0].severity == Severity::kInfo);
+    CHECK(s.notified[0].summary == "client1 uploading over 3 Mbit/s for 2 min");
+    sampleAt(s, start, 180, 6);
+    REQUIRE(s.changed.size() == 1);
+    CHECK(s.changed[0].severity == Severity::kWarning);
+    CHECK(s.changed[0].summary == "client1 uploading over 6 Mbit/s for 2 min");
+    CHECK(detailOf(s.changed[0], "rate") == "6");
+    CHECK(detailOf(s.changed[0], "threshold") == "5");
+    CHECK(detailOf(s.changed[0], "hold_min") == "2");
+    CHECK(counted(rules) == 2);
+}
+
+TEST_CASE("a sample under the threshold drops the low value of the run before it", "[load_rules]") {
+    Scenario s;
+    addDevices(s);
+    Rules rules(s, ModuleConfig{.options = {{"device_upload_info_mbps", {"2"}},
+                                            {"device_traffic_hold_min", {"2"}}}});
+    const TimePoint start = s.clock.monotonicNow();
+    sampleAt(s, start, 0, 2.5);
+    sampleAt(s, start, 60, 1);
+    sampleAt(s, start, 120, 9);
+    sampleAt(s, start, 180, 9);
+    CHECK(s.notified.empty());
+    sampleAt(s, start, 240, 9);
+    REQUIRE(s.notified.size() == 1);
+    CHECK(s.notified[0].summary.ends_with("uploading over 9 Mbit/s for 2 min"));
+}
+
+TEST_CASE("the run goes on through a recovery that restarts while the level is true",
+          "[load_rules]") {
+    Scenario s;
+    addDevices(s);
+    Rules rules(s, ModuleConfig{.options = {{"device_upload_info_mbps", {"2"}},
+                                            {"device_traffic_hold_min", {"2"}}}});
+    const auto rule = s.core->alerts.addIgnore(AlertType::kDeviceTraffic, mac(1));
+    REQUIRE(rule.has_value());
+    const TimePoint start = s.clock.monotonicNow();
+    sampleAt(s, start, 0, 8);
+    sampleAt(s, start, 60, 8);
+    sampleAt(s, start, 120, 8);
+    // The recovery is pending and restarts at 3 Mbit/s, which is part of the run.
+    sampleAt(s, start, 180, 1);
+    sampleAt(s, start, 240, 3);
+    s.core->alerts.removeIgnore(rule.value_or(0));
+    sampleAt(s, start, 300, 1);
+    REQUIRE(s.notified.size() == 1);
+    CHECK(s.notified[0].summary.ends_with("uploading over 3 Mbit/s for 2 min"));
+}
+
+TEST_CASE("alternating directions show either direction at the lowest of the larger one",
+          "[load_rules]") {
+    Scenario s;
+    addDevices(s);
+    Rules rules(s, ModuleConfig{.options = {{"device_download_info_mbps", {"2"}},
+                                            {"device_upload_info_mbps", {"2"}},
+                                            {"device_traffic_hold_min", {"2"}}}});
+    const TimePoint start = s.clock.monotonicNow();
+    // The download is over in the first and last samples and the upload in the second.
+    const std::array<std::pair<double, double>, 3> rates = {{{9, 0}, {0, 7}, {5, 0}}};
+    for (size_t i = 0; i < rates.size(); ++i) {
+        s.advance(start + std::chrono::seconds(static_cast<int>(i) * 60) - s.clock.monotonicNow());
+        s.core->bus.publish(
+            TrafficSample{.devices = {DeviceRate{.mac = mac(1),
+                                                 .rx_bytes_per_s = rates[i].first * kMbit,
+                                                 .tx_bytes_per_s = rates[i].second * kMbit}},
+                          .seconds = 60});
+    }
+    REQUIRE(s.notified.size() == 1);
+    CHECK(s.notified[0].summary.ends_with("downloading or uploading over 5 Mbit/s for 2 min"));
+    CHECK(detailOf(s.notified[0], "direction") == "download or upload");
+}
+
+/// Publishes a TrafficSample of the device 1 every minute with each (download, upload) pair of
+/// @p rates in Mbit/s.
+void publishPairs(Scenario& s, const std::array<std::pair<double, double>, 3>& rates) {
+    const TimePoint start = s.clock.monotonicNow();
+    for (size_t i = 0; i < rates.size(); ++i) {
+        s.advance(start + std::chrono::seconds(static_cast<int>(i) * 60) - s.clock.monotonicNow());
+        s.core->bus.publish(
+            TrafficSample{.devices = {DeviceRate{.mac = mac(1),
+                                                 .rx_bytes_per_s = rates[i].first * kMbit,
+                                                 .tx_bytes_per_s = rates[i].second * kMbit}},
+                          .seconds = 60});
+    }
+}
+
+TEST_CASE("both directions over their threshold in one sample count by the larger one",
+          "[load_rules]") {
+    Scenario s;
+    addDevices(s);
+    Rules rules(s, ModuleConfig{.options = {{"device_download_info_mbps", {"2"}},
+                                            {"device_upload_info_mbps", {"2"}},
+                                            {"device_traffic_hold_min", {"2"}}}});
+    // The larger direction of each sample is 9, 7 and 5 Mbit/s, and neither held the run alone.
+    publishPairs(s, {{{9, 0}, {3, 7}, {0, 5}}});
+    REQUIRE(s.notified.size() == 1);
+    CHECK(s.notified[0].summary.ends_with("downloading or uploading over 5 Mbit/s for 2 min"));
+}
+
+TEST_CASE("both directions over their threshold in every sample show the download",
+          "[load_rules]") {
+    Scenario s;
+    addDevices(s);
+    Rules rules(s, ModuleConfig{.options = {{"device_download_info_mbps", {"2"}},
+                                            {"device_upload_info_mbps", {"2"}},
+                                            {"device_traffic_hold_min", {"2"}}}});
+    publishPairs(s, {{{9, 4}, {3, 8}, {5, 6}}});
+    REQUIRE(s.notified.size() == 1);
+    CHECK(s.notified[0].summary.ends_with("downloading over 3 Mbit/s for 2 min"));
+    CHECK(detailOf(s.notified[0], "direction") == "download");
 }
 
 TEST_CASE("a spike that restarts the top level does not hold back a fresh warning",
@@ -1439,7 +1564,7 @@ TEST_CASE("a spike that restarts the top level does not hold back a fresh warnin
     }
     REQUIRE(s.notified.size() == 1);
     CHECK(s.notified[0].severity == Severity::kWarning);
-    CHECK(s.notified[0].summary == "client1 uploaded at 7 Mbit/s");
+    CHECK(s.notified[0].summary == "client1 uploading over 7 Mbit/s for 3 min");
     CHECK(detailOf(s.notified[0], "threshold") == "5");
     CHECK(s.changed.empty());
     CHECK(counted(rules) == 1);
@@ -1461,7 +1586,7 @@ TEST_CASE("a rise that settles while an ignore rule holds is counted and shown l
     s.core->alerts.removeIgnore(rule.value_or(0));
     traffic(s, DeviceLoad{.rx1 = 1}, 1);
     REQUIRE(openLevels(s) == std::vector<std::string>{"warning"});
-    CHECK(openTraffic(s).summary.ends_with("downloaded at 60 Mbit/s"));
+    CHECK(openTraffic(s).summary.ends_with("downloading over 60 Mbit/s for 15 min"));
     CHECK(detailOf(openTraffic(s), "threshold") == "50");
     CHECK(counted(rules) == 2);
 }
@@ -1488,7 +1613,7 @@ TEST_CASE("device_traffic reopens after an ignore rule with the last reading and
     traffic(s, DeviceLoad{.rx1 = 1}, 1);
 
     REQUIRE(openLevels(s) == std::vector<std::string>{"warning"});
-    CHECK(openTraffic(s).summary.ends_with("downloaded at 60 Mbit/s"));
+    CHECK(openTraffic(s).summary.ends_with("downloading over 60 Mbit/s for 15 min"));
     CHECK(detailOf(openTraffic(s), "rate") == "60");
     CHECK(detailOf(openTraffic(s), "threshold") == "50");
 }

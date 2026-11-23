@@ -99,19 +99,26 @@ void DeviceTrafficRule::checkDevice(const MacAddr& mac, double rx, double tx) {
             mbps[i] = (note->second.*kTrafficFields[i].field).value_or(mbps[i]);
         }
     }
-    // The reading of each level that qualifies, the download if both directions are over.
+    // The reading of each level that qualifies, with the directions that are over.
     std::array<std::optional<TrafficReading>, kLevels> qualifying;
     for (size_t level = 0; level < kLevels; ++level) {
         const uint64_t download = mbps[level];
         const uint64_t upload = mbps[kLevels + level];
+        TrafficReading reading{};
         if (download > 0 && rx >= static_cast<double>(download * kBytesPerMbit)) {
-            qualifying[level] = TrafficReading{.download = true,
-                                               .rate = rx / static_cast<double>(kBytesPerMbit),
-                                               .threshold = download};
-        } else if (upload > 0 && tx >= static_cast<double>(upload * kBytesPerMbit)) {
-            qualifying[level] = TrafficReading{.download = false,
-                                               .rate = tx / static_cast<double>(kBytesPerMbit),
-                                               .threshold = upload};
+            reading.download =
+                Rate{.mbps = rx / static_cast<double>(kBytesPerMbit), .threshold = download};
+        }
+        if (upload > 0 && tx >= static_cast<double>(upload * kBytesPerMbit)) {
+            reading.upload =
+                Rate{.mbps = tx / static_cast<double>(kBytesPerMbit), .threshold = upload};
+        }
+        if (reading.download || reading.upload) {
+            reading.either = !reading.upload || (reading.download &&
+                                                 reading.download->mbps >= reading.upload->mbps)
+                                 ? *reading.download
+                                 : *reading.upload;
+            qualifying[level] = reading;
         }
     }
     const bool any_raw = std::ranges::any_of(
@@ -137,6 +144,21 @@ void DeviceTrafficRule::checkDevice(const MacAddr& mac, double rx, double tx) {
     if (all_off && !any_raw) {
         devices_.erase(found);
     }
+}
+
+DeviceTrafficRule::TrafficReading DeviceTrafficRule::combine(const TrafficReading& kept,
+                                                             const TrafficReading& sample) {
+    const auto lower = [](const Rate& a, const Rate& b) { return b.mbps < a.mbps ? b : a; };
+    TrafficReading run{.download = std::nullopt,
+                       .upload = std::nullopt,
+                       .either = lower(kept.either, sample.either)};
+    if (kept.download && sample.download) {
+        run.download = lower(*kept.download, *sample.download);
+    }
+    if (kept.upload && sample.upload) {
+        run.upload = lower(*kept.upload, *sample.upload);
+    }
+    return run;
 }
 
 std::optional<size_t> DeviceTrafficRule::activeLevel(const TrafficEntry& entry) {
@@ -176,13 +198,27 @@ void DeviceTrafficRule::reportDevice(const MacAddr& mac, TrafficEntry& entry) {
     if (!reading) {
         return;
     }
+    // The direction that held the level through the run, the download if both did.
+    Rate rate = reading->either;
+    std::string verb = "downloading or uploading";
+    std::string direction = "download or upload";
+    if (reading->download) {
+        rate = *reading->download;
+        verb = "downloading";
+        direction = "download";
+    } else if (reading->upload) {
+        rate = *reading->upload;
+        verb = "uploading";
+        direction = "upload";
+    }
+    const Duration hold = entry.levels[*active].hold();
     alerts.set(kType, mac, "", true,
-               context().core.inventory.displayName(mac) +
-                   (reading->download ? " downloaded at " : " uploaded at ") +
-                   whole(reading->rate) + " Mbit/s",
-               {{"direction", reading->download ? "download" : "upload"},
-                {"rate", whole(reading->rate)},
-                {"threshold", std::to_string(reading->threshold)}},
+               context().core.inventory.displayName(mac) + " " + verb + " over " +
+                   wholeDown(rate.mbps) + " Mbit/s for " + holdText(hold),
+               {{"direction", direction},
+                {"rate", wholeDown(rate.mbps)},
+                {"threshold", std::to_string(rate.threshold)},
+                {"hold_min", holdMinutes(hold)}},
                kLevelSeverities[*active]);
     // A level counts when it becomes reportable, also if an ignore rule keeps it from opening.
     if (active != entry.reported) {

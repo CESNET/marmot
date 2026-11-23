@@ -140,6 +140,7 @@ class NeighborsSource final : public Module {
     bool dumping_ = false;            ///< A dump is running, from the IPv4 request to the end.
     TimePoint dump_started_;          ///< When the running dump started.
     size_t next_family_ = 0;          ///< The index in kDumpFamilies of the dump that waits.
+    uint32_t dump_seq_ = 0;           ///< Sequence number of the request of the running dump.
     bool dump_again_ = false;         ///< A dump was requested while one ran, it starts at its end.
     Subscription interface_changed_;  ///< The InterfaceChanged subscription, empty while stopped.
     ModuleStatus status_;             ///< What status() returns, with the counters events,

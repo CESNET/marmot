@@ -1,6 +1,7 @@
 #include "modules/sources/neighbors.h"
 
 #include <linux/neighbour.h>
+#include <linux/netlink.h>    // NOLINT(misc-include-cleaner)
 #include <linux/rtnetlink.h>  // NOLINT(misc-include-cleaner)
 #include <net/if.h>
 #include <sys/socket.h>
@@ -43,9 +44,13 @@ namespace marmot {
 /// Gives the tests the message handler of the source.
 struct NeighborsSourceTest {
     /// Hands the source a message as if the kernel had sent it.
-    static void feed(NeighborsSource& source, uint16_t type, const std::vector<std::byte>& bytes) {
-        source.onMessage(NetlinkMessage{.type = type, .payload = bytes});
+    static void feed(NeighborsSource& source, uint16_t type, const std::vector<std::byte>& bytes,
+                     uint32_t seq = 0) {
+        source.onMessage(NetlinkMessage{.type = type, .payload = bytes, .seq = seq});
     }
+
+    /// Returns the sequence number of the request of the running dump.
+    static uint32_t dumpSeq(const NeighborsSource& source) { return source.dump_seq_; }
 };
 
 namespace {
@@ -566,6 +571,40 @@ TEST_CASE("a dump requested while one runs follows it once", "[neighbors]") {
     CHECK(source.status().counters["dumps_done"] == 2);
     test::runFor(milliseconds{100});
     CHECK(source.status().counters["dumps"] == 2);
+}
+
+TEST_CASE("the end of another dump does not move the running one on", "[neighbors]") {
+    Env env;
+    NeighborsSource source;
+    REQUIRE(source.start(env.context).has_value());
+    const uint32_t seq = NeighborsSourceTest::dumpSeq(source);
+
+    NeighborsSourceTest::feed(source, NLMSG_DONE, {}, seq + 1);
+    NeighborsSourceTest::feed(source, NLMSG_DONE, {}, 0);
+    CHECK(NeighborsSourceTest::dumpSeq(source) == seq);
+
+    // An event of the kernel (sequence 0) is still a true observation.
+    NeighborsSourceTest::feed(source, RTM_NEWNEIGH, {}, 0);
+    CHECK(source.status().counters["events"] == 1);
+}
+
+TEST_CASE("every dump step ends on its own reply and the last one ends the dump", "[neighbors]") {
+    Env env;
+    NeighborsSource source;
+    REQUIRE(source.start(env.context).has_value());
+    uint32_t current = NeighborsSourceTest::dumpSeq(source);
+    for (int step = 0; step < 2; ++step) {
+        NeighborsSourceTest::feed(source, NLMSG_DONE, {}, current);
+        // The end of the step that was answered already is not that of the new one.
+        const uint32_t next = NeighborsSourceTest::dumpSeq(source);
+        NeighborsSourceTest::feed(source, NLMSG_DONE, {}, current);
+        CHECK(next != current);
+        CHECK(NeighborsSourceTest::dumpSeq(source) == next);
+        current = next;
+    }
+    CHECK(source.status().counters["dumps_done"] == 0);
+    NeighborsSourceTest::feed(source, NLMSG_DONE, {}, current);
+    CHECK(source.status().counters["dumps_done"] == 1);
 }
 
 TEST_CASE("a bridge entry on a port attaches the device to it", "[neighbors]") {

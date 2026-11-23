@@ -279,14 +279,21 @@ void NeighborsSource::probe() {
 
 void NeighborsSource::requestNext() {
     const uint8_t family = kDumpFamilies[next_family_++];
-    if (const auto sent = socket_->requestDump(RTM_GETNEIGH, family, sizeof(ndmsg)); !sent) {
+    const auto sent = socket_->requestDump(RTM_GETNEIGH, family, sizeof(ndmsg));
+    if (!sent) {
         status_.message = sent.error();
         dumping_ = false;
+        return;
     }
+    dump_seq_ = *sent;
 }
 
 void NeighborsSource::onMessage(const NetlinkMessage& message) {
     if (message.type == NLMSG_DONE) {
+        // The end of a dump that was given up on is not the end of the running one.
+        if (!dumping_ || message.seq != dump_seq_) {
+            return;
+        }
         if (next_family_ < kDumpFamilies.size()) {
             requestNext();
         } else {

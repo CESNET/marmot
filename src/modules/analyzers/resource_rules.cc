@@ -4,7 +4,6 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
-#include <cstdlib>
 #include <memory>
 #include <optional>
 #include <string>
@@ -40,7 +39,10 @@ constexpr Duration kMaxFlashGap = 3 * std::chrono::seconds{60};
 /// The value of a sample of a rule.
 struct ResourceValue {
     double value;  ///< Compared with the threshold.
-    double shown;  ///< What the summary shows, rounded so that its words stay true.
+    /// The exact share of a value in tenths of a percent, the free and the total bytes, which
+    /// the summary rounds up. Zero total for a value that is in whole units.
+    uint64_t free_bytes = 0;
+    uint64_t total_bytes = 0;  ///< See free_bytes.
 };
 
 /// What tells the rules of `resource_rules` apart.
@@ -57,37 +59,46 @@ struct ResourceSpec {
     std::optional<ResourceValue> (*value)(const SystemSample& sample);
     std::string_view before;  ///< The summary up to the value.
     std::string_view after;   ///< The summary after the value, up to the hold time.
-    /// Whether the summary shows one decimal of the value, which is in tenths then, not a whole
-    /// number.
-    bool decimal = false;
 };
 
-/// What made a rule qualify, the value as shown and the threshold it was over.
+/// What made a rule qualify, the value of the sample as it is and the threshold it was over.
 struct ResourceReading {
-    double shown;        ///< The value of the sample as the summary shows it.
-    uint64_t threshold;  ///< The threshold of the rule then.
+    ResourceValue value;  ///< The value of the sample, not rounded.
+    uint64_t threshold;   ///< The threshold of the rule then.
 };
+
+/// Returns whether the value of @p a is lower than that of @p b.
+bool lower(const ResourceValue& a, const ResourceValue& b) {
+    if (a.total_bytes == 0 || b.total_bytes == 0) {
+        return a.value < b.value;
+    }
+    // Cross-multiplied, the products of two 64-bit numbers do not overflow 128 bits.
+    __extension__ using Wide = unsigned __int128;
+    return static_cast<Wide>(a.free_bytes) * b.total_bytes <
+           static_cast<Wide>(b.free_bytes) * a.total_bytes;
+}
 
 /// Returns the reading of the run with the lower value, which is the one that held the level at
-/// or over the threshold.
+/// or over the threshold. The earlier one stays if the values are equal.
 ResourceReading lowest(const ResourceReading& kept, const ResourceReading& sample) {
-    return sample.shown < kept.shown ? sample : kept;
+    return lower(sample.value, kept.value) ? sample : kept;
 }
 
 /// Returns the reading of the run with the higher value, which is the one that held the level
-/// under the threshold.
+/// under the threshold. The earlier one stays if the values are equal.
 ResourceReading highest(const ResourceReading& kept, const ResourceReading& sample) {
-    return sample.shown > kept.shown ? sample : kept;
+    return lower(kept.value, sample.value) ? sample : kept;
 }
 
-/// Returns @p shown as text, with one decimal if @p decimal and as a whole number otherwise. A
-/// value with a decimal is a multiple of 0.1.
-std::string valueText(double shown, bool decimal) {
-    if (!decimal) {
-        return wholeDown(shown);
+/// Returns @p value as the summary shows it, so that its words stay true. A value in whole units
+/// is rounded down, a share has one decimal and is rounded up.
+std::string valueText(const ResourceValue& value) {
+    if (value.total_bytes == 0) {
+        return wholeDown(std::floor(value.value));
     }
-    const std::lldiv_t tenths = std::lldiv(std::llround(shown * 10), 10);
-    return std::to_string(tenths.quot) + "." + std::to_string(tenths.rem);
+    const uint64_t scaled = value.free_bytes * 1000;
+    const uint64_t up = (scaled / value.total_bytes) + (scaled % value.total_bytes != 0 ? 1 : 0);
+    return std::to_string(up / 10) + "." + std::to_string(up % 10);
 }
 
 /// Returns the value of a rule that counts in whole units, shown rounded down, empty if
@@ -96,7 +107,7 @@ std::optional<ResourceValue> plain(const std::optional<double>& value) {
     if (!value) {
         return std::nullopt;
     }
-    return ResourceValue{.value = *value, .shown = std::floor(*value)};
+    return ResourceValue{.value = *value};
 }
 
 /// One threshold rule of `resource_rules`, described by a ResourceSpec.
@@ -137,7 +148,7 @@ class ResourceRule final : public Rule {
         const bool raw = spec_.below ? value->value < threshold : value->value >= threshold;
         std::optional<ResourceReading> qualifying;
         if (raw) {
-            qualifying = ResourceReading{.shown = value->shown, .threshold = threshold_};
+            qualifying = ResourceReading{.value = *value, .threshold = threshold_};
         }
         const std::optional<bool> changed =
             sustained_.update(qualifying, context().clock.monotonicNow());
@@ -149,7 +160,7 @@ class ResourceRule final : public Rule {
         std::string summary;
         Details details;
         if (const auto& reading = sustained_.reading(); *level && reading) {
-            const std::string shown = valueText(reading->shown, spec_.decimal);
+            const std::string shown = valueText(reading->value);
             const Duration hold = sustained_.settledHold();
             summary = std::string(spec_.before)
                           .append(shown)
@@ -237,13 +248,12 @@ constexpr ResourceSpec kStorageLow{
         }
         const uint64_t scaled = sample.flash->free_bytes * 1000;
         const uint64_t down = scaled / sample.flash->total_bytes;
-        const uint64_t up = down + (scaled % sample.flash->total_bytes != 0 ? 1 : 0);
         return ResourceValue{.value = static_cast<double>(down) / 10.0,
-                             .shown = static_cast<double>(up) / 10.0};
+                             .free_bytes = sample.flash->free_bytes,
+                             .total_bytes = sample.flash->total_bytes};
     },
     .before = "Free flash under ",
-    .after = " %",
-    .decimal = true};
+    .after = " %"};
 
 /// Returns the entry of the rule that @p kSpec describes, with the type of the descriptor.
 template <const ResourceSpec& kSpec>

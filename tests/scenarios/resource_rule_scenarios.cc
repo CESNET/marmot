@@ -123,6 +123,21 @@ TEST_CASE("the CPU load shows the lowest value of the run and a dip starts a new
     CHECK(sent(s, AlertType::kCpuHigh)[0].summary == "CPU load over 98 % for 15 min");
 }
 
+TEST_CASE("the run keeps the threshold of the lowest value before it is rounded",
+          "[resource_rules]") {
+    Scenario s;
+    Rules rules(s);
+    // Both values show 98, but the lowest one qualified by the raised threshold.
+    poll(s, cpu(98.9), 8);
+    rules.analyzer.reload(ModuleConfig{.options = {{"cpu_percent", {"98"}}}});
+    poll(s, cpu(98.1), 8);
+    REQUIRE(sent(s, AlertType::kCpuHigh).size() == 1);
+    const Alert alert = sent(s, AlertType::kCpuHigh)[0];
+    CHECK(alert.summary == "CPU load over 98 % for 15 min");
+    REQUIRE(alert.details.size() == 3);
+    CHECK(alert.details[1].value == "98");
+}
+
 TEST_CASE("an alert that opens late shows the hold that the level settled with",
           "[resource_rules]") {
     Scenario s;

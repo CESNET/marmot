@@ -1185,14 +1185,14 @@ void sampleAt(Scenario& s, TimePoint start, int seconds, double tx) {
 }
 
 /// Plays the upload samples 50, 91, 8.7, 6.0, 2.7, 0.3 and 0.3 Mbit/s of the device 1 at
-/// 0, 60, 120, 179, 239, 299 and 359 seconds after the start, with the hold of 1 minute that the
+/// 0, 60, 120, 178, 239, 299 and 359 seconds after the start, with the hold of 1 minute that the
 /// rules get at 125 seconds instead of 15 minutes.
 struct Replay {
     /// Plays the samples up to and including the one at @p seconds.
     void playTo(int seconds) {
         while (next < kSamples.size() && kSamples[next].first <= seconds) {
             const auto& [at, tx] = kSamples[next++];
-            if (at == 179) {
+            if (at == 178) {
                 s.advance(start + std::chrono::seconds(125) - s.clock.monotonicNow());
                 rules.analyzer.reload(deviceHold("1"));
             }
@@ -1201,7 +1201,7 @@ struct Replay {
     }
 
     static constexpr std::array<std::pair<int, double>, 7> kSamples = {
-        {{0, 50}, {60, 91}, {120, 8.7}, {179, 6.0}, {239, 2.7}, {299, 0.3}, {359, 0.3}}};
+        {{0, 50}, {60, 91}, {120, 8.7}, {178, 6.0}, {239, 2.7}, {299, 0.3}, {359, 0.3}}};
 
     Scenario& s;      ///< The scenario.
     Rules& rules;     ///< The analyzer.
@@ -1221,7 +1221,7 @@ TEST_CASE("a fresh incident reports its highest settled level and describes the 
     CHECK(s.notified.empty());
 
     // Warning opens on the 6 Mbit/s upload although critical is still undecided.
-    replay.playTo(179);
+    replay.playTo(178);
     REQUIRE(s.notified.size() == 1);
     const Alert opened = s.notified[0];
     CHECK(opened.severity == Severity::kWarning);
@@ -1275,8 +1275,8 @@ TEST_CASE("a restored critical incident waits for its higher level and keeps the
     const uint64_t id = openTraffic(s).id;
     Replay replay{.s = s, .rules = rules, .start = s.clock.monotonicNow()};
 
-    // Info and warning settled at 179 seconds, but critical is undecided.
-    replay.playTo(179);
+    // Info and warning settled at 178 seconds, but critical is undecided.
+    replay.playTo(178);
     CHECK(openLevels(s) == std::vector<std::string>{"critical"});
     CHECK(s.changed.empty());
     CHECK(counted(rules) == 0);
@@ -1353,7 +1353,7 @@ TEST_CASE("a restored alert that an ignore rule closed counts the levels that be
     Replay replay{.s = s, .rules = rules, .start = s.clock.monotonicNow()};
 
     // The closed alert protects nothing, so warning is counted when it settles.
-    replay.playTo(179);
+    replay.playTo(178);
     CHECK(counted(rules) == 1);
     replay.playTo(239);
     CHECK(counted(rules) == 1);

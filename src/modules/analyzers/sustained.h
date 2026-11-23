@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <optional>
 #include <utility>
 
@@ -15,8 +16,15 @@ namespace marmot {
 /// The raw levels must come at the pace of their source. A level that follows the previous one
 /// after more than the maximum gap (the source failed or skipped samples) does not count as a
 /// continuation: the change that waits to settle starts again from it, and the settled level stays.
+///
+/// A level settles once it has lasted the hold time less kHoldMargin. A source that samples at the
+/// pace of the hold time delivers two samples a few milliseconds short of it, and without the
+/// margin a hold of one interval would need a third sample.
 class Sustained {
   public:
+    /// How much shorter than the hold time a level may last and still settle.
+    static constexpr Duration kHoldMargin = std::chrono::seconds{1};
+
     /// Creates the helper with the hold time @p hold and the longest time @p max_gap between two
     /// levels that still belong together.
     // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)

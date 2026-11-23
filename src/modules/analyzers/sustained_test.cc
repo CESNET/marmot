@@ -27,6 +27,23 @@ TEST_CASE("the first level settles after the hold time", "[sustained]") {
     CHECK_FALSE(sustained.update(true, clock.monotonicNow()).has_value());
 }
 
+TEST_CASE("samples a little short of the hold apart settle it", "[sustained]") {
+    // A source that samples once a minute delivers two samples a few milliseconds short of a
+    // minute apart, which settle a hold of one minute.
+    ManualClock clock;
+    Sustained sustained(minutes{1}, minutes{3});
+    CHECK_FALSE(sustained.update(true, clock.monotonicNow()).has_value());
+    clock.advance(std::chrono::milliseconds{59'990});
+    CHECK(sustained.update(true, clock.monotonicNow()) == true);
+
+    // A level that lasted the hold less more than the margin does not settle.
+    CHECK_FALSE(sustained.update(false, clock.monotonicNow()).has_value());
+    clock.advance(seconds{58});
+    CHECK_FALSE(sustained.update(false, clock.monotonicNow()).has_value());
+    clock.advance(seconds{1});
+    CHECK(sustained.update(false, clock.monotonicNow()) == false);
+}
+
 TEST_CASE("a flip before the first level starts the count again", "[sustained]") {
     ManualClock clock;
     Sustained sustained(minutes{10}, hours{1});

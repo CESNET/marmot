@@ -20,7 +20,7 @@ std::optional<bool> Sustained::update(bool raw, TimePoint now) {
     if (!pending_ || pending_->raw != raw) {
         pending_ = Pending{.raw = raw, .since = now};
     }
-    if (now - pending_->since < hold_) {
+    if (now - pending_->since < hold_ - kHoldMargin) {
         return std::nullopt;
     }
     level_ = raw;

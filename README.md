@@ -333,16 +333,45 @@ certificates (`ca-bundle`, a dependency of the package).
 
 ### Access for other users
 
-`luci-app-marmot` defines two ACL groups for logins other than root (for example made with
-`luci-app-acl`):
-- `luci-app-marmot`: the Overview tab. Read access shows it, write access also allows actions such
-  as ignoring an alert or muting the notifications. It never shows credentials.
+`luci-app-marmot` defines two ACL groups for logins other than root:
+- `luci-app-marmot`: the dashboard, that is the Overview, Alerts, Devices and Ports tabs. Read
+  access shows them, write access also allows actions such as renaming a device, ignoring an alert
+  or muting the notifications. It never shows credentials.
 - `luci-app-marmot-config`: the Configuration tab, which reads and writes `/etc/config/marmot`,
-  credentials included, and sends the test messages. The login needs `luci-base` as well, as for any
-  LuCI page that saves a configuration.
+  credentials included (webhook URLs, SNMP communities, e-mail passwords), and sends the test
+  messages.
 
-A dashboard-only login must not get `luci-mod-system-flash` either: the configuration backup it
-allows to download contains `/etc/config/marmot`.
+The same groups apply to the ubus API over HTTP (`/ubus` of uhttpd): an integration that logs in
+with `session.login` gets the methods of the groups of its login and nothing else.
+
+To give someone a login, install `luci-app-acl` (System → Software) and open System → ACL
+Settings:
+1. Press "Add" and choose a login name.
+2. As "Password variant" choose "Use encrypted password hash" and type the password. The other
+   variant takes the password of a system account in `/etc/shadow`.
+3. Leave "Access level" at "individual". A table of all ACL groups opens, each "denied",
+   "readonly" or "full". The dialog keeps `luci-base`, `luci-mod-status-index` and
+   `unauthenticated` at readonly, which every login needs.
+4. Set the Marmot groups for the role:
+
+   | Role | `luci-app-marmot` | `luci-app-marmot-config` | `luci-base` |
+   |---|---|---|---|
+   | Looks at the dashboard (a teacher, a manager, an integration) | readonly | denied | readonly |
+   | Looks after the devices and alerts | full | denied | readonly |
+   | Configures Marmot | full | full | full |
+
+   Configuring needs `luci-base` at full, because the UCI calls that save a configuration belong
+   to it, for every LuCI page. Without it, Save & Apply fails with "Access denied".
+5. Leave every other group at denied. A login that must not see credentials must not get
+   `luci-mod-system-flash` even at readonly: the configuration backup that it downloads contains
+   `/etc/config/marmot`. At full, several groups give the login root and so every credential:
+   `luci-mod-system-config` (the root password), `luci-mod-system-ssh` (SSH keys),
+   `luci-mod-system-cron`, `luci-mod-system-mounts`, `luci-mod-system-init`,
+   `luci-mod-system-flash` and `luci-app-package-manager`.
+6. Press "Save", then "Save & Apply".
+
+The login sees Services → Marmot with the tabs of its groups. A dashboard login with read access
+sees every view, with the buttons that change something disabled.
 
 ### Running Marmotd locally
 

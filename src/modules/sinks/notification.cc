@@ -109,6 +109,20 @@ std::string resolutionSummary(const Alert& alert) {
     std::unreachable();
 }
 
+/// Returns the title of @p alert. The traffic alerts that have a key per direction name it, so
+/// that a message about one of two open incidents says which.
+std::string titleOf(const Alert& alert) {
+    if (alert.key == "download" || alert.key == "upload") {
+        if (alert.type == AlertType::kDeviceTraffic) {
+            return "Device " + alert.key + " traffic";
+        }
+        if (alert.type == AlertType::kWanSaturated) {
+            return "WAN " + alert.key + " saturated";
+        }
+    }
+    return std::string(alertTypeInfo(alert.type).title);
+}
+
 }  // namespace
 
 std::string describeSubject(const Subject& subject, const Inventory& inventory) {
@@ -129,7 +143,7 @@ Notification minimalOf(const Notification& notification) {
 Notification makeNotification(const Alert& alert, AlertEvent event, const Core& core,
                               const Clock& clock, const std::string& router) {
     Notification notification;
-    notification.title = alertTypeInfo(alert.type).title;
+    notification.title = titleOf(alert);
     if (event == AlertEvent::kResolved) {
         notification.kind = NotificationKind::kResolved;
         notification.summary = resolutionSummary(alert);

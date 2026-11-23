@@ -52,6 +52,11 @@ class WifiChannelOverloadedRule final : public Rule {
         uint64_t busy_percent_threshold;  ///< Option `wifi_busy_percent` then.
     };
 
+    /// Returns the reading of the run with the lower share, which held the level.
+    static RadioReading lowest(const RadioReading& kept, const RadioReading& sample) {
+        return sample.busy_percent < kept.busy_percent ? sample : kept;
+    }
+
     /// Handles the load of the channel of a radio.
     void onRadio(const RadioSample& sample);
 

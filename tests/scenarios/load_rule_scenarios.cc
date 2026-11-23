@@ -122,7 +122,7 @@ TEST_CASE("a saturated direction alerts after the hold time and a quiet one reso
     REQUIRE(alerts.size() == 1);
     CHECK(alerts[0].subject == Subject{NetworkName{.name = "wan"}});
     CHECK(alerts[0].key == "download");
-    CHECK(alerts[0].summary == "WAN download was at 96 % of 100 Mbit/s");
+    CHECK(alerts[0].summary == "WAN download over 96 % of 100 Mbit/s for 15 min");
     CHECK(detailOf(alerts[0], "percent") == "96");
 
     dumps(s, Load{.rx = 1}, 16);
@@ -150,7 +150,7 @@ TEST_CASE("wan_saturated reopens after an ignore rule with the last reading and 
     REQUIRE(openCount(s, AlertType::kWanSaturated) == 1);
     const std::vector<Alert> alerts = sent(s, AlertType::kWanSaturated);
     REQUIRE(alerts.size() == 1);
-    CHECK(alerts[0].summary == "WAN download was at 96 % of 100 Mbit/s");
+    CHECK(alerts[0].summary == "WAN download over 96 % of 100 Mbit/s for 15 min");
 }
 
 TEST_CASE("wan_saturated uses a fresh reading after the router links are released or a restart",
@@ -168,7 +168,7 @@ TEST_CASE("wan_saturated uses a fresh reading after the router links are release
         dumps(s, Load{.rx = 1}, 1);
         REQUIRE(sent(s, AlertType::kWanSaturated).size() == 1);
         CHECK(sent(s, AlertType::kWanSaturated)[0].summary ==
-              "WAN download was at 97 % of 100 Mbit/s");
+              "WAN download over 97 % of 100 Mbit/s for 15 min");
     }
 
     // After a restart the same holds for the alert that an ignore rule closed.
@@ -183,7 +183,22 @@ TEST_CASE("wan_saturated uses a fresh reading after the router links are release
     s.core->alerts.removeIgnore(again.value_or(0));
     dumps(s, Load{.rx = 1}, 1);
     REQUIRE(sent(s, AlertType::kWanSaturated).size() == 1);
-    CHECK(sent(s, AlertType::kWanSaturated)[0].summary == "WAN download was at 98 % of 100 Mbit/s");
+    CHECK(sent(s, AlertType::kWanSaturated)[0].summary ==
+          "WAN download over 98 % of 100 Mbit/s for 15 min");
+}
+
+TEST_CASE("a saturated direction shows the lowest share of the run", "[load_rules]") {
+    Scenario s;
+    Rules rules(s);
+    dumps(s, Load{.rx = 99}, 5);
+    dumps(s, Load{.rx = 96.9}, 5);
+    dumps(s, Load{.rx = 98}, 6);
+    const std::vector<Alert> alerts = sent(s, AlertType::kWanSaturated);
+    REQUIRE(alerts.size() == 1);
+    CHECK(alerts[0].summary == "WAN download over 96 % of 100 Mbit/s for 15 min");
+    CHECK(detailOf(alerts[0], "percent") == "96");
+    CHECK(detailOf(alerts[0], "speed") == "100");
+    CHECK(detailOf(alerts[0], "hold_min") == "15");
 }
 
 TEST_CASE("each direction is its own alert", "[load_rules]") {
@@ -692,9 +707,22 @@ TEST_CASE("wifi_channel_overloaded reopens after an ignore rule with the last re
     REQUIRE(openCount(s, AlertType::kWifiChannelOverloaded) == 1);
     const std::vector<Alert> alerts = sent(s, AlertType::kWifiChannelOverloaded);
     REQUIRE(alerts.size() == 1);
-    CHECK(alerts[0].summary == "The Wi-Fi channel of phy0 was busy 97 % of the time");
+    CHECK(alerts[0].summary == "Wi-Fi channel of phy0 busy over 97 % of the time for 15 min");
     CHECK(detailOf(alerts[0], "busy") == "97");
     CHECK(detailOf(alerts[0], "threshold") == "90");
+}
+
+TEST_CASE("a busy channel shows the lowest share of the run", "[load_rules]") {
+    Scenario s;
+    Rules rules(s, ModuleConfig{});
+    radio(s, 99, 5);
+    radio(s, 92.5, 5);
+    radio(s, 95, 6);
+    const std::vector<Alert> alerts = sent(s, AlertType::kWifiChannelOverloaded);
+    REQUIRE(alerts.size() == 1);
+    CHECK(alerts[0].summary == "Wi-Fi channel of phy0 busy over 92 % of the time for 15 min");
+    CHECK(detailOf(alerts[0], "busy") == "92");
+    CHECK(detailOf(alerts[0], "hold_min") == "15");
 }
 
 TEST_CASE("wifi_channel_overloaded uses a fresh reading after a restart", "[load_rules]") {
@@ -712,7 +740,7 @@ TEST_CASE("wifi_channel_overloaded uses a fresh reading after a restart", "[load
     radio(s, 10, 1);
     const std::vector<Alert> alerts = sent(s, AlertType::kWifiChannelOverloaded);
     REQUIRE(alerts.size() == 1);
-    CHECK(alerts[0].summary == "The Wi-Fi channel of phy0 was busy 94 % of the time");
+    CHECK(alerts[0].summary == "Wi-Fi channel of phy0 busy over 94 % of the time for 15 min");
 }
 
 TEST_CASE("a loaded channel alert is folded and then resolved", "[load_rules]") {

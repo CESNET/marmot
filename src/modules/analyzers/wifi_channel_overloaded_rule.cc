@@ -47,7 +47,7 @@ void WifiChannelOverloadedRule::onRadio(const RadioSample& sample) {
         if (radios_.size() >= kMaxRadios) {
             return;
         }
-        entry = radios_.try_emplace(sample.phy, hold_, kMaxRadioGap).first;
+        entry = radios_.try_emplace(sample.phy, hold_, kMaxRadioGap, lowest).first;
     }
     const TimePoint now = context().clock.monotonicNow();
     std::optional<RadioReading> qualifying;
@@ -60,15 +60,17 @@ void WifiChannelOverloadedRule::onRadio(const RadioSample& sample) {
     if (!level) {
         return;
     }
-    // The text is the reading that qualified, which may be above the current load.
+    // The text is the share that held the level through the run, not the current load.
     std::string summary;
     Details details;
     if (const auto& reading = entry->second.reading(); *level && reading) {
-        summary = "The Wi-Fi channel of " + sample.phy + " was busy " +
-                  whole(reading->busy_percent) + " % of the time";
+        const Duration hold = entry->second.hold();
+        summary = "Wi-Fi channel of " + sample.phy + " busy over " +
+                  wholeDown(reading->busy_percent) + " % of the time for " + holdText(hold);
         details = {{"phy", sample.phy},
-                   {"busy", whole(reading->busy_percent)},
-                   {"threshold", std::to_string(reading->busy_percent_threshold)}};
+                   {"busy", wholeDown(reading->busy_percent)},
+                   {"threshold", std::to_string(reading->busy_percent_threshold)},
+                   {"hold_min", holdMinutes(hold)}};
     }
     context().core.alerts.set(kType, std::monostate{}, sample.phy, *level, std::move(summary),
                               std::move(details));

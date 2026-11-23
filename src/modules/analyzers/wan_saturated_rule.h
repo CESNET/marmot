@@ -55,11 +55,18 @@ class WanSaturatedRule final : public Rule {
         uint64_t bytes_per_s;  ///< The speed of the WAN then.
     };
 
+    /// Returns the reading of the run with the lower share, which held the level.
+    static WanReading lowest(const WanReading& kept, const WanReading& sample) {
+        return sample.percent < kept.percent ? sample : kept;
+    }
+
     /// One direction of the WAN.
     struct Direction {
         /// Creates a direction that is called @p direction_name and reads @p direction_rate.
         Direction(std::string_view direction_name, double WanSample::* direction_rate)
-            : name(direction_name), rate(direction_rate), sustained(Duration{}, kMaxWanGap) {}
+            : name(direction_name),
+              rate(direction_rate),
+              sustained(Duration{}, kMaxWanGap, lowest) {}
 
         std::string_view name;                   ///< The key of its alert.
         double WanSample::* rate;                ///< The rate of the WAN in this direction.

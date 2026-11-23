@@ -92,15 +92,20 @@ void WanSaturatedRule::onWan(const WanSample& sample) {
         if (!level) {
             continue;
         }
-        // The text is the reading that qualified, with the speed it was computed from.
+        // The text is the share that held the level through the run, with the speed it was
+        // computed from.
         std::string summary;
         Details details;
         if (const auto& reading = direction.sustained.reading(); *level && reading) {
             const std::string speed = std::to_string(reading->bytes_per_s / kBytesPerMbit);
-            summary = "WAN " + std::string(direction.name) + " was at " + whole(reading->percent) +
-                      " % of " + speed + " Mbit/s";
+            const Duration hold = direction.sustained.hold();
+            summary = "WAN " + std::string(direction.name) + " over " +
+                      wholeDown(reading->percent) + " % of " + speed + " Mbit/s for " +
+                      holdText(hold);
             details = {{"direction", std::string(direction.name)},
-                       {"percent", whole(reading->percent)}};
+                       {"percent", wholeDown(reading->percent)},
+                       {"speed", speed},
+                       {"hold_min", holdMinutes(hold)}};
         }
         context().core.alerts.set(kType, NetworkName{.name = wan_interface_}, direction.name,
                                   *level, std::move(summary), std::move(details));

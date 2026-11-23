@@ -206,6 +206,48 @@ TEST_CASE("a change carries the new text and the peak", "[notification]") {
     CHECK(changed.time == f.clock.wallNow());
 }
 
+/// Returns the notification of an alert of @p type with the key @p key for @p event.
+Notification trafficNotification(Fixture& f, AlertType type, const char* key, AlertEvent event) {
+    Alert alert;
+    alert.type = type;
+    alert.key = key;
+    alert.severity = Severity::kWarning;
+    alert.summary = "phone uploading over 60 Mbit/s for 15 min";
+    alert.first = f.clock.monotonicNow();
+    return makeNotification(alert, event, f.core, f.clock, "r");
+}
+
+TEST_CASE("a traffic alert names its direction in the title", "[notification]") {
+    Fixture f;
+    const auto title_of = [&](AlertType type, const char* key, AlertEvent event) {
+        return trafficNotification(f, type, key, event).title;
+    };
+    CHECK(title_of(AlertType::kDeviceTraffic, "download", AlertEvent::kOpened) ==
+          "Device download traffic");
+    CHECK(title_of(AlertType::kDeviceTraffic, "upload", AlertEvent::kChanged) ==
+          "Device upload traffic");
+    CHECK(title_of(AlertType::kWanSaturated, "download", AlertEvent::kOpened) ==
+          "WAN download saturated");
+    CHECK(title_of(AlertType::kWanSaturated, "upload", AlertEvent::kChanged) ==
+          "WAN upload saturated");
+    // Other keys and other types keep the title of the type.
+    CHECK(title_of(AlertType::kDeviceTraffic, "", AlertEvent::kOpened) == "Device traffic");
+    CHECK(title_of(AlertType::kWanSaturated, "", AlertEvent::kOpened) == "WAN saturated");
+    CHECK(title_of(AlertType::kCpuHigh, "upload", AlertEvent::kOpened) == "High CPU load");
+}
+
+TEST_CASE("the title with the direction is the summary of a minimal message and of a resolution",
+          "[notification]") {
+    Fixture f;
+    const Notification firing =
+        trafficNotification(f, AlertType::kDeviceTraffic, "upload", AlertEvent::kOpened);
+    CHECK(minimalOf(firing).summary == "Device upload traffic");
+    const Notification resolved =
+        trafficNotification(f, AlertType::kWanSaturated, "download", AlertEvent::kResolved);
+    CHECK(resolved.kind == NotificationKind::kResolved);
+    CHECK(resolved.title == "WAN download saturated");
+}
+
 TEST_CASE("an alert without a summary is named by its title", "[notification]") {
     Fixture f;
     Alert alert;

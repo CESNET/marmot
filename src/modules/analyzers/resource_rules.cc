@@ -37,6 +37,12 @@ constexpr Duration kMaxSampleGap = 3 * std::chrono::seconds{10};
 /// seconds).
 constexpr Duration kMaxFlashGap = 3 * std::chrono::seconds{60};
 
+/// The value of a sample of a rule.
+struct ResourceValue {
+    double value;  ///< Compared with the threshold.
+    double shown;  ///< What the summary shows, rounded so that its words stay true.
+};
+
 /// What tells the rules of `resource_rules` apart.
 struct ResourceSpec {
     AlertType type;              ///< The alert the rule raises.
@@ -48,28 +54,49 @@ struct ResourceSpec {
     Duration max_gap;            ///< The longest time between two samples.
     bool below;                  ///< Alerts under the threshold, not at or over it.
     /// Returns the value of the rule in @p sample, empty if the sample does not carry it.
-    std::optional<double> (*value)(const SystemSample& sample);
+    std::optional<ResourceValue> (*value)(const SystemSample& sample);
     std::string_view before;  ///< The summary up to the value.
-    std::string_view after;   ///< The summary after the value.
-    /// Whether the summary shows one decimal of the value, which is in tenths then (rounded
-    /// down, so that it shows below the threshold if it is), not a whole number.
+    std::string_view after;   ///< The summary after the value, up to the hold time.
+    /// Whether the summary shows one decimal of the value, which is in tenths then, not a whole
+    /// number.
     bool decimal = false;
 };
 
-/// What made a rule qualify, the value and the threshold it was over.
+/// What made a rule qualify, the value as shown and the threshold it was over.
 struct ResourceReading {
-    double value;        ///< The value of the sample.
+    double shown;        ///< The value of the sample as the summary shows it.
     uint64_t threshold;  ///< The threshold of the rule then.
 };
 
-/// Returns @p value as text, with one decimal if @p decimal and as a whole number otherwise.
-/// A value in tenths shows exactly, @p value is a multiple of 0.1 then.
-std::string valueText(double value, bool decimal) {
+/// Returns the reading of the run with the lower value, which is the one that held the level at
+/// or over the threshold.
+ResourceReading lowest(const ResourceReading& kept, const ResourceReading& sample) {
+    return sample.shown < kept.shown ? sample : kept;
+}
+
+/// Returns the reading of the run with the higher value, which is the one that held the level
+/// under the threshold.
+ResourceReading highest(const ResourceReading& kept, const ResourceReading& sample) {
+    return sample.shown > kept.shown ? sample : kept;
+}
+
+/// Returns @p shown as text, with one decimal if @p decimal and as a whole number otherwise. A
+/// value with a decimal is a multiple of 0.1.
+std::string valueText(double shown, bool decimal) {
     if (!decimal) {
-        return whole(value);
+        return wholeDown(shown);
     }
-    const std::lldiv_t tenths = std::lldiv(std::llround(value * 10), 10);
+    const std::lldiv_t tenths = std::lldiv(std::llround(shown * 10), 10);
     return std::to_string(tenths.quot) + "." + std::to_string(tenths.rem);
+}
+
+/// Returns the value of a rule that counts in whole units, shown rounded down, empty if
+/// @p value is.
+std::optional<ResourceValue> plain(const std::optional<double>& value) {
+    if (!value) {
+        return std::nullopt;
+    }
+    return ResourceValue{.value = *value, .shown = std::floor(*value)};
 }
 
 /// One threshold rule of `resource_rules`, described by a ResourceSpec.
@@ -79,7 +106,9 @@ class ResourceRule final : public Rule {
   public:
     /// Subscribes to SystemSample. @p spec must outlive the rule.
     ResourceRule(Context& context, ModuleStatus& status, const ResourceSpec& spec)
-        : Rule(context, status), spec_(spec), sustained_(Duration{}, spec.max_gap) {
+        : Rule(context, status),
+          spec_(spec),
+          sustained_(Duration{}, spec.max_gap, spec.below ? highest : lowest) {
         sample_ = context.core.bus.subscribe<SystemSample>(
             [this](const SystemSample& sample) { onSample(sample); });
     }
@@ -100,15 +129,15 @@ class ResourceRule final : public Rule {
   private:
     /// Takes the raw level of @p sample and reports the settled level, if the rule has one.
     void onSample(const SystemSample& sample) {
-        const std::optional<double> value = spec_.value(sample);
+        const std::optional<ResourceValue> value = spec_.value(sample);
         if (!enabled_ || !value) {
             return;
         }
         const auto threshold = static_cast<double>(threshold_);
-        const bool raw = spec_.below ? *value < threshold : *value >= threshold;
+        const bool raw = spec_.below ? value->value < threshold : value->value >= threshold;
         std::optional<ResourceReading> qualifying;
         if (raw) {
-            qualifying = ResourceReading{.value = *value, .threshold = threshold_};
+            qualifying = ResourceReading{.shown = value->shown, .threshold = threshold_};
         }
         const std::optional<bool> changed =
             sustained_.update(qualifying, context().clock.monotonicNow());
@@ -116,13 +145,20 @@ class ResourceRule final : public Rule {
         if (!level) {
             return;
         }
-        // The text is the reading that qualified, which may be above the current value.
+        // The text is the value that held the level through the run, not the current one.
         std::string summary;
         Details details;
         if (const auto& reading = sustained_.reading(); *level && reading) {
-            const std::string shown = valueText(reading->value, spec_.decimal);
-            summary = std::string(spec_.before).append(shown).append(spec_.after);
-            details = {{"value", shown}, {"threshold", std::to_string(reading->threshold)}};
+            const std::string shown = valueText(reading->shown, spec_.decimal);
+            const Duration hold = sustained_.hold();
+            summary = std::string(spec_.before)
+                          .append(shown)
+                          .append(spec_.after)
+                          .append(" for ")
+                          .append(holdText(hold));
+            details = {{"value", shown},
+                       {"threshold", std::to_string(reading->threshold)},
+                       {"hold_min", holdMinutes(hold)}};
         }
         // The settled level is reported on every sample, so that an ignore rule that is added or
         // removed takes effect without waiting for the next change.
@@ -150,8 +186,8 @@ constexpr ResourceSpec kCpuHigh{
     .fallback = 95,
     .max_gap = kMaxSampleGap,
     .below = false,
-    .value = [](const SystemSample& sample) { return sample.cpu_percent; },
-    .before = "CPU load was ",
+    .value = [](const SystemSample& sample) { return plain(sample.cpu_percent); },
+    .before = "CPU load over ",
     .after = " %"};
 
 /// The rule `ram_high`.
@@ -164,8 +200,8 @@ constexpr ResourceSpec kRamHigh{
     .fallback = 90,
     .max_gap = kMaxSampleGap,
     .below = false,
-    .value = [](const SystemSample& sample) { return sample.mem_percent; },
-    .before = "Memory in use was ",
+    .value = [](const SystemSample& sample) { return plain(sample.mem_percent); },
+    .before = "Memory use over ",
     .after = " %"};
 
 /// The rule `temperature_high`.
@@ -178,13 +214,13 @@ constexpr ResourceSpec kTemperatureHigh{
     .fallback = 95,
     .max_gap = kMaxSampleGap,
     .below = false,
-    .value = [](const SystemSample& sample) { return sample.temperature_c; },
-    .before = "Temperature was ",
+    .value = [](const SystemSample& sample) { return plain(sample.temperature_c); },
+    .before = "Temperature over ",
     .after = " C"};
 
-/// The rule `storage_low`, whose value is the free share of the flash in tenths of a percent,
-/// rounded down. A sample without a flash, with a flash of size 0 or one too large to count in
-/// tenths carries none.
+/// The rule `storage_low`, whose value is the free share of the flash in tenths of a percent.
+/// It is compared rounded down and shown rounded up, so that "under" stays true. A sample
+/// without a flash, with a flash of size 0 or one too large to count in tenths carries none.
 constexpr ResourceSpec kStorageLow{
     .type = AlertType::kStorageLow,
     .enabled = "storage_low_enabled",
@@ -194,15 +230,18 @@ constexpr ResourceSpec kStorageLow{
     .fallback = 5,
     .max_gap = kMaxFlashGap,
     .below = true,
-    .value = [](const SystemSample& sample) -> std::optional<double> {
+    .value = [](const SystemSample& sample) -> std::optional<ResourceValue> {
         if (!sample.flash || sample.flash->total_bytes == 0 ||
             sample.flash->free_bytes > UINT64_MAX / 1000) {
             return std::nullopt;
         }
-        const uint64_t tenths = sample.flash->free_bytes * 1000 / sample.flash->total_bytes;
-        return static_cast<double>(tenths) / 10.0;
+        const uint64_t scaled = sample.flash->free_bytes * 1000;
+        const uint64_t down = scaled / sample.flash->total_bytes;
+        const uint64_t up = down + (scaled % sample.flash->total_bytes != 0 ? 1 : 0);
+        return ResourceValue{.value = static_cast<double>(down) / 10.0,
+                             .shown = static_cast<double>(up) / 10.0};
     },
-    .before = "Free flash storage was ",
+    .before = "Free flash under ",
     .after = " %",
     .decimal = true};
 

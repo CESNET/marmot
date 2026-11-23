@@ -94,18 +94,33 @@ TEST_CASE("a CPU load over the threshold for the hold time alerts and a low one 
     const std::vector<Alert> alerts = sent(s, AlertType::kCpuHigh);
     REQUIRE(alerts.size() == 1);
     CHECK(alerts[0].subject == Subject{std::monostate{}});
-    CHECK(alerts[0].summary == "CPU load was 96 %");
-    REQUIRE(alerts[0].details.size() == 2);
+    CHECK(alerts[0].summary == "CPU load over 96 % for 15 min");
+    REQUIRE(alerts[0].details.size() == 3);
     CHECK(alerts[0].details[0].key == "value");
     CHECK(alerts[0].details[0].value == "96");
     CHECK(alerts[0].details[1].key == "threshold");
     CHECK(alerts[0].details[1].value == "95");
+    CHECK(alerts[0].details[2].key == "hold_min");
+    CHECK(alerts[0].details[2].value == "15");
 
     poll(s, cpu(50), 14);
     CHECK(openCount(s, AlertType::kCpuHigh) == 1);
     poll(s, cpu(50), 2);
     s.advance(minutes{6});
     CHECK(openCount(s, AlertType::kCpuHigh) == 0);
+}
+
+TEST_CASE("the CPU load shows the lowest value of the run and a dip starts a new run",
+          "[resource_rules]") {
+    Scenario s;
+    Rules rules(s);
+    // A dip under the threshold before the level settles drops the low value before it.
+    poll(s, cpu(96), 5);
+    poll(s, cpu(50), 1);
+    poll(s, cpu(99), 8);
+    poll(s, cpu(98), 8);
+    REQUIRE(sent(s, AlertType::kCpuHigh).size() == 1);
+    CHECK(sent(s, AlertType::kCpuHigh)[0].summary == "CPU load over 98 % for 15 min");
 }
 
 TEST_CASE("a peak shorter than the hold time alerts nothing", "[resource_rules]") {
@@ -125,8 +140,8 @@ TEST_CASE("the memory and the temperature have their own thresholds", "[resource
     poll(s, SystemSample{.mem_percent = 91, .temperature_c = 96.4}, 16);
     CHECK(openCount(s, AlertType::kRamHigh) == 1);
     CHECK(openCount(s, AlertType::kTemperatureHigh) == 1);
-    CHECK(sent(s, AlertType::kRamHigh)[0].summary == "Memory in use was 91 %");
-    CHECK(sent(s, AlertType::kTemperatureHigh)[0].summary == "Temperature was 96 C");
+    CHECK(sent(s, AlertType::kRamHigh)[0].summary == "Memory use over 91 % for 15 min");
+    CHECK(sent(s, AlertType::kTemperatureHigh)[0].summary == "Temperature over 96 C for 15 min");
 }
 
 TEST_CASE("a sample without a value decides nothing about it", "[resource_rules]") {
@@ -159,7 +174,7 @@ TEST_CASE("the flash alerts under the free share and only on samples that carry 
     CHECK(openCount(s, AlertType::kStorageLow) == 0);
     minutes_pass(flash(49), 16);
     REQUIRE(openCount(s, AlertType::kStorageLow) == 1);
-    CHECK(sent(s, AlertType::kStorageLow)[0].summary == "Free flash storage was 4.9 %");
+    CHECK(sent(s, AlertType::kStorageLow)[0].summary == "Free flash under 4.9 % for 15 min");
     // Samples without the flash change nothing, however long they last.
     poll(s, cpu(1), 30);
     CHECK(openCount(s, AlertType::kStorageLow) == 1);
@@ -493,7 +508,7 @@ void expectReopen(Scenario& s, AlertType type, const SystemSample& high, const S
     REQUIRE(openCount(s, type) == 1);
     const Alert alert = sent(s, type).empty() ? Alert{} : sent(s, type)[0];
     CHECK(alert.summary == summary);
-    REQUIRE(alert.details.size() == 2);
+    REQUIRE(alert.details.size() == 3);
     CHECK(alert.details[1].value == threshold);
 }
 
@@ -502,21 +517,21 @@ TEST_CASE("an alert that opens after an ignore rule shows the last qualifying re
     Scenario s;
     SECTION("cpu_high") {
         expectReopen(s, AlertType::kCpuHigh, cpu(99), cpu(10), {"cpu_percent", "99"},
-                     "CPU load was 99 %", "95");
+                     "CPU load over 99 % for 15 min", "95");
     }
     SECTION("ram_high") {
         expectReopen(s, AlertType::kRamHigh, SystemSample{.mem_percent = 95},
                      SystemSample{.mem_percent = 10}, {"ram_percent", "99"},
-                     "Memory in use was 95 %", "90");
+                     "Memory use over 95 % for 15 min", "90");
     }
     SECTION("temperature_high") {
         expectReopen(s, AlertType::kTemperatureHigh, SystemSample{.temperature_c = 99},
                      SystemSample{.temperature_c = 20}, {"temperature_c", "120"},
-                     "Temperature was 99 C", "95");
+                     "Temperature over 99 C for 15 min", "95");
     }
     SECTION("storage_low") {
         expectReopen(s, AlertType::kStorageLow, flash(49), flash(500), {"flash_free_percent", "3"},
-                     "Free flash storage was 4.9 %", "5");
+                     "Free flash under 4.9 % for 15 min", "5");
     }
 }
 
@@ -535,24 +550,37 @@ TEST_CASE("a restart forgets the reading of a level that settled before", "[reso
     s.core->alerts.removeIgnore(rule.value_or(0));
     poll(s, cpu(97), 1);
     REQUIRE(sent(s, AlertType::kCpuHigh).size() == 1);
-    CHECK(sent(s, AlertType::kCpuHigh)[0].summary == "CPU load was 97 %");
+    CHECK(sent(s, AlertType::kCpuHigh)[0].summary == "CPU load over 97 % for 15 min");
 }
 
-TEST_CASE("the free flash is shown in tenths rounded down, under the threshold",
+/// Returns a sample with a flash of 10000 bytes of which @p free_bytes are free.
+SystemSample bigFlash(uint64_t free_bytes) {
+    return SystemSample{.flash = StorageSample{.total_bytes = 10000, .free_bytes = free_bytes}};
+}
+
+TEST_CASE("the free flash qualifies rounded down and shows rounded up, under the threshold",
           "[resource_rules]") {
     Scenario s;
     Rules rules(s);
-    const auto big = [](uint64_t free_bytes) {
-        return SystemSample{.flash = StorageSample{.total_bytes = 10000, .free_bytes = free_bytes}};
-    };
     // 5.00 % is not under the threshold of 5 %.
-    poll(s, big(500), 16);
+    poll(s, bigFlash(500), 16);
     CHECK(openCount(s, AlertType::kStorageLow) == 0);
-    // 4.99 % is, and shows as 4.9 %.
-    poll(s, big(499), 16);
+    // 4.99 % is, and the highest of the run shows as under 5.0 %.
+    poll(s, bigFlash(499), 16);
     REQUIRE(sent(s, AlertType::kStorageLow).size() == 1);
-    CHECK(sent(s, AlertType::kStorageLow)[0].summary == "Free flash storage was 4.9 %");
-    CHECK(sent(s, AlertType::kStorageLow)[0].details[0].value == "4.9");
+    CHECK(sent(s, AlertType::kStorageLow)[0].summary == "Free flash under 5.0 % for 15 min");
+    CHECK(sent(s, AlertType::kStorageLow)[0].details[0].value == "5.0");
+}
+
+TEST_CASE("the free flash shows the highest share of the run", "[resource_rules]") {
+    Scenario s;
+    Rules rules(s);
+    // 4.81 % shows under 4.9 %, and 4.2 % and 4.5 % before it do not lower it.
+    poll(s, bigFlash(420), 5);
+    poll(s, bigFlash(481), 5);
+    poll(s, bigFlash(450), 6);
+    REQUIRE(sent(s, AlertType::kStorageLow).size() == 1);
+    CHECK(sent(s, AlertType::kStorageLow)[0].summary == "Free flash under 4.9 % for 15 min");
 }
 
 TEST_CASE("a flash too large to count in tenths decides nothing", "[resource_rules]") {

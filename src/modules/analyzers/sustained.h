@@ -56,22 +56,30 @@ class Sustained {
     std::optional<Pending> pending_;  ///< The change that waits to settle.
 };
 
-/// A Sustained that keeps the last reading that made the condition qualify.
+/// A Sustained that keeps the reading of the run of qualifying samples that holds the level.
 ///
-/// The settled level can be true only after a sample that qualified, so a rule can show what it
-/// measured then, even if the value has changed since. A level that settled true always has a
-/// reading, and the reading goes when the level settles false and on reset().
+/// A run is the sequence of qualifying samples that leads to the settled true level and keeps it.
+/// While the level is not true, a sample that does not qualify, or comes after more than the
+/// maximum gap, ends the run, and the next qualifying sample starts a new one. While the level is
+/// true the run goes on, also through a recovery that is pending and restarts. The readings of the
+/// run are put together by the rule, such as the lowest one. A level that settled true always has
+/// a reading, and the reading goes when the level settles false and on reset().
 ///
 /// @tparam Reading What a rule keeps of a qualifying sample, with the settings it qualified by (a
 /// threshold that was edited since still belongs to its value).
 template <typename Reading>
 class SustainedReading {
   public:
+    /// Puts the reading @p sample of a new sample together with the reading @p kept of the run
+    /// so far.
+    using Combine = Reading (*)(const Reading& kept, const Reading& sample);
+
     /// Creates the helper with the hold time @p hold and the longest time @p max_gap between two
-    /// levels that still belong together.
+    /// levels that still belong together. @p combine tells what the run keeps, the newest reading
+    /// if it is not given.
     // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-    SustainedReading(Duration hold, Duration max_gap)
-        : hold_(hold), max_gap_(max_gap), sustained_(hold, max_gap) {}
+    SustainedReading(Duration hold, Duration max_gap, Combine combine = newest)
+        : hold_(hold), max_gap_(max_gap), combine_(combine), sustained_(hold, max_gap) {}
 
     /// Changes the hold time, for a reload of the configuration.
     void setHold(Duration hold) {
@@ -79,18 +87,26 @@ class SustainedReading {
         sustained_.setHold(hold);
     }
 
+    /// Returns the hold time.
+    Duration hold() const { return hold_; }
+
     /// Returns the settled level, unknown before the first one settles.
     std::optional<bool> level() const { return sustained_.level(); }
 
-    /// Returns the last reading that qualified, valid while the level is true.
+    /// Returns the reading of the run, valid while the level is true.
     const std::optional<Reading>& reading() const { return reading_; }
 
     /// Takes a sample at @p now, which qualifies if @p qualifying holds its reading.
     /// @return The new settled level if it changed, as Sustained::update().
     std::optional<bool> update(std::optional<Reading> qualifying, TimePoint now) {
+        const bool gap = last_ && now - *last_ > max_gap_;
+        last_ = now;
+        if (!level().value_or(false) && (gap || !qualifying)) {
+            reading_.reset();
+        }
         const bool raw = qualifying.has_value();
         if (raw) {
-            reading_ = std::move(qualifying);
+            reading_ = reading_ ? combine_(*reading_, *qualifying) : std::move(*qualifying);
         }
         const std::optional<bool> changed = sustained_.update(raw, now);
         if (changed == false) {
@@ -103,13 +119,19 @@ class SustainedReading {
     void reset() {
         sustained_ = Sustained(hold_, max_gap_);
         reading_.reset();
+        last_.reset();
     }
 
   private:
+    /// Returns @p sample, the default of @p combine.
+    static Reading newest(const Reading& /*kept*/, const Reading& sample) { return sample; }
+
     Duration hold_;                   ///< The hold time, to start again on reset().
     Duration max_gap_;                ///< The longest time between two levels of a change.
+    Combine combine_;                 ///< Puts a new reading together with the run.
     Sustained sustained_;             ///< Holds the raw level.
-    std::optional<Reading> reading_;  ///< The last qualifying reading.
+    std::optional<TimePoint> last_;   ///< When the previous sample came.
+    std::optional<Reading> reading_;  ///< The reading of the run.
 };
 
 }  // namespace marmot

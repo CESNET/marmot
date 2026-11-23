@@ -30,6 +30,7 @@ marmot_add_unit_tests(marmot_analyzers_test
     SOURCES
         rule_module_test.cc
         sustained_test.cc
+        utils_test.cc
     LIBRARIES
         marmot_analyzers
         marmot_test_support

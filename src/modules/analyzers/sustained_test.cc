@@ -222,5 +222,67 @@ TEST_CASE("reset forgets the level and the reading and keeps the hold", "[sustai
     CHECK(sustained.update(2, clock.monotonicNow()) == true);
 }
 
+/// Keeps the lowest reading of a run.
+int lowest(const int& kept, const int& sample) { return sample < kept ? sample : kept; }
+
+TEST_CASE("the reading is the one that the rule keeps of the run", "[sustained]") {
+    ManualClock clock;
+    SustainedReading<int> sustained(minutes{3}, hours{1}, lowest);
+    for (const int value : {9, 5, 8, 7}) {
+        sustained.update(value, clock.monotonicNow());
+        clock.advance(minutes{1});
+    }
+    // The level settled on the fourth sample, the run keeps its lowest value.
+    CHECK(sustained.level() == true);
+    CHECK(sustained.reading() == 5);
+    // The run goes on while the level is true, also through a recovery that restarts.
+    sustained.update(std::nullopt, clock.monotonicNow());
+    clock.advance(minutes{1});
+    sustained.update(3, clock.monotonicNow());
+    clock.advance(minutes{1});
+    sustained.update(std::nullopt, clock.monotonicNow());
+    CHECK(sustained.level() == true);
+    CHECK(sustained.reading() == 3);
+}
+
+TEST_CASE("a sample that does not qualify ends the run before the level is true", "[sustained]") {
+    ManualClock clock;
+    SustainedReading<int> sustained(minutes{3}, hours{1}, lowest);
+    sustained.update(2, clock.monotonicNow());
+    clock.advance(minutes{1});
+    sustained.update(std::nullopt, clock.monotonicNow());
+    for (const int value : {9, 8, 7, 6}) {
+        clock.advance(minutes{1});
+        sustained.update(value, clock.monotonicNow());
+    }
+    CHECK(sustained.level() == true);
+    // The low value of the old run is not part of the new one.
+    CHECK(sustained.reading() == 6);
+}
+
+TEST_CASE("a gap before the level is true ends the run", "[sustained]") {
+    ManualClock clock;
+    SustainedReading<int> sustained(minutes{2}, minutes{1}, lowest);
+    sustained.update(2, clock.monotonicNow());
+    clock.advance(minutes{5});
+    for (const int value : {9, 8, 7}) {
+        sustained.update(value, clock.monotonicNow());
+        clock.advance(minutes{1});
+    }
+    CHECK(sustained.level() == true);
+    CHECK(sustained.reading() == 7);
+}
+
+TEST_CASE("a gap while the level is true keeps the run", "[sustained]") {
+    ManualClock clock;
+    SustainedReading<int> sustained(minutes{1}, minutes{1}, lowest);
+    sustained.update(5, clock.monotonicNow());
+    clock.advance(minutes{1});
+    REQUIRE(sustained.update(6, clock.monotonicNow()) == true);
+    clock.advance(minutes{5});
+    sustained.update(4, clock.monotonicNow());
+    CHECK(sustained.reading() == 4);
+}
+
 }  // namespace
 }  // namespace marmot

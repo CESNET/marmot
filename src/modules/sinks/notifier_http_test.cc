@@ -62,6 +62,7 @@ Notification message() {
                         .severity = Severity::kInfo,
                         .peak = Severity::kInfo,
                         .type = "new_device",
+                        .key = "",
                         .subject = "",
                         .subject_name = "",
                         .details = {{"ip", "192.168.1.23"}},

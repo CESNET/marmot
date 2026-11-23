@@ -93,6 +93,7 @@ TEST_CASE("a minimal notification keeps nothing that the network told", "[notifi
                       .severity = Severity::kWarning,
                       .peak = Severity::kCritical,
                       .type = "new_device",
+                      .key = "",
                       .subject = "phone (00:11:22:33:44:55)",
                       .subject_name = "Office printer",
                       .details = {{"ip", "192.168.1.9"}},
@@ -234,6 +235,13 @@ TEST_CASE("a traffic alert names its direction in the title", "[notification]") 
     CHECK(title_of(AlertType::kDeviceTraffic, "", AlertEvent::kOpened) == "Device traffic");
     CHECK(title_of(AlertType::kWanSaturated, "", AlertEvent::kOpened) == "WAN saturated");
     CHECK(title_of(AlertType::kCpuHigh, "upload", AlertEvent::kOpened) == "High CPU load");
+}
+
+TEST_CASE("a notification carries the key of its alert", "[notification]") {
+    Fixture f;
+    CHECK(trafficNotification(f, AlertType::kDeviceTraffic, "upload", AlertEvent::kResolved).key ==
+          "upload");
+    CHECK(trafficNotification(f, AlertType::kCpuHigh, "", AlertEvent::kOpened).key.empty());
 }
 
 TEST_CASE("the title with the direction is the summary of a minimal message and of a resolution",

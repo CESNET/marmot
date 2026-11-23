@@ -326,6 +326,10 @@ std::string renderSyslogLine(const Notification& notification) {
     if (!notification.subject.empty()) {
         line.append(" subject=").append(oneLine(notification.subject));
     }
+    // A resolution has no details, so the key is what tells two incidents of a subject apart.
+    if (!notification.key.empty()) {
+        line.append(" key=").append(oneLine(notification.key));
+    }
     for (const Detail& detail : notification.details) {
         line.append(" ").append(oneLine(detail.key)).append("=").append(oneLine(detail.value));
     }

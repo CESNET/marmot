@@ -28,7 +28,10 @@ struct Notification {
     Severity severity = Severity::kInfo;                ///< How serious it is.
     Severity peak = Severity::kInfo;  ///< How serious the alert got, what the channels filter by.
     std::string type;                 ///< The name of the alert type.
-    std::string subject;              ///< What it is about, for people.
+    /// The key of the alert, what tells two incidents of one subject apart (such as "download"
+    /// or the radio), empty if the type has none.
+    std::string key;
+    std::string subject;  ///< What it is about, for people.
     /// What it is about as named by the user, or empty: the name that the user gave a device, or
     /// the name of a port, a switch or a network. An address or a device without a name has none.
     std::string subject_name;

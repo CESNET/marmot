@@ -156,6 +156,7 @@ Notification makeNotification(const Alert& alert, AlertEvent event, const Core& 
     notification.severity = alert.severity;
     notification.peak = alert.peak;
     notification.type = std::string(alertTypeInfo(alert.type).name);
+    notification.key = alert.key;
     notification.subject = describeSubject(alert.subject, core.inventory);
     notification.subject_name = std::visit(Namer{core.inventory}, alert.subject);
     notification.time = wallTimeOf(eventTime(alert, event), core, clock);

@@ -72,10 +72,8 @@ bool lower(const ResourceValue& a, const ResourceValue& b) {
     if (a.total_bytes == 0 || b.total_bytes == 0) {
         return a.value < b.value;
     }
-    // Cross-multiplied, the products of two 64-bit numbers do not overflow 128 bits.
-    __extension__ using Wide = unsigned __int128;
-    return static_cast<Wide>(a.free_bytes) * b.total_bytes <
-           static_cast<Wide>(b.free_bytes) * a.total_bytes;
+    return static_cast<double>(a.free_bytes) / static_cast<double>(a.total_bytes) <
+           static_cast<double>(b.free_bytes) / static_cast<double>(b.total_bytes);
 }
 
 /// Returns the reading of the run with the lower value, which is the one that held the level at

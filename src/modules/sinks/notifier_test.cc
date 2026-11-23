@@ -118,6 +118,7 @@ Notification message(Severity severity = Severity::kInfo, const std::string& sum
                         .severity = severity,
                         .peak = severity,
                         .type = "new_device",
+                        .key = "",
                         .subject = "",
                         .subject_name = "",
                         .details = {},

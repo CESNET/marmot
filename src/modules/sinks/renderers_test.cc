@@ -24,6 +24,7 @@ Notification newDevice() {
                         .severity = Severity::kInfo,
                         .peak = Severity::kInfo,
                         .type = "new_device",
+                        .key = "",
                         .subject = "android-1234 (00:11:22:33:44:55)",
                         .subject_name = "",
                         .details = {{"ip", "192.168.1.23"}, {"interface", "br-lan"}},
@@ -233,6 +234,23 @@ TEST_CASE("the log line has the state, the type and the text on one line", "[ren
     CHECK(renderSyslogLine(messy) == "resolved new_device: a b  c");
     messy.summary = std::string(3000, 'x');
     CHECK(renderSyslogLine(messy).size() == 1000);
+}
+
+TEST_CASE("the log line tells two resolutions of a subject apart by the key", "[render]") {
+    Notification resolved = newDevice();
+    resolved.kind = NotificationKind::kResolved;
+    resolved.type = "device_traffic";
+    resolved.summary = "Resolved after 2 min";
+    resolved.subject = "phone (00:11:22:33:44:55)";
+    resolved.details.clear();
+    resolved.key = "download";
+    CHECK(renderSyslogLine(resolved) ==
+          "resolved device_traffic: Resolved after 2 min "
+          "subject=phone (00:11:22:33:44:55) key=download");
+    resolved.key = "upload";
+    CHECK(renderSyslogLine(resolved) ==
+          "resolved device_traffic: Resolved after 2 min "
+          "subject=phone (00:11:22:33:44:55) key=upload");
 }
 
 TEST_CASE("the severity sets the priority of the log line", "[render]") {

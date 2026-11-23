@@ -211,7 +211,7 @@ void DeviceTrafficRule::reportDevice(const MacAddr& mac, TrafficEntry& entry) {
         verb = "uploading";
         direction = "upload";
     }
-    const Duration hold = entry.levels[*active].hold();
+    const Duration hold = entry.levels[*active].settledHold();
     alerts.set(kType, mac, "", true,
                context().core.inventory.displayName(mac) + " " + verb + " over " +
                    wholeDown(rate.mbps) + " Mbit/s for " + holdText(hold),

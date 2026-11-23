@@ -63,7 +63,8 @@ class Sustained {
 /// maximum gap, ends the run, and the next qualifying sample starts a new one. While the level is
 /// true the run goes on, also through a recovery that is pending and restarts. The readings of the
 /// run are put together by the rule, such as the lowest one. A level that settled true always has
-/// a reading, and the reading goes when the level settles false and on reset().
+/// a reading, and the reading goes, with the hold time that it settled with, when the level settles
+/// false and on reset().
 ///
 /// @tparam Reading What a rule keeps of a qualifying sample, with the settings it qualified by (a
 /// threshold that was edited since still belongs to its value).
@@ -87,8 +88,9 @@ class SustainedReading {
         sustained_.setHold(hold);
     }
 
-    /// Returns the hold time.
-    Duration hold() const { return hold_; }
+    /// Returns the hold time with which the level settled true, valid while it is true. A rule
+    /// that shows it states what is always a lower bound of the run, whatever the hold is now.
+    Duration settledHold() const { return settled_hold_.value_or(hold_); }
 
     /// Returns the settled level, unknown before the first one settles.
     std::optional<bool> level() const { return sustained_.level(); }
@@ -109,8 +111,11 @@ class SustainedReading {
             reading_ = reading_ ? combine_(*reading_, *qualifying) : std::move(*qualifying);
         }
         const std::optional<bool> changed = sustained_.update(raw, now);
-        if (changed == false) {
+        if (changed == true) {
+            settled_hold_ = hold_;
+        } else if (changed == false) {
             reading_.reset();
+            settled_hold_.reset();
         }
         return changed;
     }
@@ -119,6 +124,7 @@ class SustainedReading {
     void reset() {
         sustained_ = Sustained(hold_, max_gap_);
         reading_.reset();
+        settled_hold_.reset();
         last_.reset();
     }
 
@@ -132,6 +138,8 @@ class SustainedReading {
     Sustained sustained_;             ///< Holds the raw level.
     std::optional<TimePoint> last_;   ///< When the previous sample came.
     std::optional<Reading> reading_;  ///< The reading of the run.
+    /// The hold time in effect when the level settled true.
+    std::optional<Duration> settled_hold_;
 };
 
 }  // namespace marmot

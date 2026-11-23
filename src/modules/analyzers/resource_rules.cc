@@ -150,7 +150,7 @@ class ResourceRule final : public Rule {
         Details details;
         if (const auto& reading = sustained_.reading(); *level && reading) {
             const std::string shown = valueText(reading->shown, spec_.decimal);
-            const Duration hold = sustained_.hold();
+            const Duration hold = sustained_.settledHold();
             summary = std::string(spec_.before)
                           .append(shown)
                           .append(spec_.after)

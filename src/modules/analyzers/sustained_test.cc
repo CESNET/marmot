@@ -284,5 +284,24 @@ TEST_CASE("a gap while the level is true keeps the run", "[sustained]") {
     CHECK(sustained.reading() == 4);
 }
 
+TEST_CASE("the hold that the level settled with stays after the hold changes", "[sustained]") {
+    ManualClock clock;
+    SustainedReading<int> sustained(minutes{1}, hours{1});
+    sustained.update(5, clock.monotonicNow());
+    clock.advance(minutes{1});
+    REQUIRE(sustained.update(5, clock.monotonicNow()) == true);
+    sustained.setHold(minutes{15});
+    CHECK(sustained.settledHold() == minutes{1});
+    // It goes with the level, and the next one settles with the hold of its time.
+    clock.advance(minutes{1});
+    sustained.update(std::nullopt, clock.monotonicNow());
+    clock.advance(minutes{15});
+    REQUIRE(sustained.update(std::nullopt, clock.monotonicNow()) == false);
+    sustained.update(5, clock.monotonicNow());
+    clock.advance(minutes{15});
+    REQUIRE(sustained.update(5, clock.monotonicNow()) == true);
+    CHECK(sustained.settledHold() == minutes{15});
+}
+
 }  // namespace
 }  // namespace marmot

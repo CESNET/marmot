@@ -123,6 +123,25 @@ TEST_CASE("the CPU load shows the lowest value of the run and a dip starts a new
     CHECK(sent(s, AlertType::kCpuHigh)[0].summary == "CPU load over 98 % for 15 min");
 }
 
+TEST_CASE("an alert that opens late shows the hold that the level settled with",
+          "[resource_rules]") {
+    Scenario s;
+    Rules rules(s, ModuleConfig{.options = {{"cpu_high_hold_min", {"1"}}}});
+    const auto rule = s.core->alerts.addIgnore(AlertType::kCpuHigh, std::nullopt);
+    REQUIRE(rule.has_value());
+    // The level settles at one minute and the hold is raised while the ignore rule holds.
+    poll(s, cpu(99), 2);
+    rules.analyzer.reload(ModuleConfig{.options = {{"cpu_high_hold_min", {"15"}}}});
+    poll(s, cpu(99), 1);
+    s.core->alerts.removeIgnore(rule.value_or(0));
+    poll(s, cpu(99), 1);
+    REQUIRE(sent(s, AlertType::kCpuHigh).size() == 1);
+    const Alert alert = sent(s, AlertType::kCpuHigh)[0];
+    CHECK(alert.summary == "CPU load over 99 % for 1 min");
+    REQUIRE(alert.details.size() == 3);
+    CHECK(alert.details[2].value == "1");
+}
+
 TEST_CASE("a peak shorter than the hold time alerts nothing", "[resource_rules]") {
     Scenario s;
     Rules rules(s);

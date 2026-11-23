@@ -64,7 +64,7 @@ void WifiChannelOverloadedRule::onRadio(const RadioSample& sample) {
     std::string summary;
     Details details;
     if (const auto& reading = entry->second.reading(); *level && reading) {
-        const Duration hold = entry->second.hold();
+        const Duration hold = entry->second.settledHold();
         summary = "Wi-Fi channel of " + sample.phy + " busy over " +
                   wholeDown(reading->busy_percent) + " % of the time for " + holdText(hold);
         details = {{"phy", sample.phy},

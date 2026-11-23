@@ -98,7 +98,7 @@ void WanSaturatedRule::onWan(const WanSample& sample) {
         Details details;
         if (const auto& reading = direction.sustained.reading(); *level && reading) {
             const std::string speed = std::to_string(reading->bytes_per_s / kBytesPerMbit);
-            const Duration hold = direction.sustained.hold();
+            const Duration hold = direction.sustained.settledHold();
             summary = "WAN " + std::string(direction.name) + " over " +
                       wholeDown(reading->percent) + " % of " + speed + " Mbit/s for " +
                       holdText(hold);

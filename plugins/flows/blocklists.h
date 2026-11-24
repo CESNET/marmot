@@ -101,7 +101,8 @@ class Blocklists {
     void poll();
 
     /// Notes that the WAN came up: a list without data whose last try got no answer is due at
-    /// once, with the first wait again. Call poll() after it.
+    /// once, with the first wait again, and one whose try still runs starts again. Call poll()
+    /// after it.
     void wanUp();
 
     /// A device that contacted an address of a list, or answered one.

@@ -816,6 +816,28 @@ TEST_CASE("a download that cannot be kept or left no file is a failure", "[block
     CHECK(env.lists.message() == "a: the last download failed (the download left no file)");
 }
 
+TEST_CASE("the WAN coming up starts a running first download again", "[blocklists]") {
+    Env env;
+    env.configure({list("a")});
+    env.lists.poll();
+    REQUIRE(env.transport.calls.size() == 1);
+
+    // The request may still wait for the lookup of a name that failed without the WAN.
+    env.lists.wanUp();
+    CHECK(*env.transport.calls[0].cancelled);
+    env.lists.poll();
+    REQUIRE(env.transport.calls.size() == 2);
+    env.serve(1, kThree);
+    CHECK(env.counter("a_entries") == 3);
+
+    // The refresh of a loaded list goes on.
+    env.clock.advance(hours{24});
+    env.lists.poll();
+    REQUIRE(env.transport.calls.size() == 3);
+    env.lists.wanUp();
+    CHECK_FALSE(*env.transport.calls[2].cancelled);
+}
+
 TEST_CASE("the WAN coming up leaves a loaded list alone", "[blocklists]") {
     Env env;
     env.configure({list("a")});

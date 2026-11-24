@@ -2,6 +2,7 @@
 'require baseclass';
 'require form';
 'require uci';
+'require marmot.api as api';
 'require marmot.config.options as options';
 
 /* Adds the options of the rules of the analyzer modules to the Advanced tab of @p s. A hold in
@@ -86,9 +87,8 @@ function addAnalyzers(s, holdMin) {
         _('Device traffic severity'),
         _('Severity of the alerts about the traffic of a device. A device can set its own on the Devices page.'));
 
-    severity.value('info', _('Info'));
-    severity.value('warning', _('Warning'));
-    severity.value('critical', _('Critical'));
+    for (const [ name, title ] of api.SEVERITIES)
+        severity.value(name, title);
     severity.default = 'warning';
     options.inModule(severity, 'load_rules');
     hold('load_rules', 'device_traffic_hold_min', _('Device traffic hold'));

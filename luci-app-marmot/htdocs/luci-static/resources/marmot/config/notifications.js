@@ -216,9 +216,8 @@ return baseclass.extend({
         };
 
         o = n.option(form.ListValue, 'min_severity', _('Least serious alert'));
-        o.value('info', _('Info'));
-        o.value('warning', _('Warning'));
-        o.value('critical', _('Critical'));
+        for (const [ name, title ] of api.SEVERITIES)
+            o.value(name, title);
         o.default = 'info';
         o.textvalue = choiceText;
 

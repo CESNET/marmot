@@ -25,13 +25,12 @@ NewOpenPortRule::NewOpenPortRule(Context& context, ModuleStatus& status) : Rule(
 }
 
 void NewOpenPortRule::configure(OptionReader& options, const ModuleConfig& /*config*/) {
-    enabled_ = options.flag("new_open_port_enabled", true);
     learning_ = options.hours("service_learning_h", 1, 720, std::chrono::hours{24});
 }
 
 void NewOpenPortRule::onServiceOpened(const MacAddr& mac, uint16_t port) {
     const Device* device = context().core.inventory.device(mac);
-    if (!enabled_ || device == nullptr) {
+    if (device == nullptr) {
         return;
     }
     // The services of the first hours are the ones the device runs, a later one is news.

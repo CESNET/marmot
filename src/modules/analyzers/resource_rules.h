@@ -23,10 +23,10 @@ namespace marmot {
 ///   to 99) of its size.
 ///
 /// Each rule has an enable flag in the module options (`cpu_high_enabled`, `ram_high_enabled`,
-/// `temperature_high_enabled`, `storage_low_enabled`, default 1) and a hold time in minutes
-/// (`cpu_high_hold_min`, `ram_high_hold_min`, `temperature_high_hold_min`,
-/// `storage_low_hold_min`, default: the hold time of the configuration). A disabled rule resolves
-/// what it reported. A new threshold starts the hold again.
+/// `temperature_high_enabled`, `storage_low_enabled`, default 1, see RuleModule) and a hold time in
+/// minutes (`cpu_high_hold_min`, `ram_high_hold_min`, `temperature_high_hold_min`,
+/// `storage_low_hold_min`, default: the hold time of the configuration). A new threshold starts the
+/// hold again.
 class ResourceRules final : public RuleModule {
   public:
     /// Creates the module, which makes its rules when it starts.

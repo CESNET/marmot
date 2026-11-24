@@ -33,19 +33,11 @@ PortDownRule::PortDownRule(Context& context, ModuleStatus& status) : Rule(contex
         [this](const InputReleased& released) { onInputReleased(released); });
 }
 
-void PortDownRule::configure(OptionReader& options, const ModuleConfig& config) {
-    enabled_ = options.flag("port_down_enabled", true);
+void PortDownRule::configure(OptionReader& /*options*/, const ModuleConfig& config) {
     wan_ = config.wan_interface;
-    if (!enabled_) {
-        resolveOpen(context().core.alerts, kType);
-        down_.clear();
-    }
 }
 
 void PortDownRule::onLinkChanged(const LinkChanged& change) {
-    if (!enabled_) {
-        return;
-    }
     const PortRef& port = change.port;
     // The loss of the carrier of the WAN device is the alert of the WAN.
     const Interface* wan = context().core.inventory.interfaces().find(wan_);

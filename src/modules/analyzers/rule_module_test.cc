@@ -4,8 +4,10 @@
 #include <array>
 #include <chrono>
 #include <cstddef>
+#include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -16,6 +18,9 @@
 #include "core/inventory.h"
 #include "core/module.h"
 #include "core/option_reader.h"
+#include "core/options.h"
+#include "core/subject.h"
+#include "modules/analyzers/open_alerts.h"
 #include "modules/analyzers/rule.h"
 #include "tests/support/counting_ids.h"
 #include "tests/support/manual_clock.h"
@@ -32,11 +37,26 @@ using Log = std::vector<std::string>;
 /// The log that the fake rules write to.
 Log* g_log = nullptr;
 
+/// Returns the alert type of the fake rule @p name.
+constexpr AlertType typeOf(char name) {
+    switch (name) {
+        case 'a':
+            return AlertType::kPortDown;
+        case 'b':
+            return AlertType::kWanDown;
+        case 'c':
+            return AlertType::kSpeedChanged;
+        default:
+            return AlertType::kErrorRate;
+    }
+}
+
 /// A rule that logs its construction, configure(), tick(), stop() and destruction.
-template <char kName>
+template <char kName, RuleFlag kRuleFlag = RuleFlag::kOn>
 class FakeRule final : public Rule {
   public:
-    static constexpr AlertType kType = kName == 'a' ? AlertType::kPortDown : AlertType::kWanDown;
+    static constexpr AlertType kType = typeOf(kName);
+    static constexpr RuleFlag kFlag = kRuleFlag;
 
     /// Logs the construction.
     FakeRule(Context& context, ModuleStatus& status) : Rule(context, status) { log("new"); }
@@ -61,10 +81,18 @@ class FakeRule final : public Rule {
 
 constexpr std::array kTable = {ruleEntry<FakeRule<'a'>>(), ruleEntry<FakeRule<'b'>>()};
 
+/// Two rules that are on by default around one that is off by default.
+constexpr std::array kMixed = {ruleEntry<FakeRule<'a'>>(),
+                               ruleEntry<FakeRule<'b', RuleFlag::kOff>>(),
+                               ruleEntry<FakeRule<'c'>>()};
+
+/// A rule without a flag.
+constexpr std::array kUnflagged = {ruleEntry<FakeRule<'d', RuleFlag::kNone>>()};
+
 /// A module over the fake rules.
 class FakeModule final : public RuleModule {
   public:
-    FakeModule() : RuleModule(kTable) {}
+    explicit FakeModule(std::span<const RuleEntry> table = kTable) : RuleModule(table) {}
     std::string_view name() const override { return "fake"; }
 };
 
@@ -85,10 +113,27 @@ struct Fixture {
     LogScope scope{log};
     test::ManualClock clock;
     test::ManualTimerFactory timers{clock};
-    Core core{clock, timers, Limits{.max_devices = 10}, [](const Alert&, AlertEvent) {},
-              test::countingIds()};
+    int resolved = 0;  ///< The number of alerts that were closed.
+    Core core{
+        clock, timers, Limits{.max_devices = 10},
+        [this](const Alert&, AlertEvent event) { resolved += event == AlertEvent::kResolved; },
+        test::countingIds()};
     Context context{.core = core, .timers = timers, .clock = clock, .config = ModuleConfig{}};
     FakeModule module;
+
+    /// Creates a module over the table @p table.
+    explicit Fixture(std::span<const RuleEntry> table = kTable) : module(table) {}
+
+    /// Sets the options of the context, which start() reads.
+    void setOptions(Options options) { context.config.options = std::move(options); }
+
+    /// Tells whether an alert of @p type is open.
+    bool open(AlertType type) const { return !openAlerts(core.alerts, type).empty(); }
+
+    /// Opens an alert of @p type.
+    void openAlert(AlertType type) {
+        core.alerts.set(type, NetworkName{.name = "wan"}, "", true, "open");
+    }
 };
 
 TEST_CASE("the alert types come from the table before the first start", "[rule_module]") {
@@ -129,7 +174,7 @@ TEST_CASE("a restart makes new rules that tick once a minute", "[rule_module]") 
     CHECK(f.timers.armed() == others);
     f.log.clear();
     REQUIRE(f.module.start(f.context).has_value());
-    CHECK(f.log == Log{"a new", "b new", "a configure", "b configure"});
+    CHECK(f.log == Log{"a new", "a configure", "b new", "b configure"});
     CHECK(f.timers.armed() == others + 1);
     f.log.clear();
     f.timers.advance(minutes{1});
@@ -150,6 +195,85 @@ TEST_CASE("a reload configures the existing rules and does nothing while stopped
     f.log.clear();
     f.module.reload(f.context.config);
     CHECK(f.log.empty());
+}
+
+TEST_CASE("a flag that is not set gives the default of the entry", "[rule_module]") {
+    Fixture f(kMixed);
+    REQUIRE(f.module.start(f.context).has_value());
+    CHECK(f.log == Log{"a new", "a configure", "c new", "c configure"});
+    f.log.clear();
+    f.module.reload(ModuleConfig{.options = {{"wan_down_enabled", {"1"}}}});
+    CHECK(f.log == Log{"a configure", "b new", "b configure", "c configure"});
+    CHECK(f.module.status().message.empty());
+}
+
+TEST_CASE("a rule that starts disabled is not made and its open alerts close", "[rule_module]") {
+    Fixture f;
+    f.openAlert(AlertType::kPortDown);
+    f.openAlert(AlertType::kWanDown);
+    f.setOptions({{"port_down_enabled", {"0"}}});
+    REQUIRE(f.module.start(f.context).has_value());
+    CHECK(f.log == Log{"b new", "b configure"});
+    CHECK_FALSE(f.open(AlertType::kPortDown));
+    CHECK(f.open(AlertType::kWanDown));
+    CHECK(f.core.alerts.alerts().find(1)->closure == Closure::kUntracked);
+    CHECK(f.resolved == 1);
+    f.module.reload(ModuleConfig{.options = {{"port_down_enabled", {"0"}}}});
+    CHECK(f.resolved == 1);
+}
+
+TEST_CASE("a reload that disables a rule destroys it without stop and closes its alerts",
+          "[rule_module]") {
+    Fixture f;
+    REQUIRE(f.module.start(f.context).has_value());
+    f.openAlert(AlertType::kPortDown);
+    f.log.clear();
+    f.module.reload(ModuleConfig{.options = {{"port_down_enabled", {"0"}}}});
+    CHECK(f.log == Log{"a delete", "b configure"});
+    CHECK_FALSE(f.open(AlertType::kPortDown));
+    f.log.clear();
+    f.module.stop();
+    CHECK(f.log == Log{"b stop", "b delete"});
+}
+
+TEST_CASE("a rule that is enabled again starts as after a start", "[rule_module]") {
+    Fixture f;
+    REQUIRE(f.module.start(f.context).has_value());
+    f.module.reload(ModuleConfig{.options = {{"port_down_enabled", {"0"}}}});
+    f.log.clear();
+    f.module.reload(ModuleConfig{});
+    CHECK(f.log == Log{"a new", "a configure", "b configure"});
+}
+
+TEST_CASE("the tick runs the rules in the order of the table around a disabled one",
+          "[rule_module]") {
+    Fixture f(kMixed);
+    f.setOptions({{"wan_down_enabled", {"0"}}});
+    REQUIRE(f.module.start(f.context).has_value());
+    f.log.clear();
+    f.timers.advance(minutes{1});
+    CHECK(f.log == Log{"a tick", "c tick"});
+}
+
+TEST_CASE("an invalid flag is named in the status and gives the default", "[rule_module]") {
+    Fixture f(kMixed);
+    f.setOptions({{"port_down_enabled", {"maybe"}}, {"wan_down_enabled", {"maybe"}}});
+    REQUIRE(f.module.start(f.context).has_value());
+    CHECK(f.module.status().message == "ignored options: port_down_enabled, wan_down_enabled");
+    CHECK(f.log == Log{"a new", "a configure", "c new", "c configure"});
+}
+
+TEST_CASE("a rule without a flag runs and reads no option", "[rule_module]") {
+    Fixture f(kUnflagged);
+    f.setOptions({{"error_rate_enabled", {"0"}}});
+    REQUIRE(f.module.start(f.context).has_value());
+    CHECK(f.log == Log{"d new", "d configure"});
+    CHECK(f.module.status().message.empty());
+    f.log.clear();
+    f.module.reload(ModuleConfig{.options = {{"error_rate_enabled", {"0"}}}});
+    CHECK(f.log == Log{"d configure"});
+    f.module.stop();
+    CHECK(f.log == Log{"d configure", "d stop", "d delete"});
 }
 
 }  // namespace

@@ -28,9 +28,8 @@ namespace marmot {
 /// The key of the alert is `download` or `upload`, the subject is the WAN interface. When the
 /// option `wan_interface` changes, the alerts of the old interface are resolved. The summary names
 /// the threshold, the hold time and the lowest and highest share of the run that settled the
-/// alert, rounded down. A new threshold or speed starts the hold again. The rule has the enable
-/// flag `wan_saturated_enabled` (default 1) and the hold time `wan_saturated_hold_min` in minutes
-/// (default: the hold time of the configuration), and when disabled it resolves what it reported.
+/// alert, rounded down. A new threshold or speed starts the hold again. The rule has the hold time
+/// `wan_saturated_hold_min` in minutes (default: the hold time of the configuration).
 class WanSaturatedRule final : public Rule {
   public:
     static constexpr AlertType kType = AlertType::kWanSaturated;  ///< The type the rule raises.
@@ -68,7 +67,6 @@ class WanSaturatedRule final : public Rule {
     /// that the first fresh sample starts a hold.
     void onInputReleased(const InputReleased& released);
 
-    bool enabled_ = true;    ///< Option `wan_saturated_enabled`.
     uint64_t percent_ = 95;  ///< Option `wan_percent`.
     Duration wan_hold_{};    ///< Option `wan_saturated_hold_min`.
     /// The download and the upload.

@@ -18,7 +18,6 @@
 #include "core/inventory_types.h"
 #include "core/link_state.h"
 #include "core/module.h"
-#include "core/option_reader.h"
 #include "core/subject.h"
 #include "modules/analyzers/open_alerts.h"
 #include "modules/analyzers/port_text.h"
@@ -75,16 +74,8 @@ SpeedChangedRule::SpeedChangedRule(Context& context, ModuleStatus& status) : Rul
         [this](const InputReleased& released) { onInputReleased(released); });
 }
 
-void SpeedChangedRule::configure(OptionReader& options, const ModuleConfig& /*config*/) {
-    enabled_ = options.flag("speed_changed_enabled", true);
-    if (!enabled_) {
-        resolveOpen(context().core.alerts, kType);
-        baselines_.clear();
-    }
-}
-
 void SpeedChangedRule::onLinkChanged(const LinkChanged& change) {
-    if (!enabled_ || !change.after.carrier || change.after.speed_mbps == 0) {
+    if (!change.after.carrier || change.after.speed_mbps == 0) {
         return;
     }
     const PortRef& port = change.port;

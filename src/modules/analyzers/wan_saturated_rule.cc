@@ -42,7 +42,6 @@ WanSaturatedRule::WanSaturatedRule(Context& context, ModuleStatus& status) : Rul
 
 void WanSaturatedRule::configure(OptionReader& options, const ModuleConfig& config) {
     AlertManager& alerts = context().core.alerts;
-    enabled_ = options.flag("wan_saturated_enabled", true);
     const uint64_t percent = options.number("wan_percent", 1, 100, 95);
     wan_hold_ = options.hold("wan_saturated_hold_min");
     const std::array<uint64_t, 2> speeds = {
@@ -65,7 +64,7 @@ void WanSaturatedRule::configure(OptionReader& options, const ModuleConfig& conf
         }
         direction.bytes_per_s = speeds[i];
         // A direction that is not evaluated any more resolves what it reported.
-        if (!enabled_ || direction.bytes_per_s == 0) {
+        if (direction.bytes_per_s == 0) {
             alerts.resolveUntracked([&](const Alert& alert) {
                 return alert.type == kType && alert.key == direction.name;
             });
@@ -85,9 +84,6 @@ void WanSaturatedRule::onInputReleased(const InputReleased& released) {
 }
 
 void WanSaturatedRule::onWan(const WanSample& sample) {
-    if (!enabled_) {
-        return;
-    }
     const TimePoint now = context().clock.monotonicNow();
     for (Direction& direction : directions_) {
         if (direction.bytes_per_s == 0) {

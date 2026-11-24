@@ -15,7 +15,6 @@
 #include "core/input.h"
 #include "core/module.h"
 #include "core/option_reader.h"
-#include "modules/analyzers/open_alerts.h"
 #include "modules/analyzers/rule.h"
 #include "modules/analyzers/sustained.h"
 #include "modules/analyzers/utils.h"
@@ -31,13 +30,8 @@ WifiChannelOverloadedRule::WifiChannelOverloadedRule(Context& context, ModuleSta
 }
 
 void WifiChannelOverloadedRule::configure(OptionReader& options, const ModuleConfig& /*config*/) {
-    enabled_ = options.flag("wifi_channel_overloaded_enabled", true);
     const uint64_t busy_percent = options.number("wifi_busy_percent", 1, 100, 90);
     hold_ = options.hold("wifi_channel_overloaded_hold_min");
-    if (!enabled_) {
-        resolveOpen(context().core.alerts, kType);
-        radios_.clear();
-    }
     for (auto& [phy, sustained] : radios_) {
         sustained.setHold(hold_);
         // A new threshold starts the hold again, the samples before it were judged by the old one.
@@ -55,9 +49,6 @@ void WifiChannelOverloadedRule::onInputReleased(const InputReleased& released) {
 }
 
 void WifiChannelOverloadedRule::onRadio(const RadioSample& sample) {
-    if (!enabled_) {
-        return;
-    }
     auto entry = radios_.find(sample.phy);
     if (entry == radios_.end()) {
         if (radios_.size() >= kMaxRadios) {

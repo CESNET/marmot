@@ -16,9 +16,8 @@ namespace marmot {
 /// The rule `new_open_port` of `inventory_rules`: a TCP port opened on a device that is not new.
 ///
 /// The services of the first hours of a device are the ones it runs, and a later one is news.
-/// The rule has the enable flag `new_open_port_enabled` (default 1). `service_learning_h`
-/// (default 24, from 1 to 720) is how long after the first service of a device the services that
-/// open are learned without an alert.
+/// `service_learning_h` (default 24, from 1 to 720) is how long after the first service of a
+/// device the services that open are learned without an alert.
 class NewOpenPortRule final : public Rule {
   public:
     static constexpr AlertType kType = AlertType::kNewOpenPort;  ///< The type the rule raises.
@@ -35,7 +34,6 @@ class NewOpenPortRule final : public Rule {
     /// device is still learning its services.
     void onServiceOpened(const MacAddr& mac, uint16_t port);
 
-    bool enabled_ = true;                         ///< Option `new_open_port_enabled`.
     Duration learning_ = std::chrono::hours{24};  ///< Option `service_learning_h`.
     Subscription service_opened_;                 ///< The subscription to ServiceOpened.
 };

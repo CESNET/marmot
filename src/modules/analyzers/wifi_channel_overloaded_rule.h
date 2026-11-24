@@ -23,9 +23,8 @@ namespace marmot {
 /// `wifi_busy_percent` (default 90, from 1 to 100) of the time or more. The key of the alert is
 /// the radio. The summary names the threshold, the hold time and the lowest and highest busy time
 /// of the run that settled the alert, rounded down. A new threshold starts the hold again. The rule
-/// has the enable flag `wifi_channel_overloaded_enabled` (default 1) and the hold time
-/// `wifi_channel_overloaded_hold_min` in minutes (default: the hold time of the configuration), and
-/// when disabled it resolves what it reported.
+/// has the hold time `wifi_channel_overloaded_hold_min` in minutes (default: the hold time of the
+/// configuration).
 class WifiChannelOverloadedRule final : public Rule {
   public:
     /// The type the rule raises.
@@ -35,8 +34,7 @@ class WifiChannelOverloadedRule final : public Rule {
     /// which counts in @p status.
     WifiChannelOverloadedRule(Context& context, ModuleStatus& status);
 
-    /// Reads the options of the rule from @p options, and resolves what the rule reported if it
-    /// is disabled. @p config is not used.
+    /// Reads the options of the rule from @p options. @p config is not used.
     void configure(OptionReader& options, const ModuleConfig& config) override;
 
   private:
@@ -54,7 +52,6 @@ class WifiChannelOverloadedRule final : public Rule {
     /// radio starts a hold.
     void onInputReleased(const InputReleased& released);
 
-    bool enabled_ = true;         ///< Option `wifi_channel_overloaded_enabled`.
     uint64_t busy_percent_ = 90;  ///< Option `wifi_busy_percent`.
     Duration hold_{};             ///< Option `wifi_channel_overloaded_hold_min`.
     /// The radios, at most kMaxRadios.

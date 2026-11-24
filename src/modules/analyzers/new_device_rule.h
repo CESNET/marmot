@@ -20,9 +20,8 @@ namespace marmot {
 /// device is the same device that changed its address, so it raises no alert (counted as
 /// `suppressed`). A new device that still waits when the rule stops (a restart or a reload that
 /// disables the module) is decided then, with the name and address it has by then. Its alert is
-/// saved and logged, but the external channels may not deliver it, because the process exits. The
-/// rule has the enable flag `new_device_enabled` (default 1), and when disabled the devices that
-/// wait are dropped.
+/// saved and logged, but the external channels may not deliver it, because the process exits. A
+/// rule that is disabled drops the devices that wait.
 ///
 /// On a network without DHCP every device alerts, so the rule is meant to be disabled there.
 class NewDeviceRule final : public Rule {
@@ -32,10 +31,6 @@ class NewDeviceRule final : public Rule {
     /// Subscribes to the events of the rule. @p context and @p status must outlive the rule,
     /// which counts in @p status.
     NewDeviceRule(Context& context, ModuleStatus& status);
-
-    /// Reads the option of the rule from @p options, and drops the devices that wait if it is
-    /// disabled. @p config is not used.
-    void configure(OptionReader& options, const ModuleConfig& config) override;
 
     /// Decides the devices that waited for their lease for long enough.
     void tick() override;
@@ -59,7 +54,6 @@ class NewDeviceRule final : public Rule {
     /// Tells whether an older device has the DHCP client ID or a DHCP hostname of @p device.
     bool knownByDhcp(const Device& device) const;
 
-    bool enabled_ = true;  ///< Option `new_device_enabled`.
     /// The new devices in order of arrival, at most kMaxPending.
     std::deque<PendingDevice> pending_;
     Subscription device_added_;  ///< The subscription to DeviceAdded.

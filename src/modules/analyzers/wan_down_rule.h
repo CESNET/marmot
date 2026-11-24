@@ -18,8 +18,7 @@ namespace marmot {
 ///
 /// The WAN interface is down or its device has no carrier. It is the network of the main option
 /// `wan_interface` (default `wan`), and the alert is about that network. When the option changes,
-/// the alert of the old interface is resolved. The tick reports the WAN again. The rule has the
-/// enable flag `wan_down_enabled` (default 1), and when disabled it resolves what it reported.
+/// the alert of the old interface is resolved. The tick reports the WAN again.
 ///
 /// After the boot of the router the WAN is down until it gets its address. So in the first
 /// kBootGrace of uptime the rule reports a down WAN only after it reported the WAN up, and the
@@ -33,8 +32,8 @@ class WanDownRule final : public Rule {
     /// which counts in @p status.
     WanDownRule(Context& context, ModuleStatus& status);
 
-    /// Reads the option of the rule from @p options and the WAN interface from @p config. It
-    /// resolves the alerts of any other interface, and what the rule reported if it is disabled.
+    /// Reads the WAN interface from @p config and resolves the alerts of any other interface.
+    /// @p options is not used.
     void configure(OptionReader& options, const ModuleConfig& config) override;
 
     /// Reports the state of the WAN again, if it is known.
@@ -53,7 +52,6 @@ class WanDownRule final : public Rule {
     /// Reports the state of the WAN, if it is known.
     void checkWan();
 
-    bool enabled_ = true;             ///< Option `wan_down_enabled`.
     std::string wan_;                 ///< The WAN interface, from the ModuleConfig.
     std::optional<bool> wan_down_;    ///< What was last reported for the WAN, to count the changes.
     Subscription link_changed_;       ///< The subscription to LinkChanged.

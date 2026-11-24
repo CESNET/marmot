@@ -21,7 +21,6 @@
 #include "core/input.h"
 #include "core/module.h"
 #include "core/option_reader.h"
-#include "modules/analyzers/open_alerts.h"
 #include "modules/analyzers/rule.h"
 #include "modules/analyzers/rule_module.h"
 #include "modules/analyzers/sustained.h"
@@ -41,7 +40,6 @@ constexpr Duration kMaxFlashGap = 3 * std::chrono::seconds{60};
 /// What tells the rules of `resource_rules` apart.
 struct ResourceSpec {
     AlertType type;              ///< The alert the rule raises.
-    std::string_view enabled;    ///< The name of the enable flag.
     std::string_view hold;       ///< The name of the hold time in minutes.
     std::string_view threshold;  ///< The name of the threshold.
     uint64_t maximum;            ///< The highest threshold.
@@ -78,20 +76,14 @@ class ResourceRule final : public Rule {
             [this](const InputReleased& released) { onInputReleased(released); });
     }
 
-    /// Reads the flag, the threshold and the hold of the rule from @p options, and resolves what
-    /// the rule reported if it is disabled. A new threshold starts the hold again, the samples
-    /// before it were judged by the old one. @p config is not used.
+    /// Reads the threshold and the hold of the rule from @p options. A new threshold starts the
+    /// hold again, the samples before it were judged by the old one. @p config is not used.
     void configure(OptionReader& options, const ModuleConfig& /*config*/) override {
-        enabled_ = options.flag(spec_.enabled, true);
         const uint64_t threshold =
             options.number(spec_.threshold, 1, spec_.maximum, spec_.fallback);
         sustained_.setHold(options.hold(spec_.hold));
         if (threshold != threshold_) {
             threshold_ = threshold;
-            sustained_.reset();
-        }
-        if (!enabled_) {
-            resolveOpen(context().core.alerts, spec_.type);
             sustained_.reset();
         }
     }
@@ -111,7 +103,7 @@ class ResourceRule final : public Rule {
     /// Takes the raw level of @p sample and reports the settled level, if the rule has one.
     void onSample(const SystemSample& sample) {
         const std::optional<double> value = spec_.value(sample);
-        if (!enabled_ || !value) {
+        if (!value) {
             return;
         }
         const auto threshold = static_cast<double>(threshold_);
@@ -154,7 +146,6 @@ class ResourceRule final : public Rule {
     }
 
     const ResourceSpec& spec_;     ///< What the rule is.
-    bool enabled_ = true;          ///< The enable flag.
     uint64_t threshold_ = 0;       ///< The level, in the unit of the rule.
     Sustained sustained_;          ///< Holds the level and the range of the run.
     Subscription sample_;          ///< The subscription to SystemSample.
@@ -164,7 +155,6 @@ class ResourceRule final : public Rule {
 /// The rule `cpu_high`.
 constexpr ResourceSpec kCpuHigh{
     .type = AlertType::kCpuHigh,
-    .enabled = "cpu_high_enabled",
     .hold = "cpu_high_hold_min",
     .threshold = "cpu_percent",
     .maximum = 100,
@@ -179,7 +169,6 @@ constexpr ResourceSpec kCpuHigh{
 /// The rule `ram_high`.
 constexpr ResourceSpec kRamHigh{
     .type = AlertType::kRamHigh,
-    .enabled = "ram_high_enabled",
     .hold = "ram_high_hold_min",
     .threshold = "ram_percent",
     .maximum = 100,
@@ -194,7 +183,6 @@ constexpr ResourceSpec kRamHigh{
 /// The rule `temperature_high`.
 constexpr ResourceSpec kTemperatureHigh{
     .type = AlertType::kTemperatureHigh,
-    .enabled = "temperature_high_enabled",
     .hold = "temperature_high_hold_min",
     .threshold = "temperature_c",
     .maximum = 150,
@@ -210,7 +198,6 @@ constexpr ResourceSpec kTemperatureHigh{
 /// nearest tenth. A sample without a flash or with a flash of size 0 carries none.
 constexpr ResourceSpec kStorageLow{
     .type = AlertType::kStorageLow,
-    .enabled = "storage_low_enabled",
     .hold = "storage_low_hold_min",
     .threshold = "flash_free_percent",
     .maximum = 99,
@@ -232,7 +219,8 @@ constexpr ResourceSpec kStorageLow{
 /// Returns the entry of the rule that @p kSpec describes, with the type of the descriptor.
 template <const ResourceSpec& kSpec>
 constexpr RuleEntry resourceEntry() {
-    return {kSpec.type, [](Context& context, ModuleStatus& status) -> std::unique_ptr<Rule> {
+    return {kSpec.type, RuleFlag::kOn,
+            [](Context& context, ModuleStatus& status) -> std::unique_ptr<Rule> {
                 return std::make_unique<ResourceRule>(context, status, kSpec);
             }};
 }

@@ -18,9 +18,8 @@ namespace marmot {
 /// A port that was never connected does not alert, and the device of the WAN interface is left to
 /// `wan_down`. The tick reports the ports that are down again. The user can disregard an open
 /// `port_down` alert (the event AlertDisregarded), which then stays closed until the link has come
-/// back and goes down again. The rule has the enable flag `port_down_enabled` (default 1), and
-/// when disabled it resolves what it reported. It forgets the ports whose input was released
-/// (InputReleased), the Core closed their alerts.
+/// back and goes down again. It forgets the ports whose input was released (InputReleased), the
+/// Core closed their alerts.
 class PortDownRule final : public Rule {
   public:
     static constexpr AlertType kType = AlertType::kPortDown;  ///< The type the rule raises.
@@ -29,8 +28,7 @@ class PortDownRule final : public Rule {
     /// rule. @p context and @p status must outlive the rule, which counts in @p status.
     PortDownRule(Context& context, ModuleStatus& status);
 
-    /// Reads the option of the rule from @p options and the WAN interface from @p config, and
-    /// resolves what the rule reported if it is disabled.
+    /// Reads the WAN interface from @p config. @p options is not used.
     void configure(OptionReader& options, const ModuleConfig& config) override;
 
     /// Reports the ports that are down again, and forgets the ones that left the Inventory.
@@ -46,8 +44,7 @@ class PortDownRule final : public Rule {
     /// Reports that the port @p port is down.
     void reportPortDown(const PortRef& port);
 
-    bool enabled_ = true;  ///< Option `port_down_enabled`.
-    std::string wan_;      ///< The WAN interface, from the ModuleConfig.
+    std::string wan_;  ///< The WAN interface, from the ModuleConfig.
     /// The ports that lost their link and have not got it back, pruned by the tick.
     std::set<PortRef> down_;
     Subscription link_changed_;       ///< The subscription to LinkChanged.

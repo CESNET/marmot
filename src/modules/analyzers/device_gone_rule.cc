@@ -8,7 +8,6 @@
 #include "core/core.h"
 #include "core/inventory_types.h"
 #include "core/module.h"
-#include "core/option_reader.h"
 #include "core/subject.h"
 #include "modules/analyzers/open_alerts.h"
 #include "modules/analyzers/rule.h"
@@ -24,18 +23,7 @@ DeviceGoneRule::DeviceGoneRule(Context& context, ModuleStatus& status) : Rule(co
     }
 }
 
-void DeviceGoneRule::configure(OptionReader& options, const ModuleConfig& /*config*/) {
-    enabled_ = options.flag("device_gone_enabled", true);
-    if (!enabled_) {
-        resolveOpen(context().core.alerts, kType);
-        gone_.clear();
-    }
-}
-
 void DeviceGoneRule::tick() {
-    if (!enabled_) {
-        return;
-    }
     Core& core = context().core;
     for (const auto& [mac, note] : core.inventory.annotations()) {
         const Device* device = core.inventory.device(mac);

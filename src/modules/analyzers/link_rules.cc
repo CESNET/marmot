@@ -14,7 +14,7 @@ namespace marmot {
 
 namespace {
 
-/// The rules of the module in tick order, which is the order in which they subscribe.
+/// The rules of the module in tick order, which is the order in which they subscribe at the start.
 constexpr std::array kRules = {ruleEntry<PortDownRule>(), ruleEntry<SpeedChangedRule>(),
                                ruleEntry<WanDownRule>(), ruleEntry<ErrorRateRule>(),
                                ruleEntry<DeviceMovedRule>()};

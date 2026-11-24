@@ -14,7 +14,6 @@
 #include "core/module.h"
 #include "core/option_reader.h"
 #include "core/subject.h"
-#include "modules/analyzers/open_alerts.h"
 #include "modules/analyzers/rule.h"
 
 namespace marmot {
@@ -28,9 +27,8 @@ WanDownRule::WanDownRule(Context& context, ModuleStatus& status) : Rule(context,
         [this](const InputReleased& released) { onInputReleased(released); });
 }
 
-void WanDownRule::configure(OptionReader& options, const ModuleConfig& config) {
+void WanDownRule::configure(OptionReader& /*options*/, const ModuleConfig& config) {
     AlertManager& alerts = context().core.alerts;
-    enabled_ = options.flag("wan_down_enabled", true);
     // The alerts of another interface than the WAN are over, also those loaded at the start.
     alerts.resolveUntracked([&](const Alert& alert) {
         return alert.type == kType &&
@@ -40,23 +38,18 @@ void WanDownRule::configure(OptionReader& options, const ModuleConfig& config) {
         wan_ = config.wan_interface;
         wan_down_.reset();
     }
-    if (!enabled_) {
-        resolveOpen(alerts, kType);
-        wan_down_.reset();
-    } else {
-        checkWan();
-    }
+    checkWan();
 }
 
 void WanDownRule::onLinkChanged(const LinkChanged& change) {
     // The WAN may be down with its interface still up, when its device lost the carrier.
-    if (enabled_ && change.port.switch_id.empty()) {
+    if (change.port.switch_id.empty()) {
         checkWan();
     }
 }
 
 void WanDownRule::onInterfaceChanged(const InterfaceChanged& change) {
-    if (enabled_ && change.network.name == wan_) {
+    if (change.network.name == wan_) {
         checkWan();
     }
 }
@@ -94,10 +87,6 @@ void WanDownRule::checkWan() {
     wan_down_ = down;
 }
 
-void WanDownRule::tick() {
-    if (enabled_) {
-        checkWan();
-    }
-}
+void WanDownRule::tick() { checkWan(); }
 
 }  // namespace marmot

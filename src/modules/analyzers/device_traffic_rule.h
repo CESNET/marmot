@@ -40,6 +40,8 @@ namespace marmot {
 class DeviceTrafficRule final : public Rule {
   public:
     static constexpr AlertType kType = AlertType::kDeviceTraffic;  ///< The type the rule raises.
+    /// The rule has no enable flag.
+    static constexpr RuleFlag kFlag = RuleFlag::kNone;
 
     /// Subscribes to the events of the rule and follows the devices that have an open alert of
     /// the last run, so that the first settled level resolves it. @p context and @p status must

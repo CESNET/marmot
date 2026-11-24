@@ -14,7 +14,6 @@
 #include "core/events.h"
 #include "core/inventory_types.h"
 #include "core/module.h"
-#include "core/option_reader.h"
 #include "modules/analyzers/rule.h"
 
 namespace marmot {
@@ -55,17 +54,7 @@ NewDeviceRule::NewDeviceRule(Context& context, ModuleStatus& status) : Rule(cont
         [this](const DeviceAdded& added) { onDeviceAdded(added.mac); });
 }
 
-void NewDeviceRule::configure(OptionReader& options, const ModuleConfig& /*config*/) {
-    enabled_ = options.flag("new_device_enabled", true);
-    if (!enabled_) {
-        pending_.clear();
-    }
-}
-
 void NewDeviceRule::onDeviceAdded(const MacAddr& mac) {
-    if (!enabled_) {
-        return;
-    }
     if (pending_.size() >= kMaxPending) {
         raiseNewDevice(mac);
         return;

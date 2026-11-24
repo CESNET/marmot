@@ -166,10 +166,10 @@
 	#option lease_file '/tmp/dhcp.leases'
 
 # The built-in analyzers are modules too. Each rule has an enable flag (1, the default, runs it,
-# 0 stops it and closes what it reported as no longer monitored on reload), thresholds and, for
-# the rules that wait for a condition to hold, a hold in minutes (from 1 to 1440, default:
-# hold_min of the main section). A value that is not a number or is out of bounds is skipped
-# and named in the status of the module.
+# 0 stops it and closes what it reported as no longer monitored, on reload and at the start),
+# thresholds and, for the rules that wait for a condition to hold, a hold in minutes (from 1 to
+# 1440, default: hold_min of the main section). A value that is not a number or is out of bounds
+# is skipped and named in the status of the module, unless the rule is disabled.
 
 # Alerts about devices and their services.
 #config module 'inventory_rules'

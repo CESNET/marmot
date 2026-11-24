@@ -9,7 +9,6 @@
 #include "core/events.h"
 #include "core/inventory.h"
 #include "core/module.h"
-#include "core/option_reader.h"
 #include "modules/analyzers/port_text.h"
 #include "modules/analyzers/rule.h"
 
@@ -20,14 +19,10 @@ DeviceMovedRule::DeviceMovedRule(Context& context, ModuleStatus& status) : Rule(
         [this](const AttachmentChanged& change) { onAttachmentChanged(change); });
 }
 
-void DeviceMovedRule::configure(OptionReader& options, const ModuleConfig& /*config*/) {
-    enabled_ = options.flag("device_moved_enabled", true);
-}
-
 void DeviceMovedRule::onAttachmentChanged(const AttachmentChanged& change) {
     const Inventory& inventory = context().core.inventory;
     // Only wired ports count, the access points of Wi-Fi are no ports of the Inventory.
-    if (!enabled_ || !change.before || *change.before == change.after ||
+    if (!change.before || *change.before == change.after ||
         inventory.ports().find(*change.before) == nullptr ||
         inventory.ports().find(change.after) == nullptr) {
         return;

@@ -42,12 +42,7 @@ void IpWithoutLeaseRule::onInputReleased(const InputReleased& released) {
 }
 
 void IpWithoutLeaseRule::configure(OptionReader& options, const ModuleConfig& /*config*/) {
-    enabled_ = options.flag("ip_without_lease_enabled", true);
     grace_ = options.minutes("lease_grace_min", 1, 1440, std::chrono::minutes{30});
-    if (!enabled_) {
-        resolveOpen(context().core.alerts, kType);
-        unleased_.clear();
-    }
 }
 
 bool IpWithoutLeaseRule::unleased(const Device& device, const IpAddr& ip, TimePoint now) const {
@@ -63,7 +58,7 @@ bool IpWithoutLeaseRule::unleased(const Device& device, const IpAddr& ip, TimePo
 
 void IpWithoutLeaseRule::tick() {
     Core& core = context().core;
-    if (!enabled_ || !core.wallTimeUsable() || !core.inventory.inputAvailable(Input::kLeases)) {
+    if (!core.wallTimeUsable() || !core.inventory.inputAvailable(Input::kLeases)) {
         return;
     }
     const TimePoint now = context().clock.monotonicNow();

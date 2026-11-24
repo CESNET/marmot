@@ -28,9 +28,8 @@ namespace marmot {
 /// one that does not as cleared. The share of an interval is rounded down and capped at 100, an
 /// interval without packets has none and counts with its errors alone. The summary names the
 /// threshold, the hold time and the lowest and highest share of the run, or says that no packets
-/// were counted. A new threshold starts the hold again. The rule has the enable flag
-/// `error_rate_enabled` (default 1), and when disabled it resolves what it reported. It drops the
-/// counters of the ports whose input was released (InputReleased).
+/// were counted. A new threshold starts the hold again. It drops the counters of the ports whose
+/// input was released (InputReleased).
 class ErrorRateRule final : public Rule {
   public:
     static constexpr AlertType kType = AlertType::kErrorRate;  ///< The type the rule raises.
@@ -40,12 +39,10 @@ class ErrorRateRule final : public Rule {
     ErrorRateRule(Context& context, ModuleStatus& status);
 
     /// Reads the options of the rule from @p options and gives the new hold time to the ports
-    /// that are counted. It resolves what the rule reported if it is disabled. @p config is not
-    /// used.
+    /// that are counted. @p config is not used.
     void configure(OptionReader& options, const ModuleConfig& config) override;
 
     /// Looks at the error counters of the ports and forgets the ports that left the Inventory.
-    /// Does nothing more while the rule is disabled.
     void tick() override;
 
   private:
@@ -63,7 +60,6 @@ class ErrorRateRule final : public Rule {
         Sustained sustained;             ///< Holds the raw level of the rate.
     };
 
-    bool enabled_ = true;                       ///< Option `error_rate_enabled`.
     uint64_t percent_ = 1;                      ///< Option `error_percent`.
     Duration hold_ = std::chrono::minutes{15};  ///< Option `error_hold_min`.
     /// The counters and the raw level of each port, pruned by the tick.

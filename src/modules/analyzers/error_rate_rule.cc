@@ -17,7 +17,6 @@
 #include "core/module.h"
 #include "core/option_reader.h"
 #include "core/subject.h"
-#include "modules/analyzers/open_alerts.h"
 #include "modules/analyzers/port_text.h"
 #include "modules/analyzers/rule.h"
 #include "modules/analyzers/sustained.h"
@@ -76,13 +75,8 @@ void ErrorRateRule::onInputReleased(const InputReleased& released) {
 }
 
 void ErrorRateRule::configure(OptionReader& options, const ModuleConfig& /*config*/) {
-    enabled_ = options.flag("error_rate_enabled", true);
     const uint64_t percent = options.number("error_percent", 1, 100, 1);
     hold_ = options.hold("error_hold_min");
-    if (!enabled_) {
-        resolveOpen(context().core.alerts, kType);
-        errors_.clear();
-    }
     for (auto& [port, state] : errors_) {
         state.sustained.setHold(hold_);
         // A new threshold starts the hold again, the intervals before it were judged by the old
@@ -99,9 +93,6 @@ void ErrorRateRule::tick() {
     const TimePoint now = context().clock.monotonicNow();
     const auto& ports = core.inventory.ports();
     std::erase_if(errors_, [&](const auto& entry) { return ports.find(entry.first) == nullptr; });
-    if (!enabled_) {
-        return;
-    }
     ports.forEach([&](const PortRef& ref, const Port& port) {
         ErrorState& state = errors_.try_emplace(ref, hold_, kMaxTickGap).first->second;
         // Counters that were not refreshed since the previous tick say nothing, the alert stays.

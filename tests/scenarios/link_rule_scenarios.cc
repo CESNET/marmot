@@ -372,7 +372,7 @@ TEST_CASE("a speed that changed while the daemon was down alerts", "[link_rules]
     CHECK(openCount(s, AlertType::kSpeedChanged) == 1);
 }
 
-TEST_CASE("turning speed_changed off clears the baselines and resolves the alerts",
+TEST_CASE("turning speed_changed off resolves the alerts and on again starts from the log",
           "[link_rules]") {
     Scenario s;
     Rules rules(s);
@@ -382,9 +382,10 @@ TEST_CASE("turning speed_changed off clears the baselines and resolves the alert
 
     rules.analyzer.reload(ModuleConfig{.options = {{"speed_changed_enabled", {"0"}}}});
     CHECK(openCount(s, AlertType::kSpeedChanged) == 0);
+    // The rule is made again, its baseline is the newest valid speed of the log.
     rules.analyzer.reload(ModuleConfig{});
     report(s, "lan1", kUp1000);
-    CHECK(openCount(s, AlertType::kSpeedChanged) == 0);
+    CHECK(openCount(s, AlertType::kSpeedChanged) == 1);
 }
 
 TEST_CASE("a disregarded port_down stays closed until the port comes back and goes down again",

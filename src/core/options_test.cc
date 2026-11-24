@@ -7,6 +7,8 @@
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include "core/alert_type.h"
+
 namespace marmot {
 namespace {
 
@@ -81,12 +83,26 @@ TEST_CASE("a flag knows the spellings of UCI", "[options]") {
     CHECK(flagOption({{"f", {"1", "0"}}}, "f").error() == "option f must be given once");
 }
 
+TEST_CASE("a severity is read by its name", "[options]") {
+    CHECK(severityOption({{"s", {"info"}}}, "s").value() == Severity::kInfo);
+    CHECK(severityOption({{"s", {"warning"}}}, "s").value() == Severity::kWarning);
+    CHECK(severityOption({{"s", {"critical"}}}, "s").value() == Severity::kCritical);
+    CHECK_FALSE(severityOption({}, "s").value().has_value());
+    CHECK(severityOption({{"s", {"urgent"}}}, "s").error() ==
+          "option s must be info, warning or critical");
+    CHECK(severityOption({{"s", {""}}}, "s").error() ==
+          "option s must be info, warning or critical");
+    CHECK(severityOption({{"s", {"info", "warning"}}}, "s").error() ==
+          "option s must be given once");
+}
+
 TEST_CASE("a message never holds the value", "[options]") {
     const std::string secret(kSecret);
     const Options options{{"n", {secret}}, {"f", {secret}}, {"t", {secret, secret}}};
     CHECK(numberOption(options, "n", 1, 9).error().find(kSecret) == std::string::npos);
     CHECK(numberOption(options, "n", 1, UINT64_MAX).error().find(kSecret) == std::string::npos);
     CHECK(flagOption(options, "f").error().find(kSecret) == std::string::npos);
+    CHECK(severityOption(options, "n").error().find(kSecret) == std::string::npos);
     CHECK(textOption(options, "t").error().find(kSecret) == std::string::npos);
 }
 

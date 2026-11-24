@@ -43,15 +43,7 @@ std::string OptionReader::text(std::string_view name, std::string fallback) {
 }
 
 Severity OptionReader::severity(std::string_view name, Severity fallback) {
-    const std::optional<std::string> given = value(marmot::textOption(config_.options, name), name);
-    if (!given) {
-        return fallback;
-    }
-    const std::optional<Severity> parsed = severityFromName(*given);
-    if (!parsed) {
-        ignore(name);
-    }
-    return parsed.value_or(fallback);
+    return value(marmot::severityOption(config_.options, name), name).value_or(fallback);
 }
 
 uint64_t OptionReader::number(std::string_view name, uint64_t minimum, uint64_t maximum,

@@ -8,6 +8,8 @@
 #include <string_view>
 #include <system_error>
 
+#include "core/alert_type.h"
+
 namespace marmot {
 
 OptionResult<std::string> textOption(const Options& options, std::string_view name) {
@@ -60,6 +62,22 @@ OptionResult<bool> flagOption(const Options& options, std::string_view name) {
         return false;
     }
     return std::unexpected("option " + std::string(name) + " must be 0 or 1");
+}
+
+OptionResult<Severity> severityOption(const Options& options, std::string_view name) {
+    const auto given = textOption(options, name);
+    if (!given) {
+        return std::unexpected(given.error());
+    }
+    if (!*given) {
+        return std::nullopt;
+    }
+    const std::optional<Severity> severity = severityFromName(**given);
+    if (!severity) {
+        return std::unexpected("option " + std::string(name) +
+                               " must be info, warning or critical");
+    }
+    return severity;
 }
 
 }  // namespace marmot

@@ -8,6 +8,8 @@
 #include <string_view>
 #include <vector>
 
+#include "core/alert_type.h"
+
 namespace marmot {
 
 /// The options of a section by name. A plain option has one value, a list has several.
@@ -30,5 +32,8 @@ OptionResult<uint64_t> numberOption(const Options& options, std::string_view nam
 /// Reads the flag @p name, which is 1, true, yes, on or enabled, or 0, false, no, off or
 /// disabled.
 OptionResult<bool> flagOption(const Options& options, std::string_view name);
+
+/// Reads the severity @p name, which is `info`, `warning` or `critical`.
+OptionResult<Severity> severityOption(const Options& options, std::string_view name);
 
 }  // namespace marmot

@@ -237,14 +237,8 @@ void readNotifier(const UciSection& section, Config& config) {
         .min_severity = Severity::kInfo,
         .detail_level = DetailLevel::kFull,
         .options = {}};
-    if (const auto severity = valueOf(textOption(options, "min_severity"), config, prefix)) {
-        if (const auto value = severityFromName(*severity)) {
-            channel.min_severity = *value;
-        } else {
-            config.warnings.push_back(prefix +
-                                      "option min_severity must be info, warning or critical, "
-                                      "ignored");
-        }
+    if (const auto severity = valueOf(severityOption(options, "min_severity"), config, prefix)) {
+        channel.min_severity = *severity;
     }
     if (const auto level = valueOf(textOption(options, "detail_level"), config, prefix)) {
         if (*level == "full" || *level == "minimal") {

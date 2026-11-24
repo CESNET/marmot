@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <fstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -19,8 +20,11 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "core/address.h"
+#include "core/alert_type.h"
 #include "core/clock.h"
 #include "core/inventory_types.h"
+#include "flows/blocklist_config.h"
+#include "flows/blocklists.h"
 #include "flows/enrichment.h"
 #include "flows/flow_capture.h"
 #include "flows/flow_record.h"
@@ -28,6 +32,7 @@
 #include "flows/scan_detector.h"
 #include "flows/test_producer.h"
 #include "tests/scenarios/scenario.h"
+#include "tests/support/fake_transport.h"
 
 namespace marmot::flows {
 namespace {
@@ -329,6 +334,36 @@ TEST_CASE("a port that many outside hosts do not answer is a horizontal scan", "
     CHECK(findings[0].port == 23);
     CHECK(findings[0].inside == false);
     CHECK(findings[0].count == 30);
+}
+
+TEST_CASE("only the listed hosts of a capture are blocklist hits", "[replay][blocklists]") {
+    const auto flows = replay("scan-horizontal.pcap");
+    REQUIRE(flows.size() == 35);
+
+    // The device tries one host after the other, 198.51.100.1 to .35, and .1 to .15 are listed.
+    Devices env;
+    const ScopedDir dir;
+    ::marmot::test::FakeTransport transport;
+    Blocklists lists(env.scenario.clock, transport, dir.file("blocklists"));
+    lists.configure({BlocklistSetting{.id = "drop",
+                                      .url = "https://lists.example.net/drop.txt",
+                                      .name = "Drop",
+                                      .severity = Severity::kCritical,
+                                      .interval = std::chrono::hours{24}}},
+                    Blocklists::Limits{});
+    lists.poll();
+    REQUIRE(transport.calls.size() == 1);
+    std::ofstream(transport.calls[0].path) << "198.51.100.0/28\n";
+    transport.respond(0, 200);
+
+    const auto hits = lists.match(env.scenario.core->inventory, flows);
+    REQUIRE(hits.size() == 1);
+    CHECK(hits[0].device == deviceMac(0x70));
+    CHECK(hits[0].outbound);
+    CHECK(hits[0].range.toString() == "198.51.100.0/28");
+    CHECK(hits[0].range.contains(hits[0].peer));
+    CHECK(hits[0].port == 23);
+    CHECK(lists.counters()["blocklist_drop_hits"] == 15);
 }
 
 TEST_CASE("the observe tool prints the observations of a capture", "[replay]") {

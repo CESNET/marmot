@@ -761,6 +761,10 @@ bool Inventory::setInputAvailable(Input input, bool available) {
         case Input::kLeases:
             devices_.forEach([](const MacAddr&, Device& dev) { dev.lease.reset(); });
             break;
+        case Input::kSystemSamples:
+        case Input::kTrafficSamples:
+        case Input::kRadioSamples:
+            break;
     }
     return true;
 }

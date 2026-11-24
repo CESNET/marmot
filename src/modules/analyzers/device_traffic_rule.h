@@ -76,6 +76,9 @@ class DeviceTrafficRule final : public Rule {
 
     /// Handles the rates of a dump.
     void onTraffic(const TrafficSample& sample);
+    /// Drops the devices if the traffic samples were released, so that the first fresh sample
+    /// of a device starts a hold.
+    void onInputReleased(const InputReleased& released);
     /// Takes the rates @p rx and @p tx of the device @p mac.
     void checkDevice(const MacAddr& mac, double rx, double tx);
     /// Reports the alert of the device with the severity of the highest settled level of @p entry,
@@ -91,7 +94,8 @@ class DeviceTrafficRule final : public Rule {
     /// The devices that may have an alert, at most kMaxDevices. An entry is dropped when all its
     /// levels settled as off.
     std::map<MacAddr, TrafficEntry> devices_;
-    Subscription traffic_;  ///< The subscription to TrafficSample.
+    Subscription traffic_;         ///< The subscription to TrafficSample.
+    Subscription input_released_;  ///< The subscription to InputReleased.
 };
 
 }  // namespace marmot

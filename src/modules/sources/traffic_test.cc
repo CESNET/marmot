@@ -26,6 +26,7 @@
 #include "core/core.h"
 #include "core/event_bus.h"
 #include "core/events.h"
+#include "core/input.h"
 #include "core/inventory.h"
 #include "core/module.h"
 #include "core/series.h"
@@ -1020,6 +1021,11 @@ TEST_CASE("a stopped source is empty and has no timer", "[traffic]") {
     Env::dumped(source, 1, 3000, 5000);
     Env::done(source);
     CHECK(source.seriesIds().empty());
+}
+
+TEST_CASE("the source provides the traffic samples", "[traffic]") {
+    const TrafficSource source;
+    CHECK(source.inputs() == std::vector<Input>{Input::kTrafficSamples});
 }
 
 }  // namespace

@@ -113,7 +113,8 @@ class Inventory {
     /// When it goes from available to unavailable the live state of the input becomes unknown, as
     /// after a restart, and the history stays. The router links are the link of the router ports
     /// and the state of the interfaces, the switch links are the link of the switch ports and the
-    /// attachment of the devices to them, the leases are the current leases of the devices. It
+    /// attachment of the devices to them, the leases are the current leases of the devices. The
+    /// inputs of the samples (system, traffic and Wi-Fi) have no live state in the Inventory. It
     /// publishes no event and resolves no alert, Core::setInputAvailable() does.
     /// @return True if the input was released by this call.
     bool setInputAvailable(Input input, bool available);

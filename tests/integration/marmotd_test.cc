@@ -325,8 +325,9 @@ TEST_CASE("a start without the source of an input closes the alerts that came fr
     REQUIRE(daemon.start());
     CHECK(daemon.stop() == 0);
     // Open alerts of the last run: a router port, the WAN, a switch port (no plugin provides the
-    // switch ports), an address without a lease and a CPU that is not an input. The ports and the
-    // device are in the inventory, so that only the missing source closes the alerts.
+    // switch ports), an address without a lease and a CPU load, whose source `system` is off. The
+    // ports and the device are in the inventory, so that only the missing source closes the
+    // alerts.
     daemon.write("state/inventory.jsonl",
                  slurp(daemon.state("inventory.jsonl")) +
                      R"({"type":"port","switch":"","port":"lan1","link":[]})"
@@ -345,13 +346,14 @@ TEST_CASE("a start without the source of an input closes the alerts that came fr
             savedAlert(9, "cpu_high", R"("kind":"none")"));
     daemon.write("conf/marmot", std::string(kConfig) +
                                     "config module 'links'\n\toption enabled '0'\n"
-                                    "config module 'dhcp'\n\toption enabled '0'\n");
+                                    "config module 'dhcp'\n\toption enabled '0'\n"
+                                    "config module 'system'\n\toption enabled '0'\n");
     REQUIRE(daemon.start());
 
     const BlobBuilder open = daemon.call("alerts", R"({"state":"open"})");
-    CHECK(numberAt(open.view(), {"total"}) == 1);
+    CHECK(numberAt(open.view(), {"total"}) == 0);
     const BlobBuilder resolved = daemon.call("alerts", R"({"state":"resolved"})");
-    CHECK(numberAt(resolved.view(), {"total"}) == 4);
+    CHECK(numberAt(resolved.view(), {"total"}) == 5);
     const std::string json = resolved.toJson();
     CHECK(json.find(R"("closure":"recovered")") == std::string::npos);
     CHECK(json.find(R"("closure":"untracked")") != std::string::npos);

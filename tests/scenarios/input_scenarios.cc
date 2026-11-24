@@ -1,3 +1,4 @@
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -18,6 +19,7 @@
 #include "modules/analyzers/inventory_rules.h"
 #include "modules/analyzers/link_rules.h"
 #include "modules/analyzers/load_rules.h"
+#include "modules/analyzers/resource_rules.h"
 #include "tests/scenarios/scenario.h"
 
 namespace marmot::test {
@@ -39,24 +41,29 @@ struct ScenarioContext : Context {
 };
 
 /// The analyzers that decide on the inputs, running on the Core of a scenario, with a WAN of
-/// 100 Mbit/s down.
+/// 100 Mbit/s down and a device that is alerted from 100 Mbit/s down.
 struct Rules {
     /// Starts the analyzers on the current Core of @p scenario.
     explicit Rules(Scenario& scenario)
         : links_context(scenario, ModuleConfig{}),
-          load_context(scenario, ModuleConfig{.options = {{"wan_download_mbps", {"100"}}}}),
-          inventory_context(scenario, ModuleConfig{}) {
+          load_context(scenario, ModuleConfig{.options = {{"wan_download_mbps", {"100"}},
+                                                          {"device_download_info_mbps", {"100"}}}}),
+          inventory_context(scenario, ModuleConfig{}),
+          resource_context(scenario, ModuleConfig{}) {
         REQUIRE(links.start(links_context).has_value());
         REQUIRE(load.start(load_context).has_value());
         REQUIRE(inventory.start(inventory_context).has_value());
+        REQUIRE(resource.start(resource_context).has_value());
     }
 
     ScenarioContext links_context;      ///< For `link_rules`.
     ScenarioContext load_context;       ///< For `load_rules`.
     ScenarioContext inventory_context;  ///< For `inventory_rules`.
+    ScenarioContext resource_context;   ///< For `resource_rules`.
     LinkRules links;                    ///< Port, speed and WAN rules, and the moves of devices.
     LoadRules load;                     ///< The saturation of the WAN.
     InventoryRules inventory;           ///< The addresses without a lease.
+    ResourceRules resource;             ///< The load of the router.
 };
 
 constexpr LinkState kUp1000{.carrier = true, .speed_mbps = 1000, .duplex = Duplex::kFull};
@@ -365,6 +372,149 @@ TEST_CASE("releasing the leases forgets the lease of every device", "[input]") {
     s.core->setInputAvailable(Input::kLeases, false);
     CHECK_FALSE(s.core->inventory.device(mac(2))->lease.has_value());
     CHECK(s.core->inventory.device(mac(2))->leases.size() == 1);
+}
+
+/// An input that carries samples, the alert that the samples raise and what feeds them.
+struct SampleInput {
+    Input input;     ///< The input.
+    AlertType type;  ///< The type that its samples raise.
+    int interval_s;  ///< The seconds between two samples.
+    /// Publishes one sample that qualifies.
+    void (*publish)(Scenario& s);
+};
+
+/// Publishes a CPU load of 100 %.
+void publishSystem(Scenario& s) { s.core->bus.publish(SystemSample{.cpu_percent = 100.0}); }
+
+/// Publishes a device that downloads 200 Mbit/s.
+void publishTraffic(Scenario& s) {
+    s.core->bus.publish(TrafficSample{
+        .devices = {DeviceRate{.mac = mac(2), .rx_bytes_per_s = 200 * kMbit, .tx_bytes_per_s = 0}},
+        .seconds = 60.0});
+}
+
+/// Publishes a radio whose channel is always busy.
+void publishRadio(Scenario& s) {
+    s.core->bus.publish(RadioSample{.phy = "phy0", .busy_percent = 100.0});
+}
+
+constexpr std::array<SampleInput, 3> kSampleInputs = {
+    SampleInput{.input = Input::kSystemSamples,
+                .type = AlertType::kCpuHigh,
+                .interval_s = 10,
+                .publish = publishSystem},
+    SampleInput{.input = Input::kTrafficSamples,
+                .type = AlertType::kDeviceTraffic,
+                .interval_s = 60,
+                .publish = publishTraffic},
+    SampleInput{.input = Input::kRadioSamples,
+                .type = AlertType::kWifiChannelOverloaded,
+                .interval_s = 10,
+                .publish = publishRadio}};
+
+/// Publishes the samples of @p source for @p minutes_count minutes.
+void samples(Scenario& s, const SampleInput& source, int minutes_count) {
+    for (int i = 0; i < minutes_count * 60 / source.interval_s; ++i) {
+        source.publish(s);
+        s.advance(std::chrono::seconds{source.interval_s});
+    }
+}
+
+/// Checks that an alert of @p source that was open at a restart is closed once at a start
+/// without it.
+void checkRestoredAlertClosed(const SampleInput& source) {
+    Scenario s;
+    {
+        Rules rules(s);
+        samples(s, source, 16);
+        REQUIRE(openCount(s, source.type) == 1);
+    }
+    s.restart();
+    REQUIRE(openCount(s, source.type) == 1);
+
+    // The daemon starts without the source.
+    s.core->setInputAvailable(source.input, false);
+    CHECK(openCount(s, source.type) == 0);
+    CHECK(untrackedCount(s, source.type) == 1);
+    CHECK(sentCount(s, source.type) == 1);
+}
+
+TEST_CASE("an alert of a sample input that was open at a restart is closed once without the source",
+          "[input]") {
+    for (const SampleInput& source : kSampleInputs) {
+        checkRestoredAlertClosed(source);
+    }
+}
+
+/// Checks that turning @p source off closes its open alert once.
+void checkReloadWithoutSource(const SampleInput& source) {
+    Scenario s;
+    Rules rules(s);
+    samples(s, source, 16);
+    REQUIRE(openCount(s, source.type) == 1);
+
+    s.core->setInputAvailable(source.input, false);
+    CHECK(untrackedCount(s, source.type) == 1);
+    s.advance(minutes{10});
+    s.core->setInputAvailable(source.input, false);
+    CHECK(openCount(s, source.type) == 0);
+    CHECK(sentCount(s, source.type) == 2);
+}
+
+TEST_CASE("a reload that turns a sample source off closes its open alert once", "[input]") {
+    for (const SampleInput& source : kSampleInputs) {
+        checkReloadWithoutSource(source);
+    }
+}
+
+/// Checks that @p source needs a full hold on fresh samples after it was off and on again.
+void checkOffAndOn(const SampleInput& source) {
+    Scenario s;
+    Rules rules(s);
+    samples(s, source, 16);
+    REQUIRE(openCount(s, source.type) == 1);
+
+    s.core->setInputAvailable(source.input, false);
+    s.core->setInputAvailable(source.input, true);
+    CHECK(untrackedCount(s, source.type) == 1);
+
+    samples(s, source, 14);
+    CHECK(openCount(s, source.type) == 0);
+    samples(s, source, 2);
+    CHECK(openCount(s, source.type) == 1);
+    CHECK(sentCount(s, source.type) == 3);
+}
+
+TEST_CASE("a sample source that is off and on again needs a full hold on fresh samples",
+          "[input]") {
+    for (const SampleInput& source : kSampleInputs) {
+        checkOffAndOn(source);
+    }
+}
+
+/// Checks that the release of any other input leaves the alert of @p source open.
+void checkOtherRelease(const SampleInput& source) {
+    Scenario s;
+    Rules rules(s);
+    samples(s, source, 16);
+    REQUIRE(openCount(s, source.type) == 1);
+
+    for (const Input input : kAllInputs) {
+        if (input != source.input) {
+            s.core->setInputAvailable(input, false);
+        }
+    }
+    CHECK(openCount(s, source.type) == 1);
+    CHECK(untrackedCount(s, source.type) == 0);
+    // The hold state is kept, so the next sample goes on with the run.
+    samples(s, source, 1);
+    CHECK(openCount(s, source.type) == 1);
+}
+
+TEST_CASE("the release of another input leaves the alerts of the samples open", "[input]") {
+    for (const SampleInput& source : kSampleInputs) {
+        checkOtherRelease(source);
+    }
 }
 
 }  // namespace

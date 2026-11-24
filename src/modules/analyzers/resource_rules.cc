@@ -15,6 +15,7 @@
 #include "core/core.h"
 #include "core/event_bus.h"
 #include "core/events.h"
+#include "core/input.h"
 #include "core/module.h"
 #include "core/option_reader.h"
 #include "modules/analyzers/open_alerts.h"
@@ -55,11 +56,13 @@ struct ResourceSpec {
 /// A loaded open alert is reported or resolved from the first settled level of its rule.
 class ResourceRule final : public Rule {
   public:
-    /// Subscribes to SystemSample. @p spec must outlive the rule.
+    /// Subscribes to SystemSample and InputReleased. @p spec must outlive the rule.
     ResourceRule(Context& context, ModuleStatus& status, const ResourceSpec& spec)
         : Rule(context, status), spec_(spec), sustained_(Duration{}, spec.max_gap) {
         sample_ = context.core.bus.subscribe<SystemSample>(
             [this](const SystemSample& sample) { onSample(sample); });
+        input_released_ = context.core.bus.subscribe<InputReleased>(
+            [this](const InputReleased& released) { onInputReleased(released); });
     }
 
     /// Reads the flag, the threshold and the hold of the rule from @p options, and resolves what
@@ -67,15 +70,23 @@ class ResourceRule final : public Rule {
     void configure(OptionReader& options, const ModuleConfig& /*config*/) override {
         enabled_ = options.flag(spec_.enabled, true);
         threshold_ = options.number(spec_.threshold, 1, spec_.maximum, spec_.fallback);
-        const Duration hold = options.hold(spec_.hold);
-        sustained_.setHold(hold);
+        hold_ = options.hold(spec_.hold);
+        sustained_.setHold(hold_);
         if (!enabled_) {
             resolveOpen(context().core.alerts, spec_.type);
-            sustained_ = Sustained(hold, spec_.max_gap);
+            sustained_ = Sustained(hold_, spec_.max_gap);
         }
     }
 
   private:
+    /// Forgets the level and the hold if the system samples were released, so that the first
+    /// fresh sample starts a hold.
+    void onInputReleased(const InputReleased& released) {
+        if (released.input == Input::kSystemSamples) {
+            sustained_ = Sustained(hold_, spec_.max_gap);
+        }
+    }
+
     /// Takes the raw level of @p sample and reports the settled level, if the rule has one.
     void onSample(const SystemSample& sample) {
         const std::optional<double> value = spec_.value(sample);
@@ -100,11 +111,13 @@ class ResourceRule final : public Rule {
         }
     }
 
-    const ResourceSpec& spec_;  ///< What the rule is.
-    bool enabled_ = true;       ///< The enable flag.
-    uint64_t threshold_ = 0;    ///< The level, in the unit of the rule.
-    Sustained sustained_;       ///< Holds the raw level.
-    Subscription sample_;       ///< The subscription to SystemSample.
+    const ResourceSpec& spec_;     ///< What the rule is.
+    bool enabled_ = true;          ///< The enable flag.
+    uint64_t threshold_ = 0;       ///< The level, in the unit of the rule.
+    Duration hold_{};              ///< The hold time.
+    Sustained sustained_;          ///< Holds the raw level.
+    Subscription sample_;          ///< The subscription to SystemSample.
+    Subscription input_released_;  ///< The subscription to InputReleased.
 };
 
 /// The rule `cpu_high`.

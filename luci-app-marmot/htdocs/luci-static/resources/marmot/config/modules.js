@@ -35,20 +35,22 @@ const MODULES = {
     wifi: {
         title: _('Wi-Fi (wifi)'),
         text: _('Provides the stations associated with the access points and how busy each ' +
-            'radio channel is. When it is off, the Wi-Fi stations are no longer tracked, the ' +
-            'channel load is not measured and "Wi-Fi channel overloaded" is not raised.')
+            'radio channel is. When it is off, the Wi-Fi stations are no longer tracked and the ' +
+            'channel load is not measured. "Wi-Fi channel overloaded" is closed as no longer ' +
+            'monitored and not raised.')
     },
     traffic: {
         title: _('Device traffic (traffic)'),
         text: _('Counts the bytes each device received and sent, from the connection tracking ' +
-            'of the router. When it is off, the traffic of the devices is not measured and ' +
-            '"Device traffic" is not raised.')
+            'of the router. When it is off, the traffic of the devices is not measured. "Device ' +
+            'traffic" is closed as no longer monitored and not raised.')
     },
     system: {
         title: _('Router resources (system)'),
         text: _('Reads the CPU load, memory use, load average, temperature and flash storage of ' +
-            'the router. When it is off, these readings stop and the router resource alerts are ' +
-            'not raised.')
+            'the router. When it is off, these readings stop. The router resource alerts ("High CPU ' +
+            'load", "High memory use", "High temperature" and "Low storage") are closed as no ' +
+            'longer monitored and not raised.')
     },
     link_rules: {
         title: _('Link alerts (link_rules)'),

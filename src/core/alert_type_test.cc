@@ -96,9 +96,16 @@ TEST_CASE("alert type properties follow the catalogue", "[alert_type]") {
 }
 
 TEST_CASE("every alert type is reported from the input of the catalogue", "[alert_type]") {
-    const std::map<AlertType, Input> fixed = {{AlertType::kWanDown, Input::kRouterLinks},
-                                              {AlertType::kWanSaturated, Input::kRouterLinks},
-                                              {AlertType::kIpWithoutLease, Input::kLeases}};
+    const std::map<AlertType, Input> fixed = {
+        {AlertType::kWanDown, Input::kRouterLinks},
+        {AlertType::kWanSaturated, Input::kRouterLinks},
+        {AlertType::kIpWithoutLease, Input::kLeases},
+        {AlertType::kCpuHigh, Input::kSystemSamples},
+        {AlertType::kRamHigh, Input::kSystemSamples},
+        {AlertType::kTemperatureHigh, Input::kSystemSamples},
+        {AlertType::kStorageLow, Input::kSystemSamples},
+        {AlertType::kDeviceTraffic, Input::kTrafficSamples},
+        {AlertType::kWifiChannelOverloaded, Input::kRadioSamples}};
     const std::set<AlertType> by_port = {AlertType::kPortDown, AlertType::kSpeedChanged,
                                          AlertType::kErrorRate};
     forEachType([&](AlertType type) {

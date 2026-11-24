@@ -48,13 +48,17 @@ class WifiChannelOverloadedRule final : public Rule {
 
     /// Handles the load of the channel of a radio.
     void onRadio(const RadioSample& sample);
+    /// Drops the radios if the radio samples were released, so that the first fresh sample of a
+    /// radio starts a hold.
+    void onInputReleased(const InputReleased& released);
 
     bool enabled_ = true;         ///< Option `wifi_channel_overloaded_enabled`.
     uint64_t busy_percent_ = 90;  ///< Option `wifi_busy_percent`.
     Duration hold_{};             ///< Option `wifi_channel_overloaded_hold_min`.
     /// The radios, at most kMaxRadios.
     std::map<std::string, Sustained> radios_;
-    Subscription radio_;  ///< The subscription to RadioSample.
+    Subscription radio_;           ///< The subscription to RadioSample.
+    Subscription input_released_;  ///< The subscription to InputReleased.
 };
 
 }  // namespace marmot

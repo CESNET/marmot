@@ -21,6 +21,7 @@
 #include "core/core.h"
 #include "core/event_bus.h"
 #include "core/events.h"
+#include "core/input.h"
 #include "core/inventory.h"
 #include "core/module.h"
 #include "core/series.h"
@@ -337,6 +338,11 @@ TEST_CASE("stop ends the polling and start begins again", "[system]") {
     CHECK(f.source->alertTypes().empty());
     CHECK(f.source->name() == "system");
     CHECK(f.source->series("nope") == nullptr);
+}
+
+TEST_CASE("the source provides the system samples", "[system]") {
+    Fixture f;
+    CHECK(f.source->inputs() == std::vector<Input>{Input::kSystemSamples});
 }
 
 }  // namespace

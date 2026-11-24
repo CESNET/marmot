@@ -19,6 +19,7 @@
 #include "core/core.h"
 #include "core/event_bus.h"
 #include "core/events.h"
+#include "core/input.h"
 #include "core/inventory.h"
 #include "core/inventory_types.h"
 #include "core/module.h"
@@ -734,6 +735,11 @@ TEST_CASE("a sta-authorized asks the stations but not the survey", "[wifi]") {
     settle();
     CHECK(env.survey_calls == 1);
     env.finish();
+}
+
+TEST_CASE("the source provides the radio samples", "[wifi]") {
+    Env env;
+    CHECK(env.source.inputs() == std::vector<Input>{Input::kRadioSamples});
 }
 
 }  // namespace

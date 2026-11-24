@@ -8,6 +8,7 @@
 #include "core/core.h"
 #include "core/event_bus.h"
 #include "core/events.h"
+#include "core/input.h"
 #include "core/module.h"
 #include "core/option_reader.h"
 #include "modules/analyzers/open_alerts.h"
@@ -21,6 +22,8 @@ WifiChannelOverloadedRule::WifiChannelOverloadedRule(Context& context, ModuleSta
     : Rule(context, status) {
     radio_ = context.core.bus.subscribe<RadioSample>(
         [this](const RadioSample& sample) { onRadio(sample); });
+    input_released_ = context.core.bus.subscribe<InputReleased>(
+        [this](const InputReleased& released) { onInputReleased(released); });
 }
 
 void WifiChannelOverloadedRule::configure(OptionReader& options, const ModuleConfig& /*config*/) {
@@ -33,6 +36,12 @@ void WifiChannelOverloadedRule::configure(OptionReader& options, const ModuleCon
     }
     for (auto& [phy, sustained] : radios_) {
         sustained.setHold(hold_);
+    }
+}
+
+void WifiChannelOverloadedRule::onInputReleased(const InputReleased& released) {
+    if (released.input == Input::kRadioSamples) {
+        radios_.clear();
     }
 }
 

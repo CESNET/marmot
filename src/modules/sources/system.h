@@ -11,6 +11,7 @@
 
 #include "core/alert_type.h"
 #include "core/events.h"
+#include "core/input.h"
 #include "core/module.h"
 #include "core/series.h"
 #include "core/timer.h"
@@ -53,6 +54,7 @@ class SystemSource final : public Module {
     void stop() override;
     ModuleStatus status() const override;
     std::vector<AlertType> alertTypes() const override { return {}; }
+    std::vector<Input> inputs() const override { return {Input::kSystemSamples}; }
     std::vector<std::string> seriesIds() const override;
     const Series* series(std::string_view id) const override;
 

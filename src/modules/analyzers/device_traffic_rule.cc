@@ -17,6 +17,7 @@
 #include "core/core.h"
 #include "core/event_bus.h"
 #include "core/events.h"
+#include "core/input.h"
 #include "core/inventory.h"
 #include "core/inventory_types.h"
 #include "core/module.h"
@@ -47,6 +48,8 @@ DeviceTrafficRule::DeviceTrafficRule(Context& context, ModuleStatus& status)
     }
     traffic_ = context.core.bus.subscribe<TrafficSample>(
         [this](const TrafficSample& sample) { onTraffic(sample); });
+    input_released_ = context.core.bus.subscribe<InputReleased>(
+        [this](const InputReleased& released) { onInputReleased(released); });
 }
 
 void DeviceTrafficRule::configure(OptionReader& options, const ModuleConfig& /*config*/) {
@@ -61,6 +64,12 @@ void DeviceTrafficRule::configure(OptionReader& options, const ModuleConfig& /*c
         for (Sustained& level : entry.levels) {
             level.setHold(hold_);
         }
+    }
+}
+
+void DeviceTrafficRule::onInputReleased(const InputReleased& released) {
+    if (released.input == Input::kTrafficSamples) {
+        devices_.clear();
     }
 }
 

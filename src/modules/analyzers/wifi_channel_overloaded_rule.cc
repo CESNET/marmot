@@ -57,8 +57,8 @@ void WifiChannelOverloadedRule::onRadio(const RadioSample& sample) {
         entry = radios_.try_emplace(sample.phy, hold_, kMaxRadioGap).first;
     }
     const TimePoint now = context().clock.monotonicNow();
-    const std::optional<bool> changed =
-        entry->second.update(sample.busy_percent >= static_cast<double>(busy_percent_), now);
+    const std::optional<bool> changed = entry->second.update(
+        sample.busy_percent >= static_cast<double>(busy_percent_), std::nullopt, now);
     const std::optional<bool> level = entry->second.level();
     if (!level) {
         return;

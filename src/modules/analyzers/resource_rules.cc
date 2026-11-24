@@ -95,7 +95,8 @@ class ResourceRule final : public Rule {
         }
         const auto threshold = static_cast<double>(threshold_);
         const bool raw = spec_.below ? *value < threshold : *value >= threshold;
-        const std::optional<bool> changed = sustained_.update(raw, context().clock.monotonicNow());
+        const std::optional<bool> changed =
+            sustained_.update(raw, std::nullopt, context().clock.monotonicNow());
         const std::optional<bool> level = sustained_.level();
         if (!level) {
             return;

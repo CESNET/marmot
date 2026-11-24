@@ -83,7 +83,7 @@ void WanSaturatedRule::onWan(const WanSample& sample) {
         const double percent =
             percentOf(sample.*direction.rate, static_cast<double>(direction.bytes_per_s));
         const std::optional<bool> changed =
-            direction.sustained.update(percent >= static_cast<double>(percent_), now);
+            direction.sustained.update(percent >= static_cast<double>(percent_), std::nullopt, now);
         const std::optional<bool> level = direction.sustained.level();
         if (!level) {
             continue;

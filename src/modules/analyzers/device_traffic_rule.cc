@@ -121,7 +121,7 @@ void DeviceTrafficRule::checkDevice(const MacAddr& mac, double rx, double tx) {
     const TimePoint now = context().clock.monotonicNow();
     const std::optional<size_t> before = activeLevel(entry);
     for (size_t level = 0; level < kLevels; ++level) {
-        entry.levels[level].update(raw[level], now);
+        entry.levels[level].update(raw[level], std::nullopt, now);
     }
     reportDevice(mac, entry, rx, tx, mbps, before);
     const bool all_off = std::ranges::all_of(

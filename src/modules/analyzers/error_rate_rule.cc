@@ -90,7 +90,7 @@ void ErrorRateRule::tick() {
         const uint64_t errors = errorsOf(port.counters) - errorsOf(*before);
         const uint64_t packets = packetsOf(port.counters) - packetsOf(*before);
         const bool raw = errors >= kMinErrors && errors * 100 >= percent_ * packets;
-        const std::optional<bool> changed = state.sustained.update(raw, now);
+        const std::optional<bool> changed = state.sustained.update(raw, std::nullopt, now);
         if (const std::optional<bool> level = state.sustained.level()) {
             Details details = portDetails(ref);
             details.push_back({"errors", std::to_string(errors)});

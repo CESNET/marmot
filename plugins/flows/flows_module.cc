@@ -93,7 +93,8 @@ std::expected<void, std::string> FlowsModule::start(Context& context) {
     // coming up makes due.
     interface_changed_ =
         context.core.bus.subscribe<InterfaceChanged>([this](const InterfaceChanged& event) {
-            if (event.up && event.network.name == wan_interface_) {
+            // The first report after a start tells how the WAN is, not that it came up.
+            if (event.before == false && event.up && event.network.name == wan_interface_) {
                 blocklists_->wanUp();
             }
             timer_->start(std::chrono::seconds{0});

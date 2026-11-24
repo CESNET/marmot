@@ -830,12 +830,44 @@ TEST_CASE("the WAN coming up starts a running first download again", "[blocklist
     env.serve(1, kThree);
     CHECK(env.counter("a_entries") == 3);
 
-    // The refresh of a loaded list goes on.
+    // The refresh of a loaded list goes on, also when another list has no data.
     env.clock.advance(hours{24});
+    env.configure({list("a"), list("b")});
     env.lists.poll();
     REQUIRE(env.transport.calls.size() == 3);
     env.lists.wanUp();
     CHECK_FALSE(*env.transport.calls[2].cancelled);
+}
+
+TEST_CASE("the WAN coming up during a try starts again with the first wait", "[blocklists]") {
+    Env env;
+    env.configure({list("a")});
+    env.lists.poll();
+    env.transport.answer(0, noAnswer());
+    env.clock.advance(minutes{15});
+    env.lists.poll();
+    REQUIRE(env.transport.calls.size() == 2);
+    env.lists.wanUp();
+    env.lists.poll();
+    REQUIRE(env.transport.calls.size() == 3);
+    env.transport.answer(2, noAnswer());
+    env.clock.advance(minutes{15});
+    env.lists.poll();
+    CHECK(env.transport.calls.size() == 4);
+}
+
+TEST_CASE("a try that the WAN cancels starts again whatever the interval is", "[blocklists]") {
+    Env env;
+    env.configure({list("a")});
+    env.lists.poll();
+    env.transport.respond(0, 404);
+    env.clock.advance(hours{24});
+    env.lists.poll();
+    REQUIRE(env.transport.calls.size() == 2);
+    env.configure({list("a", hours{168})});
+    env.lists.wanUp();
+    env.lists.poll();
+    CHECK(env.transport.calls.size() == 3);
 }
 
 TEST_CASE("the WAN coming up leaves a loaded list alone", "[blocklists]") {

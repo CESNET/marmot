@@ -273,10 +273,15 @@ void Blocklists::poll() {
 void Blocklists::wanUp() {
     const Clock::MonotonicTime now = clock_.monotonicNow();
     for (Entry& entry : lists_) {
-        if (!entry.loaded && running_ && running_->id == entry.setting.id) {
-            // It may wait for an answer that cannot come, and is still due.
+        if (entry.loaded) {
+            continue;
+        }
+        // A try that still runs may wait for an answer that cannot come.
+        const bool running = running_ && running_->id == entry.setting.id;
+        if (running) {
             cancel();
-        } else if (!entry.loaded && entry.no_answer) {
+        }
+        if (running || entry.no_answer) {
             entry.retry_at = now;
             entry.backoff.reset();
         }

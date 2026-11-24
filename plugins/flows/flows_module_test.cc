@@ -1052,7 +1052,9 @@ TEST_CASE("the interface of the WAN coming up makes a list without an answer due
     CHECK(env.module.status().message.find("drop: the last download failed") != std::string::npos);
 
     // Another interface does nothing, the WAN starts the download at once.
+    env.addInterface("guest", "br-guest", false, false);
     env.addInterface("guest", "br-guest", false);
+    env.addInterface("wan", "eth1", false, false);
     env.scenario.timers.advance(milliseconds{0});
     CHECK(env.transport.calls.size() == 1);
     env.addInterface("wan", "eth1", false);
@@ -1067,11 +1069,23 @@ TEST_CASE("the interface of the WAN coming up makes a list without an answer due
     config.wan_interface = "wwan";
     env.module.reload(config);
     CHECK(env.transport.calls.size() == 2);
+    env.addInterface("wwan", "wwan0", false, false);
     env.addInterface("wwan", "wwan0", false);
     REQUIRE(runUntil([&] {
         env.scenario.timers.advance(milliseconds{0});
         return env.transport.calls.size() == 3;
     }));
+    env.module.stop();
+}
+
+TEST_CASE("a WAN that is up at the first report starts no download again", "[module][ioc]") {
+    ListEnv env({}, {listSection("drop")});
+    REQUIRE(env.module.start(env.start_context).has_value());
+    REQUIRE(env.transport.calls.size() == 1);
+    env.addInterface("wan", "eth1", false);
+    env.scenario.timers.advance(milliseconds{0});
+    CHECK_FALSE(*env.transport.calls[0].cancelled);
+    CHECK(env.transport.calls.size() == 1);
     env.module.stop();
 }
 

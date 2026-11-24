@@ -12,6 +12,11 @@ const MAX_LIST_ID = 60;
 /* The most bytes of the readable name of a list. */
 const MAX_LIST_NAME_BYTES = 64;
 
+/* The page of Spamhaus DROP, with its terms, and its lists. */
+const DROP_PAGE = 'https://www.spamhaus.org/blocklists/do-not-route-or-peer/';
+const DROP_URL = 'https://www.spamhaus.org/drop/drop.txt';
+const DROP_V6_URL = 'https://www.spamhaus.org/drop/dropv6.txt';
+
 /* Checks that @p value, the readable name of a list, is at most MAX_LIST_NAME_BYTES bytes in
  * UTF-8, which is what the daemon counts. */
 function validName(section_id, value) {
@@ -51,12 +56,19 @@ return baseclass.extend({
         // The state of the module comes first, filled in by modules.update(). It holds the
         // reasons why a list failed.
         n.description = modules.stateMarkup('flows') +
-            _('The IP blocklists that the module flows matches the traffic of the devices ' +
-                'against. A list is a plain text file with one address or prefix on a line. The ' +
-                'router downloads each list from its URL. Follow the terms of the list. ' +
-                'Spamhaus asks to credit The Spamhaus Project and to download a list at most ' +
-                'once an hour. The name of a row is the id of the list, letters, digits and ' +
-                'underscores.');
+            '<p>%s</p><p>%s<br />IPv4: <code>%h</code><br />IPv6: <code>%h</code><br />%s</p><p>%s</p>'
+                .format(
+                    _('Marmot can raise the alert "Contact with a listed address" when a device ' +
+                        'talks to an address on an IP blocklist. No list is set up by default.'),
+                    _('A good start is %s by The Spamhaus Project, a free list of networks used ' +
+                        'by spammers and cyber criminals:').format(
+                        '<a href="%h" target="_blank" rel="noreferrer">Spamhaus DROP</a>'
+                            .format(DROP_PAGE)),
+                    DROP_URL, DROP_V6_URL,
+                    _('To use one, add a list and choose it in the URL field. Spamhaus asks not ' +
+                        'to download it more than once a day, which is the default interval.'),
+                    _('Any other plain text list with one address or prefix per line works too. ' +
+                        'Follow its terms.'));
 
         // The name is the name of the section, which the form checks for its characters.
         const add = n.handleAdd;
@@ -85,8 +97,8 @@ return baseclass.extend({
         f = n.option(form.Value, 'url', _('URL'),
             _('Starting with http:// or https://. Redirects are not followed. A list over http ' +
                 'can be changed on the way.'));
-        f.value('https://www.spamhaus.org/drop/drop.txt', _('Spamhaus DROP'));
-        f.value('https://www.spamhaus.org/drop/dropv6.txt', _('Spamhaus DROP IPv6'));
+        f.value(DROP_URL, _('Spamhaus DROP'));
+        f.value(DROP_V6_URL, _('Spamhaus DROP IPv6'));
         f.rmempty = false;
         f.modalonly = true;
         f.validate = (section_id, value) => /^https?:\/\/\S+$/.test(value) ||

@@ -311,9 +311,12 @@ send a list in chunks (Spamhaus sends `drop.txt` that way), and a download cut i
 always noticed, over http or https. The entries after the cut are then missing until the next
 download, and a list cut within its opening comments looks empty. A cut entry is never read.
 
-Follow the terms of the lists that you use. Spamhaus DROP and DROP IPv6 are free for this use with
-credit to The Spamhaus Project and at most one download an hour, so keep `interval_h` at 1 or more.
-Each list also costs a lookup for each flow record.
+Follow the terms of the lists that you use. A good start is
+[Spamhaus DROP](https://www.spamhaus.org/blocklists/do-not-route-or-peer/) by The Spamhaus Project, a
+free list of networks used by spammers and cyber criminals, as `drop.txt` (the example above) for
+IPv4 and `https://www.spamhaus.org/drop/dropv6.txt` for IPv6. Spamhaus asks not to download it more
+than once a day, which is the default `interval_h`. Each list also costs a lookup for each flow
+record.
 
 `marmot-mod-snmp` polls managed switches with SNMPv2c and shows their ports next to those of the
 router. Add a section for each switch to `/etc/config/marmot`, or in LuCI under Services → Marmot →

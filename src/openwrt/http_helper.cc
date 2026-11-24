@@ -123,13 +123,14 @@ HttpResult sendRequest(const std::string& input, Duration timeout) {
     };
     std::unique_ptr<HttpRequest> request;
     if (path) {
-        const auto limit = max_bytes ? max_bytes->asInt64() : std::nullopt;
-        if (!path->asString() || !limit || *limit < 0) {
+        // A missing or negative limit is not valid.
+        const int64_t limit = max_bytes ? max_bytes->asInt64().value_or(-1) : -1;
+        if (!path->asString() || limit < 0) {
             return std::unexpected(kInvalidRequest);
         }
         request = client.download(std::string(url->asString().value_or("")),
                                   std::string(path->asString().value_or("")),
-                                  static_cast<uint64_t>(*limit), done);
+                                  static_cast<uint64_t>(limit), done);
     } else {
         if (!headers || !body || !body->asString()) {
             return std::unexpected(kInvalidRequest);

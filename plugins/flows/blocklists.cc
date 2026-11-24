@@ -158,6 +158,17 @@ void Blocklists::configure(const std::vector<BlocklistSetting>& settings, const 
     if (first || limits_changed) {
         loadFiles(first);
     }
+    for (size_t index = 0; index < lists_.size(); ++index) {
+        retryRefused(index);
+    }
+}
+
+void Blocklists::retryRefused(size_t index) {
+    Entry& entry = lists_[index];
+    if (entry.refused_bytes && byteAllowance(index) > *entry.refused_bytes) {
+        entry.refused_bytes.reset();
+        entry.last_answer.reset();
+    }
 }
 
 void Blocklists::loadFiles(bool first) {
@@ -271,9 +282,6 @@ void Blocklists::wanUp() {
 
 bool Blocklists::due(size_t index, Clock::MonotonicTime now) const {
     const Entry& entry = lists_[index];
-    if (entry.refused_bytes && byteAllowance(index) > *entry.refused_bytes) {
-        return true;
-    }
     if (entry.retry_at) {
         return now >= *entry.retry_at;
     }
@@ -384,14 +392,15 @@ void Blocklists::finish(size_t index, const std::string& staging, uint64_t max_b
         entry.problem = statusText(response.status);
         return;
     }
-    // The helper held the body to the limit it was given, so a limit raised since then is no
-    // news to this refusal.
+    // The helper held the body to the limit it was given, so a refusal is at most for that limit,
+    // and a limit raised since then is a reason to try again.
     const uint64_t allowance = std::min(byteAllowance(index), max_bytes);
     const std::optional<FileInfo> info = statFile(staging);
     if (response.too_large || (info && info->size > allowance)) {
         entry.failed = true;
         entry.problem = kTooLarge;
         entry.refused_bytes = allowance;
+        retryRefused(index);
         return;
     }
     if (!info) {

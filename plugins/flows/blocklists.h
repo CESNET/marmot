@@ -176,6 +176,10 @@ class Blocklists {
     /// list is kept by renaming the file.
     void finish(size_t index, const std::string& staging, uint64_t max_bytes, HttpResult result);
 
+    /// Makes the list at @p index due at once if it was refused for its size and may have more
+    /// bytes now. A backoff and the wait of a rate limit stay.
+    void retryRefused(size_t index);
+
     /// Tells whether the list at @p index is due at @p now.
     bool due(size_t index, Clock::MonotonicTime now) const;
 

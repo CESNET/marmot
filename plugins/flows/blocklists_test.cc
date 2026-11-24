@@ -589,6 +589,105 @@ TEST_CASE("a body over the byte limit keeps the old file and waits for the inter
     CHECK(env.transport.calls.size() == 5);
 }
 
+TEST_CASE("a lowered byte limit unloads the lists that do not fit, a raised one gets them back",
+          "[blocklists]") {
+    Env env(Blocklists::Limits{.max_entries = 1000, .max_bytes = 100});
+    env.configure({list("a"), list("b")});
+    env.lists.poll();
+    env.serve(0, kThree);
+    env.serve(1, kThree);
+    REQUIRE(env.transport.calls.size() == 2);
+    const std::string path = env.lists.lists()[1].path;
+    REQUIRE(exists(path));
+
+    env.limits.max_bytes = 50;
+    env.configure({list("a"), list("b")});
+    env.lists.poll();
+    CHECK(env.counter("a_entries") == 3);
+    CHECK_FALSE(env.hasCounter("b_entries"));
+    CHECK_FALSE(exists(path));
+    CHECK(env.lists.message() ==
+          "b: the last download failed (larger than the rest of blocklist_max_kib)");
+    CHECK(env.transport.calls.size() == 2);
+
+    env.limits.max_bytes = 100;
+    env.configure({list("a"), list("b")});
+    env.lists.poll();
+    REQUIRE(env.transport.calls.size() == 3);
+    env.serve(2, kThree);
+    CHECK(env.counter("b_entries") == 3);
+    CHECK(env.lists.message().empty());
+}
+
+TEST_CASE("a list that was unloaded for its size keeps the wait of a rate limit", "[blocklists]") {
+    Env env(Blocklists::Limits{.max_entries = 1000, .max_bytes = 100});
+    env.configure({list("a")});
+    env.lists.poll();
+    env.serve(0, kThree);
+    env.clock.advance(hours{24});
+    env.lists.poll();
+    REQUIRE(env.transport.calls.size() == 2);
+    env.transport.respond(1, 429, "86400");
+
+    env.limits.max_bytes = 20;
+    env.configure({list("a")});
+    REQUIRE_FALSE(env.hasCounter("a_entries"));
+    env.limits.max_bytes = 100;
+    env.configure({list("a")});
+    env.clock.advance(hours{23});
+    env.lists.poll();
+    CHECK(env.transport.calls.size() == 2);
+    env.clock.advance(hours{1});
+    env.lists.poll();
+    CHECK(env.transport.calls.size() == 3);
+}
+
+TEST_CASE("a refused list waits for its interval while another list shrinks", "[blocklists]") {
+    Env env(Blocklists::Limits{.max_entries = 1000, .max_bytes = 100});
+    env.configure({list("a", hours{1}), list("b")});
+    env.lists.poll();
+    env.serve(0, kSix);
+    REQUIRE(env.transport.calls.size() == 2);
+    CHECK(env.transport.calls[1].max_bytes == 40);
+    env.transport.answer(1, tooLarge());
+
+    // The refresh of a leaves more room, but only a reload is a reason to try b again.
+    env.clock.advance(hours{1});
+    env.lists.poll();
+    REQUIRE(env.transport.calls.size() == 3);
+    CHECK(env.transport.calls[2].url == "https://lists.example.net/a.txt");
+    env.serve(2, kThree);
+    env.lists.poll();
+    CHECK(env.transport.calls.size() == 3);
+    env.configure({list("a", hours{1}), list("b")});
+    env.lists.poll();
+    REQUIRE(env.transport.calls.size() == 4);
+    CHECK(env.transport.calls[3].url == "https://lists.example.net/b.txt");
+}
+
+TEST_CASE("a list that is unloaded as stale leaves its room to the others", "[blocklists]") {
+    Env env(Blocklists::Limits{.max_entries = 1000, .max_bytes = 100});
+    env.configure({list("a", hours{1}), list("b")});
+    env.lists.poll();
+    env.serve(0, kSix);
+    REQUIRE(env.transport.calls.size() == 2);
+    CHECK(env.transport.calls[1].max_bytes == 40);
+    env.serve(1, kThree);
+
+    // The refreshes of a get no answer until it is stale, then b has the whole limit.
+    env.clock.advance(hours{5});
+    env.lists.poll();
+    REQUIRE(env.transport.calls.size() == 3);
+    env.transport.answer(2, noAnswer());
+    CHECK_FALSE(env.hasCounter("a_entries"));
+    env.clock.advance(hours{19});
+    env.lists.poll();
+    env.transport.answer(3, noAnswer());
+    REQUIRE(env.transport.calls.size() == 5);
+    CHECK(env.transport.calls[4].url == "https://lists.example.net/b.txt");
+    CHECK(env.transport.calls[4].max_bytes == 100);
+}
+
 TEST_CASE("a refused list that gets no answer waits for the backoff", "[blocklists]") {
     Env env(Blocklists::Limits{.max_entries = 1000, .max_bytes = 100});
     env.configure({list("a")});
@@ -606,6 +705,22 @@ TEST_CASE("a refused list that gets no answer waits for the backoff", "[blocklis
     env.clock.advance(minutes{15});
     env.lists.poll();
     CHECK(env.transport.calls.size() == 3);
+}
+
+TEST_CASE("a list that was refused and then loaded is not due on a reload", "[blocklists]") {
+    Env env(Blocklists::Limits{.max_entries = 1000, .max_bytes = 100});
+    env.configure({list("a")});
+    env.lists.poll();
+    env.transport.answer(0, tooLarge());
+    env.clock.advance(hours{24});
+    env.lists.poll();
+    REQUIRE(env.transport.calls.size() == 2);
+    env.serve(1, kThree);
+
+    env.limits.max_bytes = 200;
+    env.configure({list("a")});
+    env.lists.poll();
+    CHECK(env.transport.calls.size() == 2);
 }
 
 TEST_CASE("a limit raised during a download does not hide the refusal", "[blocklists]") {

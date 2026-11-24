@@ -187,7 +187,8 @@ return baseclass.extend({
             device_traffic: _('Device traffic'),
             wifi_channel_overloaded: _('Wi-Fi channel overloaded'),
             scan: _('Scan'),
-            switch_unreachable: _('Switch unreachable')
+            switch_unreachable: _('Switch unreachable'),
+            ioc_hit: _('Contact with a listed address')
         };
 
         return format.ownValue(labels, type) || String(type || '').replace(/_/g, ' ');

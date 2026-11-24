@@ -79,9 +79,11 @@ const MODULES = {
     flows: {
         title: _('Flows (flows)'),
         text: _('Analyzes the network flows for the open ports, SSH banners, mDNS names, ' +
-            'operating systems and models of the devices, keeps their flow statistics and ' +
-            'raises "Scan". When it is off, none of that is updated, the flow statistics are ' +
-            'dropped, and "Scan" and "New open port" are not raised.')
+            'operating systems and models of the devices, keeps their flow statistics, ' +
+            'raises "Scan" and, with the blocklists that you add, "Contact with a listed ' +
+            'address". When it is off, none of that is updated, the flow statistics are ' +
+            'dropped, the blocklists are not used, and "Scan", "Contact with a listed ' +
+            'address" and "New open port" are not raised.')
     },
     snmp: {
         title: _('Switches (snmp)'),
@@ -101,6 +103,11 @@ return baseclass.extend({
         return known ? known.title : name;
     },
 
+    /* Returns the markup of the element that update() fills with the state of the module @p name. */
+    stateMarkup(name) {
+        return '<span class="marmot-module-state" data-module="%h"></span>'.format(name);
+    },
+
     /* Adds the switch of every module that marmotd reports to the Modules tab of @p s. The state
      * of a module comes first, filled in by update(), then the description. */
     add(s, status) {
@@ -109,7 +116,7 @@ return baseclass.extend({
             const name = module.name;
 
             const known = format.ownValue(MODULES, name);
-            const state = '<span class="marmot-module-state" data-module="%h"></span>'.format(name);
+            const state = this.stateMarkup(name);
 
             const o = s.taboption('modules', form.Flag, '_mod_' + name,
                 known ? known.title : '%h'.format(name),

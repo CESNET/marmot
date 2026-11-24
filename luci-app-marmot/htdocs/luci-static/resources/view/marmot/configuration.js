@@ -6,6 +6,7 @@
 'require view';
 'require marmot.api as api';
 'require marmot.config.advanced as advanced';
+'require marmot.config.blocklists as blocklists';
 'require marmot.config.modules as modules';
 'require marmot.config.notifications as notifications';
 'require marmot.config.options as options';
@@ -19,6 +20,7 @@ return view.extend({
     render([ status ]) {
         this.status = status;
         notifications.setChannels(status);
+        blocklists.setCounters(status);
         this.modules = {};
         for (const module of status.modules || [])
             this.modules[module.name] = module;
@@ -35,6 +37,9 @@ return view.extend({
         // failed.
         if (this.modules.snmp)
             s.tab('switches', _('Switches'));
+        // The blocklists are shown while marmotd lists the module flows.
+        if (this.modules.flows)
+            s.tab('blocklists', _('Blocklists'));
         s.tab('advanced', _('Advanced'));
 
         let o = s.taboption('general', widgets.NetworkSelect, 'network',
@@ -82,22 +87,27 @@ return view.extend({
 
         // The options of the module are shown while marmotd lists it.
         if (this.modules.flows)
-            advanced.addScanDetection(s);
+            advanced.addFlows(s);
 
         if (this.modules.snmp)
             switches.add(s);
+
+        if (this.modules.flows)
+            blocklists.add(s);
 
         poll.add(() => this.load().then(([ next ]) => {
             this.status = next;
             notifications.setChannels(next);
             notifications.updateDelivery();
+            blocklists.setCounters(next);
+            blocklists.updateState();
             modules.update(next, document);
         }), 10);
 
         return m.render().then(node => {
             modules.update(status, node);
 
-            // The Modules and Switches tabs are made from the status.
+            // The Modules, Switches and Blocklists tabs are made from the status.
             return status.version ? node : E('div', {}, [
                 E('div', { 'class': 'alert-message warning' }, [
                     _('Marmot is unavailable. The state of the modules and the managed switches ' +

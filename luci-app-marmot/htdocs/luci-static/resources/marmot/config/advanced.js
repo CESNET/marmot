@@ -99,8 +99,9 @@ function addAnalyzers(s, holdMin) {
     hold('load_rules', 'wifi_channel_overloaded_hold_min', _('Channel hold'));
 }
 
-/* Adds the options of the detection of scans of the module flows to the Advanced tab of @p s. */
-function addScanDetection(s) {
+/* Adds the options of the module flows to the Advanced tab of @p s: the detection of scans and the
+ * limits of the blocklists. */
+function addFlows(s) {
     options.addHeading(s, 'flows', _('Scan detection'));
     options.addModuleNumber(s, 'flows', 'scan_ports', _('Ports of one host'),
         _('Alert when a device fails to connect to this many ports of one host within 5 minutes.'),
@@ -111,6 +112,14 @@ function addScanDetection(s) {
     options.addModuleNumber(s, 'flows', 'scan_hosts_outside', _('Hosts outside'),
         _('Alert when a device fails to connect to the same port on this many hosts outside the monitored networks within 5 minutes.'),
         2, 1000, 30);
+
+    options.addHeading(s, 'flows_blocklists', _('Blocklists'));
+    options.addModuleNumber(s, 'flows', 'blocklist_max_entries', _('Most blocklist entries'),
+        _('The entries of all blocklists together. A list that does not fit is cut.'), 1024,
+        131072, 16384);
+    options.addModuleNumber(s, 'flows', 'blocklist_max_kib', _('Blocklist file size'),
+        _('The size of the files of all blocklists together, in KiB. A download that does not fit is rejected, and a download needs as much again while it runs. The files are in /tmp, which is RAM, so a large value can take the memory of the router.'),
+        64, 0, 2048);
 }
 
 /* Adds the options of the Advanced tab to @p s. */
@@ -152,5 +161,5 @@ function add(s) {
 
 return baseclass.extend({
     add,
-    addScanDetection
+    addFlows
 });

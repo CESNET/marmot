@@ -8,6 +8,7 @@ find_path(UNIREC_INCLUDE_DIR unirec/unirec.h REQUIRED)
 # only the unit tests link marmot_core into it.
 add_library(marmot_flows STATIC
     blocklist.cc
+    blocklist_config.cc
     enrichment.cc
     flow_pump.cc
     flow_reader.cc
@@ -45,6 +46,7 @@ endif()
 marmot_add_unit_tests(marmot_flows_test
     TIMEOUT 60
     SOURCES
+        blocklist_config_test.cc
         blocklist_test.cc
         flow_reader_test.cc
         flow_record_test.cc

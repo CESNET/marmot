@@ -1,0 +1,1136 @@
+#!/usr/bin/env python3
+"""Benchmarks Marmot on a router, with the traffic of a generator that is cabled to the LAN and
+the WAN port of the router. See README.md for the testbed and the tests.
+
+  marmot-bench run --lan <if> --wan <if>        runs the tests, writes results/<time>-<board>/
+  marmot-bench reset --lan <if> --wan <if>      resets the router and the generator
+  marmot-bench calibrate --lan <if> --wan <if>  the same search with the ports cabled to each other
+  marmot-bench report <run dir>...              prints tables and writes CSV files
+
+It runs on the generator as root and uses the standard library only.
+"""
+
+import argparse
+import contextlib
+import csv
+import datetime
+import json
+import os
+import re
+import signal
+import statistics
+import subprocess
+import sys
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import traffic
+from testbed import BENCH_IP, DEFAULT_IP, Dut, Generator, Receiver, stop
+
+Status = dict[str, Any]
+Summary = dict[str, Any]
+Sample = dict[str, Any]
+
+ALL_TESTS = ["footprint", "idle", "forwarding", "flows", "accuracy", "inventory", "alerts"]
+ALL_STATES = ["S0", "S1", "S2", "S3"]
+FLOWTEST_COMMIT = "59d4069d85ba94891f1122a4b6b1154f2c00dae4"
+ACCURACY_MBPS = 10  # Low, so that the capture ring of ipfixprobe does not overflow.
+EXPORT_WAIT_S = 60  # The inactive timeout of ipfixprobe (30 s), its export and a margin.
+ALERT_CONFIG = """
+config module 'inventory_rules'
+	option new_device_enabled '1'
+	option device_gone_enabled '0'
+	option ip_without_lease_enabled '0'
+	option new_open_port_enabled '0'
+
+config module 'link_rules'
+	option enabled '0'
+
+config module 'load_rules'
+	option enabled '0'
+
+config module 'resource_rules'
+	option enabled '0'
+"""
+
+
+def top_peers(peers: dict[str, int]) -> set[str]:
+    """Returns the ten peers with the most bytes."""
+    return {ip for ip, _ in sorted(peers.items(), key=lambda kv: -kv[1])[:10]}
+
+
+def always(_summary: Summary) -> tuple[bool, str]:
+    """Judges a trial that has no criterion."""
+    return True, ""
+
+
+def percentile(values: list[float], p: float) -> float | None:
+    values = sorted(values)
+    return values[min(len(values) - 1, int(len(values) * p / 100))] if values else None
+
+
+def flat(status: Status) -> dict[str, float]:
+    """Returns the numeric counters of a status of marmotd in one dictionary."""
+    out = dict(status["counters"])
+    for module in status["modules"]:
+        for key, value in module["counters"].items():
+            out[f"{module['name']}.{key}"] = value
+    for channel in status["channels"]:
+        for key in ("queued", "sent", "dropped"):
+            out[f"channel.{channel['name']}.{key}"] = channel[key]
+    return {k: v for k, v in out.items() if isinstance(v, (int, float))}
+
+
+def parse_samples(text: str) -> list[Sample]:
+    """Parses the file of the sampler on the router into a list of samples."""
+    samples: list[Sample] = []
+    for line in text.splitlines():
+        tag, _, rest = line.partition(" ")
+        try:
+            if tag == "T":
+                epoch, up = rest.split()
+                samples.append({"epoch": int(epoch), "up": float(up), "procs": {}})
+            elif not samples:
+                continue
+            elif tag == "cpu":
+                samples[-1]["cpu"] = [int(x) for x in rest.split()[1:]]
+            elif tag == "stat":
+                name, _, raw = rest.partition(" ")
+                fields = raw.rsplit(")", 1)[1].split()
+                samples[-1]["procs"].setdefault(name, {}).update(
+                    pid=raw.split()[0],
+                    ticks=int(fields[11]) + int(fields[12]),
+                    start=int(fields[19]),
+                )
+            elif tag == "mem":
+                name, _, raw = rest.partition(" ")
+                samples[-1]["procs"].setdefault(name, {})["rss"] = int(
+                    re.search(r"VmRSS:\s*(\d+)", raw).group(1)
+                )
+            elif tag == "avail":
+                samples[-1]["avail"] = int(re.search(r"\d+", rest).group())
+            elif tag == "ct":
+                samples[-1]["ct"], samples[-1]["ct_max"] = (int(x) for x in rest.split())
+            elif tag == "status":
+                before, after, js = rest.split(" ", 2)
+                samples[-1]["status_s"] = round(float(after) - float(before), 2)
+                samples[-1]["status"] = json.loads(js)
+        except (ValueError, IndexError, AttributeError):
+            pass  # The last block may be cut off, a service may not answer.
+    return samples
+
+
+def summarize_samples(samples: list[Sample], lo: float, hi: float) -> dict[str, Any]:
+    """Returns the load of the router between two wall times, and whether marmotd restarted at all."""
+    window = [s for s in samples if "cpu" in s and lo <= s["epoch"] <= hi]
+    out: dict[str, Any] = {}
+    if len(window) >= 2:
+        a, b = window[0]["cpu"], window[-1]["cpu"]
+        total = sum(b[:8]) - sum(a[:8])
+        out["cpu_busy_pct"] = round(100 * (1 - (b[3] + b[4] - a[3] - a[4]) / total), 1)
+        out["cpu_softirq_pct"] = round(100 * (b[6] - a[6]) / total, 1)
+        for name in ("marmotd", "ipfixprobe"):
+            seen = [s["procs"][name] for s in window if "ticks" in s["procs"].get(name, {})]
+            out[f"cpu_{name}_pct"] = None
+            if len(seen) >= 2 and len({p["start"] for p in seen}) == 1:
+                out[f"cpu_{name}_pct"] = round(
+                    100 * (seen[-1]["ticks"] - seen[0]["ticks"]) / total, 2
+                )
+    starts = {
+        s["procs"]["marmotd"]["start"] for s in samples if "start" in s["procs"].get("marmotd", {})
+    }
+    out["marmotd_restarted"] = len(starts) > 1
+    for name in ("marmotd", "ipfixprobe"):
+        out[f"rss_{name}_kb"] = max(
+            [s["procs"][name]["rss"] for s in window if "rss" in s["procs"].get(name, {})],
+            default=None,
+        )
+    out["mem_avail_min_kb"] = min([s["avail"] for s in window if "avail" in s], default=None)
+    out["conntrack_peak"] = max([s["ct"] for s in window if "ct" in s], default=None)
+    out["conntrack_max"] = max([s["ct_max"] for s in window if "ct_max" in s], default=None)
+    durations = [s["status_s"] for s in window if "status_s" in s and "status" in s]
+    out["status_call_p50_s"] = percentile(durations, 50)
+    out["status_call_max_s"] = max(durations, default=None)
+    devices = [s["status"]["counters"]["devices"] for s in window if "status" in s]
+    out["devices_peak"] = max(devices, default=None)
+    return out
+
+
+def parse_ping(path: str) -> dict[str, Any]:
+    text = Path(path).read_text()
+    rtts = [float(x) for x in re.findall(r"time=([\d.]+) ms", text)]
+    sent = re.search(r"(\d+) packets transmitted, (\d+) received", text)
+    return {
+        "ping_p50_ms": percentile(rtts, 50),
+        "ping_p95_ms": percentile(rtts, 95),
+        "ping_p99_ms": percentile(rtts, 99),
+        "ping_sent": int(sent.group(1)) if sent else None,
+        "ping_received": int(sent.group(2)) if sent else None,
+    }
+
+
+class Trial:
+    """One trial. The body of the test calls begin() when the traffic flows and end() when it stopped."""
+
+    def __init__(self, bench: "Bench", directory: str) -> None:
+        self.bench, self.directory = bench, directory
+        self.ping: subprocess.Popen | None = None
+        self.nic0: dict[str, dict[str, int]] = {}
+        self.nic1: dict[str, dict[str, int]] = {}
+        self.raw: str | None = None
+        self.t0 = self.t1 = 0.0
+
+    def begin(self) -> None:
+        # A replay has read the counters before its first packet.
+        self.nic0, self.t0 = self.nic0 or self.bench.gen.nic(), time.time()
+        if self.bench.dut:
+            self.ping = self.bench.gen.start_ping(os.path.join(self.directory, "ping.txt"))
+
+    def end(self) -> None:
+        """Stops the ping, then reads the counters 2 s later."""
+        self.t1 = time.time()
+        if self.ping:
+            stop(self.ping)
+            self.ping = None
+        time.sleep(2)
+        self.nic1 = self.bench.gen.nic()
+
+    def cleanup(self) -> None:
+        if self.ping:
+            stop(self.ping)
+        if self.bench.dut and self.raw is None:
+            self.raw = self.bench.dut.stop_sampler()
+
+
+class Bench:
+    def __init__(
+        self, args: argparse.Namespace, gen: Generator, dut: Dut | None, directory: str
+    ) -> None:
+        self.args, self.gen, self.dut, self.dir = args, gen, dut, directory
+        self.trials: list[Summary] = []
+        self.searches: list[dict[str, Any]] = []
+        self.meta: dict[str, Any] = {}
+        self.footprint: dict[str, Any] = {}
+        self.receiver: Receiver | None = None
+        self.macs: dict[str, str] = {}
+        self.state: str | None = None
+        self.skipped: dict[str, str] = {}
+
+    # The results.
+
+    def write(self) -> None:
+        with Path(self.dir, "summary.json").open("w") as f:
+            json.dump(
+                {"trials": self.trials, "searches": self.searches, "footprint": self.footprint},
+                f,
+                indent=2,
+            )
+        with Path(self.dir, "meta.json").open("w") as f:
+            json.dump(self.meta, f, indent=2)
+
+    def measure(
+        self,
+        name: str,
+        body: Callable[[Trial], dict[str, Any] | None],
+        judge: Callable[[Summary], tuple[bool, str]],
+        **fields: object,
+    ) -> Summary:
+        """Runs a trial, writes its directory and returns its summary. `judge` gives (passed, why)."""
+        directory = os.path.join(self.dir, name)
+        os.makedirs(directory, exist_ok=True)
+        dut = self.dut
+        t = Trial(self, directory)
+        s0 = None
+        if dut:
+            dut.flush_conntrack()
+            s0 = dut.status()
+            dut.start_sampler()
+        try:
+            extra = body(t) or {}
+        finally:
+            t.cleanup()
+        s1 = dut.status() if dut else None
+        summary = dict(fields, name=name)
+        seconds = t.t1 - t.t0
+        for key, direction in (("offered", "tx"), ("forwarded", "rx")):
+            packets = sum(
+                t.nic1[p][direction + "_packets"] - t.nic0[p][direction + "_packets"]
+                for p in ("lan", "wan")
+            )
+            size = sum(
+                t.nic1[p][direction + "_bytes"] - t.nic0[p][direction + "_bytes"]
+                for p in ("lan", "wan")
+            )
+            summary[key + "_packets"] = packets
+            summary[key + "_mbps"] = round(size * 8 / seconds / 1e6, 2)
+            summary[key + "_kpps"] = round(packets / seconds / 1e3, 2)
+        summary["loss_pct"] = (
+            round(100 * (1 - summary["forwarded_packets"] / summary["offered_packets"]), 3)
+            if summary["offered_packets"]
+            else None
+        )
+        summary["nic"] = {
+            p: {k: t.nic1[p][k] - t.nic0[p].get(k, 0) for k in t.nic1[p]} for p in ("lan", "wan")
+        }
+        summary["seconds"] = round(seconds, 1)
+        if dut:
+            Path(directory, "samples.txt").write_text(t.raw or "")
+            samples = parse_samples(t.raw)
+            summary.update(summarize_samples(samples, t.t0, t.t1))
+            summary.update(parse_ping(os.path.join(directory, "ping.txt")))
+            summary["devices_start"] = s0["counters"]["devices"] if s0 else None
+            summary["devices_end"] = s1["counters"]["devices"] if s1 else None
+            summary["counters_delta"] = None
+            if s0 and s1 and not summary["marmotd_restarted"]:
+                a, b = flat(s0), flat(s1)
+                summary["counters_delta"] = {k: b[k] - a[k] for k in b if k in a and b[k] != a[k]}
+        summary.update(extra)
+        summary["pass"], summary["why"] = judge(summary)
+        with Path(directory, "summary.json").open("w") as f:
+            json.dump(summary, f, indent=2)
+        self.trials.append(summary)
+        self.write()
+        print(
+            "  {}: {} {}".format(name, "pass" if summary["pass"] else "FAIL", summary["why"]),
+            flush=True,
+        )
+        return summary
+
+    def delta(self, summary: Summary, key: str) -> int | None:
+        """Returns the change of a counter during a trial, None when it is not known."""
+        delta = summary.get("counters_delta")
+        return None if delta is None else delta.get(key, 0)
+
+    # The traffic.
+
+    def play(self, t: Trial, pcap: str, rate: list[str], loops: int, seconds: float) -> None:
+        """Replays a pcap for `seconds` (less when it ends before), the traffic window is in `t`."""
+        t.nic0 = self.gen.nic()
+        before = sum(p["tx_packets"] for p in t.nic0.values())
+        proc = self.gen.replay(pcap, rate, loops)
+        try:
+            while sum(p["tx_packets"] for p in self.gen.nic().values()) < before + 10:
+                if proc.poll() is not None:
+                    raise RuntimeError("ft-replay stopped without sending")
+                time.sleep(0.02)
+            t.begin()
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                proc.wait(timeout=seconds)
+        finally:
+            stop(proc)
+        t.end()
+
+    def traffic(self, profile: str) -> tuple[str, str]:
+        return traffic.prepare(profile, self.args.seed, self.macs)
+
+    # The states of the router.
+
+    def set_state(self, state: str, extra: str = "", speak: bool = True) -> None:
+        dut = self.dut
+        dut.set_flow_offloading(state == "S3")
+        flows = state in ("S2", "S3")
+        if state == "S0":
+            dut.stop_marmot()
+            dut.run(
+                "/etc/init.d/marmot disable; /etc/init.d/ipfixprobe stop || true; "
+                "/etc/init.d/ipfixprobe disable || true; rm -rf /etc/marmot"
+            )
+        else:
+            if not flows:
+                dut.run(
+                    "/etc/init.d/ipfixprobe stop || true; /etc/init.d/ipfixprobe disable || true"
+                )
+            dut.run("ip neigh flush dev br-lan; echo 1 > /sys/class/net/br-lan/bridge/flush")
+            config = "config main 'main'\n\nconfig notifier 'bench'\n\toption type 'webhook'\n\toption url 'http://10.0.0.2:8080/'\n"
+            config += f"\nconfig module 'flows'\n\toption enabled '{int(flows)}'\n{extra}"
+            self.meta.setdefault("uci_marmot", {})[state + ("+alerts" if extra else "")] = config
+            dut.marmot_reset(config)
+            if flows:
+                dut.run("/etc/init.d/ipfixprobe enable; /etc/init.d/ipfixprobe restart")
+                end = time.time() + 90
+                while time.time() < end:
+                    status = dut.status()
+                    module = next(m for m in status["modules"] if m["name"] == "flows")
+                    if module["state"] == "running" and "raw;i=br-lan" in dut.run(
+                        "ps", check=False
+                    ):
+                        break
+                    time.sleep(2)
+                else:
+                    raise RuntimeError("the flows module does not run")
+        self.state = state
+        self.gen.speak_ping()
+        if speak:
+            self.gen.speak(range(traffic.HOSTS))
+            time.sleep(5)
+
+    def wait_stable(
+        self, counter: str = "devices", minimum: int = 0, settle: float = 15, limit: float = 180
+    ) -> Status | None:
+        """Waits until a counter has not changed for `settle` seconds (or the limit), returns the status."""
+        end, last, since, status = time.time() + limit, -1, time.time(), None
+        while time.time() < end:
+            status = self.dut.status() or status
+            if not status:
+                continue
+            count = status["counters"][counter]
+            if count != last:
+                last, since = count, time.time()
+            if count >= minimum and time.time() - since >= settle:
+                break
+            time.sleep(2)
+        return status
+
+    def wait_alerted(self, limit: float = 240) -> None:
+        """Waits until every device that Marmot knows has its new device alert (the rule waits a minute
+        for a DHCP lease, then looks at its next tick)."""
+        end, since = time.time() + limit, None
+        while time.time() < end:
+            status = self.dut.status()
+            counters = status["counters"] if status else {"alerts_opened": 0, "devices": 1}
+            if counters["alerts_opened"] >= counters["devices"]:
+                since = since or time.time()
+                if time.time() - since >= 10:
+                    return
+            else:
+                since = None
+            time.sleep(3)
+
+    def device_macs(self) -> list[str]:
+        macs: list[str] = []
+        offset = 0
+        while True:
+            page = self.dut.json(f'ubus call marmot devices \'{{"limit":100,"offset":{offset}}}\'')
+            macs += [d["mac"] for d in page["devices"]]
+            offset += len(page["devices"])
+            if not page["devices"] or offset >= page["total"]:
+                return macs
+
+    # The search.
+
+    def search(
+        self,
+        test: str,
+        state: str,
+        profile: str | None,
+        start: int,
+        ceiling: int,
+        trial: Callable[[int, int], Summary],
+        metric: str,
+    ) -> tuple[dict[str, Any], dict[int, list[Summary]]]:
+        """Doubles the level until a trial fails (halves it when the first one fails), bisects, and
+        repeats the trials at the bracket.
+
+        `trial(level, repeat)` returns a summary with `pass`. Records the bracket: the highest level
+        that passed in all trials and the lowest level that failed in one."""
+        quick = self.args.quick
+        levels: dict[int, list[Summary]] = {}
+
+        def run(level: int, repeat: int = 0) -> bool:
+            summary = trial(level, repeat)
+            levels.setdefault(level, []).append(summary)
+            return summary["pass"]
+
+        low = high = None
+        level = start
+        while level >= 1:
+            if run(level):
+                low = level
+                if high or level >= ceiling:
+                    break
+                level = min(level * 2, ceiling)
+            else:
+                high = level
+                if low:
+                    break
+                level //= 2  # Fails already at the start, so look below it.
+        steps = 0
+        while low and high and high - low > 0.1 * low and steps < (1 if quick else 4):
+            middle = round((low + high) / 2)
+            if middle in (low, high):
+                break
+            if run(middle):
+                low = middle
+            else:
+                high = middle
+            steps += 1
+        for edge in (low, high):
+            for repeat in range(1, self.args.repeats if edge else 0):
+                run(edge, repeat)
+        result = {
+            "test": test,
+            "state": state,
+            "profile": profile,
+            "metric": metric,
+            "passed": max(
+                [lv for lv, ss in levels.items() if all(s["pass"] for s in ss)], default=None
+            ),
+            "failed": min(
+                [lv for lv, ss in levels.items() if not all(s["pass"] for s in ss)], default=None
+            ),
+            # A level that the generator could not send tells nothing about the router.
+            "lower_bound": bool(low and not high)
+            or bool(
+                low and self.dut and any(s.get("generator_limit") for s in levels.get(high, []))
+            ),
+            "levels": {
+                str(lv): {"pass": [s["pass"] for s in ss], metric: [s.get(metric) for s in ss]}
+                for lv, ss in sorted(levels.items())
+            },
+        }
+        self.searches.append(result)
+        self.write()
+        print(
+            "  {} {} {}: passed {}, failed {}{}".format(
+                test,
+                state,
+                profile,
+                result["passed"],
+                result["failed"],
+                " (lower bound)" if result["lower_bound"] else "",
+            ),
+            flush=True,
+        )
+        return result, levels
+
+    # The tests.
+
+    def test_footprint(self) -> None:
+        self.footprint = {"installed_size": self.meta["installed_size"], "df": self.meta["df"]}
+
+    def test_idle(self) -> None:
+        seconds = 20 if self.args.quick else 60
+        for state in self.states("idle"):
+            self.set_state(state)
+
+            def body(t: Trial) -> None:
+                t.begin()
+                time.sleep(seconds)
+                t.end()
+
+            self.measure(
+                f"idle-{state}",
+                body,
+                always,
+                test="idle",
+                state=state,
+                profile=None,
+                level=None,
+                repeat=0,
+            )
+
+    def test_forwarding(self) -> None:
+        ceiling = 2 * self.gen.speed()  # The rate of ft-replay is the total of both ports.
+        for state in self.states("forwarding"):
+            if state != "calibrate":
+                self.set_state(state)
+            for profile in self.args.profiles:
+                self.forwarding_search(state, profile, self.traffic(profile)[0], ceiling)
+
+    def forwarding_search(self, state: str, profile: str, pcap: str, ceiling: int) -> None:
+        def trial(level: int, repeat: int) -> Summary:
+            def body(t: Trial) -> None:
+                self.play(t, pcap, ["-M", str(level)], 0, self.args.trial_s)
+
+            def judge(s: Summary) -> tuple[bool, str]:
+                s["generator_limit"] = s["offered_mbps"] < 0.95 * level
+                if s["generator_limit"]:
+                    return False, f"the generator sent only {s['offered_mbps']} Mbit/s"
+                ok = s["loss_pct"] is not None and s["loss_pct"] <= self.args.loss
+                return ok, f"loss {s['loss_pct']} %"
+
+            name = f"forwarding-{state}-{profile}-{level}-r{repeat}"
+            return self.measure(
+                name,
+                body,
+                judge,
+                test="forwarding",
+                state=state,
+                profile=profile,
+                level=level,
+                repeat=repeat,
+            )
+
+        self.search("forwarding", state, profile, 50, ceiling, trial, "forwarded_mbps")
+
+    def test_flows(self) -> None:
+        if not self.needs_flows("flows"):
+            return
+        self.set_state("S2")
+        pcap = self.traffic("flowrate")[0]
+
+        def trial(level: int, repeat: int) -> Summary:
+            def body(t: Trial) -> None:
+                self.play(t, pcap, ["-p", str(level)], 1, self.args.trial_s)
+                time.sleep(EXPORT_WAIT_S)
+
+            def judge(s: Summary) -> tuple[bool, str]:
+                # The datagrams that came through the router are those that reached the WAN port.
+                delivered = s["nic"]["wan"]["rx_packets"] - (s["ping_received"] or 0)
+                records, dropped = self.delta(s, "flows.records"), self.delta(s, "flows.dropped")
+                s["flows_delivered"], s["flows_records"] = delivered, records
+                if s["loss_pct"] is None or s["loss_pct"] > self.args.loss:
+                    return False, f"loss {s['loss_pct']} %"
+                if records is None or records < delivered * (1 - self.args.loss / 100):
+                    return False, f"{records} records for {delivered} datagrams"
+                if dropped:
+                    return False, f"{dropped} records dropped"
+                return True, f"{records} records for {delivered} datagrams"
+
+            name = f"flows-S2-flowrate-{level}-r{repeat}"
+            return self.measure(
+                name,
+                body,
+                judge,
+                test="flows",
+                state="S2",
+                profile="flowrate",
+                level=level,
+                repeat=repeat,
+            )
+
+        self.search(
+            "flows",
+            "S2",
+            "flowrate",
+            500,
+            2000 if self.args.quick else 20000,
+            trial,
+            "offered_kpps",
+        )
+
+    def test_accuracy(self) -> None:
+        if not self.needs_flows("accuracy"):
+            return
+        self.set_state("S2")
+        pcap, report = self.traffic("mix")
+
+        def body(t: Trial) -> None:
+            self.play(t, pcap, ["-M", str(ACCURACY_MBPS)], 1, 900)
+            time.sleep(90)
+
+        truth: dict[str, list[int]] = {}
+        peers: dict[str, int] = {}
+        with Path(report).open(newline="") as f:
+            for row in csv.DictReader(f):
+                sent, received = int(row["BYTES"]), int(row["BYTES_REV"])
+                host = truth.setdefault(row["SRC_IP"], [0, 0])
+                host[0] += sent
+                host[1] += received
+                peers[row["DST_IP"]] = peers.get(row["DST_IP"], 0) + sent + received
+        s = self.measure(
+            "accuracy-S2-mix",
+            body,
+            always,
+            test="accuracy",
+            state="S2",
+            profile="mix",
+            level=ACCURACY_MBPS,
+            repeat=0,
+        )
+        measured: dict[str, tuple[int, int]] = {}
+        peers_seen: dict[str, int] = {}
+        for i in range(traffic.HOSTS):
+            data = self.dut.json(
+                f'ubus call marmot module_device \'{{"module":"flows","mac":"{traffic.host_mac(i)}"}}\''
+            )
+            sent = received = 0
+            for hour in (data or {}).get("hours", []):
+                sent += hour["outside"]["sent"]
+                received += hour["outside"]["received"]
+                for peer in hour.get("peers", []):
+                    peers_seen[peer["ip"]] = (
+                        peers_seen.get(peer["ip"], 0) + peer["sent"] + peer["received"]
+                    )
+            measured[traffic.host_ip(i)] = (sent, received)
+        errors = []
+        for ip, (sent, received) in truth.items():
+            errors.append(
+                abs(sum(measured.get(ip, (0, 0))) - sent - received) / max(1, sent + received)
+            )
+        true_total = sum(a + b for a, b in truth.values())
+        s.update(
+            truth_bytes=true_total,
+            measured_bytes=sum(a + b for a, b in measured.values()),
+            host_error_median=round(statistics.median(errors), 4),
+            host_error_max=round(max(errors), 4),
+            top10_overlap=len(top_peers(peers) & top_peers(peers_seen)),
+        )
+        s["missing_pct"] = round(100 * (true_total - s["measured_bytes"]) / true_total, 2)
+        # Recorded, not judged.
+        s["pass"], s["why"] = True, f"{s['missing_pct']} % of the bytes are missing"
+        self.write()
+
+    def test_inventory(self) -> None:
+        for state in ("S1", "S2"):
+            if state == "S2" and not self.needs_flows("inventory"):
+                continue
+            self.inventory_state(state)
+
+    def inventory_state(self, state: str) -> None:
+        self.set_state(state, speak=False)
+        limit = self.dut.status()["counters"]["device_limit"]
+        extra = limit // 10
+        self.gen.ensure_hosts(limit + extra)
+        result: dict[str, Any] = {}
+
+        def body(t: Trial) -> dict[str, Any]:
+            t.begin()
+            first = [traffic.host_mac(i) for i in range(limit)]
+            self.gen.speak(range(limit))
+            status = self.wait_stable(minimum=limit)
+            before = set(self.device_macs())
+            result["devices_first"], result["dropped_first"] = (
+                status["counters"]["devices"],
+                status["counters"]["devices_dropped"],
+            )
+            self.gen.speak(range(limit, limit + extra))
+            status = self.wait_stable(minimum=limit)
+            after = set(self.device_macs())
+            result["devices_after"], result["dropped_after"] = (
+                status["counters"]["devices"],
+                status["counters"]["devices_dropped"],
+            )
+            result["evicted"] = len([m for m in first if m in before and m not in after])
+            result["extra_accepted"] = len(
+                [i for i in range(limit, limit + extra) if traffic.host_mac(i) in after]
+            )
+            t.end()
+            return result
+
+        name = f"inventory-{state}"
+        s = self.measure(
+            name,
+            body,
+            always,
+            test="inventory",
+            state=state,
+            profile=None,
+            level=limit,
+            repeat=0,
+        )
+        # Restart marmotd: the size of the file and the time until it knows the devices again.
+        devices = s["devices_end"]
+        s["device_limit"] = limit
+        s["neigh_gc_thresh3"] = self.meta["neigh_gc_thresh3"]
+        self.dut.stop_marmot()
+        s["inventory_bytes"] = int(self.dut.run("wc -c < /etc/marmot/inventory.jsonl").split()[0])
+        start = time.time()
+        self.dut.run("/etc/init.d/marmot start")
+        s["reload_s"] = None
+        while time.time() - start < 180:
+            status = self.dut.status()
+            if status and devices is not None and status["counters"]["devices"] >= devices:
+                s["reload_s"] = round(time.time() - start, 1)
+                break
+            time.sleep(1)
+        s["pass"] = s["reload_s"] is not None and s["devices_end"] <= limit
+        s["why"] = f"{devices} devices, reload {s['reload_s']} s, {s['evicted']} evicted"
+        self.write()
+        print(f"  inventory {state}: {s['why']}", flush=True)
+
+    def test_alerts(self) -> None:
+        def trial(level: int, repeat: int) -> Summary:
+            self.set_state("S1", ALERT_CONFIG, speak=False)
+            self.gen.ensure_hosts(level)
+            self.wait_alerted()  # The devices that are there already (the generator) alert first.
+            self.receiver.messages.clear()
+            expected = {traffic.host_mac(i) for i in range(level)}
+            result: dict[str, Any] = {}
+
+            def body(t: Trial) -> dict[str, Any]:
+                base = self.dut.status()["counters"]["devices"]
+                t.begin()
+                t0 = time.time()
+                self.gen.speak(range(level), level)
+                self.wait_stable(minimum=base + level, settle=10, limit=120)
+                self.wait_alerted()
+                end = time.time() + 180
+                while time.time() < end:
+                    channel = self.dut.status()["channels"][0]
+                    if channel["queued"] == 0:
+                        break
+                    time.sleep(5)
+                t.end()
+                seen = {}
+                for when, m in list(self.receiver.messages):
+                    if m and m.get("type") == "new_device" and m.get("status") == "firing":
+                        seen.setdefault(m["details"]["mac"], when - t0)
+                result["delivered"] = len(expected & set(seen))
+                result["delivery_last_s"] = round(max(seen.values()), 1) if seen else None
+                result["delivery_pass"] = result["delivered"] == level
+                result["channel"] = {
+                    k: v
+                    for k, v in self.dut.status()["channels"][0].items()
+                    if k in ("queued", "sent", "dropped")
+                }
+                return result
+
+            def judge(s: Summary) -> tuple[bool, str]:
+                opened = self.delta(s, "alerts_opened")
+                return (
+                    opened == level,
+                    f"{opened} alerts opened, {s.get('delivered', 0)} of {level} delivered",
+                )
+
+            name = f"alerts-S1-{level}-r{repeat}"
+            return self.measure(
+                name,
+                body,
+                judge,
+                test="alerts",
+                state="S1",
+                profile=None,
+                level=level,
+                repeat=repeat,
+            )
+
+        limit = self.dut.status()["counters"]["device_limit"] if self.dut.status() else 500
+        result, levels = self.search(
+            "alerts", "S1", None, 16, 32 if self.args.quick else limit * 9 // 10, trial, "delivered"
+        )
+        # The delivery has its own bracket, the search did not stop at the first failure of it.
+        ok = {lv: all(s["delivery_pass"] for s in ss) for lv, ss in levels.items()}
+        result["delivery_passed"] = max([lv for lv, v in ok.items() if v], default=None)
+        result["delivery_failed"] = min([lv for lv, v in ok.items() if not v], default=None)
+        self.write()
+
+    def states(self, test: str) -> list[str]:
+        """Returns the states to run, those that need the flows module are skipped without it."""
+        states = []
+        for state in self.args.states:
+            if state in ("S0", "S1", "calibrate") or self.has_flows():
+                states.append(state)
+            else:
+                self.skipped[f"{test} {state}"] = "skipped: package missing"
+                print(f"  {test} {state}: skipped: package missing")
+        return states
+
+    def has_flows(self) -> bool:
+        return self.meta["present"]["marmot-mod-flows"]
+
+    def needs_flows(self, test: str) -> bool:
+        if self.has_flows():
+            return True
+        self.skipped[test] = "skipped: package missing"
+        print(f"  {test}: skipped: package missing")
+        return False
+
+
+def start_directory(args: argparse.Namespace, board: str) -> str:
+    stamp = datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%SZ")
+    directory = os.path.join(
+        args.out, "{}-{}".format(stamp, re.sub(r"[^A-Za-z0-9._-]", "_", board))
+    )
+    os.makedirs(directory)
+    return directory
+
+
+def reset(gen: Generator) -> None:
+    """Resets the router to its defaults and the generator to the first contact addressing."""
+    dut = Dut()
+    for mode, host in (("default", DEFAULT_IP), ("bench", BENCH_IP)):
+        gen.plumb(mode)
+        if dut.alive(host):
+            dut.host = host
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                dut.run("firstboot -y && reboot", check=False, timeout=20)
+            break
+    else:
+        print("the router does not answer at either address", file=sys.stderr)
+    gen.plumb("default")
+    time.sleep(25)
+    dut.wait(DEFAULT_IP, 300)
+    print(f"the router is at {DEFAULT_IP} with its defaults")
+
+
+def generator_facts() -> dict[str, Any]:
+    cpu = [
+        line.split(": ")[1].strip()
+        for line in Path("/proc/cpuinfo").read_text().splitlines()
+        if line.startswith("model name")
+    ]
+    return {
+        "kernel": os.uname().release,
+        "cpu": cpu[0] if cpu else None,
+        "cpus": len(cpu),
+        "flowtest_commit": FLOWTEST_COMMIT,
+        "memory_kb": int(Path("/proc/meminfo").read_text().split()[1]),
+    }
+
+
+def cmd_run(args: argparse.Namespace) -> None:
+    if args.quick:
+        args.profiles, args.states, args.repeats = ["mix"], ["S0", "S2"], 1
+        args.tests = [t for t in ("idle", "forwarding", "flows", "alerts") if t in args.tests]
+    gen = Generator(args.lan, args.wan)
+    gen.plumb("default")
+    dut = Dut()
+    if not dut.alive():
+        gen.plumb("bench")
+        if not dut.alive(BENCH_IP):
+            raise SystemExit(
+                "the router does not answer, run `marmot-bench reset` or check the cabling"
+            )
+        dut.host = BENCH_IP
+    meta = dut.meta()
+    directory = start_directory(args, meta["board"])
+    bench = Bench(args, gen, dut, directory)
+    bench.meta = dict(
+        meta,
+        parameters=vars(args),
+        generator=generator_facts(),
+        profiles=[
+            {
+                "name": p,
+                "seed": args.seed,
+                "source_sha256": traffic.PROFILE_SHA256 if p == "mix" else None,
+            }
+            for p in ("mix", "small", "flowrate")
+        ],
+    )
+    print("results in " + directory)
+    try:
+        if dut.host == DEFAULT_IP:
+            dut.configure_network()
+            time.sleep(4)
+        gen.plumb("bench")
+        dut.wait(BENCH_IP, 90)
+        gen.start_ntp()
+        gen.start_hosts()
+        gen.ensure_hosts(traffic.HOSTS)
+        bench.receiver = Receiver()
+        bench.macs = {"lan": meta["lan_mac"], "wan": meta["wan_mac"], "gen_wan": gen.mac(args.wan)}
+        print("waiting for the clock of the router")
+        dut.wait_synced()
+        for test in args.tests:
+            print(test, flush=True)
+            getattr(bench, "test_" + test)()
+    finally:
+        bench.meta["skipped"] = bench.skipped
+        bench.write()
+        if bench.receiver:
+            bench.receiver.close()
+        if not args.no_reset:
+            reset(gen)
+
+
+def cmd_calibrate(args: argparse.Namespace) -> None:
+    gen = Generator(args.lan, args.wan)
+    gen.plumb("bare")
+    directory = start_directory(args, "calibrate")
+    args.quick = False
+    args.states = ["calibrate"]
+    bench = Bench(args, gen, None, directory)
+    # The frames of the upload leave the LAN port and enter the WAN port, the replies the other way.
+    bench.macs = {"lan": gen.mac(args.wan), "wan": gen.mac(args.lan), "gen_wan": gen.mac(args.wan)}
+    bench.meta = {"board": "calibrate", "parameters": vars(args), "generator": generator_facts()}
+    print("results in " + directory)
+    try:
+        bench.test_forwarding()
+    finally:
+        bench.write()
+        gen.plumb("default")
+
+
+# The report.
+
+COLUMNS = {
+    "idle": [
+        "state",
+        "cpu_busy_pct",
+        "cpu_marmotd_pct",
+        "cpu_ipfixprobe_pct",
+        "rss_marmotd_kb",
+        "rss_ipfixprobe_kb",
+        "mem_avail_min_kb",
+        "conntrack_peak",
+        "status_call_max_s",
+        "ping_p50_ms",
+        "ping_p99_ms",
+    ],
+    "forwarding": [
+        "state",
+        "profile",
+        "passed",
+        "failed",
+        "lower_bound",
+        "forwarded_mbps",
+        "forwarded_kpps",
+        "ping_p95_ms",
+        "cpu_busy_pct",
+        "cpu_softirq_pct",
+        "cpu_marmotd_pct",
+        "cpu_ipfixprobe_pct",
+        "rss_marmotd_kb",
+        "rss_ipfixprobe_kb",
+    ],
+    "flows": [
+        "state",
+        "passed",
+        "failed",
+        "lower_bound",
+        "offered_kpps",
+        "flows_records",
+        "ping_p95_ms",
+        "cpu_busy_pct",
+        "cpu_marmotd_pct",
+        "cpu_ipfixprobe_pct",
+        "rss_ipfixprobe_kb",
+    ],
+    "alerts": [
+        "state",
+        "passed",
+        "failed",
+        "lower_bound",
+        "delivery_passed",
+        "delivery_failed",
+        "delivered",
+        "delivery_last_s",
+        "channel",
+    ],
+    "inventory": [
+        "state",
+        "device_limit",
+        "devices_first",
+        "devices_after",
+        "dropped_after",
+        "evicted",
+        "extra_accepted",
+        "rss_marmotd_kb",
+        "inventory_bytes",
+        "reload_s",
+        "neigh_gc_thresh3",
+    ],
+    "accuracy": [
+        "state",
+        "profile",
+        "loss_pct",
+        "truth_bytes",
+        "measured_bytes",
+        "missing_pct",
+        "host_error_median",
+        "host_error_max",
+        "top10_overlap",
+    ],
+}
+
+
+def cmd_report(args: argparse.Namespace) -> None:
+    for directory in args.runs:
+        data = json.loads(Path(directory, "summary.json").read_text())
+        meta = json.loads(Path(directory, "meta.json").read_text())
+        release = re.search(r"DISTRIB_DESCRIPTION='([^']*)'", meta.get("release", ""))
+        print(
+            "\n## {} ({})\n".format(
+                os.path.basename(directory.rstrip("/")), release.group(1) if release else ""
+            )
+        )
+        if data["footprint"]:
+            print("### footprint\n")
+            for name, size in data["footprint"]["installed_size"].items():
+                print(f"- {name}: {size}")
+            print("\n" + "\n".join("    " + line for line in data["footprint"]["df"]) + "\n")
+        for test, columns in COLUMNS.items():
+            trials = [t for t in data["trials"] if t["test"] == test]
+            rows = trials
+            searches = [s for s in data["searches"] if s["test"] == test]
+            if searches:
+                rows = []
+                for search in searches:
+                    best = [
+                        t
+                        for t in trials
+                        if t["state"] == search["state"]
+                        and t["profile"] == search["profile"]
+                        and t["level"] == search["passed"]
+                        and t["pass"]
+                    ]
+                    rows.append(dict(best[0] if best else {}, **search))
+            if not rows:
+                continue
+            table = [[("" if r.get(c) is None else str(r.get(c))) for c in columns] for r in rows]
+            print(f"### {test}\n")
+            print("| " + " | ".join(columns) + " |")
+            print("|" + "---|" * len(columns))
+            for line in table:
+                print("| " + " | ".join(line) + " |")
+            print()
+            with Path(directory, test + ".csv").open("w", newline="") as f:
+                out = csv.writer(f)
+                out.writerow(columns)
+                out.writerows(table)
+
+
+def terminate(_signum: int, _frame: object) -> None:
+    sys.exit(1)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+    for name in ("run", "reset", "calibrate"):
+        p = sub.add_parser(name)
+        p.add_argument(
+            "--lan",
+            required=True,
+            help="the port of the generator that is cabled to the LAN of the router",
+        )
+        p.add_argument(
+            "--wan",
+            required=True,
+            help="the port of the generator that is cabled to the WAN of the router",
+        )
+        if name != "reset":
+            p.add_argument("--out", default="results")
+            p.add_argument(
+                "--profiles", nargs="+", default=["small", "mix"], choices=["small", "mix"]
+            )
+            p.add_argument("--trial-s", type=int, default=30)
+            p.add_argument(
+                "--loss", type=float, default=0.1, help="the loss in percent that a trial may have"
+            )
+            p.add_argument("--repeats", type=int, default=3)
+            p.add_argument("--seed", type=int, default=1)
+        if name == "run":
+            p.add_argument("--tests", nargs="+", default=ALL_TESTS, choices=ALL_TESTS)
+            p.add_argument(
+                "--states",
+                nargs="+",
+                default=ALL_STATES,
+                choices=ALL_STATES,
+                help="the states of idle and forwarding",
+            )
+            p.add_argument(
+                "--quick",
+                action="store_true",
+                help="a short run, the mix profile, S0 and S2, one trial per level",
+            )
+            p.add_argument(
+                "--no-reset",
+                action="store_true",
+                help="leave the router configured, for development",
+            )
+    p = sub.add_parser("report")
+    p.add_argument("runs", nargs="+")
+    args = parser.parse_args()
+    if args.command == "report":
+        cmd_report(args)
+        return
+    if os.geteuid():
+        raise SystemExit("run it as root")
+    signal.signal(signal.SIGTERM, terminate)
+    if args.command == "reset":
+        reset(Generator(args.lan, args.wan))
+    elif args.command == "run":
+        cmd_run(args)
+    else:
+        cmd_calibrate(args)
+
+
+if __name__ == "__main__":
+    main()

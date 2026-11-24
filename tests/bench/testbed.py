@@ -1,0 +1,445 @@
+"""The testbed of marmot-bench: the generator side (addresses, emulated hosts, NTP, the webhook
+receiver, replay and counters) and the router under test (over SSH).
+
+Everything runs on the generator as root. The standard library only.
+"""
+
+import contextlib
+import http.server
+import json
+import os
+import re
+import signal
+import subprocess
+import threading
+import time
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Any
+
+import traffic
+
+SSH = [
+    "ssh",
+    "-o",
+    "StrictHostKeyChecking=no",
+    "-o",
+    "UserKnownHostsFile=/dev/null",
+    "-o",
+    "LogLevel=ERROR",
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "ConnectTimeout=5",
+]
+DEFAULT_IP, BENCH_IP = "192.168.1.1", "10.0.0.1"
+GEN_LAN_IP, GEN_WAN_IP, DUT_WAN_IP = "10.0.0.2", "198.18.0.1", "198.18.0.2"
+HERE = os.path.dirname(os.path.abspath(__file__))
+HOSTS_NS, PING_NS = "bench-hosts", "bench-ping"
+MARMOT_PACKAGES = [
+    "marmotd",
+    "marmot-mod-flows",
+    "marmot-mod-snmp",
+    "marmot-mod-email",
+    "luci-app-marmot",
+    "ipfixprobe",
+    "libtrap",
+    "libunirec",
+]
+
+
+def run(
+    *cmd: str, check: bool = True, stdin: str | None = None, timeout: float | None = None
+) -> str:
+    """Runs a command and returns its output, which is empty when it failed and `check` is off."""
+    done = subprocess.run(
+        cmd, input=stdin, capture_output=True, text=True, timeout=timeout, check=False
+    )
+    if check and done.returncode:
+        raise RuntimeError("{} failed: {}".format(" ".join(cmd[:4]), done.stderr.strip()))
+    return done.stdout
+
+
+def shell(script: str, check: bool = True) -> str:
+    return run("sh", "-c", script, check=check)
+
+
+class Receiver:
+    """The webhook receiver, it records the time and the JSON of every POST and answers 204."""
+
+    def __init__(self) -> None:
+        self.messages: list[tuple[float, Any]] = []
+        messages = self.messages
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                body = b""
+                if self.headers.get("Transfer-Encoding") == "chunked":
+                    size = int(self.rfile.readline().split(b";")[0], 16)
+                    while size:
+                        body += self.rfile.read(size)
+                        self.rfile.readline()
+                        size = int(self.rfile.readline().split(b";")[0], 16)
+                    self.rfile.readline()
+                else:
+                    body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                try:
+                    messages.append((time.time(), json.loads(body)))
+                except ValueError:
+                    messages.append((time.time(), None))
+                self.send_response(204)
+                self.end_headers()
+
+            def log_message(self, *args: object) -> None:
+                pass
+
+        self.server = http.server.ThreadingHTTPServer((GEN_LAN_IP, 8080), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class Dut:
+    """The router under test, reached over SSH."""
+
+    def __init__(self, host: str = DEFAULT_IP) -> None:
+        self.host = host
+
+    def run(self, script: str, check: bool = True, timeout: float = 60) -> str:
+        return run(*SSH, "root@" + self.host, script, check=check, timeout=timeout)
+
+    def json(self, script: str) -> dict[str, Any] | None:
+        try:
+            return json.loads(self.run(script, timeout=30))
+        except (RuntimeError, ValueError, subprocess.TimeoutExpired):
+            return None
+
+    def status(self, tries: int = 3) -> dict[str, Any] | None:
+        """Returns the status of marmotd, None when it does not answer."""
+        for _ in range(tries):
+            status = self.json("ubus call marmot status")
+            if status:
+                return status
+            time.sleep(1)
+        return None
+
+    def put(self, path: str, text: str, mode: str = "0644") -> None:
+        run(*SSH, "root@" + self.host, f"cat > {path} && chmod {mode} {path}", stdin=text)
+
+    def alive(self, host: str | None = None, script: str = "true") -> bool:
+        done = subprocess.run(
+            [*SSH, "root@" + (host or self.host), script], capture_output=True, check=False
+        )
+        return done.returncode == 0
+
+    def wait(self, host: str, seconds: float = 180) -> None:
+        end = time.time() + seconds
+        while time.time() < end:
+            if self.alive(host):
+                self.host = host
+                return
+            time.sleep(2)
+        raise RuntimeError("the router does not answer at " + host)
+
+    def has(self, package: str) -> bool:
+        return self.run("apk info -e " + package + " 2>/dev/null", check=False).strip() != ""
+
+    def meta(self) -> dict[str, Any]:
+        """Returns the facts of the router that the results are read with."""
+        packages = {p: self.has(p) for p in MARMOT_PACKAGES}
+        wan = self.run("uci -q get network.wan.device || echo wan").strip()
+        return {
+            "board": self.run("cat /tmp/sysinfo/board_name").strip(),
+            "release": self.run("cat /etc/openwrt_release").strip(),
+            "packages": self.run(
+                "apk list -I 2>/dev/null | grep -E '^(marmot|luci-app-marmot|ipfixprobe|libtrap|libunirec)'"
+            )
+            .strip()
+            .splitlines(),
+            "installed_size": {
+                p: self.run(f"apk info -s {p} 2>/dev/null | sed -n 2p").strip()
+                for p, yes in packages.items()
+                if yes
+            },
+            "df": self.run("df /overlay /rom").strip().splitlines(),
+            "mem_total_kb": int(
+                self.run("sed -n 's/^MemTotal: *\\([0-9]*\\).*/\\1/p' /proc/meminfo")
+            ),
+            "nf_conntrack_max": int(self.run("cat /proc/sys/net/netfilter/nf_conntrack_max")),
+            "neigh_gc_thresh3": int(self.run("cat /proc/sys/net/ipv4/neigh/default/gc_thresh3")),
+            "cpus": int(self.run("grep -c ^processor /proc/cpuinfo")),
+            "present": packages,
+            "lan_mac": self.run("cat /sys/class/net/br-lan/address").strip(),
+            "wan_mac": self.run(f"cat /sys/class/net/{wan}/address").strip(),
+        }
+
+    def configure_network(self) -> None:
+        """Gives the router the benchmark addressing, from the default configuration."""
+        self.run("""
+uci -q delete network.lan.ipaddr
+uci add_list network.lan.ipaddr='10.0.0.1/16'
+uci set network.wan.proto='static'
+uci -q delete network.wan.ipaddr
+uci add_list network.wan.ipaddr='198.18.0.2/30'
+uci set network.wan.gateway='198.18.0.1'
+uci -q delete network.wan6
+for z in $(uci show firewall | sed -n "s/^\\(firewall\\.[^.=]*\\)\\.name='wan'$/\\1/p"); do
+	[ "$(uci -q get "$z")" = zone ] && uci set "$z.masq=0"
+done
+uci add firewall forwarding >/dev/null
+uci set firewall.@forwarding[-1].src='wan'
+uci set firewall.@forwarding[-1].dest='lan'
+uci -q delete system.ntp.server
+uci add_list system.ntp.server='10.0.0.2'
+uci commit
+cat > /tmp/bench-apply.sh <<'EOF'
+#!/bin/sh
+sleep 1
+/etc/init.d/network reload
+/etc/init.d/firewall reload
+/etc/init.d/sysntpd restart
+EOF
+chmod +x /tmp/bench-apply.sh
+start-stop-daemon -S -b -x /tmp/bench-apply.sh
+""")
+
+    def start_sampler(self) -> None:
+        sampler = Path(HERE, "dut-sampler.sh").read_text()
+        self.put("/tmp/dut-sampler.sh", sampler, "0755")
+        self.run(
+            "killall dut-sampler.sh 2>/dev/null; rm -f /tmp/bench-samples.txt; start-stop-daemon -S -b -x /tmp/dut-sampler.sh"
+        )
+
+    def stop_sampler(self) -> str:
+        return self.run(
+            "killall dut-sampler.sh 2>/dev/null; cat /tmp/bench-samples.txt; rm -f /tmp/bench-samples.txt",
+            check=False,
+            timeout=120,
+        )
+
+    def set_flow_offloading(self, on: bool) -> None:
+        if self.run("uci -q get firewall.@defaults[0].flow_offloading || echo 0").strip() != str(
+            int(on)
+        ):
+            self.run(
+                f"uci set firewall.@defaults[0].flow_offloading={int(on)}; "
+                "uci commit firewall; /etc/init.d/firewall reload"
+            )
+            time.sleep(5)
+
+    def marmot_reset(self, config: str) -> None:
+        """Stops marmotd, forgets its state, writes the config and starts it again."""
+        self.stop_marmot()
+        self.run("rm -rf /etc/marmot")
+        self.put("/etc/config/marmot", config, "0600")
+        self.run("/etc/init.d/marmot enable; /etc/init.d/marmot start")
+        self.wait_status()
+
+    def stop_marmot(self) -> None:
+        """Stops marmotd and waits until it has saved its state and exited."""
+        self.run("/etc/init.d/marmot stop; while pidof marmotd >/dev/null; do sleep 1; done")
+
+    def wait_status(self, seconds: float = 60) -> dict[str, Any]:
+        end = time.time() + seconds
+        while time.time() < end:
+            status = self.status(1)
+            if status:
+                return status
+        raise RuntimeError("marmotd does not answer")
+
+    def wait_synced(self, seconds: float = 240) -> None:
+        """Waits for the marker that the NTP hotplug script makes, which marmotd reads as `synced`."""
+        end = time.time() + seconds
+        while time.time() < end:
+            if self.alive(script="test -e /var/run/marmot/time-synced"):
+                return
+            time.sleep(3)
+        raise RuntimeError("the clock of the router is not synced")
+
+    def flush_conntrack(self) -> None:
+        self.run("echo f > /proc/net/nf_conntrack", check=False)
+
+
+class Generator:
+    """The two ports of the generator, its addresses and the emulated hosts."""
+
+    def __init__(self, lan: str, wan: str) -> None:
+        self.lan, self.wan = lan, wan
+        self.nhosts = 0
+
+    def mac(self, ifname: str) -> str:
+        return Path(f"/sys/class/net/{ifname}/address").read_text().strip()
+
+    def speed(self) -> int:
+        return min(int(Path(f"/sys/class/net/{i}/speed").read_text()) for i in (self.lan, self.wan))
+
+    def nic(self) -> dict[str, dict[str, int]]:
+        """Returns the counters of both ports, with the drop counters of the driver."""
+        out: dict[str, dict[str, int]] = {}
+        for port, ifname in (("lan", self.lan), ("wan", self.wan)):
+            base = f"/sys/class/net/{ifname}/statistics/"
+            out[port] = {
+                n: int(Path(base + n).read_text())
+                for n in os.listdir(base)
+                if n
+                in (
+                    "rx_packets",
+                    "tx_packets",
+                    "rx_bytes",
+                    "tx_bytes",
+                    "rx_dropped",
+                    "rx_missed_errors",
+                    "rx_errors",
+                )
+            }
+            for line in run("ethtool", "-S", ifname, check=False).splitlines():
+                name, _, value = line.strip().partition(": ")
+                if re.search("miss|drop", name) and value.isdigit():
+                    out[port][name] = int(value)
+        return out
+
+    def teardown(self) -> None:
+        shell(
+            "[ -f /run/chrony/marmot-bench.pid ] && kill $(cat /run/chrony/marmot-bench.pid); rm -f /run/chrony/marmot-bench.pid",
+            check=False,
+        )
+        for ns in (HOSTS_NS, PING_NS):
+            run("ip", "netns", "del", ns, check=False)
+        Path("/etc/chrony/marmot-bench.conf").unlink(missing_ok=True)
+        self.nhosts = 0
+
+    def plumb(self, mode: str) -> None:
+        """Sets the addresses of the ports for `default` (192.168.1.2/24 for the first contact), `bench`
+        (the benchmark addressing) or `bare` (no addresses, for the calibration)."""
+        self.teardown()
+        shell("sysctl -qw net.ipv4.ip_forward=0")
+        for ifname in (self.lan, self.wan):
+            promisc = "off" if mode == "default" else "on"
+            shell(
+                f"ip addr flush dev {ifname}; ip link set {ifname} up promisc {promisc}; "
+                f"sysctl -qw net.ipv4.conf.{ifname}.arp_ignore={int(mode != 'default')}"
+            )
+        if mode == "default":
+            shell("ip addr add 192.168.1.2/24 dev " + self.lan)
+        elif mode == "bench":
+            shell(
+                f"ip addr add {GEN_LAN_IP}/32 dev {self.lan}; ip route add {BENCH_IP}/32 dev {self.lan}; ip addr add {GEN_WAN_IP}/30 dev {self.wan}; ip route add 10.0.0.0/16 via {DUT_WAN_IP}"
+            )
+
+    def start_ntp(self) -> None:
+        os.makedirs("/run/chrony", exist_ok=True)
+        Path("/etc/chrony/marmot-bench.conf").write_text(
+            f"cmdport 0\npidfile /run/chrony/marmot-bench.pid\nbindaddress {GEN_LAN_IP}\n"
+            "allow 10.0.0.0/16\nlocal stratum 8\n"
+        )
+        run("chronyd", "-u", "root", "-f", "/etc/chrony/marmot-bench.conf")
+
+    def namespace(self, name: str) -> None:
+        run("ip", "netns", "add", name)
+        run(
+            "ip",
+            "netns",
+            "exec",
+            name,
+            "sysctl",
+            "-qw",
+            "net.ipv6.conf.all.disable_ipv6=1",
+            "net.ipv6.conf.default.disable_ipv6=1",
+            "net.ipv4.conf.all.arp_ignore=1",
+            "net.ipv4.conf.default.arp_ignore=1",
+        )
+
+    def start_hosts(self) -> None:
+        """Makes the namespaces: the emulated hosts (which drop what they receive) and the one of the ping."""
+        self.namespace(HOSTS_NS)
+        run(
+            "ip",
+            "netns",
+            "exec",
+            HOSTS_NS,
+            "nft",
+            "-f",
+            "-",
+            stdin=(
+                "table inet bench { chain input { type filter hook input priority 0; policy drop; icmp type echo-reply accept; }; }\n"
+            ),
+        )
+        self.namespace(PING_NS)
+        batch = f"link add link {self.lan} name p0 address 02:00:0a:00:00:0a netns {PING_NS} type macvlan mode private\n"
+        run("ip", "-batch", "-", stdin=batch)
+        run(
+            "ip",
+            "-n",
+            PING_NS,
+            "-batch",
+            "-",
+            stdin="addr add 10.0.0.10/16 dev p0\nlink set p0 up\nroute add default via 10.0.0.1\n",
+        )
+
+    def ensure_hosts(self, count: int) -> None:
+        """Makes the emulated hosts up to `count` (macvlans on the LAN port, h0, h1, ...)."""
+        outer, inner = [], []
+        for i in range(self.nhosts, count):
+            outer.append(
+                f"link add link {self.lan} name h{i} address {traffic.host_mac(i)} "
+                f"netns {HOSTS_NS} type macvlan mode private"
+            )
+            inner.append(f"addr add {traffic.host_ip(i)}/16 dev h{i}\nlink set h{i} up")
+        if outer:
+            run("ip", "-batch", "-", stdin="\n".join(outer) + "\n")
+            run("ip", "-n", HOSTS_NS, "-batch", "-", stdin="\n".join(inner) + "\n")
+            self.nhosts = count
+
+    def speak(self, hosts: Iterable[int], batch: int = 100) -> None:
+        """Makes the hosts send a ping to the router, so that it learns them (in parallel batches)."""
+        hosts = list(hosts)
+        lines = [
+            " ".join(
+                f"ping -c1 -W1 -I h{h} {BENCH_IP} >/dev/null 2>&1 &" for h in hosts[i : i + batch]
+            )
+            + " wait"
+            for i in range(0, len(hosts), batch)
+        ]
+        run("ip", "netns", "exec", HOSTS_NS, "sh", "-c", "\n".join(lines))
+
+    def speak_ping(self) -> None:
+        """Makes the host of the ping known to the router, so that it is no new device during a trial."""
+        run("ip", "netns", "exec", PING_NS, "ping", "-c1", "-W1", BENCH_IP, check=False)
+
+    def start_ping(self, path: str) -> subprocess.Popen:
+        with Path(path).open("w") as out:
+            return subprocess.Popen(
+                ["ip", "netns", "exec", PING_NS, "ping", "-i", "0.1", GEN_WAN_IP],
+                stdout=out,
+                stderr=out,
+            )
+
+    def replay(self, pcap: str, rate: list[str], loops: int) -> subprocess.Popen:
+        """Starts ft-replay, `rate` is ["-M", "<mbps>"] or ["-p", "<pps>"], `loops` 0 means forever."""
+        return subprocess.Popen(
+            [
+                "ft-replay",
+                "-i",
+                pcap,
+                "-o",
+                f"raw:ifc={self.lan}#{self.wan}",
+                "-l",
+                str(loops),
+                "-n",
+                *rate,
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+
+
+def stop(proc: subprocess.Popen) -> None:
+    """Stops a process with SIGINT, then SIGTERM, then SIGKILL, until it exits."""
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGKILL):
+        if proc.poll() is not None:
+            return
+        proc.send_signal(sig)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=5)

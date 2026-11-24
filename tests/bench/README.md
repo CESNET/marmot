@@ -1,0 +1,155 @@
+# marmot-bench
+
+A benchmark of Marmot on a real router. A generator (FlowTest) is cabled to the LAN port and the WAN
+port of the router, replays traffic through it and measures what comes out. It answers how much
+traffic the router forwards with and without Marmot, how many flows per second the flows module
+keeps up with, how many devices and alerts Marmot handles, and what it costs in CPU and memory.
+
+```
+              generator (FlowTest)
+          LAN port          WAN port
+             | 10.0.0.0/16     | 198.18.0.0/30
+         LAN port          WAN port .2
+              DUT (OpenWrt)
+```
+
+## What it measures
+
+The router is put in one of these states (the Marmot configuration and data are reset every time):
+
+- `S0`: marmotd and ipfixprobe stopped, the router alone.
+- `S1`: marmotd with its defaults and a webhook channel, the flows module off.
+- `S2`: `S1` with the flows module on and ipfixprobe capturing on `br-lan`.
+- `S3`: `S2` with software flow offloading.
+
+Every trial runs a ping from an emulated host to the generator (RTT p50, p95, p99), and a sampler
+on the router that records once a second the CPU (total, softirq, marmotd, ipfixprobe, in percent of
+all CPUs), the memory, the conntrack table and the status of marmotd, including how long the status
+call took. The `forwarding` and `flows` tests fail a trial when it loses more than 0.1 % of the packets
+(`--loss`), the other tests have their own criteria.
+
+| test | what it does |
+| --- | --- |
+| `footprint` | the installed size of the Marmot packages and the free flash, once |
+| `idle` | 60 s without traffic in each state |
+| `forwarding` | in each state, for the profiles `small` (64 byte frames) and `mix` (a 1 Gbit/s traffic profile of FlowTest), the highest Mbit/s with a loss of at most 0.1 % |
+| `flows` | `S2`, the highest number of new flows per second (one UDP datagram each) that the flows module counts: a loss within `--loss`, `records` of the module at least as many as the datagrams delivered, `dropped` 0 |
+| `accuracy` | `S2`, the `mix` profile played once at 10 Mbit/s (about 7 minutes, 509 MB of frames at 10 Mbit/s, plus 90 s for the export), the bytes per host and the top 10 peers of the flows module against the ground truth of the profile |
+| `inventory` | `S1` and `S2`, hosts up to 10 % more than `max_devices` appear: devices, dropped, evicted, memory, the size of the saved inventory and the time to load it again after a restart |
+| `alerts` | `S1` with new device alerts only, bursts of 16, 32, 64, ... new devices: the highest burst for which Marmot opens one alert per device, and the highest burst for which the webhook receiver gets one message per device |
+
+The capacity tests double the level until a trial fails, then bisect until the bracket is within
+10 %, then repeat the trials at both ends of the bracket (`--repeats`, 3 by default). The result is
+the highest level that passed in all trials and the lowest that failed. When the ceiling passes
+(twice the speed of the ports, 20000 flows per second, 90 % of `max_devices`), or when the generator
+could not send the level that failed (less than 95 % of it), it is a lower bound.
+
+The traffic is made once and kept in `/var/cache/marmot-bench`: the profile is generated, then
+rewritten for the testbed, so that the clients are 60 emulated hosts (10.0.0.0/16, a macvlan each),
+the servers are in 198.18.0.0/15, the frames go through the router, and the checksums are right.
+`accuracy` compares IP bytes, the length of the IP packets, which is what the flows module counts
+and what the profile reports. `missing_pct` is the share of these bytes that the flows module did not
+count, so it is negative when it counted too much. `host_error_*` are absolute deviations of a host.
+
+## Setting up the generator
+
+Debian 13 on x86-64 with two spare ports (and a management port that is never touched), as root.
+
+```
+apt install git cmake g++ make pkg-config ca-certificates libpcap-dev libxxhash-dev libglpk-dev \
+  libssl-dev libnuma-dev libbpf-dev libxdp-dev libyaml-cpp-dev python3-dev \
+  curl chrony nftables iproute2 tcpdump ethtool
+systemctl disable --now chrony
+```
+
+Build FlowTest at the commit that the results are made with. Its `cmake/installation.cmake` asks for
+exactly the Python of its development, so remove the `EXACT` of `find_package(Python 3.9 EXACT ...)`
+first.
+
+```
+git clone https://github.com/CESNET/FlowTest && cd FlowTest
+git checkout 59d4069d85ba94891f1122a4b6b1154f2c00dae4
+sed -i 's/find_package(Python 3.9 EXACT/find_package(Python 3.9/' cmake/installation.cmake
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DENABLE_DPDK=OFF -DENABLE_NFB=OFF -DENABLE_RPMBUILD=OFF
+make -C build -j2 ft-generator ft-replay
+cmake -P build/tools/ft-generator/src/cmake_install.cmake
+cmake -P build/tools/ft-replay/src/cmake_install.cmake
+```
+
+Download the profile of 1 Gbit/s of traffic of a company and check it:
+
+```
+mkdir -p /opt/bench-data && cd /opt/bench-data
+curl -O https://www.liberouter.org/repo/flowtest/profiles/1G_Company_MorningTraffic/profile_trimmed_360s_10s.csv
+echo "7db5180bf1f0cc99d60da222d3343b404231c0201fe8762886d32b7ee00cb538  profile_trimmed_360s_10s.csv" | sha256sum -c
+```
+
+The harness needs about 4 GB of RAM (ft-replay loads the whole pcap) and 2 GB of disk for the cache.
+chronyd is confined by AppArmor on Debian, so the harness writes its configuration into
+`/etc/chrony/marmot-bench.conf`.
+
+## The router
+
+A router with OpenWrt 25.12, the packages of Marmot (`marmotd`, `marmot-mod-flows` with `ipfixprobe`,
+and the others for the footprint) and its default configuration (LAN 192.168.1.1/24, root without a
+password, SSH). Wi-Fi is never touched. The harness gives the generator 192.168.1.2/24 on the LAN
+port, reads the router (board, packages, MAC addresses), sets the addressing of the benchmark
+(LAN 10.0.0.1/16, WAN 198.18.0.2/30 with the generator as gateway, no masquerading, forwarding
+from the WAN to the LAN, NTP from the generator) and moves the generator to the benchmark
+addressing. Packages that are missing skip their tests and states ("skipped: package missing").
+
+## Running it
+
+```
+./marmot-bench run --lan eth1 --wan eth2             # everything, hours
+./marmot-bench run --lan eth1 --wan eth2 --quick     # a dry run
+./marmot-bench run --lan eth1 --wan eth2 --tests idle forwarding --states S0 S2 --profiles mix
+./marmot-bench calibrate --lan eth1 --wan eth2       # the ports cabled to each other, no router
+./marmot-bench reset --lan eth1 --wan eth2
+./marmot-bench report results/<run>...
+```
+
+`--lan` is the port of the generator that is cabled to the LAN port of the router, `--wan` the other
+one. `--quick` runs the `mix` profile in `S0` and `S2`, one trial per level and a coarse search, for
+`idle`, `forwarding`, `flows` and `alerts`. `--states` is for `idle` and `forwarding`, the other tests
+use their own state. `calibrate` finds what the generator itself can send and receive, so that a
+result at that level is known to be a limit of the generator.
+
+At the end, or after a failure or Ctrl-C, the run resets the router with `firstboot -y && reboot`,
+removes what it made on the generator (namespaces, addresses, chronyd), gives the LAN port
+192.168.1.2/24 and waits until the router answers at 192.168.1.1 again. `--no-reset` skips that.
+
+## The results
+
+`results/<UTC time>-<board>/` holds:
+
+- `meta.json`: the board, OpenWrt release, packages (the Marmot commit is in their version), disk and
+  memory, the Marmot configuration of every state, the parameters, the profiles with seed and the
+  sha256 of the source, and the facts of the generator.
+- `summary.json`: every trial and the search results (`passed`, `failed`, the levels with their
+  repeats) per test, state and profile. A value that was measured as zero is 0, one that could not
+  be measured is `null`.
+- one directory per trial with `samples.txt` (what the router sampled, raw), `ping.txt` and its
+  `summary.json`: offered and forwarded Mbit/s and kpps, the loss and the counters of the ports, the
+  ping, the CPU, memory and conntrack, the time of the status call, and the change of the counters of
+  Marmot (flows records, dropped, alerts opened, devices, channels). The change of the counters is
+  `null` when marmotd restarted during the trial.
+
+`report` prints one Markdown table per test (the bracket and the key metrics at the highest level
+that passed) and writes a CSV file of each next to the results.
+
+## Limits
+
+- There is no NAT. A replayed reply cannot be translated back, so the masquerading of the WAN zone is
+  off, and the numbers are those of routing and firewalling.
+- The firewall forwards from the WAN to the LAN. A replay at a fixed rate does not keep the gaps of
+  the profile, so a reply can reach the WAN port before its request has passed the LAN port, and
+  some flows of the profile start with a packet of the server. The default firewall rejects such
+  replies, which would count as loss. Conntrack and the rules of fw4 still see every packet.
+- The flow statistics keep 64 devices, so there are 60 emulated hosts. With more of them than places,
+  `accuracy` would measure that limit.
+- The raw input of ipfixprobe has no counter of the packets that it missed. A shortfall of the capture
+  shows only as fewer flow records than datagrams (the `flows` test).
+- The router is reset with `firstboot` after a run, so use one that may be reset.
+- The generator has its own limits (CPU, network cards), `calibrate` tells what it manages. Use the
+  same generator and cables every time to compare results.

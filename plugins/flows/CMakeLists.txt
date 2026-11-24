@@ -9,6 +9,7 @@ find_path(UNIREC_INCLUDE_DIR unirec/unirec.h REQUIRED)
 add_library(marmot_flows STATIC
     blocklist.cc
     blocklist_config.cc
+    blocklists.cc
     enrichment.cc
     flow_pump.cc
     flow_reader.cc
@@ -77,6 +78,7 @@ marmot_add_unit_tests(marmot_flows_host_test
     TIMEOUT 60
     SOURCES
         blocklist_file_test.cc
+        blocklists_test.cc
         enrichment_test.cc
         flow_pump_test.cc
         memory_test.cc

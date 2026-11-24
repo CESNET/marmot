@@ -3,8 +3,10 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_message.hpp>
@@ -12,6 +14,7 @@
 
 #include "core/address.h"
 #include "core/clock.h"
+#include "flows/blocklist.h"
 #include "flows/flow_record.h"
 #include "flows/flow_stats.h"
 #include "flows/scan_detector.h"
@@ -35,6 +38,43 @@ constexpr size_t kScanBound = size_t{1536} * 1024;
 /// How many devices sweep the network in the test of the scan detector, more than the budget
 /// has shares of kMaxEntriesPerSource.
 constexpr size_t kSweepers = 8;
+
+/// The most entries that a list may hold, which the longest addresses fill.
+constexpr size_t kBlocklistEntries = 131072;
+
+/// The room that the heap needs beyond the entries, for the allocator.
+constexpr size_t kBlocklistSlack = size_t{64} * 1024;
+
+/// Returns @p count different IPv6 prefixes, one on each line.
+std::string ipv6Lines(size_t count) {
+    std::string text;
+    for (size_t i = 0; i < count; ++i) {
+        text += std::format("2001:db8:{:x}:{:x}::/64\n", i >> 16U, i & 0xFFFFU);
+    }
+    return text;
+}
+
+TEST_CASE("the most entries of IPv6 prefixes stay under their bound, also while replaced",
+          "[blocklist]") {
+    const std::string text = ipv6Lines(kBlocklistEntries);
+    const size_t before = mallinfo2().uordblks;
+    auto list = Blocklist::parse(text, kBlocklistEntries);
+    REQUIRE(list.has_value());
+    CHECK(list->size() == kBlocklistEntries);
+    const size_t vector_bytes = list->capacity() * sizeof(IpPrefix);
+    const size_t loaded = mallinfo2().uordblks - before;
+    WARN("heap growth of the loaded list: " << loaded << " bytes");
+    CHECK(loaded < vector_bytes + kBlocklistSlack);
+
+    // The new list is read while the old one is still there.
+    auto replacement = Blocklist::parse(text, kBlocklistEntries);
+    REQUIRE(replacement.has_value());
+    const size_t replaced = mallinfo2().uordblks - before;
+    WARN("heap growth while the list is replaced: " << replaced << " bytes");
+    CHECK(replaced < (2 * vector_bytes) + kBlocklistSlack);
+    list = std::move(replacement);
+    CHECK(mallinfo2().uordblks - before < vector_bytes + kBlocklistSlack);
+}
 
 TEST_CASE("the full state stays under its bound", "[flow_stats]") {
     Scenario scenario;

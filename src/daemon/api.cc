@@ -675,10 +675,12 @@ UbusStatus MarmotApi::testNotification(const BlobView& request, BlobBuilder& rep
 
 UbusStatus MarmotApi::notificationsMute(const BlobView& request, BlobBuilder& reply) const {
     const auto member = request.find("mute");
-    const auto mute = member ? member->asBool() : std::nullopt;
+    const std::optional<bool> requested = member ? member->asBool() : std::nullopt;
+    // Used only once the request is known to have it.
+    const bool mute = requested.value_or(false);
     std::optional<uint64_t> minutes;
-    if (!mute || !readCount(request, "minutes", minutes) ||
-        (minutes && (!*mute || *minutes < 1 || *minutes > kMaxMuteMinutes))) {
+    if (!requested || !readCount(request, "minutes", minutes) ||
+        (minutes && (!mute || *minutes < 1 || *minutes > kMaxMuteMinutes))) {
         return fail(reply, UbusStatus::kInvalidArgument,
                     "mute must be a boolean, minutes a count from 1 to 1440 with mute true");
     }
@@ -688,7 +690,7 @@ UbusStatus MarmotApi::notificationsMute(const BlobView& request, BlobBuilder& re
     if (!services_.persistence.userWritable()) {
         return userFileDamaged(reply);
     }
-    if (*mute) {
+    if (mute) {
         services_.core.mute = Mute{.until = minutes.transform([&](uint64_t count) {
             return services_.clock.wallNow() + std::chrono::minutes{count};
         })};

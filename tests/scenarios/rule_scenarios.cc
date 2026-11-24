@@ -26,16 +26,27 @@ using std::chrono::hours;
 using std::chrono::minutes;
 using std::chrono::seconds;
 
-/// The `inventory_rules` analyzer running on the Core of a scenario.
+/// Returns @p config with the rule `new_device` on, unless it says otherwise. It is off by
+/// default, and most tests count on its alerts.
+ModuleConfig withNewDevice(ModuleConfig config) {
+    config.options.try_emplace("new_device_enabled", std::vector<std::string>{"1"});
+    return config;
+}
+
+/// The `inventory_rules` analyzer running on the Core of a scenario, with `new_device` on unless
+/// the options say otherwise.
 struct Rules {
     /// Starts the analyzer on the current Core of @p scenario, with the options @p options.
     explicit Rules(Scenario& scenario, ModuleConfig options = ModuleConfig{})
         : context{.core = *scenario.core,
                   .timers = scenario.timers,
                   .clock = scenario.clock,
-                  .config = std::move(options)} {
+                  .config = withNewDevice(std::move(options))} {
         REQUIRE(analyzer.start(context).has_value());
     }
+
+    /// Gives the options @p options to the analyzer.
+    void reload(ModuleConfig options) { analyzer.reload(withNewDevice(std::move(options))); }
 
     Context context;          ///< What the analyzer runs with.
     InventoryRules analyzer;  ///< Under test.
@@ -168,7 +179,7 @@ TEST_CASE("a stopped analyzer raises no alert", "[rules]") {
     CHECK(rules.analyzer.alertTypes() ==
           std::vector<AlertType>{AlertType::kNewDevice, AlertType::kDeviceGone,
                                  AlertType::kIpWithoutLease, AlertType::kNewOpenPort});
-    rules.analyzer.reload(ModuleConfig{});
+    rules.reload(ModuleConfig{});
 }
 
 TEST_CASE("the new device rule can be disabled and the bad option is reported", "[rules]") {
@@ -178,11 +189,33 @@ TEST_CASE("the new device rule can be disabled and the bad option is reported", 
     s.advance(minutes{2});
     CHECK(s.notified.empty());
 
-    rules.analyzer.reload(ModuleConfig{.options = {{"new_device_enabled", {"maybe"}}}});
+    // A value that is not a flag gives the default, which is off.
+    rules.reload(ModuleConfig{.options = {{"new_device_enabled", {"maybe"}}}});
     CHECK(rules.analyzer.status().message == "ignored options: new_device_enabled");
     s.core->inventory.neighborSeen(mac(3), ip("192.168.1.12"), "br-lan");
     s.advance(minutes{2});
-    CHECK(s.notified.size() == 1);
+    CHECK(s.notified.empty());
+}
+
+TEST_CASE("the new device rule is off by default and only later devices alert when it is turned on",
+          "[rules]") {
+    Scenario s;
+    Context context{
+        .core = *s.core, .timers = s.timers, .clock = s.clock, .config = ModuleConfig{}};
+    InventoryRules analyzer;
+    REQUIRE(analyzer.start(context).has_value());
+    s.core->inventory.neighborSeen(mac(2), ip("192.168.1.11"), "br-lan");
+    s.advance(minutes{2});
+    CHECK(s.notified.empty());
+    CHECK(s.core->inventory.device(mac(2)) != nullptr);
+
+    analyzer.reload(withNewDevice(ModuleConfig{}));
+    s.advance(minutes{2});
+    CHECK(s.notified.empty());
+    s.core->inventory.neighborSeen(mac(3), ip("192.168.1.12"), "br-lan");
+    s.advance(minutes{2});
+    REQUIRE(s.notified.size() == 1);
+    CHECK(s.notified[0].summary == "New device 192.168.1.12");
 }
 
 TEST_CASE("a new device waits for its lease before it alerts", "[rules]") {
@@ -319,7 +352,7 @@ TEST_CASE("the learning time and the rule are options", "[rules]") {
     s.core->inventory.serviceSeen(mac(2), ip("192.168.1.11"), 80, "");
     CHECK(openPortAlerts(s).size() == 1);
 
-    rules.analyzer.reload(ModuleConfig{.options = {{"new_open_port_enabled", {"0"}}}});
+    rules.reload(ModuleConfig{.options = {{"new_open_port_enabled", {"0"}}}});
     s.core->inventory.serviceSeen(mac(2), ip("192.168.1.11"), 81, "");
     CHECK(openPortAlerts(s).size() == 1);
 }
@@ -459,7 +492,7 @@ TEST_CASE("disabling the device_gone rule resolves what it reported", "[rules]")
     s.advance(minutes{12});
     REQUIRE(goneOpen(s, 2));
 
-    rules.analyzer.reload(ModuleConfig{.options = {{"device_gone_enabled", {"0"}}}});
+    rules.reload(ModuleConfig{.options = {{"device_gone_enabled", {"0"}}}});
     s.advance(minutes{6});
     CHECK_FALSE(goneOpen(s, 2));
 }
@@ -578,7 +611,7 @@ TEST_CASE("the lease rule can be disabled and its grace time set", "[rules]") {
     keepOnline(s, 2, 7);
     REQUIRE(unleasedOpen(s));
 
-    rules.analyzer.reload(ModuleConfig{.options = {{"ip_without_lease_enabled", {"0"}}}});
+    rules.reload(ModuleConfig{.options = {{"ip_without_lease_enabled", {"0"}}}});
     keepOnline(s, 2, 7);
     CHECK_FALSE(unleasedOpen(s));
 }
@@ -656,7 +689,7 @@ void expectCount(const Rules& rules, uint64_t count, TimePoint at) {
 /// Checks that the count stays after more time, a reload with the same options and more time.
 void holdsCount(Scenario& s, Rules& rules, uint64_t count, TimePoint at) {
     s.advance(minutes{3});
-    rules.analyzer.reload(ModuleConfig{});
+    rules.reload(ModuleConfig{});
     s.advance(minutes{1});
     expectCount(rules, count, at);
 }
@@ -666,7 +699,7 @@ TEST_CASE("a reload keeps a new device that waits for its lease", "[rules]") {
     Rules rules(s);
     s.core->inventory.neighborSeen(mac(2), ip("192.168.1.11"), "br-lan");
     s.advance(seconds{20});
-    rules.analyzer.reload(ModuleConfig{});
+    rules.reload(ModuleConfig{});
     CHECK(s.notified.empty());
 
     // The delay counts from the appearance, not from the reload.
@@ -683,7 +716,7 @@ TEST_CASE("a reload keeps the grace time of an address without a lease", "[rules
     s.core->onWallTimeUsable();
     s.core->inventory.neighborSeen(mac(2), ip("192.168.1.11"), "br-lan");
     keepOnline(s, 2, 15);
-    rules.analyzer.reload(ModuleConfig{});
+    rules.reload(ModuleConfig{});
     keepOnline(s, 2, 14);
     CHECK_FALSE(unleasedOpen(s));
     keepOnline(s, 2, 3);
@@ -699,7 +732,7 @@ TEST_CASE("a reload keeps a device_gone alert and counts it once", "[rules]") {
     REQUIRE(goneOpen(s, 2));
     REQUIRE(counted(rules) == 2);
 
-    rules.analyzer.reload(ModuleConfig{});
+    rules.reload(ModuleConfig{});
     s.advance(minutes{5});
     CHECK(goneOpen(s, 2));
     CHECK(counted(rules) == 2);
@@ -711,7 +744,7 @@ TEST_CASE("disabling new_device drops a device that waits for its lease", "[rule
     Rules rules(s);
     s.core->inventory.neighborSeen(mac(2), ip("192.168.1.11"), "br-lan");
     s.advance(seconds{20});
-    rules.analyzer.reload(ModuleConfig{.options = {{"new_device_enabled", {"0"}}}});
+    rules.reload(ModuleConfig{.options = {{"new_device_enabled", {"0"}}}});
     CHECK(s.notified.empty());
 
     s.advance(minutes{2});
@@ -763,7 +796,7 @@ TEST_CASE("ip_without_lease counts what it detected", "[rules]") {
     const TimePoint at = s.clock.monotonicNow();
     expectCount(rules, 2, at);
     keepOnline(s, 2, 3);
-    rules.analyzer.reload(ModuleConfig{});
+    rules.reload(ModuleConfig{});
     keepOnline(s, 2, 1);
     expectCount(rules, 2, at);
 }
@@ -795,7 +828,7 @@ TEST_CASE("a suppressed device is not an alert and not data", "[rules]") {
     CHECK(counted(rules) == 0);
     CHECK_FALSE(rules.analyzer.status().last_data.has_value());
     s.advance(minutes{3});
-    rules.analyzer.reload(ModuleConfig{});
+    rules.reload(ModuleConfig{});
     s.advance(minutes{1});
     CHECK(rules.analyzer.status().counters["suppressed"] == 1);
     CHECK(counted(rules) == 0);

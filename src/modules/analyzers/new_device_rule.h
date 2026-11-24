@@ -23,10 +23,12 @@ namespace marmot {
 /// saved and logged, but the external channels may not deliver it, because the process exits. A
 /// rule that is disabled drops the devices that wait.
 ///
-/// On a network without DHCP every device alerts, so the rule is meant to be disabled there.
+/// The rule is off by default, because an alert for every new device is more than most users need.
 class NewDeviceRule final : public Rule {
   public:
     static constexpr AlertType kType = AlertType::kNewDevice;  ///< The type the rule raises.
+    /// The rule is off by default.
+    static constexpr RuleFlag kFlag = RuleFlag::kOff;
 
     /// Subscribes to the events of the rule. @p context and @p status must outlive the rule,
     /// which counts in @p status.

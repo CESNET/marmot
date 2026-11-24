@@ -13,7 +13,8 @@ function addAnalyzers(s, holdMin) {
 
     options.addHeading(s, 'inventory_rules', _('Inventory rules'));
     options.addModuleFlag(s, 'inventory_rules', 'new_device_enabled', _('New device'),
-        _('Alert about a device that is seen for the first time.'));
+        _('Off by default. When on, alert about a device that is seen for the first time.'),
+        false);
     options.addModuleFlag(s, 'inventory_rules', 'device_gone_enabled', _('Watched device gone'),
         _('Alert when a watched device goes offline.'));
     options.addModuleFlag(s, 'inventory_rules', 'ip_without_lease_enabled',

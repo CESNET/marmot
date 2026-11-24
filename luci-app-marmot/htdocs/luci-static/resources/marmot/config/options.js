@@ -40,11 +40,11 @@ function addModuleNumber(section, module, name, title, text, min, max, fallback)
 }
 
 /* Adds the switch @p name of the module @p module to the Advanced tab of @p section, which is on
- * by default. */
-function addModuleFlag(section, module, name, title, text) {
+ * by default unless @p fallback is false. */
+function addModuleFlag(section, module, name, title, text, fallback = true) {
     const o = section.taboption('advanced', form.Flag, name, title, text);
 
-    o.default = o.enabled;
+    o.default = fallback ? o.enabled : o.disabled;
 
     return inModule(o, module);
 }

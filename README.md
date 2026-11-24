@@ -64,8 +64,9 @@ ignore rule hides a deviation during a restart, the current speed becomes the ex
 deleting the rule afterwards does not reopen the alert. A disregard while the link is down followed
 by a restart before the next valid report leaves the newest saved valid speed, the deviating one,
 as the expected speed, so a different speed alerts then.
-- `inventory_rules`: new device, watched device gone, IP address without a DHCP lease, new open
-  TCP port.
+- `inventory_rules`: new device (off by default, turn it on with `new_device_enabled` or in
+  Configuration → Advanced, "Inventory rules"), watched device gone, IP address without a DHCP
+  lease, new open TCP port.
 - `link_rules`: port down, link speed changed (a condition: the speed differs from the expected
   one of the port, which is its first valid speed, and the alert ends when the expected speed
   returns), error rate on a port, WAN down, device moved to another port.

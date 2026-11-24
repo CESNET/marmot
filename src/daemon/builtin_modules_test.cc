@@ -19,6 +19,7 @@
 #include "core/inventory.h"
 #include "core/module.h"
 #include "core/subject.h"
+#include "daemon/config.h"
 #include "daemon/module_manager.h"
 #include "openwrt/blob.h"
 #include "openwrt/ubus.h"
@@ -180,7 +181,11 @@ TEST_CASE("every device that the sources find during the start raises a new-devi
             manager.add(std::make_unique<LoopRunningModule>());
         }
     }
-    manager.apply({});
+    // The rule `new_device` is off by default.
+    Config config;
+    config.modules.push_back(ModuleSetting{
+        .name = "inventory_rules", .enabled = true, .options = {{"new_device_enabled", {"1"}}}});
+    manager.apply(config);
 
     REQUIRE(test::runUntil([&] { return statusOf(manager, "wifi").counters["stations"] == 3; }));
     // The alerts wait for the DHCP leases.

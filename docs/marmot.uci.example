@@ -165,17 +165,19 @@
 	# The default is /tmp/dhcp.leases.
 	#option lease_file '/tmp/dhcp.leases'
 
-# The built-in analyzers are modules too. Each rule has an enable flag (1, the default, runs it,
-# 0 stops it and closes what it reported as no longer monitored, on reload and at the start),
-# thresholds and, for the rules that wait for a condition to hold, a hold in minutes (from 1 to
-# 1440, default: hold_min of the main section). A value that is not a number or is out of bounds
-# is skipped and named in the status of the module, unless the rule is disabled.
+# The built-in analyzers are modules too. Each rule has an enable flag (1 runs it, 0 stops it and
+# closes what it reported as no longer monitored, on reload and at the start, the default is 1
+# except where noted), thresholds and, for the rules that wait for a condition to hold, a hold
+# in minutes (from 1 to 1440, default: hold_min of the main section). A value that is not a
+# number or is out of bounds is skipped and named in the status of the module, unless the rule
+# is disabled.
 
 # Alerts about devices and their services.
 #config module 'inventory_rules'
-	# A device that was seen for the first time. A device that only changed its MAC address (a
-	# randomized one with the same DHCP client ID or hostname as another device) is not alerted.
-	#option new_device_enabled '1'
+	# A device that was seen for the first time, off by default (0). A device that only changed
+	# its MAC address (a randomized one with the same DHCP client ID or hostname as another
+	# device) is not alerted.
+	#option new_device_enabled '0'
 	# A watched device went offline.
 	#option device_gone_enabled '1'
 	# A device is online with an IPv4 address that has no DHCP lease for `lease_grace_min`

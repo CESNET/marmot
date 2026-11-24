@@ -60,9 +60,9 @@ const MODULES = {
     },
     inventory_rules: {
         title: _('Device alerts (inventory_rules)'),
-        text: _('Raises the alerts "New device", "Device gone", "IP address without lease" and ' +
-            '"New open port". When it is off, none of them is raised and the open ones are ' +
-            'closed as no longer monitored.')
+        text: _('Raises the alerts "New device" (off by default), "Device gone", ' +
+            '"IP address without lease" and "New open port". When it is off, none of them is ' +
+            'raised and the open ones are closed as no longer monitored.')
     },
     load_rules: {
         title: _('Load alerts (load_rules)'),

@@ -18,8 +18,9 @@ namespace marmot {
 /// is decided then, with the name and address it has by then.
 ///
 /// Each rule has an enable flag in the module options (`new_device_enabled`,
-/// `device_gone_enabled`, `ip_without_lease_enabled`, `new_open_port_enabled`, default 1,
-/// see RuleModule). A reload gives the options to the running rules, which keep their state.
+/// `device_gone_enabled`, `ip_without_lease_enabled`, `new_open_port_enabled`, default 1 except
+/// for `new_device_enabled`, which is 0, see RuleModule). A reload gives the options to the running
+/// rules, which keep their state.
 class InventoryRules final : public RuleModule {
   public:
     /// Creates the module, which makes its rules when it starts.

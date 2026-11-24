@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "core/clock.h"
+#include "core/input.h"
 
 namespace marmot {
 namespace {
@@ -41,25 +42,43 @@ constexpr AlertTypeInfo oneOff(AlertType type, std::string_view name, std::strin
             .disregardable = false};
 }
 
+/// Returns @p info with the input that its alerts are reported from.
+constexpr AlertTypeInfo fromInput(AlertTypeInfo info, Input input) {
+    info.input = input;
+    return info;
+}
+
+/// Returns @p info with the input of the port of its alerts as their input.
+constexpr AlertTypeInfo fromPort(AlertTypeInfo info) {
+    info.input_of_port = true;
+    return info;
+}
+
 // LuCI repeats the titles in typeLabel() of marmot/alerts.js.
 constexpr std::array kTypes{
     oneOff(AlertType::kNewDevice, "new_device", "New device", Severity::kInfo),
     condition(AlertType::kDeviceGone, "device_gone", "Device gone", Severity::kWarning),
-    condition(AlertType::kIpWithoutLease, "ip_without_lease", "IP address without lease",
-              Severity::kWarning),
+    fromInput(condition(AlertType::kIpWithoutLease, "ip_without_lease", "IP address without lease",
+                        Severity::kWarning),
+              Input::kLeases),
     oneOff(AlertType::kNewOpenPort, "new_open_port", "New open port", Severity::kWarning),
-    condition(AlertType::kPortDown, "port_down", "Port down", Severity::kWarning, false, true),
-    condition(AlertType::kSpeedChanged, "speed_changed", "Speed changed", Severity::kWarning, false,
-              true),
-    condition(AlertType::kErrorRate, "error_rate", "High error rate", Severity::kWarning, true),
-    condition(AlertType::kWanDown, "wan_down", "WAN down", Severity::kCritical),
+    fromPort(
+        condition(AlertType::kPortDown, "port_down", "Port down", Severity::kWarning, false, true)),
+    fromPort(condition(AlertType::kSpeedChanged, "speed_changed", "Speed changed",
+                       Severity::kWarning, false, true)),
+    fromPort(condition(AlertType::kErrorRate, "error_rate", "High error rate", Severity::kWarning,
+                       true)),
+    fromInput(condition(AlertType::kWanDown, "wan_down", "WAN down", Severity::kCritical),
+              Input::kRouterLinks),
     oneOff(AlertType::kDeviceMoved, "device_moved", "Device moved", Severity::kInfo),
     condition(AlertType::kCpuHigh, "cpu_high", "High CPU load", Severity::kWarning, true),
     condition(AlertType::kRamHigh, "ram_high", "High memory use", Severity::kWarning, true),
     condition(AlertType::kTemperatureHigh, "temperature_high", "High temperature",
               Severity::kWarning, true),
     condition(AlertType::kStorageLow, "storage_low", "Low storage", Severity::kWarning, true),
-    condition(AlertType::kWanSaturated, "wan_saturated", "WAN saturated", Severity::kWarning, true),
+    fromInput(condition(AlertType::kWanSaturated, "wan_saturated", "WAN saturated",
+                        Severity::kWarning, true),
+              Input::kRouterLinks),
     condition(AlertType::kDeviceTraffic, "device_traffic", "Device traffic", Severity::kWarning,
               true),
     condition(AlertType::kWifiChannelOverloaded, "wifi_channel_overloaded",

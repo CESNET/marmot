@@ -5,6 +5,7 @@
 #include <string_view>
 
 #include "core/clock.h"
+#include "core/input.h"
 
 namespace marmot {
 
@@ -53,6 +54,12 @@ struct AlertTypeInfo {
     bool sustained;
     /// Tells whether the user can disregard an open alert of the type (AlertManager::disregard()).
     bool disregardable;
+    /// The input that an alert of the type is reported from, none if it is reported from no
+    /// input. Not used if @ref input_of_port is set.
+    std::optional<Input> input = std::nullopt;
+    /// Tells whether the input of an alert is the one of the port that is its subject, see
+    /// inputOf().
+    bool input_of_port = false;
 };
 
 /// Returns the name of @p severity: `info`, `warning` or `critical`.

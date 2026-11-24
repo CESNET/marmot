@@ -1,5 +1,6 @@
 #include "core/alert_type.h"
 
+#include <map>
 #include <optional>
 #include <set>
 #include <string_view>
@@ -7,6 +8,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "core/clock.h"
+#include "core/input.h"
 
 namespace marmot {
 namespace {
@@ -91,6 +93,21 @@ TEST_CASE("alert type properties follow the catalogue", "[alert_type]") {
     CHECK(alertTypeInfo(AlertType::kWanDown).severity == Severity::kCritical);
     CHECK(alertTypeInfo(AlertType::kSwitchUnreachable).name ==
           std::string_view{"switch_unreachable"});
+}
+
+TEST_CASE("every alert type is reported from the input of the catalogue", "[alert_type]") {
+    const std::map<AlertType, Input> fixed = {{AlertType::kWanDown, Input::kRouterLinks},
+                                              {AlertType::kWanSaturated, Input::kRouterLinks},
+                                              {AlertType::kIpWithoutLease, Input::kLeases}};
+    const std::set<AlertType> by_port = {AlertType::kPortDown, AlertType::kSpeedChanged,
+                                         AlertType::kErrorRate};
+    forEachType([&](AlertType type) {
+        const AlertTypeInfo& info = alertTypeInfo(type);
+        CHECK(info.input_of_port == by_port.contains(type));
+        const auto expected = fixed.find(type);
+        CHECK(info.input ==
+              (expected == fixed.end() ? std::nullopt : std::optional{expected->second}));
+    });
 }
 
 TEST_CASE("severities have names that read back", "[alert_type]") {

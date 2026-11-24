@@ -20,21 +20,12 @@ namespace {
 
 /// Tells whether the open alert @p alert was reported from @p input, by its type and subject.
 bool reportedFrom(Input input, const Alert& alert) {
-    const auto* port = std::get_if<PortRef>(&alert.subject);
-    switch (alert.type) {
-        case AlertType::kPortDown:
-        case AlertType::kSpeedChanged:
-        case AlertType::kErrorRate:
-            return port != nullptr && inputOf(*port) == input;
-        case AlertType::kWanDown:
-        case AlertType::kWanSaturated:
-            return input == Input::kRouterLinks &&
-                   std::holds_alternative<NetworkName>(alert.subject);
-        case AlertType::kIpWithoutLease:
-            return input == Input::kLeases;
-        default:
-            return false;
+    const AlertTypeInfo& info = alertTypeInfo(alert.type);
+    if (info.input_of_port) {
+        const auto* port = std::get_if<PortRef>(&alert.subject);
+        return port != nullptr && inputOf(*port) == input;
     }
+    return info.input == input;
 }
 
 }  // namespace

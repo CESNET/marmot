@@ -222,6 +222,9 @@ class AlertManager {
     TimePoint started() const { return start_; }
     /// Returns the ignore rules.
     const std::vector<IgnoreRule>& ignoreRules() const { return rules_; }
+    /// Returns how many new alerts were opened since the start, those that replaced an old entry
+    /// of the history included.
+    uint64_t alertsOpened() const { return alerts_opened_; }
     /// Returns how many new alerts were dropped because all history entries were open.
     uint64_t alertsDropped() const { return alerts_dropped_; }
 
@@ -230,7 +233,8 @@ class AlertManager {
     Alert* findOpen(AlertType type, const Subject& subject, std::string_view key);
     /// Tells whether an ignore rule matches.
     bool ignored(AlertType type, const Subject& subject) const;
-    /// Opens a new alert and notifies, or counts a drop if the history is full of open ones.
+    /// Opens a new alert, counts it and notifies, or counts a drop if the history is full of open
+    /// ones.
     void openAlert(AlertType type, const Subject& subject, std::string_view key,
                    std::string summary, Details details, std::optional<Severity> severity);
     /// Closes @p alert at @p when with @p closure and notifies the sinks. An alert whose
@@ -251,6 +255,7 @@ class AlertManager {
     std::vector<IgnoreRule> rules_;                  ///< Applied when an alert would open.
     IdSource ids_;                                   ///< Source of the alert ids.
     uint32_t next_rule_id_ = 1;                      ///< Next rule id.
+    uint64_t alerts_opened_ = 0;                     ///< For the health report.
     uint64_t alerts_dropped_ = 0;                    ///< For the health report.
 };
 

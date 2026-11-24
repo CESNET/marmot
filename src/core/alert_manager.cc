@@ -138,6 +138,7 @@ void AlertManager::openAlert(AlertType type, const Subject& subject, std::string
                                  .resolved = std::nullopt,
                                  .closure = Closure::kRecovered,
                                  .resolving_since = std::nullopt});
+    ++alerts_opened_;
     notify_(*alert, AlertEvent::kOpened);
 }
 

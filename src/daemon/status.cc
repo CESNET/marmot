@@ -166,6 +166,7 @@ void addCounters(BlobBuilder& out, const StatusInput& input) {
     out.addInt64("annotations", static_cast<int64_t>(core.inventory.annotations().size()));
     out.addInt64("alerts", static_cast<int64_t>(core.alerts.alerts().size()));
     out.addInt64("open_alerts", open_alerts);
+    out.addInt64("alerts_opened", static_cast<int64_t>(core.alerts.alertsOpened()));
     out.addInt64("alerts_dropped", static_cast<int64_t>(core.alerts.alertsDropped()));
     out.addInt64("ignore_rules", static_cast<int64_t>(core.alerts.ignoreRules().size()));
 }

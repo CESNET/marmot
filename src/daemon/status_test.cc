@@ -116,6 +116,8 @@ TEST_CASE("the status counts what the Core holds", "[status]") {
     CHECK(numberAt(status, {"counters", "annotation_limit"}) == 250);
     CHECK(numberAt(status, {"counters", "alerts"}) == 1);
     CHECK(numberAt(status, {"counters", "open_alerts"}) == 1);
+    CHECK(numberAt(status, {"counters", "alerts_opened"}) == 1);
+    CHECK(numberAt(status, {"counters", "alerts_dropped"}) == 0);
     CHECK(numberAt(status, {"counters", "ignore_rules"}) == 0);
 }
 

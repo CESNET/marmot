@@ -62,6 +62,7 @@ TEST_CASE("an active condition opens an alert and notifies", "[alerts]") {
     CHECK(alert.first == f.clock.monotonicNow());
     CHECK_FALSE(alert.resolved.has_value());
     CHECK(isOpen(alert));
+    CHECK(f.manager.alertsOpened() == 1);
 }
 
 TEST_CASE("an opening condition keeps its summary and details through folds", "[alerts]") {
@@ -131,6 +132,7 @@ TEST_CASE("a restored alert keeps its severity", "[alerts]") {
     const bool restored = g.manager.restore(std::move(saved));
     REQUIRE(restored);
     CHECK(g.only().severity == Severity::kCritical);
+    CHECK(g.manager.alertsOpened() == 0);
 }
 
 TEST_CASE("a repeated active condition folds into the open alert without a message", "[alerts]") {
@@ -143,6 +145,7 @@ TEST_CASE("a repeated active condition folds into the open alert without a messa
     const Alert& alert = f.only();
     CHECK(alert.count == 1);
     CHECK(alert.last == f.clock.monotonicNow());
+    CHECK(f.manager.alertsOpened() == 1);
 }
 
 TEST_CASE("conditions with another subject or key are separate alerts", "[alerts]") {
@@ -266,6 +269,7 @@ TEST_CASE("a one-off alert is counted, not repeated, inside its window", "[alert
 
     CHECK(f.notified.size() == 1);
     CHECK(f.only().count == 2);
+    CHECK(f.manager.alertsOpened() == 1);
     CHECK_FALSE(isOpen(f.only()));
     CHECK(f.only().severity == Severity::kInfo);
 }
@@ -353,6 +357,7 @@ TEST_CASE("an ignore rule stops matching alerts from opening", "[alerts]") {
     f.manager.set(AlertType::kDeviceGone, device(1), "", true);
     CHECK(f.manager.alerts().size() == 0);
     CHECK(f.notified.empty());
+    CHECK(f.manager.alertsOpened() == 0);
 }
 
 TEST_CASE("an ignore rule does not match other types or subjects", "[alerts]") {
@@ -567,6 +572,7 @@ TEST_CASE("the history evicts the oldest closed alert and never an open one", "[
     CHECK(f.manager.find(2) == nullptr);
     CHECK(f.manager.find(3) != nullptr);
     CHECK(f.manager.find(4) != nullptr);
+    CHECK(f.manager.alertsOpened() == 4);
     CHECK(f.manager.alertsDropped() == 0);
 }
 
@@ -580,6 +586,7 @@ TEST_CASE("a new alert is dropped and counted when the history is full of open o
     f.manager.fire(AlertType::kScan, device(3), "", "", {});
 
     CHECK(f.manager.alerts().size() == 2);
+    CHECK(f.manager.alertsOpened() == 2);
     CHECK(f.manager.alertsDropped() == 2);
     CHECK(f.notified.empty());
 }

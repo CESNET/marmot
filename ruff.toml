@@ -1,0 +1,44 @@
+# Ruff configuration file
+# https://docs.astral.sh/ruff/configuration/
+
+target-version = "py311"
+show-fixes = true
+line-length = 100
+
+[lint]
+select = [
+    "ANN",     # Flake8 Annotations
+    "BLE001",  # Do not catch blind exceptions
+    "ASYNC",   # Flake8 Async
+    "B",       # Flake8 Bugbear
+    "A",       # Flake8 Builtins
+    "COM",     # Flake8 Comma
+    "C4",      # Flake8 Comprehensions
+    "EXE",     # Flake8 Executable
+    "ISC",     # Implicit str concatenation
+    "LOG",     # Flake8 Logging
+    "PIE",     # Flake8 Pie
+    "Q",       # Flake8 Quotes
+    "RSE",     # Flake8 Raise
+    "RET",     # Flake8 Return
+    "SIM",     # Flake8 Simplify
+    "ARG",     # Flake8 Arguments
+    "FLY",     # Flynt
+    "I",       # isort
+    "N",       # PEP8 naming
+    "PERF",    # Perflint
+    "E",       # Pycodestyle Errors
+    "W",       # Pycodestyle Warnings
+    "F",       # Pyflakes
+    "PGH",     # Pygrep-hooks
+    "PL",      # PyLint
+    "UP",      # PyUpgrade
+    "FURB",    # Refurb
+    "RUF",     # Ruff-specific rules
+]
+ignore = [
+    "COM812",  # Missing trailing comma (conflicts with formatter)
+    "E501",    # Line too long
+    "PLR2004", # Magic value used in comparison
+    "PLR09",   # Too many branches, statements, arguments,...
+]

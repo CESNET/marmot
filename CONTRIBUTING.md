@@ -18,8 +18,8 @@ start a server of their own.
 On Ubuntu 26.04, GCC is 15.2 by default, but OpenWrt toolchain uses GCC 14, so both are used here.
 Strictly speaking, GCC 14 or newer is required.
 
-pre-commit comes from PyPI, in a virtual environment inside the repository. It installs cpplint
-and shellcheck into its own environments.
+pre-commit and ruff come from PyPI, in a virtual environment inside the repository. pre-commit
+installs cpplint, shellcheck and a ruff of the same version into its own environments.
 
 ```sh
 python3 -m venv .venv

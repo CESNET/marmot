@@ -60,9 +60,10 @@ VENDORS = [
 ]
 
 
-def main(source, target):
-    patterns = [(re.compile(pattern, re.IGNORECASE), index)
-                for index, (_, pattern) in enumerate(VENDORS)]
+def main(source: str, target: str) -> None:
+    patterns = [
+        (re.compile(pattern, re.IGNORECASE), index) for index, (_, pattern) in enumerate(VENDORS)
+    ]
     prefixes = {}
     with open(source, newline="", encoding="utf-8") as file:
         for row in csv.DictReader(file):

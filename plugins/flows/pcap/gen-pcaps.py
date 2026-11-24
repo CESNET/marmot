@@ -22,6 +22,7 @@ only. Every file starts one second after the previous one, the checksums are cor
 
 import os
 import struct
+from collections.abc import Sequence
 
 # The devices of the captures, their MAC addresses end in the same number as their addresses.
 CLIENT = ("02:00:00:00:00:10", "192.168.1.10")
@@ -46,15 +47,15 @@ ECE, CWR = 0x40, 0x80
 START = 1700000000
 
 
-def mac(text):
+def mac(text: str) -> bytes:
     return bytes(int(part, 16) for part in text.split(":"))
 
 
-def ipv4(text):
+def ipv4(text: str) -> bytes:
     return bytes(int(part) for part in text.split("."))
 
 
-def ipv6(text):
+def ipv6(text: str) -> bytes:
     """Returns the 16 bytes of an address of the forms that the captures use."""
     head, _, tail = text.partition("::")
     head_groups = [int(group, 16) for group in head.split(":") if group]
@@ -63,17 +64,17 @@ def ipv6(text):
     return struct.pack("!8H", *groups)
 
 
-def checksum(data):
+def checksum(data: bytes) -> int:
     """Returns the Internet checksum of @p data."""
     if len(data) % 2:
         data += b"\0"
-    total = sum(struct.unpack("!%dH" % (len(data) // 2), data))
+    total = sum(struct.unpack(f"!{len(data) // 2}H", data))
     while total > 0xFFFF:
         total = (total & 0xFFFF) + (total >> 16)
     return ~total & 0xFFFF
 
 
-def pseudo_header(src, dst, proto, length):
+def pseudo_header(src: bytes, dst: bytes, proto: int, length: int) -> bytes:
     if len(src) == 4:
         return src + dst + struct.pack("!BBH", 0, proto, length)
     return src + dst + struct.pack("!IBBBB", length, 0, 0, 0, proto)
@@ -81,12 +82,19 @@ def pseudo_header(src, dst, proto, length):
 
 # The options of the SYN of a Linux client: mss, sack permitted, timestamps, nop, window scale.
 # They make the SYN 60 bytes long, which is what the fingerprint of Linux looks for.
-SYN_OPTIONS = (
-    b"\x02\x04\x05\xb4" + b"\x04\x02" + b"\x08\x0a" + bytes(8) + b"\x01" + b"\x03\x03\x07"
-)
+SYN_OPTIONS = b"\x02\x04\x05\xb4" + b"\x04\x02" + b"\x08\x0a" + bytes(8) + b"\x01" + b"\x03\x03\x07"
 
 
-def tcp_segment(src, dst, sport, dport, seq, ack, flags, payload=b""):
+def tcp_segment(
+    src: bytes,
+    dst: bytes,
+    sport: int,
+    dport: int,
+    seq: int,
+    ack: int,
+    flags: int,
+    payload: bytes = b"",
+) -> bytes:
     options = SYN_OPTIONS if flags & (SYN | ACK) == SYN else b""
     offset = (20 + len(options)) // 4
     header = struct.pack("!HHIIBBHHH", sport, dport, seq, ack, offset << 4, flags, 64240, 0, 0)
@@ -95,14 +103,14 @@ def tcp_segment(src, dst, sport, dport, seq, ack, flags, payload=b""):
     return segment[:16] + struct.pack("!H", total) + segment[18:]
 
 
-def udp_datagram(src, dst, sport, dport, payload):
+def udp_datagram(src: bytes, dst: bytes, sport: int, dport: int, payload: bytes) -> bytes:
     length = 8 + len(payload)
     datagram = struct.pack("!HHHH", sport, dport, length, 0) + payload
     total = checksum(pseudo_header(src, dst, 17, length) + datagram) or 0xFFFF
     return datagram[:6] + struct.pack("!H", total) + datagram[8:]
 
 
-def ip_packet(src, dst, proto, payload, ttl=64):
+def ip_packet(src: bytes, dst: bytes, proto: int, payload: bytes, ttl: int = 64) -> bytes:
     """Wraps @p payload in an IPv4 or IPv6 header, by the length of the addresses."""
     if len(src) == 4:
         header = struct.pack("!BBHHHBBH", 0x45, 0, 20 + len(payload), 0, 0x4000, ttl, proto, 0)
@@ -113,7 +121,7 @@ def ip_packet(src, dst, proto, payload, ttl=64):
     return header + payload
 
 
-def frame(dst_mac, src_mac, packet):
+def frame(dst_mac: str, src_mac: str, packet: bytes) -> bytes:
     ethertype = 0x0800 if packet[0] >> 4 == 4 else 0x86DD
     return mac(dst_mac) + mac(src_mac) + struct.pack("!H", ethertype) + packet
 
@@ -121,15 +129,15 @@ def frame(dst_mac, src_mac, packet):
 class Capture:
     """The packets of one file, one millisecond apart."""
 
-    def __init__(self, offset):
+    def __init__(self, offset: int) -> None:
         self.packets = []
         self.second = START + offset
 
-    def add(self, data):
+    def add(self, data: bytes) -> None:
         micros = 1000 * len(self.packets)
         self.packets.append(struct.pack("<IIII", self.second, micros, len(data), len(data)) + data)
 
-    def write(self, name):
+    def write(self, name: str) -> None:
         path = os.path.join(os.path.dirname(os.path.abspath(__file__)), name)
         header = struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1)
         with open(path, "wb") as out:
@@ -139,13 +147,20 @@ class Capture:
 class Connection:
     """A TCP connection over IPv4 between a client and a server, the capture keeps the order."""
 
-    def __init__(self, capture, client, server, client_port, server_port):
+    def __init__(
+        self,
+        capture: Capture,
+        client: tuple[str, str],
+        server: tuple[str, str],
+        client_port: int,
+        server_port: int,
+    ) -> None:
         self.capture = capture
         self.client, self.server = client, server
         self.ports = (client_port, server_port)
         self.seq = {"c": 1000, "s": 5000}
 
-    def send(self, side, flags, payload=b""):
+    def send(self, side: str, flags: int, payload: bytes = b"") -> None:
         """Adds a segment from the client ("c") or the server ("s")."""
         mine, other = ("c", "s") if side == "c" else ("s", "c")
         src, dst = (self.client, self.server) if side == "c" else (self.server, self.client)
@@ -159,12 +174,12 @@ class Connection:
         self.seq[mine] += len(payload) + (1 if flags & (SYN | FIN) else 0)
 
 
-def kex_bytes(seed):
+def kex_bytes(seed: int) -> bytes:
     """Returns 64 bytes of something that looks like a key exchange and is always the same."""
     return bytes((seed * 31 + i * 7) % 256 for i in range(64))
 
 
-def ssh_banners(connection):
+def ssh_banners(connection: Connection) -> None:
     connection.send("s", PSH | ACK, b"SSH-2.0-OpenSSH_9.2p1 Debian-2+deb12u3\r\n")
     connection.send("c", ACK)
     connection.send("c", PSH | ACK, b"SSH-2.0-OpenSSH_9.6\r\n")
@@ -176,7 +191,7 @@ def ssh_banners(connection):
     connection.send("c", ACK)
 
 
-def make_ssh():
+def make_ssh() -> None:
     capture = Capture(0)
     connection = Connection(capture, CLIENT, SSH_SERVER, 51000, 22)
     connection.send("c", SYN)
@@ -186,7 +201,7 @@ def make_ssh():
     capture.write("ssh.pcap")
 
 
-def make_ssh_server_first():
+def make_ssh_server_first() -> None:
     # The capture starts with the answer of the server, as one does that began late. The flow has
     # no SYN of the client, so the server is not certain.
     capture = Capture(1)
@@ -198,7 +213,7 @@ def make_ssh_server_first():
     capture.write("ssh-server-first.pcap")
 
 
-def make_ssh_syn_retransmitted():
+def make_ssh_syn_retransmitted() -> None:
     # The capture misses the SYN of the client and starts with the SYN+ACK of the server, then the
     # client repeats its SYN, as a client that got no answer in time does. Both sides then show
     # SYN and ACK, but the flow starts with the server, so the client port must not be a service.
@@ -215,13 +230,17 @@ def make_ssh_syn_retransmitted():
     capture.write("ssh-syn-retransmitted.pcap")
 
 
-def make_http():
+def make_http() -> None:
     capture = Capture(2)
     web = Connection(capture, CLIENT, WEB_SERVER, 53000, 80)
     web.send("c", SYN)
     web.send("s", SYN | ACK)
     web.send("c", ACK)
-    web.send("c", PSH | ACK, b"GET / HTTP/1.1\r\nHost: 192.168.1.40\r\nUser-Agent: marmot-test/1.0\r\n\r\n")
+    web.send(
+        "c",
+        PSH | ACK,
+        b"GET / HTTP/1.1\r\nHost: 192.168.1.40\r\nUser-Agent: marmot-test/1.0\r\n\r\n",
+    )
     web.send("s", PSH | ACK, b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
     web.send("c", FIN | ACK)
     web.send("s", FIN | ACK)
@@ -232,7 +251,7 @@ def make_http():
     capture.write("http.pcap")
 
 
-def client_hello(server_name):
+def client_hello(server_name: str) -> bytes:
     """Returns a TLS 1.2 ClientHello record that asks for @p server_name."""
     name = server_name.encode()
     entry = struct.pack("!BH", 0, len(name)) + name
@@ -245,7 +264,7 @@ def client_hello(server_name):
     return b"\x16\x03\x01" + struct.pack("!H", len(handshake)) + handshake
 
 
-def make_tls():
+def make_tls() -> None:
     capture = Capture(5)
     tls = Connection(capture, CLIENT, TLS_SERVER, 54000, 443)
     tls.send("c", SYN)
@@ -259,7 +278,7 @@ def make_tls():
     capture.write("tls.pcap")
 
 
-def make_http_server_first():
+def make_http_server_first() -> None:
     # The capture starts with the answer of the server, so the server is the source of the flow
     # and the user agent of the client must not be credited to it.
     capture = Capture(9)
@@ -267,7 +286,11 @@ def make_http_server_first():
     web.seq["c"] = 1001
     web.send("s", SYN | ACK)
     web.send("c", ACK)
-    web.send("c", PSH | ACK, b"GET / HTTP/1.1\r\nHost: 192.168.1.40\r\nUser-Agent: marmot-test/1.0\r\n\r\n")
+    web.send(
+        "c",
+        PSH | ACK,
+        b"GET / HTTP/1.1\r\nHost: 192.168.1.40\r\nUser-Agent: marmot-test/1.0\r\n\r\n",
+    )
     web.send("s", PSH | ACK, b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
     web.send("c", FIN | ACK)
     web.send("s", FIN | ACK)
@@ -275,7 +298,7 @@ def make_http_server_first():
     capture.write("http-server-first.pcap")
 
 
-def make_tls_server_first():
+def make_tls_server_first() -> None:
     # As above, the server name of the client hello must not be attached to the client.
     capture = Capture(10)
     tls = Connection(capture, CLIENT2, TLS_SERVER, 54100, 443)
@@ -290,7 +313,7 @@ def make_tls_server_first():
     capture.write("tls-server-first.pcap")
 
 
-def make_scan_vertical():
+def make_scan_vertical() -> None:
     capture = Capture(6)
     for i in range(60):
         probe = Connection(capture, SCANNER, REFUSING, 50000 + i, 1000 + i)
@@ -299,16 +322,16 @@ def make_scan_vertical():
     capture.write("scan-vertical.pcap")
 
 
-def make_scan_horizontal():
+def make_scan_horizontal() -> None:
     capture = Capture(7)
     for i in range(1, 36):
         # The hosts are outside, so the frames go to the router. Nobody answers.
-        probe = Connection(capture, SCANNER, (ROUTER[0], "198.51.100.%d" % i), 50000 + i, 23)
+        probe = Connection(capture, SCANNER, (ROUTER[0], f"198.51.100.{i}"), 50000 + i, 23)
         probe.send("c", SYN)
     capture.write("scan-horizontal.pcap")
 
 
-def make_ecn():
+def make_ecn() -> None:
     # The client asks for ECN, as clients of Apple do, so the flags of its SYN are 0xC2.
     capture = Capture(8)
     connection = Connection(capture, ECN_CLIENT, ECN_SERVER, 55000, 22)
@@ -319,7 +342,7 @@ def make_ecn():
     capture.write("ecn.pcap")
 
 
-def dns_name(name):
+def dns_name(name: str) -> bytes:
     out = b""
     for label in name.split("."):
         raw = label.encode()
@@ -327,18 +350,23 @@ def dns_name(name):
     return out + b"\0"
 
 
-def dns_record(name, rtype, rdata, ttl=120):
+def dns_record(name: str, rtype: int, rdata: bytes, ttl: int = 120) -> bytes:
     return dns_name(name) + struct.pack("!HHIH", rtype, 1, ttl, len(rdata)) + rdata
 
 
-def dns_message(flags, questions=(), answers=(), additional=()):
+def dns_message(
+    flags: int,
+    questions: Sequence[tuple[str, int]] = (),
+    answers: Sequence[bytes] = (),
+    additional: Sequence[bytes] = (),
+) -> bytes:
     out = struct.pack("!HHHHHH", 0, flags, len(questions), len(answers), 0, len(additional))
     for name, rtype in questions:
         out += dns_name(name) + struct.pack("!HH", rtype, 1)
     return out + b"".join(answers) + b"".join(additional)
 
 
-def printer_response(address_record):
+def printer_response(address_record: bytes) -> bytes:
     """Returns the response of the printer to the question for _ipp._tcp.local."""
     instance = "Office Printer._ipp._tcp.local"
     srv = struct.pack("!HHH", 0, 0, 631) + dns_name("office-printer.local")
@@ -354,7 +382,7 @@ def printer_response(address_record):
     )
 
 
-def make_mdns():
+def make_mdns() -> None:
     capture = Capture(3)
     a_record = dns_record("office-printer.local", 1, ipv4(PRINTER[1]))
     aaaa_record = dns_record("office-printer.local", 28, ipv6(PRINTER_V6))

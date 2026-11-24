@@ -37,6 +37,14 @@ repos:
     hooks:
       - id: shellcheck
 
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    # Keep the version in sync with requirements.dev.txt.
+    rev: v0.17.6
+    hooks:
+      - id: ruff-check
+        args: [--fix]
+      - id: ruff-format
+
   - repo: local
     hooks:
       - id: clang-format

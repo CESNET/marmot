@@ -2,11 +2,14 @@
 
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
+#include <format>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 
 #include "core/alert_manager.h"
@@ -45,11 +48,21 @@ struct ResourceSpec {
     uint64_t fallback;           ///< The threshold if the option is not set.
     Duration max_gap;            ///< The longest time between two samples.
     bool below;                  ///< Alerts under the threshold, not at or over it.
-    /// Returns the value of the rule in @p sample, empty if the sample does not carry it.
+    int decimals;                ///< The decimals of a value in the summary.
+    /// Returns the value of the rule in @p sample, rounded to the decimals of the summary, empty
+    /// if the sample does not carry it.
     std::optional<double> (*value)(const SystemSample& sample);
-    std::string_view before;  ///< The summary up to the value.
-    std::string_view after;   ///< The summary after the value.
+    std::string_view before;  ///< The summary up to the threshold.
+    std::string_view after;   ///< The unit, which follows every value of the summary.
 };
+
+/// Returns @p value rounded down to a whole number, empty if @p value is.
+std::optional<double> wholeDown(std::optional<double> value) {
+    if (!value) {
+        return std::nullopt;
+    }
+    return std::floor(*value);
+}
 
 /// One threshold rule of `resource_rules`, described by a ResourceSpec.
 ///
@@ -66,15 +79,20 @@ class ResourceRule final : public Rule {
     }
 
     /// Reads the flag, the threshold and the hold of the rule from @p options, and resolves what
-    /// the rule reported if it is disabled. @p config is not used.
+    /// the rule reported if it is disabled. A new threshold starts the hold again, the samples
+    /// before it were judged by the old one. @p config is not used.
     void configure(OptionReader& options, const ModuleConfig& /*config*/) override {
         enabled_ = options.flag(spec_.enabled, true);
-        threshold_ = options.number(spec_.threshold, 1, spec_.maximum, spec_.fallback);
-        hold_ = options.hold(spec_.hold);
-        sustained_.setHold(hold_);
+        const uint64_t threshold =
+            options.number(spec_.threshold, 1, spec_.maximum, spec_.fallback);
+        sustained_.setHold(options.hold(spec_.hold));
+        if (threshold != threshold_) {
+            threshold_ = threshold;
+            sustained_.reset();
+        }
         if (!enabled_) {
             resolveOpen(context().core.alerts, spec_.type);
-            sustained_ = Sustained(hold_, spec_.max_gap);
+            sustained_.reset();
         }
     }
 
@@ -83,9 +101,12 @@ class ResourceRule final : public Rule {
     /// fresh sample starts a hold.
     void onInputReleased(const InputReleased& released) {
         if (released.input == Input::kSystemSamples) {
-            sustained_ = Sustained(hold_, spec_.max_gap);
+            sustained_.reset();
         }
     }
+
+    /// Returns @p value as the summary shows it.
+    std::string shown(double value) const { return std::format("{:.{}f}", value, spec_.decimals); }
 
     /// Takes the raw level of @p sample and reports the settled level, if the rule has one.
     void onSample(const SystemSample& sample) {
@@ -96,17 +117,37 @@ class ResourceRule final : public Rule {
         const auto threshold = static_cast<double>(threshold_);
         const bool raw = spec_.below ? *value < threshold : *value >= threshold;
         const std::optional<bool> changed =
-            sustained_.update(raw, std::nullopt, context().clock.monotonicNow());
+            sustained_.update(raw, value, context().clock.monotonicNow());
         const std::optional<bool> level = sustained_.level();
         if (!level) {
             return;
         }
-        // The settled level is reported on every sample, so that an ignore rule that is added or
-        // removed takes effect without waiting for the next change.
-        context().core.alerts.set(
-            spec_.type, std::monostate{}, "", *level,
-            std::string(spec_.before).append(whole(*value)).append(spec_.after),
-            {{"value", whole(*value)}, {"threshold", std::to_string(threshold_)}});
+        // The text names the run that settled the level, not the current sample. The settled
+        // level is reported on every sample, so that an ignore rule that is added or removed
+        // takes effect without waiting for the next change.
+        std::string summary;
+        Details details;
+        if (const auto& range = sustained_.range(); *level && range) {
+            const Duration hold = sustained_.settledHold();
+            summary = std::string(spec_.before)
+                          .append(std::to_string(threshold_))
+                          .append(spec_.after)
+                          .append(" for ")
+                          .append(holdText(hold))
+                          .append(" (min. ")
+                          .append(shown(range->min))
+                          .append(spec_.after)
+                          .append(", max. ")
+                          .append(shown(range->max))
+                          .append(spec_.after)
+                          .append(")");
+            details = {{"threshold", std::to_string(threshold_)},
+                       {"hold_min", holdMinutes(hold)},
+                       {"min", shown(range->min)},
+                       {"max", shown(range->max)}};
+        }
+        context().core.alerts.set(spec_.type, std::monostate{}, "", *level, std::move(summary),
+                                  std::move(details));
         if (changed == true) {
             countAlert(context().clock.monotonicNow());
         }
@@ -115,8 +156,7 @@ class ResourceRule final : public Rule {
     const ResourceSpec& spec_;     ///< What the rule is.
     bool enabled_ = true;          ///< The enable flag.
     uint64_t threshold_ = 0;       ///< The level, in the unit of the rule.
-    Duration hold_{};              ///< The hold time.
-    Sustained sustained_;          ///< Holds the raw level.
+    Sustained sustained_;          ///< Holds the level and the range of the run.
     Subscription sample_;          ///< The subscription to SystemSample.
     Subscription input_released_;  ///< The subscription to InputReleased.
 };
@@ -131,8 +171,9 @@ constexpr ResourceSpec kCpuHigh{
     .fallback = 95,
     .max_gap = kMaxSampleGap,
     .below = false,
-    .value = [](const SystemSample& sample) { return sample.cpu_percent; },
-    .before = "CPU load is ",
+    .decimals = 0,
+    .value = [](const SystemSample& sample) { return wholeDown(sample.cpu_percent); },
+    .before = "CPU load over ",
     .after = " %"};
 
 /// The rule `ram_high`.
@@ -145,8 +186,9 @@ constexpr ResourceSpec kRamHigh{
     .fallback = 90,
     .max_gap = kMaxSampleGap,
     .below = false,
-    .value = [](const SystemSample& sample) { return sample.mem_percent; },
-    .before = "Memory in use is ",
+    .decimals = 0,
+    .value = [](const SystemSample& sample) { return wholeDown(sample.mem_percent); },
+    .before = "Memory use over ",
     .after = " %"};
 
 /// The rule `temperature_high`.
@@ -159,12 +201,13 @@ constexpr ResourceSpec kTemperatureHigh{
     .fallback = 95,
     .max_gap = kMaxSampleGap,
     .below = false,
-    .value = [](const SystemSample& sample) { return sample.temperature_c; },
-    .before = "Temperature is ",
+    .decimals = 0,
+    .value = [](const SystemSample& sample) { return wholeDown(sample.temperature_c); },
+    .before = "Temperature over ",
     .after = " C"};
 
-/// The rule `storage_low`, whose value is the free share of the flash. A sample without a flash
-/// or with a flash of size 0 carries none.
+/// The rule `storage_low`, whose value is the free share of the flash in percent, rounded to the
+/// nearest tenth. A sample without a flash or with a flash of size 0 carries none.
 constexpr ResourceSpec kStorageLow{
     .type = AlertType::kStorageLow,
     .enabled = "storage_low_enabled",
@@ -174,14 +217,16 @@ constexpr ResourceSpec kStorageLow{
     .fallback = 5,
     .max_gap = kMaxFlashGap,
     .below = true,
+    .decimals = 1,
     .value = [](const SystemSample& sample) -> std::optional<double> {
         if (!sample.flash || sample.flash->total_bytes == 0) {
             return std::nullopt;
         }
-        return 100.0 * static_cast<double>(sample.flash->free_bytes) /
-               static_cast<double>(sample.flash->total_bytes);
+        const double share = static_cast<double>(sample.flash->free_bytes) /
+                             static_cast<double>(sample.flash->total_bytes);
+        return std::round(share * 1000.0) / 10.0;
     },
-    .before = "Free flash storage is ",
+    .before = "Free flash under ",
     .after = " %"};
 
 /// Returns the entry of the rule that @p kSpec describes, with the type of the descriptor.

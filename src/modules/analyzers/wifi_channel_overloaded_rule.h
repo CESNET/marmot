@@ -21,9 +21,11 @@ namespace marmot {
 ///
 /// The rule reads the RadioSample of the source `wifi`. The channel of a radio is busy for
 /// `wifi_busy_percent` (default 90, from 1 to 100) of the time or more. The key of the alert is
-/// the radio. The rule has the enable flag `wifi_channel_overloaded_enabled` (default 1) and the
-/// hold time `wifi_channel_overloaded_hold_min` in minutes (default: the hold time of the
-/// configuration), and when disabled it resolves what it reported.
+/// the radio. The summary names the threshold, the hold time and the lowest and highest busy time
+/// of the run that settled the alert, rounded down. A new threshold starts the hold again. The rule
+/// has the enable flag `wifi_channel_overloaded_enabled` (default 1) and the hold time
+/// `wifi_channel_overloaded_hold_min` in minutes (default: the hold time of the configuration), and
+/// when disabled it resolves what it reported.
 class WifiChannelOverloadedRule final : public Rule {
   public:
     /// The type the rule raises.

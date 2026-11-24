@@ -94,12 +94,16 @@ TEST_CASE("a CPU load over the threshold for the hold time alerts and a low one 
     const std::vector<Alert> alerts = sent(s, AlertType::kCpuHigh);
     REQUIRE(alerts.size() == 1);
     CHECK(alerts[0].subject == Subject{std::monostate{}});
-    CHECK(alerts[0].summary == "CPU load is 96 %");
-    REQUIRE(alerts[0].details.size() == 2);
-    CHECK(alerts[0].details[0].key == "value");
-    CHECK(alerts[0].details[0].value == "96");
-    CHECK(alerts[0].details[1].key == "threshold");
-    CHECK(alerts[0].details[1].value == "95");
+    CHECK(alerts[0].summary == "CPU load over 95 % for 15 min (min. 96 %, max. 96 %)");
+    REQUIRE(alerts[0].details.size() == 4);
+    CHECK(alerts[0].details[0].key == "threshold");
+    CHECK(alerts[0].details[0].value == "95");
+    CHECK(alerts[0].details[1].key == "hold_min");
+    CHECK(alerts[0].details[1].value == "15");
+    CHECK(alerts[0].details[2].key == "min");
+    CHECK(alerts[0].details[2].value == "96");
+    CHECK(alerts[0].details[3].key == "max");
+    CHECK(alerts[0].details[3].value == "96");
 
     poll(s, cpu(50), 14);
     CHECK(openCount(s, AlertType::kCpuHigh) == 1);
@@ -125,8 +129,10 @@ TEST_CASE("the memory and the temperature have their own thresholds", "[resource
     poll(s, SystemSample{.mem_percent = 91, .temperature_c = 96.4}, 16);
     CHECK(openCount(s, AlertType::kRamHigh) == 1);
     CHECK(openCount(s, AlertType::kTemperatureHigh) == 1);
-    CHECK(sent(s, AlertType::kRamHigh)[0].summary == "Memory in use is 91 %");
-    CHECK(sent(s, AlertType::kTemperatureHigh)[0].summary == "Temperature is 96 C");
+    CHECK(sent(s, AlertType::kRamHigh)[0].summary ==
+          "Memory use over 90 % for 15 min (min. 91 %, max. 91 %)");
+    CHECK(sent(s, AlertType::kTemperatureHigh)[0].summary ==
+          "Temperature over 95 C for 15 min (min. 96 C, max. 96 C)");
 }
 
 TEST_CASE("a sample without a value decides nothing about it", "[resource_rules]") {
@@ -159,13 +165,112 @@ TEST_CASE("the flash alerts under the free share and only on samples that carry 
     CHECK(openCount(s, AlertType::kStorageLow) == 0);
     minutes_pass(flash(49), 16);
     REQUIRE(openCount(s, AlertType::kStorageLow) == 1);
-    CHECK(sent(s, AlertType::kStorageLow)[0].summary == "Free flash storage is 5 %");
+    CHECK(sent(s, AlertType::kStorageLow)[0].summary ==
+          "Free flash under 5 % for 15 min (min. 4.9 %, max. 4.9 %)");
     // Samples without the flash change nothing, however long they last.
     poll(s, cpu(1), 30);
     CHECK(openCount(s, AlertType::kStorageLow) == 1);
     minutes_pass(flash(500), 16);
     s.advance(minutes{6});
     CHECK(openCount(s, AlertType::kStorageLow) == 0);
+}
+
+TEST_CASE("the flash compares the share rounded to a tenth", "[resource_rules]") {
+    Scenario s;
+    Rules rules(s);
+    const auto flash_of = [](uint64_t free_bytes) {
+        return SystemSample{.flash = StorageSample{.total_bytes = 10000, .free_bytes = free_bytes}};
+    };
+    // 4.96 % shows as 5.0 and is not under 5 %, 4.94 % shows as 4.9.
+    poll(s, flash_of(496), 20);
+    CHECK(s.notified.empty());
+    poll(s, flash_of(494), 20);
+    REQUIRE(sent(s, AlertType::kStorageLow).size() == 1);
+    CHECK(sent(s, AlertType::kStorageLow)[0].summary ==
+          "Free flash under 5 % for 15 min (min. 4.9 %, max. 4.9 %)");
+}
+
+TEST_CASE("the range of the run is shown and a value at the threshold qualifies",
+          "[resource_rules]") {
+    Scenario s;
+    Rules rules(s);
+    poll(s, cpu(95.9), 8);
+    poll(s, cpu(99.9), 4);
+    poll(s, cpu(97), 4);
+    REQUIRE(sent(s, AlertType::kCpuHigh).size() == 1);
+    CHECK(sent(s, AlertType::kCpuHigh)[0].summary ==
+          "CPU load over 95 % for 15 min (min. 95 %, max. 99 %)");
+}
+
+TEST_CASE("a raised threshold starts the hold again", "[resource_rules]") {
+    Scenario s;
+    Rules rules(s);
+    poll(s, cpu(97), 10);
+    rules.analyzer.reload(ModuleConfig{.options = {{"cpu_percent", {"96"}}}});
+    // The hold of the new threshold ends 15 minutes after the change, not 5.
+    poll(s, cpu(97), 13);
+    CHECK(openCount(s, AlertType::kCpuHigh) == 0);
+    poll(s, cpu(97), 3);
+    REQUIRE(sent(s, AlertType::kCpuHigh).size() == 1);
+    CHECK(sent(s, AlertType::kCpuHigh)[0].summary ==
+          "CPU load over 96 % for 15 min (min. 97 %, max. 97 %)");
+}
+
+TEST_CASE("a reload with the same threshold keeps the hold", "[resource_rules]") {
+    Scenario s;
+    Rules rules(s);
+    poll(s, cpu(97), 10);
+    rules.analyzer.reload(ModuleConfig{.options = {{"cpu_percent", {"95"}}}});
+    poll(s, cpu(97), 6);
+    CHECK(openCount(s, AlertType::kCpuHigh) == 1);
+}
+
+TEST_CASE("an alert stays open after a threshold change until a full hold decides",
+          "[resource_rules]") {
+    Scenario s;
+    Rules rules(s);
+    poll(s, cpu(99), 16);
+    REQUIRE(openCount(s, AlertType::kCpuHigh) == 1);
+    // The recovery is pending when the threshold changes. Without the reset it would settle 5
+    // minutes after the change.
+    poll(s, cpu(50), 10);
+    REQUIRE(openCount(s, AlertType::kCpuHigh) == 1);
+    rules.analyzer.reload(ModuleConfig{.options = {{"cpu_percent", {"90"}}}});
+    poll(s, cpu(50), 6);
+    CHECK(openCount(s, AlertType::kCpuHigh) == 1);
+    poll(s, cpu(50), 10);
+    CHECK(openCount(s, AlertType::kCpuHigh) == 0);
+}
+
+TEST_CASE("an alert stays open and is not sent again after a threshold change that it survives",
+          "[resource_rules]") {
+    Scenario s;
+    Rules rules(s);
+    poll(s, cpu(99), 16);
+    REQUIRE(sent(s, AlertType::kCpuHigh).size() == 1);
+    rules.analyzer.reload(ModuleConfig{.options = {{"cpu_percent", {"98"}}}});
+    poll(s, cpu(99), 10);
+    CHECK(sent(s, AlertType::kCpuHigh).size() == 1);
+    poll(s, cpu(99), 6);
+    CHECK(openCount(s, AlertType::kCpuHigh) == 1);
+    CHECK(sent(s, AlertType::kCpuHigh).size() == 1);
+}
+
+TEST_CASE("an alert that opens late shows the hold that the level settled with",
+          "[resource_rules]") {
+    Scenario s;
+    Rules rules(s, ModuleConfig{.options = {{"cpu_high_hold_min", {"1"}}}});
+    const auto rule = s.core->alerts.addIgnore(AlertType::kCpuHigh, std::nullopt);
+    REQUIRE(rule.has_value());
+    // The level settles at one minute and the hold is raised while the ignore rule holds.
+    poll(s, cpu(99), 2);
+    rules.analyzer.reload(ModuleConfig{.options = {{"cpu_high_hold_min", {"15"}}}});
+    poll(s, cpu(99), 1);
+    s.core->alerts.removeIgnore(rule.value_or(0));
+    poll(s, cpu(99), 1);
+    REQUIRE(sent(s, AlertType::kCpuHigh).size() == 1);
+    CHECK(sent(s, AlertType::kCpuHigh)[0].summary ==
+          "CPU load over 95 % for 1 min (min. 99 %, max. 99 %)");
 }
 
 TEST_CASE("a loaded alert is folded while the level lasts and resolved after", "[resource_rules]") {

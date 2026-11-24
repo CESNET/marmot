@@ -25,9 +25,12 @@ namespace marmot {
 /// Only counters that were refreshed since the previous tick count. While the source is silent
 /// the alert stays as it is, and after a gap of more than three minutes the counters only set a
 /// new baseline. The tick reports the rate of each port, the level that holds as active and the
-/// one that does not as cleared. The rule has the enable flag `error_rate_enabled` (default 1),
-/// and when disabled it resolves what it reported. It drops the counters of the ports whose input
-/// was released (InputReleased).
+/// one that does not as cleared. The share of an interval is rounded down and capped at 100, an
+/// interval without packets has none and counts with its errors alone. The summary names the
+/// threshold, the hold time and the lowest and highest share of the run, or says that no packets
+/// were counted. A new threshold starts the hold again. The rule has the enable flag
+/// `error_rate_enabled` (default 1), and when disabled it resolves what it reported. It drops the
+/// counters of the ports whose input was released (InputReleased).
 class ErrorRateRule final : public Rule {
   public:
     static constexpr AlertType kType = AlertType::kErrorRate;  ///< The type the rule raises.

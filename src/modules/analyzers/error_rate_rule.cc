@@ -1,5 +1,6 @@
 #include "modules/analyzers/error_rate_rule.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -19,6 +20,8 @@
 #include "modules/analyzers/open_alerts.h"
 #include "modules/analyzers/port_text.h"
 #include "modules/analyzers/rule.h"
+#include "modules/analyzers/sustained.h"
+#include "modules/analyzers/utils.h"
 
 namespace marmot {
 
@@ -36,6 +39,30 @@ uint64_t errorsOf(const Counters64& counters) { return counters.rx_errors + coun
 /// Returns the sum of the received and sent packets of @p counters.
 uint64_t packetsOf(const Counters64& counters) { return counters.rx_packets + counters.tx_packets; }
 
+/// Returns the summary and the details of the alert of the port @p ref for the run that
+/// @p sustained holds, which was over @p percent of the packets.
+std::pair<std::string, Details> alertText(const PortRef& ref, const Sustained& sustained,
+                                          uint64_t percent) {
+    const Duration hold = sustained.settledHold();
+    Details details = portDetails(ref);
+    details.push_back({"hold_min", holdMinutes(hold)});
+    const auto& range = sustained.range();
+    if (!range) {
+        return {"High error rate on " + portText(ref) + " for " + holdText(hold) +
+                    " (no packets counted)",
+                std::move(details)};
+    }
+    const std::string low = whole(range->min);
+    const std::string high = whole(range->max);
+    details.push_back({"threshold", std::to_string(percent)});
+    details.push_back({"min", low});
+    details.push_back({"max", high});
+    return {"Errors on " + portText(ref) + " over " + std::to_string(percent) +
+                " % of the packets for " + holdText(hold) + " (min. " + low + " %, max. " + high +
+                " %)",
+            std::move(details)};
+}
+
 }  // namespace
 
 ErrorRateRule::ErrorRateRule(Context& context, ModuleStatus& status) : Rule(context, status) {
@@ -50,7 +77,7 @@ void ErrorRateRule::onInputReleased(const InputReleased& released) {
 
 void ErrorRateRule::configure(OptionReader& options, const ModuleConfig& /*config*/) {
     enabled_ = options.flag("error_rate_enabled", true);
-    percent_ = options.number("error_percent", 1, 100, 1);
+    const uint64_t percent = options.number("error_percent", 1, 100, 1);
     hold_ = options.hold("error_hold_min");
     if (!enabled_) {
         resolveOpen(context().core.alerts, kType);
@@ -58,7 +85,13 @@ void ErrorRateRule::configure(OptionReader& options, const ModuleConfig& /*confi
     }
     for (auto& [port, state] : errors_) {
         state.sustained.setHold(hold_);
+        // A new threshold starts the hold again, the intervals before it were judged by the old
+        // one. The counters stay, they are the baseline of the next interval.
+        if (percent != percent_) {
+            state.sustained.reset();
+        }
     }
+    percent_ = percent;
 }
 
 void ErrorRateRule::tick() {
@@ -89,16 +122,22 @@ void ErrorRateRule::tick() {
         }
         const uint64_t errors = errorsOf(port.counters) - errorsOf(*before);
         const uint64_t packets = packetsOf(port.counters) - packetsOf(*before);
-        const bool raw = errors >= kMinErrors && errors * 100 >= percent_ * packets;
-        const std::optional<bool> changed = state.sustained.update(raw, std::nullopt, now);
+        // An interval without packets has no share. The share is capped, the error counter can
+        // grow faster than the packet counters.
+        std::optional<double> share;
+        if (packets > 0) {
+            share = static_cast<double>(std::min<uint64_t>(errors * 100 / packets, 100));
+        }
+        const bool raw =
+            errors >= kMinErrors && (!share || *share >= static_cast<double>(percent_));
+        const std::optional<bool> changed = state.sustained.update(raw, share, now);
         if (const std::optional<bool> level = state.sustained.level()) {
-            Details details = portDetails(ref);
-            details.push_back({"errors", std::to_string(errors)});
-            details.push_back({"packets", std::to_string(packets)});
-            core.alerts.set(kType, ref, "", *level,
-                            "Errors on " + portText(ref) + ": " + std::to_string(errors) + " of " +
-                                std::to_string(packets) + " packets in a minute",
-                            std::move(details));
+            // The text names the run that settled the level, not the current interval.
+            std::pair<std::string, Details> text;
+            if (*level) {
+                text = alertText(ref, state.sustained, percent_);
+            }
+            core.alerts.set(kType, ref, "", *level, std::move(text.first), std::move(text.second));
             if (changed == true) {
                 countAlert(now);
             }

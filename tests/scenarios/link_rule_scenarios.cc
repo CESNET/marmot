@@ -464,10 +464,72 @@ TEST_CASE("errors on enough of the packets for the hold time alert and a clean l
     const std::vector<Alert> alerts = sent(s, AlertType::kErrorRate);
     REQUIRE(alerts.size() == 1);
     CHECK(alerts[0].subject == Subject{routerPort("lan1")});
-    CHECK(alerts[0].summary == "Errors on lan1: 20 of 1000 packets in a minute");
+    CHECK(alerts[0].summary ==
+          "Errors on lan1 over 1 % of the packets for 15 min (min. 2 %, max. 2 %)");
 
     steps(s, 25, Tally{.errors = 0, .packets = 1000}, total);
     CHECK(openCount(s, AlertType::kErrorRate) == 0);
+}
+
+TEST_CASE("intervals without packets alert on the errors alone and say so", "[link_rules]") {
+    Scenario s;
+    Rules rules(s);
+    Tally total;
+    steps(s, 3, Tally{.errors = 0, .packets = 1000}, total);
+    // Fewer than 10 errors are no error rate, packets or not.
+    steps(s, 20, Tally{.errors = 5, .packets = 0}, total);
+    CHECK(sent(s, AlertType::kErrorRate).empty());
+
+    steps(s, 18, Tally{.errors = 12, .packets = 0}, total);
+    const std::vector<Alert> alerts = sent(s, AlertType::kErrorRate);
+    REQUIRE(alerts.size() == 1);
+    CHECK(alerts[0].summary == "High error rate on lan1 for 15 min (no packets counted)");
+    for (const Detail& detail : alerts[0].details) {
+        CHECK(detail.key != "threshold");
+        CHECK(detail.key != "min");
+        CHECK(detail.key != "max");
+    }
+}
+
+TEST_CASE("the range of error_rate holds only the intervals with packets", "[link_rules]") {
+    Scenario s;
+    Rules rules(s);
+    Tally total;
+    steps(s, 3, Tally{.errors = 0, .packets = 1000}, total);
+    steps(s, 6, Tally{.errors = 12, .packets = 0}, total);
+    steps(s, 6, Tally{.errors = 20, .packets = 1000}, total);
+    steps(s, 6, Tally{.errors = 40, .packets = 1000}, total);
+    const std::vector<Alert> alerts = sent(s, AlertType::kErrorRate);
+    REQUIRE(alerts.size() == 1);
+    CHECK(alerts[0].summary ==
+          "Errors on lan1 over 1 % of the packets for 15 min (min. 2 %, max. 4 %)");
+}
+
+TEST_CASE("the share of an interval is capped at 100 percent", "[link_rules]") {
+    Scenario s;
+    Rules rules(s);
+    Tally total;
+    steps(s, 3, Tally{.errors = 0, .packets = 1000}, total);
+    steps(s, 18, Tally{.errors = 50, .packets = 20}, total);
+    const std::vector<Alert> alerts = sent(s, AlertType::kErrorRate);
+    REQUIRE(alerts.size() == 1);
+    CHECK(alerts[0].summary ==
+          "Errors on lan1 over 1 % of the packets for 15 min (min. 100 %, max. 100 %)");
+}
+
+TEST_CASE("a new threshold starts the hold of error_rate again", "[link_rules]") {
+    Scenario s;
+    Rules rules(s);
+    Tally total;
+    steps(s, 3, Tally{.errors = 0, .packets = 1000}, total);
+    steps(s, 10, Tally{.errors = 30, .packets = 1000}, total);
+    rules.analyzer.reload(ModuleConfig{.options = {{"error_percent", {"2"}}}});
+    steps(s, 14, Tally{.errors = 30, .packets = 1000}, total);
+    CHECK(openCount(s, AlertType::kErrorRate) == 0);
+    steps(s, 3, Tally{.errors = 30, .packets = 1000}, total);
+    REQUIRE(sent(s, AlertType::kErrorRate).size() == 1);
+    CHECK(sent(s, AlertType::kErrorRate)[0].summary ==
+          "Errors on lan1 over 2 % of the packets for 15 min (min. 3 %, max. 3 %)");
 }
 
 TEST_CASE("few errors, a low share or a counter reset make no error rate", "[link_rules]") {

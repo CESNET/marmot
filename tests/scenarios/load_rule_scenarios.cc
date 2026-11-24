@@ -622,6 +622,103 @@ TEST_CASE("a loaded channel alert is folded and then resolved", "[load_rules]") 
     CHECK(openCount(s, AlertType::kWifiChannelOverloaded) == 0);
 }
 
+TEST_CASE("wan_saturated names the threshold, the hold and the range of the run", "[load_rules]") {
+    Scenario s;
+    Rules rules(s);
+    dumps(s, Load{.rx = 96.9}, 8);
+    dumps(s, Load{.rx = 99.9}, 4);
+    dumps(s, Load{.rx = 97}, 4);
+    const std::vector<Alert> alerts = sent(s, AlertType::kWanSaturated);
+    REQUIRE(alerts.size() == 1);
+    CHECK(alerts[0].summary ==
+          "WAN download over 95 % of 100 Mbit/s for 15 min (min. 96 %, max. 99 %)");
+    REQUIRE(alerts[0].details.size() == 6);
+    CHECK(alerts[0].details[0].key == "direction");
+    CHECK(alerts[0].details[0].value == "download");
+    CHECK(alerts[0].details[1].key == "speed");
+    CHECK(alerts[0].details[1].value == "100");
+    CHECK(alerts[0].details[2].key == "threshold");
+    CHECK(alerts[0].details[2].value == "95");
+    CHECK(alerts[0].details[3].key == "hold_min");
+    CHECK(alerts[0].details[3].value == "15");
+    CHECK(alerts[0].details[4].key == "min");
+    CHECK(alerts[0].details[4].value == "96");
+    CHECK(alerts[0].details[5].key == "max");
+    CHECK(alerts[0].details[5].value == "99");
+}
+
+TEST_CASE("a new threshold or speed starts the hold of wan_saturated again", "[load_rules]") {
+    Scenario s;
+    Rules rules(s);
+    dumps(s, Load{.rx = 97}, 10);
+    rules.analyzer.reload(ModuleConfig{.options = {{"wan_download_mbps", {"100"}},
+                                                   {"wan_upload_mbps", {"10"}},
+                                                   {"wan_percent", {"96"}}}});
+    dumps(s, Load{.rx = 97}, 13);
+    CHECK(openCount(s, AlertType::kWanSaturated) == 0);
+    dumps(s, Load{.rx = 97}, 3);
+    REQUIRE(sent(s, AlertType::kWanSaturated).size() == 1);
+    CHECK(sent(s, AlertType::kWanSaturated)[0].summary ==
+          "WAN download over 96 % of 100 Mbit/s for 15 min (min. 97 %, max. 97 %)");
+}
+
+TEST_CASE("a new speed starts the hold of wan_saturated again", "[load_rules]") {
+    Scenario s;
+    Rules rules(s);
+    dumps(s, Load{.rx = 1, .tx = 10}, 10);
+    rules.analyzer.reload(
+        ModuleConfig{.options = {{"wan_download_mbps", {"100"}}, {"wan_upload_mbps", {"20"}}}});
+    dumps(s, Load{.rx = 1, .tx = 20}, 13);
+    CHECK(sent(s, AlertType::kWanSaturated).empty());
+    dumps(s, Load{.rx = 1, .tx = 20}, 3);
+    REQUIRE(sent(s, AlertType::kWanSaturated).size() == 1);
+    CHECK(sent(s, AlertType::kWanSaturated)[0].key == "upload");
+}
+
+/// Publishes a RadioSample of phy0 with the busy time @p percent every 10 seconds for
+/// @p minutes_count minutes.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+void busyFor(Scenario& s, double percent, int minutes_count) {
+    for (int i = 0; i < minutes_count * 6; ++i) {
+        s.core->bus.publish(RadioSample{.phy = "phy0", .busy_percent = percent});
+        s.advance(std::chrono::seconds{10});
+    }
+}
+
+TEST_CASE("a busy channel names the threshold, the hold and the range", "[load_rules]") {
+    Scenario s;
+    Rules rules(s, ModuleConfig{});
+    busyFor(s, 91.9, 8);
+    busyFor(s, 97.5, 4);
+    busyFor(s, 93, 4);
+    const std::vector<Alert> alerts = sent(s, AlertType::kWifiChannelOverloaded);
+    REQUIRE(alerts.size() == 1);
+    CHECK(alerts[0].summary ==
+          "Channel of phy0 busy over 90 % of the time for 15 min (min. 91 %, max. 97 %)");
+    REQUIRE(alerts[0].details.size() == 5);
+    CHECK(alerts[0].details[0].key == "phy");
+    CHECK(alerts[0].details[1].key == "threshold");
+    CHECK(alerts[0].details[1].value == "90");
+    CHECK(alerts[0].details[2].key == "hold_min");
+    CHECK(alerts[0].details[3].key == "min");
+    CHECK(alerts[0].details[3].value == "91");
+    CHECK(alerts[0].details[4].key == "max");
+    CHECK(alerts[0].details[4].value == "97");
+}
+
+TEST_CASE("a new threshold starts the hold of the channel rule again", "[load_rules]") {
+    Scenario s;
+    Rules rules(s, ModuleConfig{});
+    busyFor(s, 95, 10);
+    rules.analyzer.reload(ModuleConfig{.options = {{"wifi_busy_percent", {"92"}}}});
+    busyFor(s, 95, 13);
+    CHECK(openCount(s, AlertType::kWifiChannelOverloaded) == 0);
+    busyFor(s, 95, 3);
+    REQUIRE(sent(s, AlertType::kWifiChannelOverloaded).size() == 1);
+    CHECK(sent(s, AlertType::kWifiChannelOverloaded)[0].summary ==
+          "Channel of phy0 busy over 92 % of the time for 15 min (min. 95 %, max. 95 %)");
+}
+
 TEST_CASE("the thresholds and the holds are options", "[load_rules]") {
     Scenario s;
     Rules rules(s, ModuleConfig{.options = {{"wan_download_mbps", {"100"}},

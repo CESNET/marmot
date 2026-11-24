@@ -76,13 +76,11 @@ struct Field {
     std::string value;  ///< Its value, never empty.
 };
 
-/// Returns the title of @p notification with the state of a resolution or a change in front.
+/// Returns the title of @p notification with the state of a resolution in front.
 std::string headline(const Notification& notification) {
     switch (notification.kind) {
         case NotificationKind::kResolved:
             return "Resolved: " + notification.title;
-        case NotificationKind::kChanged:
-            return "Changed: " + notification.title;
         case NotificationKind::kFiring:
         case NotificationKind::kTest:
             return notification.title;
@@ -169,8 +167,6 @@ std::string_view kindName(NotificationKind kind) {
             return "firing";
         case NotificationKind::kResolved:
             return "resolved";
-        case NotificationKind::kChanged:
-            return "changed";
         case NotificationKind::kTest:
             return "test";
     }
@@ -304,7 +300,6 @@ std::string renderWebhook(const Notification& notification) {
     out.addString("title", validUtf8(notification.title));
     out.addString("summary", validUtf8(notification.summary));
     out.addString("severity", severityName(notification.severity));
-    out.addString("peak", severityName(notification.peak));
     out.addString("subject", validUtf8(notification.subject));
     {
         const auto details = out.openTable("details");

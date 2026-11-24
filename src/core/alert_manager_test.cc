@@ -33,9 +33,7 @@ struct Fixture {
     explicit Fixture(size_t max_alerts = 1000, IdSource ids = test::countingIds())
         : manager(
               clock,
-              [this](const Alert& alert, AlertEvent event) {
-                  (event == AlertEvent::kChanged ? changed : notified).push_back(alert);
-              },
+              [this](const Alert& alert, AlertEvent /*event*/) { notified.push_back(alert); },
               max_alerts, std::move(ids)) {}
 
     /// A copy of the first alert in the history, for tests that have exactly one.
@@ -47,7 +45,6 @@ struct Fixture {
 
     ManualClock clock;
     std::vector<Alert> notified;  ///< Alerts handed to the sinks, as they were then.
-    std::vector<Alert> changed;   ///< Alerts handed over for a change of severity.
     AlertManager manager;
 };
 
@@ -80,68 +77,39 @@ TEST_CASE("an opening condition keeps its summary and details through folds", "[
     CHECK(alert.count == 1);
 }
 
-TEST_CASE("a condition opens with the severity it is given, also as its peak", "[alerts]") {
+TEST_CASE("a condition opens with the severity it is given", "[alerts]") {
     Fixture f;
     f.manager.set(AlertType::kDeviceGone, device(1), "", true, "", {}, Severity::kCritical);
     f.manager.set(AlertType::kDeviceGone, device(2), "", true);
 
     REQUIRE(f.notified.size() == 2);
     CHECK(f.notified[0].severity == Severity::kCritical);
-    CHECK(f.notified[0].peak == Severity::kCritical);
     CHECK(f.notified[1].severity == Severity::kWarning);
-    CHECK(f.notified[1].peak == Severity::kWarning);
-    CHECK(f.changed.empty());
 }
 
-TEST_CASE("a fold with another severity changes the alert and notifies", "[alerts]") {
+TEST_CASE("a fold with another severity keeps the alert as it opened and sends nothing",
+          "[alerts]") {
     Fixture f;
     f.manager.set(AlertType::kDeviceTraffic, device(1), "", true, "at 10", {{"rate", "10"}},
                   Severity::kInfo);
     f.clock.advance(minutes{1});
     f.manager.set(AlertType::kDeviceTraffic, device(1), "", true, "at 90", {{"rate", "90"}},
                   Severity::kCritical);
+    f.manager.set(AlertType::kDeviceTraffic, device(1), "", true, "at 40", {}, Severity::kWarning);
+    f.manager.set(AlertType::kDeviceTraffic, device(1), "", true, "at 41");
 
-    REQUIRE(f.changed.size() == 1);
-    CHECK(f.changed[0].severity == Severity::kCritical);
-    CHECK(f.changed[0].peak == Severity::kCritical);
-    CHECK(f.changed[0].summary == "at 90");
-    CHECK(f.changed[0].details[0].value == "90");
-    CHECK(f.changed[0].last == f.clock.monotonicNow());
-
-    // Going back lowers the severity and keeps the peak, the alert stays open and is the same.
-    f.manager.set(AlertType::kDeviceTraffic, device(1), "", true, "at 40", {{"rate", "40"}},
-                  Severity::kWarning);
-    REQUIRE(f.changed.size() == 2);
-    CHECK(f.changed[1].severity == Severity::kWarning);
-    CHECK(f.changed[1].peak == Severity::kCritical);
     CHECK(f.notified.size() == 1);
+    const Alert alert = f.only();
+    CHECK(alert.severity == Severity::kInfo);
+    CHECK(alert.summary == "at 10");
+    REQUIRE(alert.details.size() == 1);
+    CHECK(alert.details[0].value == "10");
+    CHECK(alert.last == f.clock.monotonicNow());
+    CHECK(alert.count == 1);
     CHECK(f.manager.alerts().size() == 1);
-    CHECK(isOpen(f.only()));
-    CHECK(f.only().count == 1);
 }
 
-TEST_CASE("a fold with the same severity or none sends nothing and keeps the content", "[alerts]") {
-    Fixture f;
-    f.manager.set(AlertType::kDeviceTraffic, device(1), "", true, "first", {}, Severity::kWarning);
-    f.manager.set(AlertType::kDeviceTraffic, device(1), "", true, "second", {}, Severity::kWarning);
-    f.manager.set(AlertType::kDeviceTraffic, device(1), "", true, "third");
-
-    CHECK(f.notified.size() == 1);
-    CHECK(f.changed.empty());
-    CHECK(f.only().summary == "first");
-    CHECK(f.only().severity == Severity::kWarning);
-}
-
-TEST_CASE("a change of severity cuts the new content to the limits", "[alerts]") {
-    Fixture f;
-    f.manager.set(AlertType::kDeviceTraffic, device(1), "", true, "a", {}, Severity::kInfo);
-    f.manager.set(AlertType::kDeviceTraffic, device(1), "", true,
-                  std::string(AlertManager::kMaxSummaryBytes + 10, 'x'), {}, Severity::kWarning);
-
-    CHECK(f.only().summary.size() == AlertManager::kMaxSummaryBytes);
-}
-
-TEST_CASE("a held resolution is cancelled before the severity is compared", "[alerts]") {
+TEST_CASE("a held resolution is cancelled by a fold with another severity", "[alerts]") {
     Fixture f;
     f.manager.set(AlertType::kDeviceGone, device(1), "", true, "a", {}, Severity::kInfo);
     f.manager.set(AlertType::kDeviceGone, device(1), "", false);
@@ -151,8 +119,8 @@ TEST_CASE("a held resolution is cancelled before the severity is compared", "[al
 
     CHECK_FALSE(f.only().resolving_since.has_value());
     CHECK(f.only().count == 2);
-    REQUIRE(f.changed.size() == 1);
-    CHECK(f.changed[0].severity == Severity::kCritical);
+    CHECK(f.only().severity == Severity::kInfo);
+    CHECK(f.notified.size() == 1);
 }
 
 TEST_CASE("a restored alert keeps its severity", "[alerts]") {
@@ -163,7 +131,6 @@ TEST_CASE("a restored alert keeps its severity", "[alerts]") {
     const bool restored = g.manager.restore(std::move(saved));
     REQUIRE(restored);
     CHECK(g.only().severity == Severity::kCritical);
-    CHECK(g.only().peak == Severity::kCritical);
 }
 
 TEST_CASE("a repeated active condition folds into the open alert without a message", "[alerts]") {

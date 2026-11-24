@@ -95,11 +95,12 @@ struct ApiServices {
 /// reads one.
 ///
 /// `device_set` takes the `mac` and any of `name`, `description` and `watched` (an empty string
-/// or false clears), and the six thresholds of the rule `device_traffic` of this device in Mbit/s:
-/// `download_info_mbps`, `download_warning_mbps`, `download_critical_mbps` and the same three for
-/// `upload`. Each is a whole number from 1 to 100000, and 0 clears it, so that the global value of
-/// the module `load_rules` applies again. What is not given stays as it is, and an annotation with
-/// nothing left in it is removed. The `annotation` of `device` returns the thresholds that are set.
+/// or false clears), and the settings of the rule `device_traffic` of this device: the thresholds
+/// `download_mbps` and `upload_mbps` in Mbit/s, each a whole number from 1 to 100000 where 0 clears
+/// it, and `traffic_severity` (`info`, `warning` or `critical`, an empty string clears it). A
+/// setting that is cleared gives way to the global value of the module `load_rules` again. What is
+/// not given stays as it is, and an annotation with nothing left in it is removed. The `annotation`
+/// of `device` returns the settings that are set.
 ///
 /// `alerts` lists the alerts with the latest activity first, which is when one resolved or else
 /// when it opened. Its optional `state` is `open` (unresolved conditions), `resolved` (everything

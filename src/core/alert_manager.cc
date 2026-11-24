@@ -128,7 +128,6 @@ void AlertManager::openAlert(AlertType type, const Subject& subject, std::string
         alerts_.insert(id, Alert{.id = id,
                                  .type = type,
                                  .severity = severity.value_or(alertTypeInfo(type).severity),
-                                 .peak = severity.value_or(alertTypeInfo(type).severity),
                                  .subject = subject,
                                  .key = std::string(key),
                                  .summary = std::move(summary),
@@ -159,14 +158,6 @@ void AlertManager::set(AlertType type, const Subject& subject, std::string_view 
                 ++open->count;
             }
             open->last = now;
-            if (severity && *severity != open->severity) {
-                open->severity = *severity;
-                open->peak = std::max(open->peak, *severity);
-                limitContent(summary, details);
-                open->summary = std::move(summary);
-                open->details = std::move(details);
-                notify_(*open, AlertEvent::kChanged);
-            }
         } else if (!ignored(type, subject)) {
             openAlert(type, subject, key, std::move(summary), std::move(details), severity);
         }

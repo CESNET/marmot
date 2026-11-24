@@ -5,6 +5,7 @@
 #include <string>
 #include <string_view>
 
+#include "core/alert_type.h"
 #include "core/clock.h"
 #include "core/module.h"
 #include "core/options.h"
@@ -14,7 +15,8 @@ namespace marmot {
 /// Reads the options of a module from its ModuleConfig, with a default for each.
 ///
 /// An option that is not set gives the default. One that is not a plain number, is out of
-/// bounds or has several values gives the default too, and its name is remembered for message().
+/// bounds or has several values gives the default too, as does a value that is not a severity
+/// name, and its name is remembered for message().
 class OptionReader {
   public:
     /// Creates a reader of @p config, which has to outlive the reader.
@@ -26,6 +28,9 @@ class OptionReader {
 
     /// Reads the text option @p name, which may be empty.
     std::string text(std::string_view name, std::string fallback);
+
+    /// Reads the option @p name as a severity, `info`, `warning` or `critical`.
+    Severity severity(std::string_view name, Severity fallback);
 
     /// Reads the integer option @p name from @p minimum to @p maximum.
     uint64_t number(std::string_view name, uint64_t minimum, uint64_t maximum, uint64_t fallback);

@@ -163,7 +163,6 @@ Notification device() {
     n.title = "New device";
     n.summary = "New device 192.168.1.23";
     n.severity = Severity::kWarning;
-    n.peak = Severity::kWarning;
     n.type = "new_device";
     n.subject = "kitchen-tv (02:00:00:00:00:01)";
     n.subject_name = "kitchen-tv";
@@ -198,15 +197,12 @@ TEST_CASE("a message is rendered as a whole, header and body", "[email]") {
     CHECK(f.type.render(options(), device()) == expected);
 }
 
-TEST_CASE("the subject says if the alert resolved or changed", "[email]") {
+TEST_CASE("the subject says if the alert resolved", "[email]") {
     Fixture f;
     Notification n = device();
     n.subject_name.clear();
     n.kind = NotificationKind::kResolved;
     CHECK(f.type.render(options(), n).find(base64Encode("Resolved: New device")) !=
-          std::string::npos);
-    n.kind = NotificationKind::kChanged;
-    CHECK(f.type.render(options(), n).find(base64Encode("Changed: New device")) !=
           std::string::npos);
 }
 

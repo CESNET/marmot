@@ -87,8 +87,6 @@ TimePoint eventTime(const Alert& alert, AlertEvent event) {
             return alert.first;
         case AlertEvent::kResolved:
             return alert.resolved.value_or(alert.first);
-        case AlertEvent::kChanged:
-            return alert.last;
     }
     std::unreachable();
 }
@@ -133,8 +131,7 @@ Notification minimalOf(const Notification& notification) {
     Notification minimal = notification;
     minimal.subject = notification.subject_name;
     minimal.details.clear();
-    if (notification.kind == NotificationKind::kFiring ||
-        notification.kind == NotificationKind::kChanged) {
+    if (notification.kind == NotificationKind::kFiring) {
         minimal.summary = notification.title;
     }
     return minimal;
@@ -148,13 +145,11 @@ Notification makeNotification(const Alert& alert, AlertEvent event, const Core& 
         notification.kind = NotificationKind::kResolved;
         notification.summary = resolutionSummary(alert);
     } else {
-        notification.kind =
-            event == AlertEvent::kChanged ? NotificationKind::kChanged : NotificationKind::kFiring;
+        notification.kind = NotificationKind::kFiring;
         notification.summary = alert.summary.empty() ? notification.title : alert.summary;
         notification.details = alert.details;
     }
     notification.severity = alert.severity;
-    notification.peak = alert.peak;
     notification.type = std::string(alertTypeInfo(alert.type).name);
     notification.key = alert.key;
     notification.subject = describeSubject(alert.subject, core.inventory);
@@ -170,7 +165,6 @@ Notification makeTestNotification(const Core& core, const Clock& clock, const st
     notification.title = "Test notification";
     notification.summary = "This is a test message from Marmot.";
     notification.severity = Severity::kInfo;
-    notification.peak = Severity::kInfo;
     notification.type = "test";
     notification.time = wallTimeOf(clock.monotonicNow(), core, clock);
     notification.router = router;

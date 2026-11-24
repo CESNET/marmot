@@ -1,16 +1,15 @@
 #pragma once
 
-#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
-#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "core/address.h"
+#include "core/alert_type.h"
 #include "core/capped.h"
 #include "core/clock.h"
 #include "core/history.h"
@@ -211,39 +210,18 @@ struct UserAnnotation {
     /// The thresholds of the rule `device_traffic` of this device in Mbit/s, each from 1 to
     /// kMaxTrafficMbps. One that is set replaces the global one of the module `load_rules`, one
     /// that is not set falls back to it.
-    std::optional<uint32_t> download_info_mbps = std::nullopt;      ///< Download, info level.
-    std::optional<uint32_t> download_warning_mbps = std::nullopt;   ///< Download, warning level.
-    std::optional<uint32_t> download_critical_mbps = std::nullopt;  ///< Download, critical level.
-    std::optional<uint32_t> upload_info_mbps = std::nullopt;        ///< Upload, info level.
-    std::optional<uint32_t> upload_warning_mbps = std::nullopt;     ///< Upload, warning level.
-    std::optional<uint32_t> upload_critical_mbps = std::nullopt;    ///< Upload, critical level.
+    std::optional<uint32_t> download_mbps = std::nullopt;  ///< Download.
+    std::optional<uint32_t> upload_mbps = std::nullopt;    ///< Upload.
+    /// The severity of the alerts of `device_traffic` of this device, the global one if not set.
+    std::optional<Severity> traffic_severity = std::nullopt;
 
     /// Tells whether nothing is set, so that there is nothing to keep.
     bool empty() const;
 };
 
-/// A threshold of the traffic rule in a UserAnnotation: its name in the API and in `user.jsonl`,
-/// and the member.
-struct TrafficField {
-    std::string_view name;                            ///< The name.
-    std::optional<uint32_t> UserAnnotation::* field;  ///< The member.
-};
-
-/// The six thresholds of the traffic rule: download then upload, each info, warning, critical.
-inline constexpr std::array<TrafficField, 6> kTrafficFields = {{
-    {.name = "download_info_mbps", .field = &UserAnnotation::download_info_mbps},
-    {.name = "download_warning_mbps", .field = &UserAnnotation::download_warning_mbps},
-    {.name = "download_critical_mbps", .field = &UserAnnotation::download_critical_mbps},
-    {.name = "upload_info_mbps", .field = &UserAnnotation::upload_info_mbps},
-    {.name = "upload_warning_mbps", .field = &UserAnnotation::upload_warning_mbps},
-    {.name = "upload_critical_mbps", .field = &UserAnnotation::upload_critical_mbps},
-}};
-
 inline bool UserAnnotation::empty() const {
-    return name.empty() && description.empty() && !watched &&
-           std::ranges::none_of(kTrafficFields, [&](const TrafficField& item) {
-               return (this->*item.field).has_value();
-           });
+    return name.empty() && description.empty() && !watched && !download_mbps && !upload_mbps &&
+           !traffic_severity;
 }
 
 }  // namespace marmot

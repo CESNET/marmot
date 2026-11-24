@@ -92,15 +92,14 @@ Limitations:
   measured: a second WAN, or a `wan6` on a device of its own, is ignored.
 - `wan_saturated` needs the speed of the WAN in `wan_download_mbps` and `wan_upload_mbps` of the
   section `load_rules`, without them it never alerts.
-- `device_traffic` has three levels (info, warning, critical) with a threshold in Mbit/s for the
-  download and the upload each, set globally in the section `load_rules`, without any it does
-  nothing. A device can have its own thresholds in the LuCI device detail, which replace the global
-  ones one by one. A device has one alert, whose severity is the level that holds now, and which
-  remembers the highest one it reached. A change of the level sends a "changed" message, not a
-  new alert. A channel gets every message of an alert whose highest severity reaches its least
-  serious alert. The rate of a device is all the traffic that is routed for it (from conntrack),
-  not only the part that goes through the WAN. An ignore rule for the alert type and the device
-  silences it.
+- `device_traffic` has a threshold in Mbit/s for the download and the upload each, set globally in
+  the section `load_rules`, without any it does nothing. A device can have its own thresholds in
+  the LuCI device detail, which replace the global ones one by one. A device has one alert for
+  each direction. Its severity is the `device_traffic_severity` of the section (default
+  `warning`) or the one set for the device, and it is fixed when the alert opens, so a changed
+  setting applies to the next alert. The rate of a device is all the traffic that is routed for it
+  (from conntrack), not only the part that goes through the WAN. An ignore rule for the alert type
+  and the device silences it.
 - The load of a Wi-Fi channel needs the survey data of `rpcd-mod-iwinfo`.
 - A new device that is first seen in the last minute before a restart still gets its alert when
   the daemon stops, and it is saved and logged. The external channels may not deliver it, because
@@ -127,7 +126,6 @@ it, for chat services that must not get the data of people:
   "title": "New device",
   "summary": "New device 192.168.1.23 (android-1234)",
   "severity": "info",
-  "peak": "info",
   "subject": "android-1234 (00:11:22:33:44:55)",
   "details": {"ip": "192.168.1.23", "interface": "br-lan"},
   "router": "router1",
@@ -135,11 +133,10 @@ it, for chat services that must not get the data of people:
 }
 ```
 
-`schema` changes when a key changes its meaning or goes away. `status` is `firing`, `changed` (the
-severity of an open alert changed), `resolved` or `test`. `severity` is the current one and `peak`
-the highest the alert reached, both `info`, `warning` or `critical`. `subject` is empty when the
-alert is about the whole router, `details` holds keys that depend on the alert type, and `time` is
-missing while the wall time of the router is not usable yet.
+`schema` changes when a key changes its meaning or goes away. `status` is `firing`, `resolved` or
+`test`. `severity` is `info`, `warning` or `critical`. `subject` is empty when the alert is about
+the whole router, `details` holds keys that depend on the alert type, and `time` is missing while
+the wall time of the router is not usable yet.
 
 The channel type `email` comes with the package `marmot-mod-email`, which sends each message with
 the helper `/usr/libexec/marmot-smtp`. LuCI offers the type once marmotd has loaded the plugin. A

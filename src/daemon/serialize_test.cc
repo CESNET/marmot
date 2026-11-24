@@ -430,28 +430,25 @@ TEST_CASE("an annotation survives the blob and the JSON line", "[serialize]") {
     CHECK(restored_annotation.description == "hall");
 }
 
-TEST_CASE("the traffic thresholds of an annotation survive and unset ones stay out",
-          "[serialize]") {
+TEST_CASE("the traffic settings of an annotation survive and unset ones stay out", "[serialize]") {
     UserAnnotation annotation{.name = "Camera", .watched = false, .description = ""};
-    annotation.download_warning_mbps = 50;
-    annotation.upload_critical_mbps = 100000;
+    annotation.download_mbps = 50;
+    annotation.traffic_severity = Severity::kInfo;
     const BlobBuilder line = roundTrip([&](BlobBuilder& out) { toBlob(mac(9), annotation, out); });
     const auto restored = annotationFromBlob(line.view());
     REQUIRE(restored.has_value());
     const UserAnnotation note = restored.value_or(std::pair{MacAddr{}, UserAnnotation{}}).second;
-    CHECK(note.download_warning_mbps == 50);
-    CHECK(note.upload_critical_mbps == 100000);
-    CHECK_FALSE(note.download_info_mbps.has_value());
-    CHECK_FALSE(note.download_critical_mbps.has_value());
-    CHECK_FALSE(note.upload_info_mbps.has_value());
-    CHECK_FALSE(note.upload_warning_mbps.has_value());
+    CHECK(note.download_mbps == 50);
+    CHECK(note.traffic_severity == Severity::kInfo);
+    CHECK_FALSE(note.upload_mbps.has_value());
 }
 
-TEST_CASE("an annotation with a threshold out of range or not a number is invalid", "[serialize]") {
-    for (const char* bad : {R"({"mac":"02:00:00:00:00:09","upload_info_mbps":0})",
-                            R"({"mac":"02:00:00:00:00:09","upload_info_mbps":100001})",
-                            R"({"mac":"02:00:00:00:00:09","download_info_mbps":-5})",
-                            R"({"mac":"02:00:00:00:00:09","download_critical_mbps":"9"})"}) {
+TEST_CASE("an annotation with a bad threshold or severity is invalid", "[serialize]") {
+    for (const char* bad : {R"({"mac":"02:00:00:00:00:09","upload_mbps":0})",
+                            R"({"mac":"02:00:00:00:00:09","upload_mbps":100001})",
+                            R"({"mac":"02:00:00:00:00:09","download_mbps":-5})",
+                            R"({"mac":"02:00:00:00:00:09","download_mbps":"9"})",
+                            R"({"mac":"02:00:00:00:00:09","traffic_severity":"urgent"})"}) {
         CHECK_FALSE(annotationFromBlob(json(bad).view()).has_value());
     }
 }
@@ -588,23 +585,6 @@ TEST_CASE("the times of an alert survive and its hold does not", "[serialize]") 
     CHECK(restored.last == f.at(-500));
     CHECK(restored.resolved == f.at(-100));
     CHECK_FALSE(restored.resolving_since.has_value());
-}
-
-TEST_CASE("the peak of an alert survives, and a missing one is the severity", "[serialize]") {
-    const Fixture f;
-    Alert alert;
-    alert.id = 1;
-    alert.subject = Subject{};
-    alert.severity = Severity::kWarning;
-    alert.peak = Severity::kCritical;
-    BlobBuilder out;
-    toBlob(alert, f.clock, out);
-    CHECK(out.toJson().find(R"("peak":"critical")") != std::string::npos);
-    CHECK(alertOf(out, f).peak == Severity::kCritical);
-
-    const BlobBuilder without = json(R"({"id":1,"alert_type":"scan","severity":"warning",)"
-                                     R"("subject":{"kind":"none"}})");
-    CHECK(alertOf(without, f).peak == Severity::kWarning);
 }
 
 TEST_CASE("an open alert has no resolution", "[serialize]") {

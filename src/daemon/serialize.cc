@@ -456,10 +456,14 @@ void toBlob(const MacAddr& mac, const UserAnnotation& annotation, BlobBuilder& o
     out.addString("name", annotation.name);
     out.addBool("watched", annotation.watched);
     out.addString("description", annotation.description);
-    for (const TrafficField& item : kTrafficFields) {
-        if (const auto value = annotation.*item.field) {
-            out.addInt64(item.name, *value);
-        }
+    if (annotation.download_mbps) {
+        out.addInt64("download_mbps", *annotation.download_mbps);
+    }
+    if (annotation.upload_mbps) {
+        out.addInt64("upload_mbps", *annotation.upload_mbps);
+    }
+    if (annotation.traffic_severity) {
+        out.addString("traffic_severity", severityName(*annotation.traffic_severity));
     }
 }
 
@@ -471,14 +475,23 @@ std::optional<std::pair<MacAddr, UserAnnotation>> annotationFromBlob(const BlobV
     UserAnnotation annotation{.name = getString(in, "name"),
                               .watched = getBool(in, "watched"),
                               .description = getString(in, "description")};
-    // A threshold that is not a whole number in range makes the record invalid.
-    for (const TrafficField& item : kTrafficFields) {
-        if (const auto member = in.find(item.name)) {
+    // A threshold that is not a whole number in range, or a severity that is not one, makes the
+    // record invalid.
+    const std::array<std::pair<std::string_view, std::optional<uint32_t>*>, 2> thresholds = {
+        {{"download_mbps", &annotation.download_mbps}, {"upload_mbps", &annotation.upload_mbps}}};
+    for (const auto& [name, field] : thresholds) {
+        if (const auto member = in.find(name)) {
             const auto value = member->asInt64();
             if (!value || *value < 1 || std::cmp_greater(*value, kMaxTrafficMbps)) {
                 return std::nullopt;
             }
-            annotation.*item.field = static_cast<uint32_t>(*value);
+            *field = static_cast<uint32_t>(*value);
+        }
+    }
+    if (in.find("traffic_severity")) {
+        annotation.traffic_severity = severityFromName(getString(in, "traffic_severity"));
+        if (!annotation.traffic_severity) {
+            return std::nullopt;
         }
     }
     return std::pair{*mac, std::move(annotation)};
@@ -542,7 +555,6 @@ void toBlob(const Alert& alert, const Clock& clock, BlobBuilder& out) {
     out.addInt64("id", static_cast<int64_t>(alert.id));
     out.addString("alert_type", alertTypeInfo(alert.type).name);
     out.addString("severity", severityName(alert.severity));
-    out.addString("peak", severityName(alert.peak));
     {
         const auto subject = out.openTable("subject");
         toBlob(alert.subject, out);
@@ -578,7 +590,6 @@ std::optional<Alert> alertFromBlob(const BlobView& in, const LoadTimes& times) {
     alert.subject = *subject;
     alert.severity =
         severityFromName(getString(in, "severity")).value_or(alertTypeInfo(*type).severity);
-    alert.peak = severityFromName(getString(in, "peak")).value_or(alert.severity);
     alert.key = getString(in, "key");
     if (alert.key.size() > AlertManager::kMaxKeyBytes) {
         return std::nullopt;

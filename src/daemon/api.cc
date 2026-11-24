@@ -90,39 +90,63 @@ bool readCount(const BlobView& request, std::string_view key, std::optional<uint
     return true;
 }
 
-/// The thresholds of the traffic rule in a `device_set` request, in the order of kTrafficFields.
-/// One that is not given is empty, 0 clears.
-using TrafficArguments = std::array<std::optional<uint32_t>, kTrafficFields.size()>;
+/// The settings of the traffic rule in a `device_set` request. One that is not given is empty,
+/// 0 or an empty string clears.
+struct TrafficArguments {
+    std::optional<uint32_t> download_mbps;     ///< The download threshold.
+    std::optional<uint32_t> upload_mbps;       ///< The upload threshold.
+    std::optional<std::string> severity_name;  ///< The severity of the alerts.
+};
 
-/// Reads the thresholds of the traffic rule from @p request into @p out, each 0 or from 1 to
+/// Reads the threshold @p key of the traffic rule from @p request into @p out, 0 or from 1 to
 /// kMaxTrafficMbps. Returns what is wrong, or std::nullopt.
-std::optional<std::string> readTraffic(const BlobView& request, TrafficArguments& out) {
-    for (size_t i = 0; i < kTrafficFields.size(); ++i) {
-        std::optional<uint64_t> value;
-        if (!readCount(request, kTrafficFields[i].name, value) ||
-            value.value_or(0) > kMaxTrafficMbps) {
-            return std::string(kTrafficFields[i].name) + " must be from 1 to " +
-                   std::to_string(kMaxTrafficMbps) + ", or 0 to clear it";
-        }
-        if (value) {
-            out[i] = static_cast<uint32_t>(*value);
-        }
+std::optional<std::string> readThreshold(const BlobView& request, std::string_view key,
+                                         std::optional<uint32_t>& out) {
+    std::optional<uint64_t> value;
+    if (!readCount(request, key, value) || value.value_or(0) > kMaxTrafficMbps) {
+        return std::string(key) + " must be from 1 to " + std::to_string(kMaxTrafficMbps) +
+               ", or 0 to clear it";
+    }
+    if (value) {
+        out = static_cast<uint32_t>(*value);
     }
     return std::nullopt;
 }
 
-/// Tells whether @p traffic has a threshold that is given.
-bool anyTraffic(const TrafficArguments& traffic) {
-    return std::ranges::any_of(traffic, [](const auto& given) { return given.has_value(); });
+/// Reads the settings of the traffic rule from @p request into @p out. Returns what is wrong, or
+/// std::nullopt.
+std::optional<std::string> readTraffic(const BlobView& request, TrafficArguments& out) {
+    if (const auto bad = readThreshold(request, "download_mbps", out.download_mbps)) {
+        return bad;
+    }
+    if (const auto bad = readThreshold(request, "upload_mbps", out.upload_mbps)) {
+        return bad;
+    }
+    if (!readString(request, "traffic_severity", out.severity_name) ||
+        (out.severity_name && !out.severity_name->empty() &&
+         !severityFromName(*out.severity_name))) {
+        return "traffic_severity must be info, warning or critical, or empty to clear it";
+    }
+    return std::nullopt;
 }
 
-/// Sets the thresholds of @p traffic that are given in @p annotation, and clears the ones that are
-/// 0.
+/// Tells whether @p traffic has a setting that is given.
+bool anyTraffic(const TrafficArguments& traffic) {
+    return traffic.download_mbps || traffic.upload_mbps || traffic.severity_name;
+}
+
+/// Sets the settings of @p traffic that are given in @p annotation, and clears the ones that are
+/// 0 or empty.
 void setTraffic(const TrafficArguments& traffic, UserAnnotation& annotation) {
-    for (size_t i = 0; i < kTrafficFields.size(); ++i) {
-        if (const auto given = traffic[i]) {
-            annotation.*kTrafficFields[i].field = *given == 0 ? std::nullopt : given;
-        }
+    if (traffic.download_mbps) {
+        annotation.download_mbps =
+            *traffic.download_mbps == 0 ? std::nullopt : traffic.download_mbps;
+    }
+    if (traffic.upload_mbps) {
+        annotation.upload_mbps = *traffic.upload_mbps == 0 ? std::nullopt : traffic.upload_mbps;
+    }
+    if (traffic.severity_name) {
+        annotation.traffic_severity = severityFromName(*traffic.severity_name);
     }
 }
 
@@ -228,10 +252,14 @@ void addAnnotation(BlobBuilder& out, const Inventory& inventory, const MacAddr& 
     out.addString("name", found->second.name);
     out.addBool("watched", found->second.watched);
     out.addString("description", found->second.description);
-    for (const TrafficField& item : kTrafficFields) {
-        if (const auto value = found->second.*item.field) {
-            out.addInt64(item.name, *value);
-        }
+    if (found->second.download_mbps) {
+        out.addInt64("download_mbps", *found->second.download_mbps);
+    }
+    if (found->second.upload_mbps) {
+        out.addInt64("upload_mbps", *found->second.upload_mbps);
+    }
+    if (found->second.traffic_severity) {
+        out.addString("traffic_severity", severityName(*found->second.traffic_severity));
     }
 }
 

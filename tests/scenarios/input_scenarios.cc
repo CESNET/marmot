@@ -47,7 +47,7 @@ struct Rules {
     explicit Rules(Scenario& scenario)
         : links_context(scenario, ModuleConfig{}),
           load_context(scenario, ModuleConfig{.options = {{"wan_download_mbps", {"100"}},
-                                                          {"device_download_info_mbps", {"100"}}}}),
+                                                          {"device_download_mbps", {"100"}}}}),
           inventory_context(scenario, ModuleConfig{}),
           resource_context(scenario, ModuleConfig{}) {
         REQUIRE(links.start(links_context).has_value());

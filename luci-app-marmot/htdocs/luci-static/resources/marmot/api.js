@@ -5,12 +5,15 @@
 /* The thresholds of the alert type device_traffic, which a device can set for itself: the name in
  * the daemon (the option of the module load_rules is "device_" and the name) and the title. */
 const TRAFFIC_FIELDS = [
-    [ 'download_info_mbps', _('Download info') ],
-    [ 'download_warning_mbps', _('Download warning') ],
-    [ 'download_critical_mbps', _('Download critical') ],
-    [ 'upload_info_mbps', _('Upload info') ],
-    [ 'upload_warning_mbps', _('Upload warning') ],
-    [ 'upload_critical_mbps', _('Upload critical') ]
+    [ 'download_mbps', _('Download') ],
+    [ 'upload_mbps', _('Upload') ]
+];
+
+/* The severities of an alert: the name in the daemon and the title. */
+const SEVERITIES = [
+    [ 'info', _('Info') ],
+    [ 'warning', _('Warning') ],
+    [ 'critical', _('Critical') ]
 ];
 
 const callStatus = rpc.declare({
@@ -75,7 +78,7 @@ const callDeviceSet = rpc.declare({
     object: 'marmot',
     method: 'device_set',
     params: [ 'mac', 'name', 'watched', 'description' ].concat(
-        TRAFFIC_FIELDS.map(([ field ]) => field)),
+        TRAFFIC_FIELDS.map(([ field ]) => field), [ 'traffic_severity' ]),
     reject: true
 });
 
@@ -123,6 +126,7 @@ const callTestNotification = rpc.declare({
 
 return baseclass.extend({
     TRAFFIC_FIELDS,
+    SEVERITIES,
     callStatus,
     callDevices,
     callDevice,

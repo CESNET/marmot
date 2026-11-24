@@ -70,15 +70,15 @@ struct ChannelStatus {
 /// Writes every alert to the system log and sends it to the configured channels.
 ///
 /// The log line is written whatever the channels are. While the notifications are muted, the
-/// channels get nothing. A message passes a channel when the highest severity of its alert
-/// reaches the minimum of the channel, and the priority of the log line follows the current
-/// severity. A channel of the minimal detail level sends what minimalOf() leaves of the message.
-/// The ChannelType of the channel renders the message once, when it is queued. A channel keeps a
-/// queue of 100 messages and sends one at a time. A rate limit waits for the time that the
-/// delivery gives, up to an hour, and tries again, and does not change the backoff of the errors.
-/// A failure that may pass is tried again after 30 seconds, doubled each time up to 15 minutes,
-/// with no limit of attempts. A failure that does not is a wrong configuration: the message is
-/// dropped and the problem recorded. A full queue drops its oldest message.
+/// channels get nothing. A message passes a channel when the severity of its alert reaches
+/// the minimum of the channel, and the priority of the log line follows the same severity. A
+/// channel of the minimal detail level sends what minimalOf() leaves of the message. The
+/// ChannelType of the channel renders the message once, when it is queued. A channel keeps a queue
+/// of 100 messages and sends one at a time. A rate limit waits for the time that the delivery
+/// gives, up to an hour, and tries again, and does not change the backoff of the errors. A failure
+/// that may pass is tried again after 30 seconds, doubled each time up to 15 minutes, with no limit
+/// of attempts. A failure that does not is a wrong configuration: the message is dropped and the
+/// problem recorded. A full queue drops its oldest message.
 ///
 /// A test message goes out at once, on its own delivery, whatever the queue and the waits of the
 /// channel are. It is tried once, and its outcome is kept apart from the alerts: it changes the

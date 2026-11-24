@@ -1056,8 +1056,8 @@ TEST_CASE("an annotation with an invalid traffic threshold is skipped", "[persis
     const test::TempDir dir;
     dir.write("user.jsonl",
               "{\"type\":\"header\",\"version\":1}\n"
-              "{\"type\":\"annotation\",\"mac\":\"02:00:00:00:00:01\",\"download_info_mbps\":5}\n"
-              "{\"type\":\"annotation\",\"mac\":\"02:00:00:00:00:02\",\"download_info_mbps\":0}\n");
+              "{\"type\":\"annotation\",\"mac\":\"02:00:00:00:00:01\",\"download_mbps\":5}\n"
+              "{\"type\":\"annotation\",\"mac\":\"02:00:00:00:00:02\",\"download_mbps\":0}\n");
     Node node(dir, Options{});
     REQUIRE(node.start());
     CHECK(node.core.inventory.annotations().size() == 1);

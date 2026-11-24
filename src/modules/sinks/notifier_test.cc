@@ -116,7 +116,6 @@ Notification message(Severity severity = Severity::kInfo, const std::string& sum
                         .title = "Title",
                         .summary = summary,
                         .severity = severity,
-                        .peak = severity,
                         .type = "new_device",
                         .key = "",
                         .subject = "",
@@ -302,30 +301,18 @@ TEST_CASE("a mute keeps the log and the tests and stops the channels", "[notifie
     CHECK(transport.calls[1].body.find("after") != std::string::npos);
 }
 
-TEST_CASE("every message about an incident passes when its peak reaches the minimum",
-          "[notifier]") {
+TEST_CASE("a message passes a channel when its severity reaches the minimum", "[notifier]") {
     Fixture f;
     f.discord(Severity::kCritical);
-    // The opening at info did not reach the minimum, the incident did not either.
-    Notification opening = message(Severity::kInfo);
-    f.notifier.send(opening);
+    f.notifier.send(message(Severity::kInfo));
+    f.notifier.send(message(Severity::kWarning));
     CHECK(f.transport.calls.empty());
 
-    // The change to critical, the change back and the resolution all carry the peak.
-    Notification changed = message(Severity::kCritical);
-    changed.kind = NotificationKind::kChanged;
-    f.notifier.send(changed);
-    changed.severity = Severity::kWarning;
-    f.notifier.send(changed);
-    Notification resolved = message(Severity::kWarning);
-    resolved.kind = NotificationKind::kResolved;
-    resolved.peak = Severity::kCritical;
-    f.notifier.send(resolved);
+    f.notifier.send(message(Severity::kCritical));
     CHECK(f.transport.calls.size() == 1);
-    CHECK(f.first().sent + f.first().queued == 3);
-    // The log priority follows the current severity.
-    REQUIRE(f.lines.size() == 4);
-    CHECK(f.lines[2].first == LOG_WARNING);
+    // The log line is written for all, with the priority of the severity.
+    REQUIRE(f.lines.size() == 3);
+    CHECK(f.lines[1].first == LOG_WARNING);
 }
 
 TEST_CASE("a resolution passes when its alert did", "[notifier]") {

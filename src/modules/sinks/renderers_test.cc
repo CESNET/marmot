@@ -22,7 +22,6 @@ Notification newDevice() {
                         .title = "New device",
                         .summary = "New device 192.168.1.23 (android-1234)",
                         .severity = Severity::kInfo,
-                        .peak = Severity::kInfo,
                         .type = "new_device",
                         .key = "",
                         .subject = "android-1234 (00:11:22:33:44:55)",
@@ -48,7 +47,7 @@ TEST_CASE("a new device renders as the JSON of Marmot", "[render]") {
     const std::string expected =
         R"j({"schema":"marmot-alert/1","status":"firing","type":"new_device",)j"
         R"j("title":"New device","summary":"New device 192.168.1.23 (android-1234)",)j"
-        R"j("severity":"info","peak":"info","subject":"android-1234 (00:11:22:33:44:55)",)j"
+        R"j("severity":"info","subject":"android-1234 (00:11:22:33:44:55)",)j"
         R"j("details":{"ip":"192.168.1.23","interface":"br-lan"},"router":"router1",)j"
         R"j("time":"2027-01-15T08:00:00Z"})j";
     CHECK(renderWebhook(newDevice()) == expected);
@@ -140,16 +139,6 @@ TEST_CASE("a resolution and a test have their own look", "[render]") {
     Notification test = newDevice();
     test.kind = NotificationKind::kTest;
     CHECK(renderDiscord(test).find(R"("color":9807270)") != std::string::npos);
-}
-
-TEST_CASE("a change has a prefix and the colour of the severity", "[render]") {
-    Notification changed = newDevice();
-    changed.kind = NotificationKind::kChanged;
-    changed.severity = Severity::kCritical;
-    const std::string json = renderDiscord(changed);
-    CHECK(json.find(R"("title":"Changed: New device")") != std::string::npos);
-    CHECK(json.find(R"("color":15158332)") != std::string::npos);
-    CHECK(renderSyslogLine(changed).starts_with("changed new_device: "));
 }
 
 TEST_CASE("the colour follows the severity", "[render]") {

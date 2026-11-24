@@ -12,9 +12,9 @@ The views:
 - **Devices** and a page per device (`device?mac=…`): identity, names and addresses, a timeline of
   presence and port, the open TCP ports on a timeline of the hours in which the device answered
   as a server, the traffic, the alerts of the device, and its name, notes, watched flag and
-  traffic thresholds. With the flows module, the page also shows guesses of the operating system
-  (marked experimental), the model, and a chart of the flow statistics of the last 24 hours whose
-  hours can be selected for their totals, peers and services.
+  traffic thresholds and severity. With the flows module, the page also shows guesses of the
+  operating system (marked experimental), the model, and a chart of the flow statistics of the
+  last 24 hours whose hours can be selected for their totals, peers and services.
 - **Ports** and a page per port (`port?port=…&switch=…`): the router ports and the ports of the
   managed switches, the history of the WAN interface, and for a port its link timeline, link
   changes, traffic and alerts.

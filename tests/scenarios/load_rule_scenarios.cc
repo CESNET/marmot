@@ -200,10 +200,10 @@ TEST_CASE("a loaded saturation alert is folded and then resolved by the first qu
     CHECK(openCount(s, AlertType::kWanSaturated) == 0);
 }
 
-/// Returns the options of the device traffic rule with a threshold of @p warning Mbit/s for the
+/// Returns the options of the device traffic rule with a threshold of @p mbps Mbit/s for the
 /// download.
-ModuleConfig downloadAt(const char* warning) {
-    return ModuleConfig{.options = {{"device_download_warning_mbps", {warning}}}};
+ModuleConfig downloadAt(const char* mbps) {
+    return ModuleConfig{.options = {{"device_download_mbps", {mbps}}}};
 }
 
 /// The rates of the devices 1 and 2 in Mbit/s.
@@ -240,7 +240,7 @@ Alert openTraffic(const Scenario& s) {
 }
 
 /// Returns the open alerts of the device traffic rule, as the names of their severities.
-std::vector<std::string> openLevels(const Scenario& s) {
+std::vector<std::string> openSeverities(const Scenario& s) {
     std::vector<std::string> levels;
     s.core->alerts.alerts().forEach([&](uint64_t, const Alert& alert) {
         if (alert.type == AlertType::kDeviceTraffic && isOpen(alert)) {
@@ -250,110 +250,143 @@ std::vector<std::string> openLevels(const Scenario& s) {
     return levels;
 }
 
-TEST_CASE("a device over a threshold alerts after the hold time with the severity of the level",
-          "[load_rules]") {
+TEST_CASE("a device over a threshold alerts after the hold time and says so", "[load_rules]") {
     Scenario s;
     addDevices(s);
     Rules rules(s, downloadAt("50"));
     traffic(s, DeviceLoad{.rx1 = 60, .tx1 = 0}, 14);
-    CHECK(openLevels(s).empty());
+    CHECK(openSeverities(s).empty());
     traffic(s, DeviceLoad{.rx1 = 60, .tx1 = 0}, 2);
-    REQUIRE(openLevels(s) == std::vector<std::string>{"warning"});
+    REQUIRE(openSeverities(s) == std::vector<std::string>{"warning"});
     const std::vector<Alert> alerts = sent(s, AlertType::kDeviceTraffic);
     REQUIRE(alerts.size() == 1);
     CHECK(alerts[0].subject == Subject{mac(1)});
+    CHECK(alerts[0].key == "download");
     CHECK(alerts[0].severity == Severity::kWarning);
-    CHECK(alerts[0].summary.ends_with("downloads at 60 Mbit/s"));
-    REQUIRE(alerts[0].details.size() == 3);
+    CHECK(alerts[0].summary.ends_with(
+        "downloading over 50 Mbit/s for 15 min (min. 60 Mbit/s, max. 60 Mbit/s)"));
+    REQUIRE(alerts[0].details.size() == 5);
+    CHECK(alerts[0].details[0].key == "direction");
     CHECK(alerts[0].details[0].value == "download");
-    CHECK(alerts[0].details[2].value == "50");
+    CHECK(alerts[0].details[1].key == "threshold");
+    CHECK(alerts[0].details[1].value == "50");
+    CHECK(alerts[0].details[2].key == "hold_min");
+    CHECK(alerts[0].details[2].value == "15");
+    CHECK(alerts[0].details[3].value == "60");
+    CHECK(alerts[0].details[4].value == "60");
 
     // Under the threshold again, the alert is resolved after the hold and the flap window.
     traffic(s, DeviceLoad{.rx1 = 1, .tx1 = 0}, 16);
     s.advance(minutes{6});
-    CHECK(openLevels(s).empty());
+    CHECK(openSeverities(s).empty());
 }
 
-TEST_CASE("the upload has its own thresholds", "[load_rules]") {
+TEST_CASE("the text names the lowest and the highest rate of the run, rounded down",
+          "[load_rules]") {
     Scenario s;
     addDevices(s);
-    Rules rules(s, ModuleConfig{.options = {{"device_upload_critical_mbps", {"20"}}}});
+    Rules rules(s, downloadAt("50"));
+    traffic(s, DeviceLoad{.rx1 = 80.9}, 4);
+    traffic(s, DeviceLoad{.rx1 = 50.9}, 4);
+    traffic(s, DeviceLoad{.rx1 = 70}, 8);
+    REQUIRE(openSeverities(s).size() == 1);
+    CHECK(openTraffic(s).summary.ends_with("(min. 50 Mbit/s, max. 80 Mbit/s)"));
+    // A rate that rounds down under the threshold does not qualify.
+    traffic(s, DeviceLoad{.rx1 = 49.9}, 16);
+    s.advance(minutes{6});
+    CHECK(openSeverities(s).empty());
+}
+
+TEST_CASE("the upload has its own threshold and a direction without one is off", "[load_rules]") {
+    Scenario s;
+    addDevices(s);
+    Rules rules(s, ModuleConfig{.options = {{"device_upload_mbps", {"20"}}}});
     traffic(s, DeviceLoad{.rx1 = 500, .tx1 = 10}, 30);
-    CHECK(openLevels(s).empty());
+    CHECK(openSeverities(s).empty());
     traffic(s, DeviceLoad{.rx1 = 0, .tx1 = 25}, 16);
-    REQUIRE(openLevels(s) == std::vector<std::string>{"critical"});
+    REQUIRE(openSeverities(s) == std::vector<std::string>{"warning"});
     const std::vector<Alert> alerts = sent(s, AlertType::kDeviceTraffic);
     REQUIRE(alerts.size() == 1);
-    CHECK(alerts[0].severity == Severity::kCritical);
-    CHECK(alerts[0].summary.ends_with("uploads at 25 Mbit/s"));
+    CHECK(alerts[0].key == "upload");
+    CHECK(alerts[0].summary.ends_with(
+        "uploading over 20 Mbit/s for 15 min (min. 25 Mbit/s, max. 25 Mbit/s)"));
+    CHECK(alerts[0].details[0].value == "upload");
 }
 
-/// The options of the three download levels at 10, 50 and 90 Mbit/s.
-ModuleConfig threeLevels() {
-    return ModuleConfig{.options = {{"device_download_info_mbps", {"10"}},
-                                    {"device_download_warning_mbps", {"50"}},
-                                    {"device_download_critical_mbps", {"90"}}}};
-}
-
-TEST_CASE("a rise through the levels changes one alert and never resolves it", "[load_rules]") {
+TEST_CASE("the two directions are two incidents", "[load_rules]") {
     Scenario s;
     addDevices(s);
-    Rules rules(s, threeLevels());
-    traffic(s, DeviceLoad{.rx1 = 20, .tx1 = 0}, 16);
-    REQUIRE(openLevels(s) == std::vector<std::string>{"info"});
-    CHECK(sent(s, AlertType::kDeviceTraffic)[0].severity == Severity::kInfo);
-
+    Rules rules(s, ModuleConfig{.options = {{"device_download_mbps", {"50"}},
+                                            {"device_upload_mbps", {"20"}}}});
     traffic(s, DeviceLoad{.rx1 = 60, .tx1 = 0}, 16);
-    traffic(s, DeviceLoad{.rx1 = 95, .tx1 = 0}, 16);
+    REQUIRE(openSeverities(s).size() == 1);
+    // The upload joins while the download goes on, each has its own alert.
+    traffic(s, DeviceLoad{.rx1 = 60, .tx1 = 30}, 16);
+    CHECK(openSeverities(s).size() == 2);
+    REQUIRE(sent(s, AlertType::kDeviceTraffic).size() == 2);
+    CHECK(sent(s, AlertType::kDeviceTraffic)[0].key == "download");
+    CHECK(sent(s, AlertType::kDeviceTraffic)[1].key == "upload");
 
-    REQUIRE(openLevels(s) == std::vector<std::string>{"critical"});
-    const Alert alert = openTraffic(s);
-    CHECK(alert.key.empty());
-    CHECK(alert.peak == Severity::kCritical);
-    CHECK(alert.summary.ends_with("downloads at 95 Mbit/s"));
-    CHECK(s.core->alerts.alerts().size() == 1);
-    // One opening and no resolution, the two rises are changes.
-    CHECK(sent(s, AlertType::kDeviceTraffic).size() == 1);
-    REQUIRE(s.changed.size() == 2);
-    CHECK(s.changed[0].severity == Severity::kWarning);
-    CHECK(s.changed[1].severity == Severity::kCritical);
-    CHECK(s.changed[1].peak == Severity::kCritical);
+    // The download ends and only its alert resolves.
+    traffic(s, DeviceLoad{.rx1 = 1, .tx1 = 30}, 16);
+    s.advance(minutes{6});
+    REQUIRE(openSeverities(s).size() == 1);
+    CHECK(openTraffic(s).key == "upload");
 }
 
-TEST_CASE("a fall to a lower level changes the alert and keeps the peak", "[load_rules]") {
+TEST_CASE("the severity is the global one, and the one of a device replaces it", "[load_rules]") {
     Scenario s;
     addDevices(s);
-    Rules rules(s, threeLevels());
-    traffic(s, DeviceLoad{.rx1 = 95, .tx1 = 0}, 16);
-    REQUIRE(openLevels(s) == std::vector<std::string>{"critical"});
-    s.changed.clear();
-
-    traffic(s, DeviceLoad{.rx1 = 60, .tx1 = 0}, 16);
-
-    REQUIRE(openLevels(s) == std::vector<std::string>{"warning"});
-    REQUIRE(s.changed.size() == 1);
-    CHECK(s.changed[0].severity == Severity::kWarning);
-    CHECK(s.changed[0].peak == Severity::kCritical);
-    CHECK(s.changed[0].summary.ends_with("downloads at 60 Mbit/s"));
-    CHECK(sent(s, AlertType::kDeviceTraffic).size() == 1);
+    // The device 1 has its own severity, the device 2 follows the global one.
+    UserAnnotation note{.name = "", .watched = false, .description = ""};
+    note.traffic_severity = Severity::kInfo;
+    REQUIRE(s.core->inventory.annotate(mac(1), note));
+    Rules rules(s, ModuleConfig{.options = {{"device_download_mbps", {"50"}},
+                                            {"device_traffic_severity", {"critical"}}}});
+    traffic(s, DeviceLoad{.rx1 = 60, .rx2 = 60}, 16);
+    const std::vector<Alert> alerts = sent(s, AlertType::kDeviceTraffic);
+    REQUIRE(alerts.size() == 2);
+    CHECK(alerts[0].subject == Subject{mac(1)});
+    CHECK(alerts[0].severity == Severity::kInfo);
+    CHECK(alerts[1].subject == Subject{mac(2)});
+    CHECK(alerts[1].severity == Severity::kCritical);
 }
 
-TEST_CASE("a fall from the top below every level at once only resolves", "[load_rules]") {
+TEST_CASE("a bad severity option is ignored and the default is warning", "[load_rules]") {
     Scenario s;
     addDevices(s);
-    Rules rules(s, threeLevels());
-    traffic(s, DeviceLoad{.rx1 = 95, .tx1 = 0}, 16);
-    REQUIRE(openLevels(s) == std::vector<std::string>{"critical"});
+    Rules rules(s, ModuleConfig{.options = {{"device_download_mbps", {"50"}},
+                                            {"device_traffic_severity", {"urgent"}}}});
+    CHECK(rules.analyzer.status().message.find("device_traffic_severity") != std::string::npos);
+    traffic(s, DeviceLoad{.rx1 = 60}, 16);
+    REQUIRE(openSeverities(s) == std::vector<std::string>{"warning"});
+}
+
+TEST_CASE("a severity changed while an alert is open applies to the next incident",
+          "[load_rules]") {
+    Scenario s;
+    addDevices(s);
+    Rules rules(s, downloadAt("50"));
+    traffic(s, DeviceLoad{.rx1 = 60}, 16);
+    REQUIRE(openSeverities(s) == std::vector<std::string>{"warning"});
     s.notified.clear();
 
-    traffic(s, DeviceLoad{.rx1 = 1, .tx1 = 0}, 16);
+    rules.analyzer.reload(ModuleConfig{
+        .options = {{"device_download_mbps", {"50"}}, {"device_traffic_severity", {"critical"}}}});
+    UserAnnotation note{.name = "", .watched = false, .description = ""};
+    note.traffic_severity = Severity::kInfo;
+    REQUIRE(s.core->inventory.annotate(mac(1), note));
+    traffic(s, DeviceLoad{.rx1 = 70}, 5);
+    CHECK(openSeverities(s) == std::vector<std::string>{"warning"});
+    CHECK(openTraffic(s).summary.ends_with("(min. 60 Mbit/s, max. 60 Mbit/s)"));
+    CHECK(s.notified.empty());
 
-    CHECK(openLevels(s).empty());
-    CHECK(s.changed.empty());
-    REQUIRE(s.notified.size() == 1);
-    CHECK(s.notified[0].resolved.has_value());
-    CHECK(s.notified[0].closure == Closure::kRecovered);
-    CHECK(s.notified[0].peak == Severity::kCritical);
+    // After the resolution the next incident opens with the new severity.
+    traffic(s, DeviceLoad{.rx1 = 1}, 16);
+    s.advance(minutes{6});
+    REQUIRE(openSeverities(s).empty());
+    traffic(s, DeviceLoad{.rx1 = 60}, 16);
+    CHECK(openSeverities(s) == std::vector<std::string>{"info"});
 }
 
 TEST_CASE("a device that is not in the sample had no traffic", "[load_rules]") {
@@ -361,14 +394,14 @@ TEST_CASE("a device that is not in the sample had no traffic", "[load_rules]") {
     addDevices(s);
     Rules rules(s, downloadAt("50"));
     traffic(s, DeviceLoad{.rx1 = 60, .tx1 = 0}, 16);
-    REQUIRE(openLevels(s).size() == 1);
+    REQUIRE(openSeverities(s).size() == 1);
 
     for (int i = 0; i < 16; ++i) {
         s.core->bus.publish(TrafficSample{.devices = {}, .seconds = 60});
         s.advance(minutes{1});
     }
     s.advance(minutes{6});
-    CHECK(openLevels(s).empty());
+    CHECK(openSeverities(s).empty());
 }
 
 TEST_CASE("the annotation of a device replaces the global thresholds it sets", "[load_rules]") {
@@ -376,21 +409,21 @@ TEST_CASE("the annotation of a device replaces the global thresholds it sets", "
     addDevices(s);
     // The device 1 alerts from 10 Mbit/s download, the device 2 has the global 50.
     UserAnnotation note{.name = "", .watched = false, .description = ""};
-    note.download_warning_mbps = 10;
+    note.download_mbps = 10;
     REQUIRE(s.core->inventory.annotate(mac(1), note));
     Rules rules(s, downloadAt("50"));
     traffic(s, DeviceLoad{.rx1 = 20, .tx1 = 0, .rx2 = 20}, 16);
-    REQUIRE(openLevels(s).size() == 1);
+    REQUIRE(openSeverities(s).size() == 1);
     CHECK(sent(s, AlertType::kDeviceTraffic)[0].subject == Subject{mac(1)});
 
     // A threshold that the annotation does not set falls back to the global one, and the device
-    // 1 is not over its own level any more.
+    // 1 is not over its own threshold any more.
     UserAnnotation other{.name = "", .watched = false, .description = ""};
-    other.upload_info_mbps = 5;
+    other.upload_mbps = 5;
     REQUIRE(s.core->inventory.annotate(mac(2), other));
     traffic(s, DeviceLoad{.rx1 = 0, .tx1 = 0, .rx2 = 60}, 16);
     s.advance(minutes{6});
-    REQUIRE(openLevels(s).size() == 1);
+    REQUIRE(openSeverities(s).size() == 1);
     CHECK(openTraffic(s).subject == Subject{mac(2)});
 }
 
@@ -405,30 +438,66 @@ TEST_CASE("the rule does nothing without a threshold and an ignore rule silences
     rules.analyzer.reload(downloadAt("50"));
     s.core->alerts.addIgnore(AlertType::kDeviceTraffic, Subject{mac(1)});
     traffic(s, DeviceLoad{.rx1 = 60, .tx1 = 0, .rx2 = 60}, 16);
-    REQUIRE(openLevels(s).size() == 1);
+    REQUIRE(openSeverities(s).size() == 1);
     CHECK(sent(s, AlertType::kDeviceTraffic)[0].subject == Subject{mac(2)});
 }
 
 TEST_CASE("the hold of the rule is an option", "[load_rules]") {
     Scenario s;
     addDevices(s);
-    Rules rules(s, ModuleConfig{.options = {{"device_download_warning_mbps", {"50"}},
+    Rules rules(s, ModuleConfig{.options = {{"device_download_mbps", {"50"}},
                                             {"device_traffic_hold_min", {"2"}}}});
     traffic(s, DeviceLoad{.rx1 = 60, .tx1 = 0}, 3);
-    CHECK(openLevels(s).size() == 1);
+    CHECK(openSeverities(s).size() == 1);
 }
 
-TEST_CASE("unsetting a threshold resolves the alert of its level", "[load_rules]") {
+TEST_CASE("a removed threshold closes the alert as untracked", "[load_rules]") {
     Scenario s;
     addDevices(s);
     Rules rules(s, downloadAt("50"));
     traffic(s, DeviceLoad{.rx1 = 60, .tx1 = 0}, 16);
-    REQUIRE(openLevels(s).size() == 1);
+    REQUIRE(openSeverities(s).size() == 1);
+    s.notified.clear();
 
+    // The threshold takes effect on the next sample, not on the reload.
     rules.analyzer.reload(ModuleConfig{});
-    traffic(s, DeviceLoad{.rx1 = 60, .tx1 = 0}, 16);
-    s.advance(minutes{6});
-    CHECK(openLevels(s).empty());
+    CHECK(openSeverities(s).size() == 1);
+    traffic(s, DeviceLoad{.rx1 = 60, .tx1 = 0}, 1);
+    CHECK(openSeverities(s).empty());
+    REQUIRE(s.notified.size() == 1);
+    CHECK(s.notified[0].closure == Closure::kUntracked);
+}
+
+TEST_CASE("a new threshold starts the hold of its direction again", "[load_rules]") {
+    Scenario s;
+    addDevices(s);
+    Rules rules(s, downloadAt("50"));
+    traffic(s, DeviceLoad{.rx1 = 60}, 10);
+    rules.analyzer.reload(downloadAt("55"));
+    traffic(s, DeviceLoad{.rx1 = 60}, 14);
+    CHECK(openSeverities(s).empty());
+    traffic(s, DeviceLoad{.rx1 = 60}, 2);
+    REQUIRE(openSeverities(s).size() == 1);
+    CHECK(openTraffic(s).summary.ends_with(
+        "over 55 Mbit/s for 15 min (min. 60 Mbit/s, max. 60 Mbit/s)"));
+}
+
+TEST_CASE("an open alert waits for a full hold after a new threshold", "[load_rules]") {
+    Scenario s;
+    addDevices(s);
+    Rules rules(s, downloadAt("50"));
+    traffic(s, DeviceLoad{.rx1 = 60}, 16);
+    REQUIRE(openSeverities(s).size() == 1);
+
+    // The rate drops and the recovery is pending, then a new threshold that it is still under
+    // comes. Without the reset the recovery would settle 5 minutes after the change.
+    traffic(s, DeviceLoad{.rx1 = 30}, 10);
+    REQUIRE(openSeverities(s).size() == 1);
+    rules.analyzer.reload(downloadAt("40"));
+    traffic(s, DeviceLoad{.rx1 = 30}, 6);
+    CHECK(openSeverities(s).size() == 1);
+    traffic(s, DeviceLoad{.rx1 = 30}, 10);
+    CHECK(openSeverities(s).empty());
 }
 
 TEST_CASE("a loaded device traffic alert is folded and then resolved", "[load_rules]") {
@@ -437,7 +506,7 @@ TEST_CASE("a loaded device traffic alert is folded and then resolved", "[load_ru
     {
         Rules rules(s, downloadAt("50"));
         traffic(s, DeviceLoad{.rx1 = 60, .tx1 = 0}, 16);
-        REQUIRE(openLevels(s).size() == 1);
+        REQUIRE(openSeverities(s).size() == 1);
     }
 
     s.restart();
@@ -445,7 +514,7 @@ TEST_CASE("a loaded device traffic alert is folded and then resolved", "[load_ru
     {
         Rules rules(s, downloadAt("50"));
         traffic(s, DeviceLoad{.rx1 = 60, .tx1 = 0}, 16);
-        CHECK(openLevels(s).size() == 1);
+        CHECK(openSeverities(s).size() == 1);
         CHECK(s.notified.empty());
         CHECK(s.core->alerts.alerts().size() == 1);
     }
@@ -454,75 +523,51 @@ TEST_CASE("a loaded device traffic alert is folded and then resolved", "[load_ru
     Rules rules(s, downloadAt("50"));
     traffic(s, DeviceLoad{.rx1 = 1, .tx1 = 0}, 16);
     s.advance(minutes{6});
-    CHECK(openLevels(s).empty());
+    CHECK(openSeverities(s).empty());
 }
 
-TEST_CASE("after a restart a lower level that settles first does not resolve a higher alert",
-          "[load_rules]") {
-    const ModuleConfig config{.options = {{"device_download_info_mbps", {"10"}},
-                                          {"device_download_warning_mbps", {"50"}}}};
+TEST_CASE("after a restart a loaded alert is not closed before a hold has passed", "[load_rules]") {
     Scenario s;
     addDevices(s);
     {
-        Rules rules(s, config);
+        Rules rules(s, downloadAt("50"));
         traffic(s, DeviceLoad{.rx1 = 60}, 16);
-        REQUIRE(openLevels(s) == std::vector<std::string>{"warning"});
+        REQUIRE(openSeverities(s).size() == 1);
     }
 
     s.restart();
     s.notified.clear();
-    Rules rules(s, config);
-    // The rate flickers across the warning threshold and stays above the info one.
+    Rules rules(s, downloadAt("50"));
+    // The rate flickers across the threshold, so no level settles.
     for (int i = 0; i < 10; ++i) {
         traffic(s, DeviceLoad{.rx1 = 60}, 1);
         traffic(s, DeviceLoad{.rx1 = 20}, 1);
     }
-    CHECK(openLevels(s) == std::vector<std::string>{"warning"});
+    s.advance(minutes{6});
+    CHECK(openSeverities(s).size() == 1);
     CHECK(s.notified.empty());
 }
 
-TEST_CASE("after a restart a level that settled higher changes the loaded alert", "[load_rules]") {
-    Scenario s;
-    addDevices(s);
-    {
-        Rules rules(s, threeLevels());
-        traffic(s, DeviceLoad{.rx1 = 60}, 16);
-        REQUIRE(openLevels(s) == std::vector<std::string>{"warning"});
-    }
-
-    s.restart();
-    Rules rules(s, threeLevels());
-    traffic(s, DeviceLoad{.rx1 = 95}, 16);
-
-    CHECK(openLevels(s) == std::vector<std::string>{"critical"});
-    CHECK(s.core->alerts.alerts().size() == 1);
-    CHECK(s.notified.empty());
-    CHECK(s.changed.size() == 1);
-    CHECK(openTraffic(s).peak == Severity::kCritical);
-}
-
-TEST_CASE("after a restart a loaded critical alert changes to the warning level that settles",
+TEST_CASE("after a restart a loaded alert of a direction without a threshold is closed",
           "[load_rules]") {
     Scenario s;
     addDevices(s);
     {
-        Rules rules(s, threeLevels());
-        traffic(s, DeviceLoad{.rx1 = 95}, 16);
-        REQUIRE(openLevels(s) == std::vector<std::string>{"critical"});
+        Rules rules(s, downloadAt("50"));
+        traffic(s, DeviceLoad{.rx1 = 60}, 16);
+        REQUIRE(openSeverities(s).size() == 1);
     }
 
     s.restart();
-    Rules rules(s, threeLevels());
-    traffic(s, DeviceLoad{.rx1 = 60}, 16);
-
-    CHECK(openLevels(s) == std::vector<std::string>{"warning"});
-    CHECK(s.notified.empty());
-    REQUIRE(s.changed.size() == 1);
-    CHECK(s.changed[0].severity == Severity::kWarning);
-    CHECK(s.changed[0].peak == Severity::kCritical);
+    s.notified.clear();
+    Rules rules(s, ModuleConfig{.options = {{"device_upload_mbps", {"50"}}}});
+    traffic(s, DeviceLoad{.rx1 = 60}, 1);
+    CHECK(openSeverities(s).empty());
+    REQUIRE(s.notified.size() == 1);
+    CHECK(s.notified[0].closure == Closure::kUntracked);
 }
 
-TEST_CASE("at most 256 devices are followed and an entry is dropped once all levels are off",
+TEST_CASE("at most 256 devices are followed and an entry is dropped once both directions are off",
           "[load_rules]") {
     Scenario s;
     Rules rules(s, downloadAt("50"));
@@ -542,15 +587,15 @@ TEST_CASE("at most 256 devices are followed and an entry is dropped once all lev
         }
     };
     publish(60, 300);
-    CHECK(openLevels(s).size() == 256);
+    CHECK(openSeverities(s).size() == 256);
 
     // The followed devices go quiet and are dropped, so a device that was left out is followed.
     publish(0, 256);
     s.advance(minutes{6});
-    CHECK(openLevels(s).empty());
+    CHECK(openSeverities(s).empty());
     first = 256;
     publish(60, 44);
-    CHECK(openLevels(s).size() == 44);
+    CHECK(openSeverities(s).size() == 44);
 }
 
 TEST_CASE("a loaded alert of a device that is not in the samples is resolved", "[load_rules]") {
@@ -559,7 +604,7 @@ TEST_CASE("a loaded alert of a device that is not in the samples is resolved", "
     {
         Rules rules(s, downloadAt("50"));
         traffic(s, DeviceLoad{.rx1 = 60, .tx1 = 0}, 16);
-        REQUIRE(openLevels(s).size() == 1);
+        REQUIRE(openSeverities(s).size() == 1);
     }
 
     s.restart();
@@ -569,7 +614,7 @@ TEST_CASE("a loaded alert of a device that is not in the samples is resolved", "
         s.advance(minutes{1});
     }
     s.advance(minutes{6});
-    CHECK(openLevels(s).empty());
+    CHECK(openSeverities(s).empty());
 }
 
 TEST_CASE("a busy channel alerts per radio and a free one resolves", "[load_rules]") {
@@ -780,7 +825,7 @@ TEST_CASE("device_traffic is reported on every sample and follows the ignore rul
     addDevices(s);
     Rules rules(s, downloadAt("50"));
     traffic(s, DeviceLoad{.rx1 = 60}, 16);
-    REQUIRE(openLevels(s) == std::vector<std::string>{"warning"});
+    REQUIRE(openSeverities(s) == std::vector<std::string>{"warning"});
     traffic(s, DeviceLoad{.rx1 = 60}, 5);
     CHECK(openTraffic(s).count == 1);
     CHECK(rules.analyzer.status().counters["alerts"] == 1);
@@ -788,11 +833,11 @@ TEST_CASE("device_traffic is reported on every sample and follows the ignore rul
     const auto rule = s.core->alerts.addIgnore(AlertType::kDeviceTraffic, mac(1));
     REQUIRE(rule.has_value());
     traffic(s, DeviceLoad{.rx1 = 60}, 2);
-    CHECK(openLevels(s).empty());
+    CHECK(openSeverities(s).empty());
     // The deleted rule lets the next sample open the alert again.
     s.core->alerts.removeIgnore(rule.value_or(0));
     traffic(s, DeviceLoad{.rx1 = 60}, 1);
-    CHECK(openLevels(s) == std::vector<std::string>{"warning"});
+    CHECK(openSeverities(s) == std::vector<std::string>{"warning"});
     CHECK(rules.analyzer.status().counters["alerts"] == 1);
 
     // The load falls while a rule ignores the alert, so it does not return.
@@ -801,7 +846,7 @@ TEST_CASE("device_traffic is reported on every sample and follows the ignore rul
     traffic(s, DeviceLoad{.rx1 = 1}, 16);
     s.core->alerts.removeIgnore(again.value_or(0));
     traffic(s, DeviceLoad{.rx1 = 1}, 2);
-    CHECK(openLevels(s).empty());
+    CHECK(openSeverities(s).empty());
 }
 
 TEST_CASE("wifi_channel_overloaded is reported on every sample and follows the ignore rules",
@@ -864,18 +909,18 @@ TEST_CASE("traffic samples that stop in between do not add up to the hold time",
     traffic(s, DeviceLoad{.rx1 = 60}, 10);
     s.advance(minutes{5});
     traffic(s, DeviceLoad{.rx1 = 60}, 10);
-    CHECK(openLevels(s).empty());
+    CHECK(openSeverities(s).empty());
     traffic(s, DeviceLoad{.rx1 = 60}, 6);
-    REQUIRE(openLevels(s) == std::vector<std::string>{"warning"});
+    REQUIRE(openSeverities(s) == std::vector<std::string>{"warning"});
 
     traffic(s, DeviceLoad{.rx1 = 1}, 10);
     s.advance(minutes{5});
     traffic(s, DeviceLoad{.rx1 = 1}, 10);
-    CHECK(openLevels(s) == std::vector<std::string>{"warning"});
+    CHECK(openSeverities(s) == std::vector<std::string>{"warning"});
     CHECK_FALSE(s.core->alerts.find(1)->resolving_since.has_value());
     traffic(s, DeviceLoad{.rx1 = 1}, 6);
     s.advance(minutes{6});
-    CHECK(openLevels(s).empty());
+    CHECK(openSeverities(s).empty());
 }
 
 TEST_CASE("radio samples that stop in between do not add up to the hold time", "[load_rules]") {
@@ -936,12 +981,12 @@ TEST_CASE("a reload with the same options keeps a pending hold of device_traffic
     Rules rules(s, downloadAt("50"));
     // No alert exists, so only the rule itself knows that it follows the device.
     traffic(s, DeviceLoad{.rx1 = 60}, 7);
-    REQUIRE(openLevels(s).empty());
+    REQUIRE(openSeverities(s).empty());
     rules.analyzer.reload(downloadAt("50"));
     traffic(s, DeviceLoad{.rx1 = 60}, 8);
-    CHECK(openLevels(s).empty());
+    CHECK(openSeverities(s).empty());
     traffic(s, DeviceLoad{.rx1 = 60}, 1);
-    CHECK(openLevels(s) == std::vector<std::string>{"warning"});
+    CHECK(openSeverities(s) == std::vector<std::string>{"warning"});
 }
 
 TEST_CASE("a reload with the same options keeps a pending hold of wifi_channel_overloaded",
@@ -1041,45 +1086,39 @@ TEST_CASE("wifi_channel_overloaded counts what it detected", "[load_rules]") {
     expectCount(rules, 1, at);
 }
 
-TEST_CASE("device_traffic counts a first level, a rise and a fall", "[load_rules]") {
+TEST_CASE("device_traffic counts when a direction settles", "[load_rules]") {
     Scenario s;
     addDevices(s);
-    Rules rules(s, threeLevels());
-    traffic(s, DeviceLoad{.rx1 = 20}, 15);
+    const ModuleConfig config{
+        .options = {{"device_download_mbps", {"50"}}, {"device_upload_mbps", {"20"}}}};
+    Rules rules(s, config);
+    traffic(s, DeviceLoad{.rx1 = 60}, 15);
     CHECK(counted(rules) == 0);
     CHECK_FALSE(rules.analyzer.status().last_data.has_value());
     TimePoint at = s.clock.monotonicNow();
-    traffic(s, DeviceLoad{.rx1 = 20}, 1);
-    REQUIRE(openLevels(s) == std::vector<std::string>{"info"});
+    traffic(s, DeviceLoad{.rx1 = 60}, 1);
+    REQUIRE(openSeverities(s).size() == 1);
     expectCount(rules, 1, at);
 
     // More samples and a reload with the same options change nothing.
-    traffic(s, DeviceLoad{.rx1 = 20}, 3);
-    rules.analyzer.reload(threeLevels());
-    traffic(s, DeviceLoad{.rx1 = 20}, 1);
-    expectCount(rules, 1, at);
-
-    // A rise to a higher level counts when the level settles.
-    traffic(s, DeviceLoad{.rx1 = 60}, 15);
-    expectCount(rules, 1, at);
-    at = s.clock.monotonicNow();
+    traffic(s, DeviceLoad{.rx1 = 60}, 3);
+    rules.analyzer.reload(config);
     traffic(s, DeviceLoad{.rx1 = 60}, 1);
-    REQUIRE(openLevels(s) == std::vector<std::string>{"warning"});
-    expectCount(rules, 2, at);
+    expectCount(rules, 1, at);
 
-    // So does a fall to a lower level that is not zero.
-    traffic(s, DeviceLoad{.rx1 = 20}, 15);
-    expectCount(rules, 2, at);
+    // The other direction counts when it settles.
+    traffic(s, DeviceLoad{.rx1 = 60, .tx1 = 30}, 15);
+    expectCount(rules, 1, at);
     at = s.clock.monotonicNow();
-    traffic(s, DeviceLoad{.rx1 = 20}, 1);
-    REQUIRE(openLevels(s) == std::vector<std::string>{"info"});
-    expectCount(rules, 3, at);
+    traffic(s, DeviceLoad{.rx1 = 60, .tx1 = 30}, 1);
+    REQUIRE(openSeverities(s).size() == 2);
+    expectCount(rules, 2, at);
 
     // A resolution does not count.
     traffic(s, DeviceLoad{.rx1 = 1}, 16);
     s.advance(minutes{6});
-    REQUIRE(openLevels(s).empty());
-    expectCount(rules, 3, at);
+    REQUIRE(openSeverities(s).empty());
+    expectCount(rules, 2, at);
 }
 
 /// Publishes the samples of the three events for @p minutes_count minutes, over the thresholds of
@@ -1102,7 +1141,7 @@ TEST_CASE("a stopped analyzer that starts again works as a new one", "[load_rule
     Scenario s;
     addDevices(s);
     ModuleConfig options = Rules::defaults();
-    options.options["device_download_warning_mbps"] = {"50"};
+    options.options["device_download_mbps"] = {"50"};
     Rules rules(s, options);
     // The first run detects all three and resolves them again.
     allLoads(s, true, 16);

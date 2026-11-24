@@ -91,7 +91,6 @@ TEST_CASE("a minimal notification keeps nothing that the network told", "[notifi
                       .title = "New device",
                       .summary = "New device 192.168.1.9 (phone)",
                       .severity = Severity::kWarning,
-                      .peak = Severity::kCritical,
                       .type = "new_device",
                       .key = "",
                       .subject = "phone (00:11:22:33:44:55)",
@@ -104,11 +103,8 @@ TEST_CASE("a minimal notification keeps nothing that the network told", "[notifi
     CHECK(minimal.subject == "Office printer");
     CHECK(minimal.details.empty());
     CHECK(minimal.severity == Severity::kWarning);
-    CHECK(minimal.peak == Severity::kCritical);
     CHECK(minimal.router == "router1");
 
-    full.kind = NotificationKind::kChanged;
-    CHECK(minimalOf(full).summary == "New device");
     full.kind = NotificationKind::kResolved;
     full.summary = "Resolved after 14 min";
     CHECK(minimalOf(full).summary == "Resolved after 14 min");
@@ -183,30 +179,6 @@ TEST_CASE("the duration of a resolution is in seconds below a minute, else in mi
     CHECK(resolutionOf(f, seconds{60}, Closure::kRecovered).summary == "Resolved after 1 min");
 }
 
-TEST_CASE("a change carries the new text and the peak", "[notification]") {
-    Fixture f;
-    Alert alert;
-    alert.type = AlertType::kDeviceTraffic;
-    alert.severity = Severity::kWarning;
-    alert.peak = Severity::kCritical;
-    alert.summary = "phone downloads at 60 Mbit/s";
-    alert.details = {{"rate", "60"}};
-    alert.first = f.clock.monotonicNow();
-    f.clock.advance(seconds{30});
-    alert.last = f.clock.monotonicNow();
-    f.core.onWallTimeUsable();
-
-    const Notification changed =
-        makeNotification(alert, AlertEvent::kChanged, f.core, f.clock, "r");
-
-    CHECK(changed.kind == NotificationKind::kChanged);
-    CHECK(changed.summary == "phone downloads at 60 Mbit/s");
-    CHECK(changed.details.size() == 1);
-    CHECK(changed.severity == Severity::kWarning);
-    CHECK(changed.peak == Severity::kCritical);
-    CHECK(changed.time == f.clock.wallNow());
-}
-
 /// Returns the notification of an alert of @p type with the key @p key for @p event.
 Notification trafficNotification(Fixture& f, AlertType type, const char* key, AlertEvent event) {
     Alert alert;
@@ -225,11 +197,11 @@ TEST_CASE("a traffic alert names its direction in the title", "[notification]") 
     };
     CHECK(title_of(AlertType::kDeviceTraffic, "download", AlertEvent::kOpened) ==
           "Device download traffic");
-    CHECK(title_of(AlertType::kDeviceTraffic, "upload", AlertEvent::kChanged) ==
+    CHECK(title_of(AlertType::kDeviceTraffic, "upload", AlertEvent::kResolved) ==
           "Device upload traffic");
     CHECK(title_of(AlertType::kWanSaturated, "download", AlertEvent::kOpened) ==
           "WAN download saturated");
-    CHECK(title_of(AlertType::kWanSaturated, "upload", AlertEvent::kChanged) ==
+    CHECK(title_of(AlertType::kWanSaturated, "upload", AlertEvent::kResolved) ==
           "WAN upload saturated");
     // Other keys and other types keep the title of the type.
     CHECK(title_of(AlertType::kDeviceTraffic, "", AlertEvent::kOpened) == "Device traffic");

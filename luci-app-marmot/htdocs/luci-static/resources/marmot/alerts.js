@@ -233,16 +233,9 @@ return baseclass.extend({
         return 'marmot-row-' + alert.severity;
     },
 
-    /* Returns the label of the severity of @p alert, with the highest one it reached if that is
-     * above the current one. */
+    /* Returns the label of the severity of @p alert. */
     severityLabel(alert) {
-        const order = [ 'info', 'warning', 'critical' ];
-        const higher = order.indexOf(alert.peak) > order.indexOf(alert.severity);
-
-        return E('span', {}, [
-            elements.badge(this.severityKind(alert.severity), format.orDash(alert.severity)),
-            higher ? ' ' + _('highest: %s').format(alert.peak) : ''
-        ]);
+        return elements.badge(this.severityKind(alert.severity), format.orDash(alert.severity));
     },
 
     /* Returns the sections of the newest open alerts @p open and past alerts @p past (replies of

@@ -172,14 +172,12 @@ std::string toHeader(const std::vector<std::string>& addresses) {
 }
 
 /// Returns the subject of the message for @p notification: its title, with the state of a
-/// resolution or a change in front as the chat messages have it, and the name that the user
-/// gave to the subject in brackets.
+/// resolution in front as the chat messages have it, and the name that the user gave to the
+/// subject in brackets.
 std::string subjectOf(const Notification& notification) {
     std::string subject;
     if (notification.kind == NotificationKind::kResolved) {
         subject = "Resolved: ";
-    } else if (notification.kind == NotificationKind::kChanged) {
-        subject = "Changed: ";
     }
     subject += notification.title;
     if (!notification.subject_name.empty()) {

@@ -94,8 +94,8 @@
 	# 1 (the default) sends, 0 stops the channel.
 	#option enabled '1'
 	# The least serious alert that is sent: `info` (the default, so that a new device is sent),
-	# `warning` or `critical`. Every message about an alert (opening, change of severity,
-	# resolution) is sent when the highest severity the alert reached is at least this.
+	# `warning` or `critical`. Every message about an alert (opening, resolution) is sent when the
+	# severity of the alert is at least this.
 	#option min_severity 'info'
 	# How much of an alert is sent: `full` (the default) or `minimal`, which sends only the type,
 	# the severity and the router, and the device only by the name you gave it, with no address or
@@ -240,20 +240,16 @@
 	#option wan_percent '95'
 	#option wan_saturated_hold_min '30'  # Default: hold_min.
 	# A device downloads or uploads at or above a threshold in Mbit/s (from 1 to 100000, not set
-	# by default, a level and direction without one are off). There are three levels, and a
-	# device has one alert whose severity follows the level that holds (a rise or a fall changes
-	# it and sends a message, it does not open another alert). This is the rate of the device
-	# from conntrack, all the routed traffic of it, not only what goes through the WAN. There is
-	# no enable flag, with no threshold the rule does nothing. The same six values can be set for
-	# one device in the LuCI device detail (`device_set`), and then replace these for that
-	# device. To silence one device, add an ignore rule for the alert type `device_traffic` and
-	# the device.
-	#option device_download_info_mbps '50'
-	#option device_download_warning_mbps '100'
-	#option device_download_critical_mbps '300'
-	#option device_upload_info_mbps '20'
-	#option device_upload_warning_mbps '50'
-	#option device_upload_critical_mbps '100'
+	# by default, a direction without one is off). A device has one alert for each direction.
+	# This is the rate of the device from conntrack, all the routed traffic of it, not only what
+	# goes through the WAN. There is no enable flag, with no threshold the rule does nothing. The
+	# same two values and the severity can be set for one device in the LuCI device detail
+	# (`device_set`), and then replace these for that device. The severity of the alerts is
+	# `info`, `warning` (the default) or `critical`, fixed when an alert opens. To silence one
+	# device, add an ignore rule for the alert type `device_traffic` and the device.
+	#option device_download_mbps '100'
+	#option device_upload_mbps '50'
+	#option device_traffic_severity 'warning'
 	#option device_traffic_hold_min '30'  # Default: hold_min.
 	# The channel of a radio is busy for `wifi_busy_percent` of the time or more (default 90,
 	# from 1 to 100). Needs the survey data of rpcd-mod-iwinfo.

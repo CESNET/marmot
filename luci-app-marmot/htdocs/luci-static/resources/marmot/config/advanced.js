@@ -1,5 +1,6 @@
 'use strict';
 'require baseclass';
+'require form';
 'require uci';
 'require marmot.config.options as options';
 
@@ -71,18 +72,24 @@ function addAnalyzers(s, holdMin) {
         _('Percent of the speed of the WAN.'), 1, 100, 95);
     hold('load_rules', 'wan_saturated_hold_min', _('WAN hold'));
     const rates = [
-        [ 'device_download_info_mbps', _('Device download info') ],
-        [ 'device_download_warning_mbps', _('Device download warning') ],
-        [ 'device_download_critical_mbps', _('Device download critical') ],
-        [ 'device_upload_info_mbps', _('Device upload info') ],
-        [ 'device_upload_warning_mbps', _('Device upload warning') ],
-        [ 'device_upload_critical_mbps', _('Device upload critical') ]
+        [ 'device_download_mbps', _('Device download') ],
+        [ 'device_upload_mbps', _('Device upload') ]
     ];
 
     for (const [ name, title ] of rates)
         options.addModuleNumber(s, 'load_rules', name, title,
             _('Alert when a device is at this rate in Mbit/s or more. It is all the routed traffic of the device. Off if not set. A device can set its own on the Devices page.'),
             1, 100000, _('off'));
+
+    const severity = s.taboption('advanced', form.ListValue, 'device_traffic_severity',
+        _('Device traffic severity'),
+        _('Severity of the alerts about the traffic of a device. A device can set its own on the Devices page.'));
+
+    severity.value('info', _('Info'));
+    severity.value('warning', _('Warning'));
+    severity.value('critical', _('Critical'));
+    severity.default = 'warning';
+    options.inModule(severity, 'load_rules');
     hold('load_rules', 'device_traffic_hold_min', _('Device traffic hold'));
     options.addModuleFlag(s, 'load_rules', 'wifi_channel_overloaded_enabled', _('Wi-Fi channel'),
         _('Alert when the channel of a radio is busy most of the time.'));

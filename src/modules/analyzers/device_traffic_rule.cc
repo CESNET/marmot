@@ -1,12 +1,14 @@
 #include "modules/analyzers/device_traffic_rule.h"
 
-#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -22,6 +24,7 @@
 #include "core/inventory_types.h"
 #include "core/module.h"
 #include "core/option_reader.h"
+#include "core/subject.h"
 #include "modules/analyzers/open_alerts.h"
 #include "modules/analyzers/rate_units.h"
 #include "modules/analyzers/rule.h"
@@ -32,9 +35,18 @@ namespace marmot {
 
 namespace {
 
-/// The severity of each level, from the lowest.
-constexpr std::array<Severity, 3> kLevelSeverities = {Severity::kInfo, Severity::kWarning,
-                                                      Severity::kCritical};
+/// The key of the alert and the word of its summary for each direction.
+struct DirectionText {
+    std::string_view key;   ///< The key of the alert.
+    std::string_view verb;  ///< What the device does.
+};
+constexpr std::array<DirectionText, 2> kDirectionTexts = {
+    {{.key = "download", .verb = "downloading"}, {.key = "upload", .verb = "uploading"}}};
+
+/// Returns @p bytes_per_s in whole Mbit/s, rounded down.
+uint64_t wholeMbit(double bytes_per_s) {
+    return static_cast<uint64_t>(std::floor(bytes_per_s / static_cast<double>(kBytesPerMbit)));
+}
 
 }  // namespace
 
@@ -54,15 +66,12 @@ DeviceTrafficRule::DeviceTrafficRule(Context& context, ModuleStatus& status)
 
 void DeviceTrafficRule::configure(OptionReader& options, const ModuleConfig& /*config*/) {
     hold_ = options.hold("device_traffic_hold_min");
-    for (size_t i = 0; i < kTrafficFields.size(); ++i) {
-        // The option of the module is the name of the field of an annotation with "device_".
-        mbps_[i] =
-            options.number("device_" + std::string(kTrafficFields[i].name), 1, kMaxTrafficMbps, 0);
-    }
-    // A level without a threshold settles as off, which resolves its alert.
+    severity_ = options.severity("device_traffic_severity", Severity::kWarning);
+    mbps_[kDownload] = options.number("device_download_mbps", 1, kMaxTrafficMbps, 0);
+    mbps_[kUpload] = options.number("device_upload_mbps", 1, kMaxTrafficMbps, 0);
     for (auto& [mac, entry] : devices_) {
-        for (Sustained& level : entry.levels) {
-            level.setHold(hold_);
+        for (Sustained& direction : entry.directions) {
+            direction.setHold(hold_);
         }
     }
 }
@@ -92,88 +101,94 @@ void DeviceTrafficRule::onTraffic(const TrafficSample& sample) {
 }
 
 void DeviceTrafficRule::checkDevice(const MacAddr& mac, double rx, double tx) {
-    // The thresholds of the device, its own where it has them.
+    // The settings of the device, its own where it has them.
     TrafficMbps mbps = mbps_;
+    Severity severity = severity_;
     const auto& notes = context().core.inventory.annotations();
     if (const auto note = notes.find(mac); note != notes.end()) {
-        for (size_t i = 0; i < kTrafficFields.size(); ++i) {
-            mbps[i] = (note->second.*kTrafficFields[i].field).value_or(mbps[i]);
-        }
+        mbps[kDownload] = note->second.download_mbps.value_or(mbps[kDownload]);
+        mbps[kUpload] = note->second.upload_mbps.value_or(mbps[kUpload]);
+        severity = note->second.traffic_severity.value_or(severity);
     }
-    std::array<bool, kLevels> raw{};
-    bool any_raw = false;
-    for (size_t level = 0; level < kLevels; ++level) {
-        const uint64_t download = mbps[level];
-        const uint64_t upload = mbps[kLevels + level];
-        raw[level] = (download > 0 && rx >= static_cast<double>(download * kBytesPerMbit)) ||
-                     (upload > 0 && tx >= static_cast<double>(upload * kBytesPerMbit));
-        any_raw = any_raw || raw[level];
+    const std::array<uint64_t, kDirections> rates = {wholeMbit(rx), wholeMbit(tx)};
+    bool over = false;
+    for (size_t direction = 0; direction < kDirections; ++direction) {
+        over = over || (mbps[direction] > 0 && rates[direction] >= mbps[direction]);
     }
     auto found = devices_.find(mac);
     if (found == devices_.end()) {
         // A device that is not over a threshold has nothing to hold.
-        if (!any_raw || devices_.size() >= kMaxDevices) {
+        if (!over || devices_.size() >= kMaxDevices) {
             return;
         }
         found = devices_.try_emplace(mac, hold_).first;
     }
     TrafficEntry& entry = found->second;
-    const TimePoint now = context().clock.monotonicNow();
-    const std::optional<size_t> before = activeLevel(entry);
-    for (size_t level = 0; level < kLevels; ++level) {
-        entry.levels[level].update(raw[level], std::nullopt, now);
+    bool off = true;
+    for (size_t direction = 0; direction < kDirections; ++direction) {
+        checkDirection(mac, entry, static_cast<Direction>(direction), mbps[direction],
+                       rates[direction], severity);
+        off = off && (mbps[direction] == 0 || entry.directions[direction].level() == false);
     }
-    reportDevice(mac, entry, rx, tx, mbps, before);
-    const bool all_off = std::ranges::all_of(
-        entry.levels, [](const Sustained& level) { return level.level() == false; });
-    if (all_off && !any_raw) {
+    if (off && !over) {
         devices_.erase(found);
     }
 }
 
-std::optional<size_t> DeviceTrafficRule::activeLevel(const TrafficEntry& entry) {
-    std::optional<size_t> active;
-    for (size_t level = 0; level < kLevels; ++level) {
-        if (entry.levels[level].level() == true) {
-            active = level;
-        }
-    }
-    return active;
-}
-
-void DeviceTrafficRule::reportDevice(const MacAddr& mac, const TrafficEntry& entry, double rx,
-                                     double tx, const TrafficMbps& mbps,
-                                     std::optional<size_t> before) {
+void DeviceTrafficRule::checkDirection(const MacAddr& mac, TrafficEntry& entry, Direction direction,
+                                       uint64_t mbps, uint64_t rate, Severity severity) {
     AlertManager& alerts = context().core.alerts;
-    const std::optional<size_t> active = activeLevel(entry);
-    // A level above the active one that is not known yet may be the one that an alert of the last
-    // run is open for, so nothing is decided until it settles.
-    for (size_t level = active ? *active + 1 : 0; level < kLevels; ++level) {
-        if (!entry.levels[level].level()) {
-            return;
-        }
-    }
-    if (!active) {
-        alerts.set(kType, mac, "", false);
+    const DirectionText& text = kDirectionTexts[direction];
+    Sustained& sustained = entry.directions[direction];
+    if (mbps == 0) {
+        // A direction without a threshold resolves what it reported.
+        alerts.resolveUntracked([&](const Alert& alert) {
+            return alert.type == kType && alert.key == text.key && alert.subject == Subject{mac};
+        });
+        sustained.reset();
+        entry.mbps[direction] = 0;
         return;
     }
-    // The direction that is over its threshold, the download if both are, and if neither is
-    // (the rate fell inside the hold) the one that has a threshold.
-    const uint64_t download = mbps[*active];
-    const uint64_t upload = mbps[kLevels + *active];
-    const bool down =
-        download > 0 && (rx >= static_cast<double>(download * kBytesPerMbit) || upload == 0 ||
-                         tx < static_cast<double>(upload * kBytesPerMbit));
-    const double rate = (down ? rx : tx) / static_cast<double>(kBytesPerMbit);
-    alerts.set(kType, mac, "", true,
-               context().core.inventory.displayName(mac) +
-                   (down ? " downloads at " : " uploads at ") + whole(rate) + " Mbit/s",
-               {{"direction", down ? "download" : "upload"},
-                {"rate", whole(rate)},
-                {"threshold", std::to_string(down ? download : upload)}},
-               kLevelSeverities[*active]);
-    if (active != before) {
-        countAlert(context().clock.monotonicNow());
+    // A new threshold starts the hold again, the samples before were judged by the old one.
+    if (mbps != entry.mbps[direction]) {
+        sustained.reset();
+        entry.mbps[direction] = mbps;
+    }
+    const TimePoint now = context().clock.monotonicNow();
+    const std::optional<bool> changed =
+        sustained.update(rate >= mbps, static_cast<double>(rate), now);
+    const std::optional<bool> level = sustained.level();
+    if (!level) {
+        return;
+    }
+    // The text names the run that settled the level, not the current sample.
+    std::string summary;
+    Details details;
+    if (const auto& range = sustained.range(); *level && range) {
+        const Duration hold = sustained.settledHold();
+        const std::string low = whole(range->min);
+        const std::string high = whole(range->max);
+        summary = context().core.inventory.displayName(mac);
+        summary.append(" ")
+            .append(text.verb)
+            .append(" over ")
+            .append(std::to_string(mbps))
+            .append(" Mbit/s for ")
+            .append(holdText(hold))
+            .append(" (min. ")
+            .append(low)
+            .append(" Mbit/s, max. ")
+            .append(high)
+            .append(" Mbit/s)");
+        details = {{"direction", std::string(text.key)},
+                   {"threshold", std::to_string(mbps)},
+                   {"hold_min", holdMinutes(hold)},
+                   {"min", low},
+                   {"max", high}};
+    }
+    alerts.set(kType, mac, text.key, *level, std::move(summary), std::move(details), severity);
+    if (changed == true) {
+        countAlert(now);
     }
 }
 

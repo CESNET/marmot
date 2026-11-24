@@ -893,39 +893,50 @@ TEST_CASE("device_set removes the annotation when nothing is left in it", "[api]
     CHECK(env->core.inventory.annotations().empty());
 }
 
-TEST_CASE("device_set sets, replaces and clears the traffic thresholds", "[api]") {
+TEST_CASE("device_set sets, replaces and clears the traffic settings", "[api]") {
     const auto env = startEnv();
     const Reply set = env->callWith(
-        "device_set",
-        R"({"mac":"02:00:00:00:00:01","download_warning_mbps":50,"upload_info_mbps":100000})");
+        "device_set", R"({"mac":"02:00:00:00:00:01","download_mbps":50,"upload_mbps":100000,)"
+                      R"("traffic_severity":"critical"})");
     CHECK(set.status == UBUS_STATUS_OK);
     auto found = env->core.inventory.annotations().find(mac(1));
     REQUIRE(found != env->core.inventory.annotations().end());
-    CHECK(found->second.download_warning_mbps == 50);
-    CHECK(found->second.upload_info_mbps == 100000);
-    CHECK_FALSE(found->second.download_info_mbps.has_value());
-    CHECK(slurp(env->dir.file("user.jsonl")).find("download_warning_mbps") != std::string::npos);
+    CHECK(found->second.download_mbps == 50);
+    CHECK(found->second.upload_mbps == 100000);
+    CHECK(found->second.traffic_severity == Severity::kCritical);
+    const std::string saved = slurp(env->dir.file("user.jsonl"));
+    CHECK(saved.find("download_mbps") != std::string::npos);
+    CHECK(saved.find("traffic_severity") != std::string::npos);
 
     const Reply detail = env->callWith("device", R"({"mac":"02:00:00:00:00:01"})");
-    CHECK(numberAt(detail.view(), {"annotation", "download_warning_mbps"}) == 50);
-    CHECK(numberAt(detail.view(), {"annotation", "upload_info_mbps"}) == 100000);
+    CHECK(numberAt(detail.view(), {"annotation", "download_mbps"}) == 50);
+    CHECK(numberAt(detail.view(), {"annotation", "upload_mbps"}) == 100000);
+    CHECK(stringAt(detail.view(), {"annotation", "traffic_severity"}) == "critical");
 
-    // Another field leaves them alone, 0 clears one, and an empty annotation is removed.
+    // Another field leaves them alone, 0 or an empty string clears one, and an empty annotation
+    // is removed.
     env->callWith("device_set", R"({"mac":"02:00:00:00:00:01","name":"Camera"})");
-    env->callWith("device_set", R"({"mac":"02:00:00:00:00:01","download_warning_mbps":0})");
+    env->callWith("device_set", R"({"mac":"02:00:00:00:00:01","download_mbps":0})");
     found = env->core.inventory.annotations().find(mac(1));
     REQUIRE(found != env->core.inventory.annotations().end());
-    CHECK_FALSE(found->second.download_warning_mbps.has_value());
-    CHECK(found->second.upload_info_mbps == 100000);
-    env->callWith("device_set", R"({"mac":"02:00:00:00:00:01","name":"","upload_info_mbps":0})");
+    CHECK_FALSE(found->second.download_mbps.has_value());
+    CHECK(found->second.upload_mbps == 100000);
+    CHECK(found->second.traffic_severity == Severity::kCritical);
+    env->callWith("device_set", R"({"mac":"02:00:00:00:00:01","traffic_severity":""})");
+    found = env->core.inventory.annotations().find(mac(1));
+    REQUIRE(found != env->core.inventory.annotations().end());
+    CHECK_FALSE(found->second.traffic_severity.has_value());
+    env->callWith("device_set", R"({"mac":"02:00:00:00:00:01","name":"","upload_mbps":0})");
     CHECK(env->core.inventory.annotations().empty());
 }
 
-TEST_CASE("device_set refuses a traffic threshold out of range", "[api]") {
+TEST_CASE("device_set refuses a traffic setting out of range", "[api]") {
     const auto env = startEnv();
-    for (const char* bad : {R"({"mac":"02:00:00:00:00:01","upload_info_mbps":100001})",
-                            R"({"mac":"02:00:00:00:00:01","upload_info_mbps":-1})",
-                            R"({"mac":"02:00:00:00:00:01","upload_info_mbps":"5"})"}) {
+    for (const char* bad : {R"({"mac":"02:00:00:00:00:01","upload_mbps":100001})",
+                            R"({"mac":"02:00:00:00:00:01","upload_mbps":-1})",
+                            R"({"mac":"02:00:00:00:00:01","upload_mbps":"5"})",
+                            R"({"mac":"02:00:00:00:00:01","traffic_severity":"urgent"})",
+                            R"({"mac":"02:00:00:00:00:01","traffic_severity":1})"}) {
         CHECK(env->callWith("device_set", bad).status == UBUS_STATUS_INVALID_ARGUMENT);
     }
     CHECK(env->core.inventory.annotations().empty());

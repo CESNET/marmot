@@ -4,6 +4,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "core/alert_type.h"
 #include "core/module.h"
 
 namespace marmot {
@@ -70,6 +71,18 @@ TEST_CASE("bad options give the default and are named", "[options]") {
     CHECK(reader.number("list", 1, 100, 95) == 95);
     CHECK(reader.hold("hold") == minutes{15});
     CHECK(reader.message() == "ignored options: flag, low, high, text, list, hold");
+}
+
+TEST_CASE("a severity is read, and a bad one gives the default and is named", "[options]") {
+    const ModuleConfig config{
+        .options = {{"good", {"critical"}}, {"bad", {"urgent"}}, {"two", {"info", "warning"}}}};
+    OptionReader reader(config);
+    CHECK(reader.severity("good", Severity::kWarning) == Severity::kCritical);
+    CHECK(reader.severity("absent", Severity::kInfo) == Severity::kInfo);
+    CHECK(reader.message().empty());
+    CHECK(reader.severity("bad", Severity::kWarning) == Severity::kWarning);
+    CHECK(reader.severity("two", Severity::kWarning) == Severity::kWarning);
+    CHECK(reader.message() == "ignored options: bad, two");
 }
 
 }  // namespace

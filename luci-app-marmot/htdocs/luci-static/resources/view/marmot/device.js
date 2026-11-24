@@ -94,6 +94,35 @@ function trafficInputs(annotation, readonly) {
     }));
 }
 
+/* Returns the global severity of the device traffic alerts as its title, and "" if the
+ * configuration cannot be read. */
+function globalSeverity() {
+    const value = uci.get('marmot', 'load_rules', 'device_traffic_severity');
+
+    if (uci.sections('marmot').length === 0)
+        return '';
+
+    return (api.SEVERITIES.find(([ name ]) => name === value) || api.SEVERITIES[1])[1];
+}
+
+/* Returns the select of the severity of the traffic alerts of the device with the annotation
+ * @p annotation, which is disabled if @p readonly. Its first entry, which clears the setting,
+ * shows the global severity if the configuration can be read. */
+function severitySelect(annotation, readonly) {
+    const global = globalSeverity();
+    const choices = [ [ '', global ? _('Default (%s)').format(global) : _('Default') ] ]
+        .concat(api.SEVERITIES);
+
+    return E('select', {
+        'id': 'marmot-traffic-severity',
+        'class': 'cbi-input-select',
+        'disabled': readonly ? true : null
+    }, choices.map(([ name, title ]) => E('option', {
+        'value': name,
+        'selected': (annotation.traffic_severity || '') === name ? true : null
+    }, [ title ])));
+}
+
 /* Returns the field of a form for the input @p input, in the markup of a LuCI form, with the
  * title @p title and, if given, the description @p description under the input. @p field, if
  * given, is what holds the input, such as the wrapper of a checkbox. */
@@ -254,6 +283,7 @@ return view.extend({
             'disabled': this.readonly ? true : null
         });
         this.traffic_inputs = trafficInputs(annotation, this.readonly);
+        this.traffic_severity = severitySelect(annotation, this.readonly);
         this.traffic = chart.trafficChart(null, null);
         this.traffic_section = section(_('Traffic of the last 24 hours'), this.traffic.el);
         this.traffic_section.hidden = true;
@@ -427,10 +457,11 @@ return view.extend({
             ]),
             E('div', { 'class': 'cbi-section' }, [
                 E('h3', {}, [ _('Traffic alerts') ]),
-                E('div', { 'class': 'cbi-section-descr' }, [ _('Rates in Mbit/s from which this device alerts, instead of the global ones. Leave a field empty to use the global value, shown in it. The rate is all the routed traffic of the device. To silence the device, ignore its alerts.') ]),
+                E('div', { 'class': 'cbi-section-descr' }, [ _('Rates in Mbit/s from which this device alerts, and the severity of the alerts, instead of the global ones. Leave a field empty or choose the default to use the global value. The rate is all the routed traffic of the device. To silence the device, ignore its alerts.') ]),
                 E('div', { 'class': 'cbi-section-node' },
                     api.TRAFFIC_FIELDS.map(([ , title ], index) =>
-                        valueField(title, this.traffic_inputs[index])))
+                        valueField(title, this.traffic_inputs[index]))
+                        .concat(valueField(_('Severity'), this.traffic_severity)))
             ]),
             E('div', { 'class': 'right marmot-actions' }, [
                 E('button', {
@@ -454,8 +485,9 @@ return view.extend({
         ]);
     },
 
-    /* Saves the name, the watched flag, the description and the thresholds of the traffic
-     * alerts of the device. An empty threshold is sent as 0, which clears it. */
+    /* Saves the name, the watched flag, the description and the thresholds and the severity of
+     * the traffic alerts of the device. An empty threshold is sent as 0, which clears it, and
+     * the default severity as an empty string, which does the same. */
     saveDevice() {
         const traffic = this.traffic_inputs;
         const limits = traffic.map(input => input.value === '' ? 0 : Number(input.value));
@@ -467,7 +499,7 @@ return view.extend({
                 _('A traffic threshold must be a whole number from 1 to 100000.'), 'danger'));
 
         return api.callDeviceSet(this.mac, this.name.value, this.watched.checked,
-            this.description.value, ...limits).then(() => {
+            this.description.value, ...limits, this.traffic_severity.value).then(() => {
             elements.notify(_('The device was saved.'), 'info');
             return this.load().then(data => this.update(data));
         }).catch(e => elements.notify(

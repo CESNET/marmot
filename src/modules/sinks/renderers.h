@@ -54,9 +54,9 @@ inline constexpr std::string_view kWebhookSchema = "marmot-alert/1";
 
 /// Renders @p notification as the JSON of Marmot for a generic webhook.
 ///
-/// The keys are `schema`, `status` (firing, changed, resolved or test), `type`, `title`,
-/// `summary`, `severity`, `peak`, `subject`, `details` (an object), `router` and, if the wall time
-/// is usable, `time`. Text that is not valid UTF-8 loses its non-ASCII bytes.
+/// The keys are `schema`, `status` (firing, resolved or test), `type`, `title`, `summary`,
+/// `severity`, `subject`, `details` (an object), `router` and, if the wall time is usable, `time`.
+/// Text that is not valid UTF-8 loses its non-ASCII bytes.
 std::string renderWebhook(const Notification& notification);
 
 /// Renders @p notification as one line for the system log, without control characters.

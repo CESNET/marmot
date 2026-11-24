@@ -290,7 +290,7 @@ std::vector<std::string> Notifier::configure(std::vector<ChannelConfig> channels
 
 void Notifier::deliverToChannels(const Notification& notification) {
     for (const std::unique_ptr<Channel>& channel : channels_) {
-        if (channel->config.enabled && notification.peak >= channel->config.min_severity) {
+        if (channel->config.enabled && notification.severity >= channel->config.min_severity) {
             channel->deliver(notification);
         }
     }

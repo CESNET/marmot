@@ -140,7 +140,6 @@ class LinksSource final : public Module {
     void reload(const ModuleConfig& config) override;
     void stop() override;
     ModuleStatus status() const override;
-    std::vector<AlertType> alertTypes() const override { return {}; }
     std::vector<Input> inputs() const override { return {Input::kRouterLinks}; }
     std::vector<std::string> seriesIds() const override;
     const Series* series(std::string_view id) const override;

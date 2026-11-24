@@ -124,8 +124,6 @@ std::expected<void, std::string> WifiSource::start(Context& context) {
     return {};
 }
 
-void WifiSource::reload(const ModuleConfig& /*config*/) {}
-
 void WifiSource::stop() {
     authorized_timer_.reset();
     timer_.reset();

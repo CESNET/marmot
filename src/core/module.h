@@ -88,8 +88,8 @@ class Module {
     /// Starts the module, or returns why it cannot. The context outlives the module's run.
     virtual std::expected<void, std::string> start(Context& context) = 0;
 
-    /// Applies new settings to a running module.
-    virtual void reload(const ModuleConfig& config) = 0;
+    /// Applies new settings to a running module, does nothing by default.
+    virtual void reload(const ModuleConfig& config) { static_cast<void>(config); }
 
     /// Stops the module and releases its timers. It may be started again.
     virtual void stop() = 0;
@@ -103,9 +103,9 @@ class Module {
     /// so that the types of such a module are not reported as unread.
     virtual std::vector<std::string> sectionTypes() const { return {}; }
 
-    /// Returns the alert types that the module raises, so that alerts of other types can be
-    /// told apart as orphans of a module that is gone.
-    virtual std::vector<AlertType> alertTypes() const = 0;
+    /// Returns the alert types that the module raises, none by default, so that alerts of other
+    /// types can be told apart as orphans of a module that is gone.
+    virtual std::vector<AlertType> alertTypes() const { return {}; }
 
     /// Returns the inputs that the module provides while it runs, none by default.
     ///

@@ -109,10 +109,8 @@ class NeighborsSource final : public Module {
 
     std::string_view name() const override { return "neighbors"; }
     std::expected<void, std::string> start(Context& context) override;
-    void reload(const ModuleConfig& config) override;
     void stop() override;
     ModuleStatus status() const override;
-    std::vector<AlertType> alertTypes() const override { return {}; }
 
   private:
     friend struct NeighborsSourceTest;  ///< Feeds crafted netlink messages.

@@ -14,7 +14,6 @@
 
 #include "core/address.h"
 #include "core/alert_manager.h"
-#include "core/alert_type.h"
 #include "core/core.h"
 #include "core/inventory.h"
 #include "core/module.h"
@@ -76,10 +75,8 @@ class LoopRunningModule final : public Module {
         return {};
     }
 
-    void reload(const ModuleConfig& /*config*/) override {}
     void stop() override {}
     ModuleStatus status() const override { return ModuleStatus{}; }
-    std::vector<AlertType> alertTypes() const override { return {}; }
 };
 
 TEST_CASE("the neighbours are dumped again when the delayed dump of netifd brings an interface up",

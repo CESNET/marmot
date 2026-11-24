@@ -227,8 +227,6 @@ std::expected<void, std::string> TrafficSource::startWith(Context& context,
     return {};
 }
 
-void TrafficSource::reload(const ModuleConfig& /*config*/) {}
-
 void TrafficSource::stop() {
     timer_.reset();
     socket_.reset();

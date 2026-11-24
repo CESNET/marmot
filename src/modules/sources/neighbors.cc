@@ -219,8 +219,6 @@ std::expected<void, std::string> NeighborsSource::start(Context& context) {
     return {};
 }
 
-void NeighborsSource::reload(const ModuleConfig& /*config*/) {}
-
 void NeighborsSource::stop() {
     interface_changed_.reset();
     timer_.reset();

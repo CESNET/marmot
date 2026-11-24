@@ -111,10 +111,8 @@ class SeriesModule final : public Module {
   public:
     std::string_view name() const override { return "fake"; }
     std::expected<void, std::string> start(Context& /*context*/) override { return {}; }
-    void reload(const ModuleConfig& /*config*/) override {}
     void stop() override {}
     ModuleStatus status() const override { return ModuleStatus{}; }
-    std::vector<AlertType> alertTypes() const override { return {}; }
     void deviceDetail(const MacAddr& mac, BlobBuilder& reply) const override {
         reply.addString("fake_mac", mac.toString());
     }

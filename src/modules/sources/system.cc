@@ -98,8 +98,6 @@ std::expected<void, std::string> SystemSource::start(Context& context) {
     return {};
 }
 
-void SystemSource::reload(const ModuleConfig& /*config*/) {}
-
 void SystemSource::stop() {
     timer_.reset();
     context_ = nullptr;

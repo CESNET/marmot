@@ -57,19 +57,19 @@ struct Context {
     ModuleConfig config;   ///< The settings at start, reload() brings changes.
 };
 
-/// Where a module stands.
+/// Where a module stands, which the ModuleManager decides from what it did and what it reports.
 enum class ModuleState : uint8_t {
     kStopped,  ///< Not running, either not started yet or stopped.
     kRunning,  ///< Running.
-    kError,    ///< It could not start, or it stopped on an error.
+    kError,    ///< It could not start, or it runs but reports that it failed.
 };
 
 /// What a module tells about itself for the `status` call.
 struct ModuleStatus {
-    ModuleState state = ModuleState::kStopped;  ///< Where it stands.
-    std::optional<TimePoint> last_data;         ///< When it last delivered data.
-    std::string message;                        ///< The error or warning that applies, if any.
-    std::map<std::string, uint64_t> counters;   ///< Counters worth showing, by name.
+    bool failed = false;                       ///< It runs but cannot do its job.
+    std::optional<TimePoint> last_data;        ///< When it last delivered data.
+    std::string message;                       ///< The error or warning that applies, if any.
+    std::map<std::string, uint64_t> counters;  ///< Counters worth showing, by name.
 };
 
 /// A source of observations or a consumer of alerts, switched on and off by the configuration.

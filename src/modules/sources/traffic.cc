@@ -222,7 +222,6 @@ std::expected<void, std::string> TrafficSource::startWith(Context& context,
     }
     context_ = &context;
     socket_ = std::move(*socket);
-    status_.state = ModuleState::kRunning;
     timer_ = context.timers.create([this] { dump(); });
     dump();
     return {};
@@ -240,7 +239,6 @@ void TrafficSource::stop() {
     generation_open_ = false;
     message_.clear();
     context_ = nullptr;
-    status_.state = ModuleState::kStopped;
 }
 
 ModuleStatus TrafficSource::status() const {

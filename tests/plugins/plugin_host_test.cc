@@ -136,7 +136,7 @@ TEST_CASE("a plugin is loaded and its module runs on the core of the process", "
     // The plugin called Inventory::annotate and AlertManager::fire of this executable.
     CHECK(f.core.inventory.displayName(mac) == "from the plugin");
     CHECK(f.core.alerts.alerts().size() == 1);
-    CHECK(f.manager.status().modules[0].status.state == ModuleState::kRunning);
+    CHECK(f.manager.status().modules[0].state == ModuleState::kRunning);
 }
 
 TEST_CASE("the module of a plugin gets reloads and stops, and can be unloaded", "[plugin]") {
@@ -150,7 +150,7 @@ TEST_CASE("the module of a plugin gets reloads and stops, and can be unloaded", 
     CHECK(f.manager.status().modules[0].status.counters.begin()->second == 1);
     f.manager.apply(
         configWith({ModuleSetting{.name = "plugin_probe", .enabled = false, .options = {}}}));
-    CHECK(f.manager.status().modules[0].status.state == ModuleState::kStopped);
+    CHECK(f.manager.status().modules[0].state == ModuleState::kStopped);
     // The manager goes out of scope here and unloads the plugin after its module.
 }
 

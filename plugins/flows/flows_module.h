@@ -171,17 +171,15 @@ class FlowsModule final : public Module {
     bool running_ = false;                 ///< The helper has not ended yet.
     /// The helper is told to reload ipfixprobe even if the profile matches, until a run succeeds.
     bool force_ = true;
-    std::string helper_error_;                   ///< Why the last run failed, empty if it did not.
-    bool offloading_ = false;                    ///< The firewall has flow offloading on.
-    ModuleState state_ = ModuleState::kStopped;  ///< Between start() and stop().
-    std::string start_error_;                    ///< Why start() failed, empty if it did not.
-    std::optional<TimePoint> last_data_;         ///< When the last flows were processed.
-    std::unique_ptr<FlowReader> reader_;         ///< Reads on a thread, destroyed after pump_.
-    std::unique_ptr<FlowPump> pump_;             ///< Passes the flows to the Inventory.
-    FlowStats stats_;                            ///< The traffic of the devices.
-    ScanDetector scans_;                         ///< Finds the devices that scan.
-    std::string option_message_;                 ///< The options that were ignored, for the status.
-    uint64_t scan_findings_ = 0;                 ///< The scans that were reported.
+    std::string helper_error_;            ///< Why the last run failed, empty if it did not.
+    bool offloading_ = false;             ///< The firewall has flow offloading on.
+    std::optional<TimePoint> last_data_;  ///< When the last flows were processed.
+    std::unique_ptr<FlowReader> reader_;  ///< Reads on a thread, destroyed after pump_.
+    std::unique_ptr<FlowPump> pump_;      ///< Passes the flows to the Inventory.
+    FlowStats stats_;                     ///< The traffic of the devices.
+    ScanDetector scans_;                  ///< Finds the devices that scan.
+    std::string option_message_;          ///< The options that were ignored, for the status.
+    uint64_t scan_findings_ = 0;          ///< The scans that were reported.
 };
 
 }  // namespace marmot::flows

@@ -152,7 +152,6 @@ TEST_CASE("stop calls the stop of every rule before any rule is destroyed", "[ru
     REQUIRE(f.log.size() == 4);
     std::ranges::sort(f.log.begin() + 2, f.log.end());
     CHECK(f.log == Log{"a stop", "b stop", "a delete", "b delete"});
-    CHECK(f.module.status().state == ModuleState::kStopped);
 }
 
 TEST_CASE("destroying a started module destroys its rules without stop", "[rule_module]") {

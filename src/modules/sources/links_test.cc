@@ -508,7 +508,6 @@ TEST_CASE("the source reports the interfaces at the start and every minute", "[l
     CHECK(lan->device == "br-lan");
     CHECK(env.calls == 1);
     ModuleStatus status = env.source.status();
-    CHECK(status.state == ModuleState::kRunning);
     CHECK(status.last_data.has_value());
     CHECK(status.message.empty());
     CHECK(status.counters["interfaces"] == 2);
@@ -518,7 +517,6 @@ TEST_CASE("the source reports the interfaces at the start and every minute", "[l
     CHECK(env.calls == 2);
 
     env.source.stop();
-    CHECK(env.source.status().state == ModuleState::kStopped);
     env.timers.advance(LinksSource::kPollInterval);
     test::runFor(milliseconds{100});
     CHECK(env.calls == 2);
@@ -792,7 +790,6 @@ TEST_CASE("an interface with a name that is too long is refused and reported", "
 TEST_CASE("the source says so when netifd is not there and recovers", "[links]") {
     Env env;
     REQUIRE(env.source.start(env.context).has_value());
-    CHECK(env.source.status().state == ModuleState::kRunning);
     CHECK_FALSE(env.source.status().message.empty());
     CHECK_FALSE(env.source.status().last_data.has_value());
     CHECK(env.source.status().counters["failures"] == 1);
@@ -1185,7 +1182,7 @@ TEST_CASE("the board is read again with every dump", "[links]") {
     REQUIRE(std::remove(env.dir.file("board.json").c_str()) == 0);
     env.timers.advance(LinksSource::kDumpInterval);
     CHECK(env.source.status().message == "cannot read board.json, so there are no router ports");
-    CHECK(env.source.status().state == ModuleState::kRunning);
+    CHECK_FALSE(env.source.status().failed);
 }
 
 TEST_CASE("the router ports come from a real dump of the kernel", "[links]") {

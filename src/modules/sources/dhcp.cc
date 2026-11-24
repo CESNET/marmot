@@ -200,7 +200,6 @@ std::expected<void, std::string> DhcpSource::start(Context& context) {
     subscriber_ = std::move(*subscriber);
     context_ = &context;
     applyConfig(context.config);
-    status_.state = ModuleState::kRunning;
     timer_ = context.timers.create([this] { poll(); });
     ack_timer_ = context.timers.create([this] {
         ack_pending_ = false;
@@ -224,7 +223,6 @@ void DhcpSource::stop() {
     file_message_.clear();
     odhcpd_message_.clear();
     context_ = nullptr;
-    status_.state = ModuleState::kStopped;
 }
 
 ModuleStatus DhcpSource::status() const {

@@ -24,8 +24,9 @@ class Notifier;
 
 /// What the status shows about one module.
 struct ModuleReport {
-    std::string name;     ///< The module name.
-    bool enabled = true;  ///< Whether the configuration enables it.
+    std::string name;                           ///< The module name.
+    bool enabled = true;                        ///< Whether the configuration enables it.
+    ModuleState state = ModuleState::kStopped;  ///< Where it stands.
     ModuleStatus status;  ///< What it reports, with its start error if it failed to start.
 };
 

@@ -160,20 +160,18 @@ TEST_CASE("the module reads flows and tells the Inventory", "[module]") {
     FlowsModule module("f:" + dir.file("flows.trap"), env.helper());
     Context context = env.context();
     REQUIRE(module.start(context).has_value());
-    CHECK(module.status().state == ModuleState::kRunning);
     CHECK_FALSE(module.status().last_data.has_value());
 
     REQUIRE(runUntil([&] { return env.service() != nullptr; }));
     REQUIRE(runUntil([&] { return module.status().counters["records"] == 3; }));
     ModuleStatus status = module.status();
-    CHECK(status.state == ModuleState::kRunning);
+    CHECK_FALSE(status.failed);
     CHECK(status.message.empty());
     CHECK(status.counters["dropped"] == 0);
     CHECK(status.counters["malformed"] == 0);
     CHECK(status.last_data.has_value());
     CHECK(env.service()->banner == "SSH-2.0-test");
     module.stop();
-    CHECK(module.status().state == ModuleState::kStopped);
 }
 
 TEST_CASE("the module adds the flow statistics of a device to the reply", "[module]") {
@@ -386,27 +384,24 @@ TEST_CASE("the field table of libunirec is released when the module stops or fai
     CHECK(tableIsStatic());
 }
 
-TEST_CASE("an input that cannot be opened is an error state", "[module]") {
+TEST_CASE("an input that cannot be opened fails the start with the reason", "[module]") {
     Env env;
     const ScopedDir dir;
     FlowsModule module("f:" + dir.file("missing.trap"), env.helper());
     Context context = env.context();
     const auto started = module.start(context);
     REQUIRE_FALSE(started.has_value());
-    const ModuleStatus status = module.status();
-    CHECK(status.state == ModuleState::kError);
-    CHECK(status.message == started.error());
-    CHECK_FALSE(status.message.empty());
+    CHECK_FALSE(started.error().empty());
 }
 
-TEST_CASE("a format without a required field is an error state with the reason", "[module]") {
+TEST_CASE("a format without a required field is a failure with the reason", "[module]") {
     Env env;
     const ScopedDir dir;
     REQUIRE(test::produceRaw("f:" + dir.file("bad.trap") + ":w", "uint16 SRC_PORT", 2, 2, false));
     FlowsModule module("f:" + dir.file("bad.trap"), env.helper());
     Context context = env.context();
     REQUIRE(module.start(context).has_value());
-    REQUIRE(runUntil([&] { return module.status().state == ModuleState::kError; }));
+    REQUIRE(runUntil([&] { return module.status().failed; }));
     CHECK(module.status().message.find("missing") != std::string::npos);
     module.stop();
 }
@@ -421,7 +416,7 @@ TEST_CASE("missing optional fields are a message and the module runs", "[module]
     REQUIRE(module.start(context).has_value());
     REQUIRE(runUntil([&] { return module.status().counters["records"] == 2; }));
     const ModuleStatus status = module.status();
-    CHECK(status.state == ModuleState::kRunning);
+    CHECK_FALSE(status.failed);
     CHECK(status.message.find("TCP_SYN_SIZE") != std::string::npos);
     CHECK(status.message.find("DNSSD_RESPONSES") != std::string::npos);
     module.stop();
@@ -735,7 +730,7 @@ TEST_CASE("a failed run is a message and is tried again at the next tick", "[pro
     REQUIRE(env.waitForRuns(1));
     REQUIRE(runUntil([&] { return !env.module.status().message.empty(); }));
     CHECK(env.module.status().message.find("ipfixprobe profile") != std::string::npos);
-    CHECK(env.module.status().state == ModuleState::kRunning);
+    CHECK_FALSE(env.module.status().failed);
     runFor(milliseconds{100});
     CHECK(env.runs().size() == 1);
 
@@ -808,7 +803,7 @@ TEST_CASE("flow offloading in the firewall is a warning, checked at the ticks", 
     env.writeFirewall("\toption flow_offloading '1'\n");
     REQUIRE(env.module.start(context).has_value());
     CHECK(env.module.status().message.find("Flow offloading is on") != std::string::npos);
-    CHECK(env.module.status().state == ModuleState::kRunning);
+    CHECK_FALSE(env.module.status().failed);
 
     env.writeFirewall("\toption flow_offloading '0'\n\toption flow_offloading_hw '1'\n");
     env.scenario.timers.advance(seconds{60});

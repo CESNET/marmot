@@ -456,7 +456,6 @@ TEST_CASE("the first read after a restart is not presence", "[dhcp]") {
     env.dir.write("dhcp.leases", "");
     env.start();
     env.source.stop();
-    CHECK(env.source.status().state == ModuleState::kStopped);
 
     env.lease(3600);
     env.start();

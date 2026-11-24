@@ -203,7 +203,6 @@ std::expected<void, std::string> NeighborsSource::start(Context& context) {
     }
     context_ = &context;
     socket_ = std::move(*socket);
-    status_.state = ModuleState::kRunning;
     timer_ = context.timers.create([this] {
         probe();
         dump();
@@ -230,7 +229,6 @@ void NeighborsSource::stop() {
     dump_again_ = false;
     dumping_ = false;
     context_ = nullptr;
-    status_.state = ModuleState::kStopped;
 }
 
 ModuleStatus NeighborsSource::status() const {

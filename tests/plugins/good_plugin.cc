@@ -85,7 +85,7 @@ class ProbeModule final : public Module {
     }
 
     ModuleStatus status() const override {
-        return ModuleStatus{.state = running_ ? ModuleState::kRunning : ModuleState::kStopped,
+        return ModuleStatus{.failed = false,
                             .last_data = std::nullopt,
                             .message = "",
                             .counters = {{"options", options_}}};

@@ -260,10 +260,13 @@ ManagerStatus ModuleManager::status() const {
     for (const auto& entry : entries_) {
         ModuleReport report{.name = std::string(entry->module->name()),
                             .enabled = entry->enabled,
+                            .state = ModuleState::kStopped,
                             .status = entry->module->status()};
         if (!entry->error.empty()) {
-            report.status.state = ModuleState::kError;
+            report.state = ModuleState::kError;
             report.status.message = entry->error;
+        } else if (entry->running) {
+            report.state = report.status.failed ? ModuleState::kError : ModuleState::kRunning;
         }
         result.modules.push_back(std::move(report));
     }

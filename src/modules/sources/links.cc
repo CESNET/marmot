@@ -265,7 +265,6 @@ std::expected<void, std::string> LinksSource::start(Context& context) {
     context_ = &context;
     wan_interface_ = context.config.wan_interface;
     socket_ = std::move(*socket);
-    status_.state = ModuleState::kRunning;
     timer_ = context.timers.create([this] { poll(); });
     dump_timer_ = context.timers.create([this] { dump(); });
     dump();
@@ -293,7 +292,6 @@ void LinksSource::stop() {
     netlink_message_.clear();
     board_message_.clear();
     context_ = nullptr;
-    status_.state = ModuleState::kStopped;
 }
 
 ModuleStatus LinksSource::status() const {

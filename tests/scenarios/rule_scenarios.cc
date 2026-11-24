@@ -175,7 +175,6 @@ TEST_CASE("a stopped analyzer raises no alert", "[rules]") {
     s.core->inventory.neighborSeen(mac(2), ip("192.168.1.11"), "br-lan");
     s.advance(minutes{2});
     CHECK(s.notified.empty());
-    CHECK(rules.analyzer.status().state == ModuleState::kStopped);
     CHECK(rules.analyzer.alertTypes() ==
           std::vector<AlertType>{AlertType::kNewDevice, AlertType::kDeviceGone,
                                  AlertType::kIpWithoutLease, AlertType::kNewOpenPort});

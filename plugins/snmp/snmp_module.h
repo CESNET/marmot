@@ -170,16 +170,15 @@ class SnmpModule final : public Module {
     /// Returns the MAC addresses of the L3 netdevs of the monitored networks.
     std::set<MacAddr> routerMacs() const;
 
-    std::string sysfs_;                          ///< Holds `class/net`.
-    PollTimes times_;                            ///< The times of the pollers.
-    Context* context_ = nullptr;                 ///< Set between start() and stop().
-    std::map<std::string, Managed> switches_;    ///< The polled switches by id.
-    std::vector<std::string> warnings_;          ///< What is wrong with the configuration.
-    ClientCounters retired_;                     ///< The counters of the pollers that are gone.
-    uint64_t polls_ = 0;                         ///< Polls that worked.
-    uint64_t poll_failures_ = 0;                 ///< Polls that ended in another way.
-    ModuleState state_ = ModuleState::kStopped;  ///< Between start() and stop().
-    std::optional<TimePoint> last_data_;         ///< When the latest poll that worked ended.
+    std::string sysfs_;                        ///< Holds `class/net`.
+    PollTimes times_;                          ///< The times of the pollers.
+    Context* context_ = nullptr;               ///< Set between start() and stop().
+    std::map<std::string, Managed> switches_;  ///< The polled switches by id.
+    std::vector<std::string> warnings_;        ///< What is wrong with the configuration.
+    ClientCounters retired_;                   ///< The counters of the pollers that are gone.
+    uint64_t polls_ = 0;                       ///< Polls that worked.
+    uint64_t poll_failures_ = 0;               ///< Polls that ended in another way.
+    std::optional<TimePoint> last_data_;       ///< When the latest poll that worked ended.
 };
 
 }  // namespace marmot::snmp

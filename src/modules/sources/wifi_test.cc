@@ -551,7 +551,6 @@ TEST_CASE("stopping the source cancels the calls in flight", "[wifi]") {
     env.timers.advance(WifiSource::kPollInterval);
     env.source.stop();
     settle();
-    CHECK(env.source.status().state == ModuleState::kStopped);
     CHECK(env.counter("call_failures") == 0);
     CHECK(env.counter("objects") == 0);
     CHECK_FALSE(env.wifi().has_value());
@@ -573,7 +572,6 @@ TEST_CASE("stopping the source forgets the associations", "[wifi]") {
     REQUIRE(env.wifi().has_value());
     env.finish();
     CHECK_FALSE(env.wifi().has_value());
-    CHECK(env.source.status().state == ModuleState::kStopped);
 }
 
 /// Returns the latest value of the series @p id of the source, or -1 if it has none.

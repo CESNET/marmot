@@ -38,20 +38,15 @@
 namespace marmot::flows {
 
 std::expected<void, std::string> FlowsModule::start(Context& context) {
-    start_error_.clear();
     last_data_.reset();
     // The check uses libunirec, which is not thread safe, so it comes before the thread starts.
     if (const auto table = checkUnirecTable(); !table) {
-        state_ = ModuleState::kError;
-        start_error_ = table.error();
-        return std::unexpected(start_error_);
+        return std::unexpected(table.error());
     }
     auto reader = FlowReader::create(ifc_spec_);
     if (!reader) {
         releaseUnirecTable();
-        state_ = ModuleState::kError;
-        start_error_ = reader.error();
-        return std::unexpected(start_error_);
+        return std::unexpected(reader.error());
     }
     reader_ = std::move(*reader);
     auto pump = FlowPump::create(
@@ -67,9 +62,7 @@ std::expected<void, std::string> FlowsModule::start(Context& context) {
     if (!pump) {
         reader_.reset();
         releaseUnirecTable();
-        state_ = ModuleState::kError;
-        start_error_ = pump.error();
-        return std::unexpected(start_error_);
+        return std::unexpected(pump.error());
     }
     pump_ = std::move(*pump);
     context_ = &context;
@@ -87,7 +80,6 @@ std::expected<void, std::string> FlowsModule::start(Context& context) {
     });
     timer_ = context.timers.create([this] { onTick(); });
     onTick();
-    state_ = ModuleState::kRunning;
     return {};
 }
 
@@ -119,7 +111,6 @@ void FlowsModule::stop() {
     // keeping them would bring old figures back at the next start.
     stats_ = FlowStats{};
     scans_ = ScanDetector{};
-    state_ = ModuleState::kStopped;
 }
 
 std::vector<std::string> FlowsModule::monitoredDevices() const {
@@ -275,13 +266,12 @@ void FlowsModule::onTick() {
 }
 
 ModuleStatus FlowsModule::status() const {
-    ModuleStatus status{
-        .state = state_, .last_data = last_data_, .message = start_error_, .counters = {}};
+    ModuleStatus status{.failed = false, .last_data = last_data_, .message = {}, .counters = {}};
     if (reader_) {
         // Everything that applies, the most important first.
         std::string message = reader_->error();
         if (!message.empty()) {
-            status.state = ModuleState::kError;
+            status.failed = true;
         }
         const auto add = [&message](const std::string& text) {
             if (!text.empty()) {

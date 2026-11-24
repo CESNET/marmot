@@ -48,13 +48,13 @@ struct Fixture {
         core.alerts.set(AlertType::kDeviceGone, mac(1), "", true);
         config.warnings = {"option storage ignored"};
         health.storage = StorageState::kReady;
-        modules.modules.push_back(
-            ModuleReport{.name = "probe",
-                         .enabled = true,
-                         .status = ModuleStatus{.state = ModuleState::kRunning,
-                                                .last_data = std::nullopt,
-                                                .message = "",
-                                                .counters = {{"seen", 3}}}});
+        modules.modules.push_back(ModuleReport{.name = "probe",
+                                               .enabled = true,
+                                               .state = ModuleState::kRunning,
+                                               .status = ModuleStatus{.failed = false,
+                                                                      .last_data = std::nullopt,
+                                                                      .message = "",
+                                                                      .counters = {{"seen", 3}}}});
     }
 
     /// Builds the status.
@@ -196,16 +196,17 @@ TEST_CASE("every load state and module state has a name", "[status]") {
     Fixture f;
     f.health.user.load = LoadState::kNew;
     f.health.inventory.load = LoadState::kLoaded;
-    f.modules.modules.push_back(ModuleReport{.name = "idle",
-                                             .enabled = false,
-                                             .status = ModuleStatus{.state = ModuleState::kStopped,
-                                                                    .last_data = std::nullopt,
-                                                                    .message = "",
-                                                                    .counters = {}}});
+    f.modules.modules.push_back(ModuleReport{
+        .name = "idle",
+        .enabled = false,
+        .state = ModuleState::kStopped,
+        .status = ModuleStatus{
+            .failed = false, .last_data = std::nullopt, .message = "", .counters = {}}});
     f.modules.modules.push_back(
         ModuleReport{.name = "bad",
                      .enabled = true,
-                     .status = ModuleStatus{.state = ModuleState::kError,
+                     .state = ModuleState::kError,
+                     .status = ModuleStatus{.failed = false,
                                             .last_data = f.clock.monotonicNow(),
                                             .message = "oops",
                                             .counters = {}}});

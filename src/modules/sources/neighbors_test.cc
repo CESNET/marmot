@@ -507,7 +507,6 @@ TEST_CASE("the source dumps the table at the start and every minute", "[neighbor
     Env env;
     NeighborsSource source;
     REQUIRE(source.start(env.context).has_value());
-    CHECK(source.status().state == ModuleState::kRunning);
     CHECK(source.status().counters["dumps"] == 1);
     test::runFor(milliseconds{100});
     CHECK(source.status().message.empty());
@@ -706,7 +705,6 @@ TEST_CASE("a stopped source dumps no more", "[neighbors]") {
     CHECK(source.alertTypes().empty());
     source.reload(ModuleConfig{});
     source.stop();
-    CHECK(source.status().state == ModuleState::kStopped);
     env.timers.advance(NeighborsSource::kDumpInterval);
     CHECK(source.status().counters["dumps"] == 1);
 }

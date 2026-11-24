@@ -177,7 +177,7 @@ void addModules(BlobBuilder& out, const ManagerStatus& status, const Clock& cloc
         const auto item = out.openTable("");
         out.addString("name", report.name);
         out.addBool("enabled", report.enabled);
-        out.addString("state", moduleStateName(report.status.state));
+        out.addString("state", moduleStateName(report.state));
         out.addString("message", report.status.message);
         if (report.status.last_data) {
             out.addInt64("last_data", std::chrono::duration_cast<std::chrono::seconds>(

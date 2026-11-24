@@ -250,7 +250,6 @@ TEST_CASE("a poll reports the switch, its ports and the devices on them", "[snmp
     CHECK(env.attachment(5).switch_id == "sw1");
     CHECK(env.attachment(5).name == "Gi2");
     CHECK(env.inventory().device(mac(6)) == nullptr);
-    CHECK(env.module.status().state == ModuleState::kRunning);
     CHECK(env.module.status().last_data.has_value());
     CHECK(env.module.status().message.empty());
     CHECK(env.counter("requests") > 0);
@@ -793,7 +792,6 @@ TEST_CASE("a module without sections starts and waits for them", "[snmp_module]"
     Env env;
     Fake& sw = env.addFake("sw1");
     REQUIRE(env.module.start(env.context).has_value());
-    CHECK(env.module.status().state == ModuleState::kRunning);
     CHECK(env.module.status().message.empty());
     CHECK(env.counter("switches") == 0);
     env.writeConfig({"sw1"});
@@ -903,7 +901,6 @@ TEST_CASE("stopping in the middle of a poll leaves nothing running", "[snmp_modu
     env.scenario.advance(milliseconds{1});
     REQUIRE(test::runUntil([&] { return sw.agent->requests.size() >= 3; }));
     env.module.stop();
-    CHECK(env.module.status().state == ModuleState::kStopped);
     const size_t requests = sw.agent->requests.size();
     test::runFor(milliseconds{30});
     env.scenario.advance(minutes{10});

@@ -56,10 +56,8 @@ class RecordingModule final : public Module {
     }
 
     ModuleStatus status() const override {
-        return ModuleStatus{.state = running ? ModuleState::kRunning : ModuleState::kStopped,
-                            .last_data = std::nullopt,
-                            .message = "",
-                            .counters = {{"seen", 7}}};
+        return ModuleStatus{
+            .failed = failed, .last_data = std::nullopt, .message = "", .counters = {{"seen", 7}}};
     }
 
     std::vector<AlertType> alertTypes() const override { return types_; }
@@ -76,6 +74,7 @@ class RecordingModule final : public Module {
     int stops = 0;                           ///< Calls of stop().
     bool running = false;                    ///< Between a successful start() and stop().
     bool fail_start = false;                 ///< Makes start() fail.
+    bool failed = false;                     ///< What status() reports as failed.
     ModuleConfig config;                     ///< The settings of the last start() or reload().
 
   private:
@@ -240,14 +239,40 @@ TEST_CASE("a module that fails to start is reported and tried again at the next 
     f.manager.apply({});
     const ManagerStatus failed = f.manager.status();
     REQUIRE(failed.modules.size() == 2);
-    CHECK(failed.modules[0].status.state == ModuleState::kError);
+    CHECK(failed.modules[0].state == ModuleState::kError);
     CHECK(failed.modules[0].status.message == "cannot start");
-    CHECK(failed.modules[1].status.state == ModuleState::kRunning);
+    CHECK(failed.modules[1].state == ModuleState::kRunning);
 
     f.alpha->fail_start = false;
     f.manager.apply({});
     CHECK(f.alpha->running);
-    CHECK(f.manager.status().modules[0].status.state == ModuleState::kRunning);
+    CHECK(f.manager.status().modules[0].state == ModuleState::kRunning);
+}
+
+TEST_CASE("a module that is disabled after a failed start has no start error", "[modules]") {
+    Fixture f;
+    f.alpha->fail_start = true;
+    f.manager.apply({});
+    f.manager.apply(configWith({setting("alpha", false)}));
+    const ModuleReport info = f.manager.status().modules[0];
+    CHECK(info.state == ModuleState::kStopped);
+    CHECK(info.status.message.empty());
+}
+
+TEST_CASE("the state of a module is decided by the manager", "[modules]") {
+    Fixture f;
+    CHECK(f.manager.status().modules[0].state == ModuleState::kStopped);
+
+    f.manager.apply({});
+    CHECK(f.manager.status().modules[0].state == ModuleState::kRunning);
+
+    f.alpha->failed = true;
+    const ManagerStatus failed = f.manager.status();
+    CHECK(failed.modules[0].state == ModuleState::kError);
+    CHECK(failed.modules[1].state == ModuleState::kRunning);
+
+    f.manager.apply(configWith({setting("alpha", false)}));
+    CHECK(f.manager.status().modules[0].state == ModuleState::kStopped);
 }
 
 TEST_CASE("stop stops the running modules", "[modules]") {

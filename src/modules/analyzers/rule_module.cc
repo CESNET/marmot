@@ -31,7 +31,6 @@ RuleModule::RuleModule(std::span<const RuleEntry> rules) : table_(rules) {}
 
 std::expected<void, std::string> RuleModule::start(Context& context) {
     status_ = ModuleStatus{};
-    status_.state = ModuleState::kRunning;
     context_ = &context;
     rules_.resize(table_.size());
     reload(context.config);
@@ -72,7 +71,6 @@ void RuleModule::stop() {
     }
     rules_.clear();
     context_ = nullptr;
-    status_.state = ModuleState::kStopped;
 }
 
 ModuleStatus RuleModule::status() const { return status_; }

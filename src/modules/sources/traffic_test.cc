@@ -581,7 +581,6 @@ TEST_CASE("the kernel answers the first dump or refuses it, and a tick says so",
     Env env;
     TrafficSource source;
     REQUIRE(TrafficSourceTest::start(source, env.context).has_value());
-    CHECK(source.status().state == ModuleState::kRunning);
     CHECK(source.status().counters["dumps"] == 1);
     REQUIRE(test::runUntil([&] {
         ModuleStatus status = source.status();
@@ -603,11 +602,9 @@ TEST_CASE("the source starts or says that it needs the netlink of conntrack", "[
     // Joining the group of the destroyed connections needs the right to administer the network.
     const auto started = source.start(env.context);
     if (started) {
-        CHECK(source.status().state == ModuleState::kRunning);
         source.stop();
     } else {
         CHECK(started.error().contains("kmod-nf-conntrack-netlink"));
-        CHECK(source.status().state == ModuleState::kStopped);
     }
 }
 
@@ -1011,7 +1008,6 @@ TEST_CASE("a stopped source is empty and has no timer", "[traffic]") {
     Env::dumped(source, 1, 2000, 5000);
     Env::done(source);
     source.stop();
-    CHECK(source.status().state == ModuleState::kStopped);
     CHECK(source.seriesIds().empty());
     CHECK(source.status().counters["connections"] == 0);
     env.timers.advance(TrafficSource::kDumpInterval);

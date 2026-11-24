@@ -115,7 +115,6 @@ std::expected<void, std::string> WifiSource::start(Context& context) {
     }
     subscriber_ = std::move(*subscriber);
     context_ = &context;
-    status_.state = ModuleState::kRunning;
     timer_ = context.timers.create([this] { poll(); });
     authorized_timer_ = context.timers.create([this] {
         authorized_pending_ = false;
@@ -141,7 +140,6 @@ void WifiSource::stop() {
     iwinfo_message_.clear();
     authorized_pending_ = false;
     context_ = nullptr;
-    status_.state = ModuleState::kStopped;
 }
 
 ModuleStatus WifiSource::status() const {

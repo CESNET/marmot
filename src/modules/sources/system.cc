@@ -93,7 +93,6 @@ std::expected<void, std::string> SystemSource::start(Context& context) {
     context_ = &context;
     previous_.reset();
     polls_ = 0;
-    status_.state = ModuleState::kRunning;
     timer_ = context.timers.create([this] { poll(); });
     poll();
     return {};
@@ -104,7 +103,6 @@ void SystemSource::reload(const ModuleConfig& /*config*/) {}
 void SystemSource::stop() {
     timer_.reset();
     context_ = nullptr;
-    status_.state = ModuleState::kStopped;
 }
 
 ModuleStatus SystemSource::status() const { return status_; }

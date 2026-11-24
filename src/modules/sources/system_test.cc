@@ -132,7 +132,6 @@ struct Fixture {
 TEST_CASE("the first poll stores the CPU baseline and reads the rest", "[system]") {
     Fixture f;
     f.start();
-    CHECK(f.source->status().state == ModuleState::kRunning);
     CHECK(f.source->status().last_data.has_value());
     CHECK(f.values("cpu").empty());
     REQUIRE(f.values("mem").size() == 1);
@@ -325,7 +324,6 @@ TEST_CASE("stop ends the polling and start begins again", "[system]") {
     Fixture f;
     f.start();
     f.source->stop();
-    CHECK(f.source->status().state == ModuleState::kStopped);
     f.timers.advance(seconds{30});
     CHECK(f.counter("polls") == 1);
     REQUIRE(f.source->start(f.context).has_value());

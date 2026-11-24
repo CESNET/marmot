@@ -62,7 +62,6 @@ void append(std::string& message, const std::string& text) {
 std::expected<void, std::string> SnmpModule::start(Context& context) {
     context_ = &context;
     last_data_.reset();
-    state_ = ModuleState::kRunning;
     applyTargets(context.config);
     return {};
 }
@@ -76,12 +75,11 @@ void SnmpModule::stop() {
         retire(managed);
     }
     switches_.clear();
-    state_ = ModuleState::kStopped;
     context_ = nullptr;
 }
 
 ModuleStatus SnmpModule::status() const {
-    ModuleStatus status{.state = state_, .last_data = last_data_, .message = {}, .counters = {}};
+    ModuleStatus status{.failed = false, .last_data = last_data_, .message = {}, .counters = {}};
     std::string unreachable;
     std::string message;
     for (const std::string& warning : warnings_) {

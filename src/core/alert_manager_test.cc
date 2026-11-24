@@ -274,6 +274,23 @@ TEST_CASE("a one-off alert is counted, not repeated, inside its window", "[alert
     CHECK(f.only().severity == Severity::kInfo);
 }
 
+TEST_CASE("a one-off alert opens with the severity it is given and a repeat keeps it", "[alerts]") {
+    Fixture f;
+    f.manager.fire(AlertType::kNewDevice, device(1), "", "", {}, Severity::kCritical);
+    f.manager.fire(AlertType::kNewDevice, device(2), "", "", {});
+    f.clock.advance(minutes{1});
+    f.manager.fire(AlertType::kNewDevice, device(1), "", "", {}, Severity::kInfo);
+    f.manager.fire(AlertType::kNewDevice, device(2), "", "", {}, Severity::kCritical);
+
+    REQUIRE(f.notified.size() == 2);
+    CHECK(f.notified[0].severity == Severity::kCritical);
+    CHECK(f.notified[1].severity == Severity::kInfo);
+    CHECK(test::storedAlert(f.manager, 1).severity == Severity::kCritical);
+    CHECK(test::storedAlert(f.manager, 1).count == 2);
+    CHECK(test::storedAlert(f.manager, 2).severity == Severity::kInfo);
+    CHECK(test::storedAlert(f.manager, 2).count == 2);
+}
+
 TEST_CASE("a one-off alert stores its summary and details and keeps them when folded", "[alerts]") {
     Fixture f;
     f.manager.fire(AlertType::kNewDevice, device(1), "", "New device", {{"ip", "192.168.1.23"}});

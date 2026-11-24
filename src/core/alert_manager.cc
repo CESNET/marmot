@@ -172,7 +172,7 @@ void AlertManager::set(AlertType type, const Subject& subject, std::string_view 
 }
 
 void AlertManager::fire(AlertType type, const Subject& subject, std::string_view key,
-                        std::string summary, Details details) {
+                        std::string summary, Details details, std::optional<Severity> severity) {
     const AlertTypeInfo& info = alertTypeInfo(type);
     if (info.kind != AlertKind::kOneOff) {
         contractViolation("AlertManager::fire: not a one-off type");
@@ -191,7 +191,7 @@ void AlertManager::fire(AlertType type, const Subject& subject, std::string_view
         ++recent->count;
         recent->last = now;
     } else if (!ignored(type, subject)) {
-        openAlert(type, subject, key, std::move(summary), std::move(details), std::nullopt);
+        openAlert(type, subject, key, std::move(summary), std::move(details), severity);
     }
 }
 

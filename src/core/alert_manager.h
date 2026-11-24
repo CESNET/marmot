@@ -163,9 +163,11 @@ class AlertManager {
     /// counts and keeps the summary and details of the alert. Otherwise a new alert opens with
     /// @p summary and @p details, unless an ignore rule matches. The summary and the values may
     /// include text from the network, they are cut to the limits above. The detail keys are
-    /// fixed, unique names of the producer, because the details are saved as a JSON object.
+    /// fixed, unique names of the producer, because the details are saved as a JSON object. A new
+    /// alert gets the severity @p severity if there is one, else the default severity of the
+    /// type. A repeat never changes the severity of the alert.
     void fire(AlertType type, const Subject& subject, std::string_view key, std::string summary,
-              Details details);
+              Details details, std::optional<Severity> severity = std::nullopt);
 
     /// Resolves held alerts whose flap window has passed. Call it every minute.
     void expire();

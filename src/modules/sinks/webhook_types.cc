@@ -43,22 +43,17 @@ std::optional<double> secondsIn(const std::string& text) {
 ///
 /// The body is searched as text, because BlobView reads no floating point number.
 Duration rateLimitWait(const HttpResponse& response) {
-    std::optional<double> seconds;
     const size_t key = response.body.find("\"retry_after\"");
     if (key != std::string::npos) {
         const size_t colon = response.body.find(':', key);
         if (colon != std::string::npos) {
-            seconds = secondsIn(response.body.substr(colon + 1));
+            if (const auto seconds = secondsIn(response.body.substr(colon + 1))) {
+                return std::chrono::ceil<Duration>(
+                    std::chrono::duration<double>(std::min(*seconds, kMaxWaitSeconds)));
+            }
         }
     }
-    if (!seconds) {
-        seconds = secondsIn(response.retry_after);
-    }
-    if (!seconds) {
-        return kDefaultRateLimitWait;
-    }
-    return std::chrono::ceil<Duration>(
-        std::chrono::duration<double>(std::min(*seconds, kMaxWaitSeconds)));
+    return retryAfter(response).value_or(kDefaultRateLimitWait);
 }
 
 /// Returns whether @p url starts with @p scheme and has something after it.

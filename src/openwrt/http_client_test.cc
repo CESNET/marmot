@@ -84,6 +84,19 @@ TEST_CASE("a 429 gives the retry-after header and the body", "[http]") {
     CHECK(result.value_or(HttpResponse{}).body == R"({"retry_after":2.5})");
 }
 
+TEST_CASE("retryAfter reads positive seconds and caps them", "[http]") {
+    const auto wait = [](const std::string& header) {
+        return retryAfter(HttpResponse{.status = 429, .retry_after = header, .body = ""});
+    };
+    CHECK(wait("3") == seconds{3});
+    CHECK(wait("0.5") == milliseconds{500});
+    CHECK(wait("999999999999999999999") == std::chrono::hours{24});
+    CHECK_FALSE(wait("").has_value());
+    CHECK_FALSE(wait("0").has_value());
+    CHECK_FALSE(wait("-4").has_value());
+    CHECK_FALSE(wait("Wed, 21 Oct 2026 07:28:00 GMT").has_value());
+}
+
 TEST_CASE("error statuses are responses", "[http]") {
     Env env;
     env.server->script({ScriptedReply{.status = 500, .headers = {}, .body = "", .silent = false},

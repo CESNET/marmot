@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "core/clock.h"
+#include "core/retry.h"
 #include "core/timer.h"
 #include "modules/sinks/channel.h"
 #include "modules/sinks/notification.h"
@@ -23,6 +24,16 @@
 #include "openwrt/http_client.h"
 
 namespace marmot {
+
+namespace {
+
+/// The waits after failures and rate limits of a channel.
+constexpr RetryPolicy kRetryPolicy{.initial = Notifier::kInitialBackoff,
+                                   .max_backoff = Notifier::kMaxBackoff,
+                                   .min_wait = Notifier::kMinRateLimitWait,
+                                   .max_wait = Notifier::kMaxRateLimitWait};
+
+}  // namespace
 
 /// One channel with its queue and its health.
 struct Notifier::Channel {
@@ -101,16 +112,15 @@ struct Notifier::Channel {
                 queue.pop_front();
                 ++sent;
                 last_success = owner.clock_.monotonicNow();
-                backoff = kInitialBackoff;
+                backoff.reset();
                 pump();
                 break;
             case Outcome::kRateLimited:
-                retryIn(std::clamp(result.wait, kMinRateLimitWait, kMaxRateLimitWait));
+                retryIn(backoff.afterRateLimit(result.wait));
                 break;
             case Outcome::kRetry:
                 fail(std::move(result.error));
-                retryIn(backoff);
-                backoff = std::min(backoff * 2, kMaxBackoff);
+                retryIn(backoff.afterFailure());
                 break;
             case Outcome::kDropped:
                 // Not for the receiver to fix and not worth another try.
@@ -188,7 +198,7 @@ struct Notifier::Channel {
     std::string test_error;                    ///< Why it failed.
     std::unique_ptr<Timer> timer;              ///< Ends a wait, created when first needed.
     bool waiting = false;                      ///< Whether the timer is running.
-    Duration backoff = kInitialBackoff;        ///< The wait after the next failure.
+    RetryBackoff backoff{kRetryPolicy};        ///< The wait after the next failure.
     uint64_t sent = 0;                         ///< Messages that went out.
     uint64_t dropped = 0;                      ///< Messages that were given up.
     std::optional<TimePoint> last_success;     ///< When a message last went out.

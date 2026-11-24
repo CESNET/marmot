@@ -5,6 +5,7 @@
 #include <expected>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -21,6 +22,11 @@ struct HttpResponse {
     std::string retry_after;  ///< The `Retry-After` header, empty if there was none.
     std::string body;         ///< The start of the body, cut to HttpClient::kMaxBodyBytes.
 };
+
+/// Returns the wait that the `Retry-After` header of @p response asks for, if it is a positive
+/// number of seconds. A date, which the header may be too, and anything else gives none. A wait
+/// over a day is cut to a day, so that no value overflows the Duration.
+std::optional<Duration> retryAfter(const HttpResponse& response);
 
 /// A response, or the reason why there is none.
 ///

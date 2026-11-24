@@ -11,6 +11,7 @@ add_library(marmot_core STATIC
     option_reader.cc
     options.cc
     random_id.cc
+    retry.cc
     series.cc
     timer.cc
     utf8.cc
@@ -33,6 +34,7 @@ if(NOT MARMOT_TARGET_TESTS_ONLY)
             option_reader_test.cc
             options_test.cc
             random_id_test.cc
+            retry_test.cc
             series_test.cc
             subject_test.cc
             utf8_test.cc

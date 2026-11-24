@@ -10,9 +10,12 @@ extern "C" {
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
+#include <cstdlib>
 #include <expected>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -27,6 +30,18 @@ namespace marmot {
 HttpRequest::~HttpRequest() = default;
 
 HttpTransport::~HttpTransport() = default;
+
+std::optional<Duration> retryAfter(const HttpResponse& response) {
+    // The longest wait that is converted, so that no value can overflow the conversion.
+    constexpr double kMaxSeconds = 86400.0;
+    char* end = nullptr;
+    const double seconds = std::strtod(response.retry_after.c_str(), &end);
+    if (end == response.retry_after.c_str() || !(seconds > 0.0)) {
+        return std::nullopt;
+    }
+    return std::chrono::ceil<Duration>(
+        std::chrono::duration<double>(std::min(seconds, kMaxSeconds)));
+}
 
 namespace {
 

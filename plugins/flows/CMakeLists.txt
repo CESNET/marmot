@@ -7,6 +7,7 @@ find_path(UNIREC_INCLUDE_DIR unirec/unirec.h REQUIRED)
 # The code of the plugin, apart from its entry. It calls core functions that marmotd exports, so
 # only the unit tests link marmot_core into it.
 add_library(marmot_flows STATIC
+    blocklist.cc
     enrichment.cc
     flow_pump.cc
     flow_reader.cc
@@ -44,6 +45,7 @@ endif()
 marmot_add_unit_tests(marmot_flows_test
     TIMEOUT 60
     SOURCES
+        blocklist_test.cc
         flow_reader_test.cc
         flow_record_test.cc
         flow_stats_test.cc
@@ -72,6 +74,7 @@ endif()
 marmot_add_unit_tests(marmot_flows_host_test
     TIMEOUT 60
     SOURCES
+        blocklist_file_test.cc
         enrichment_test.cc
         flow_pump_test.cc
         memory_test.cc

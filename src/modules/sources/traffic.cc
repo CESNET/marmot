@@ -252,15 +252,12 @@ ModuleStatus TrafficSource::status() const {
     return status;
 }
 
-std::vector<std::string> TrafficSource::seriesIds() const {
-    std::vector<std::string> ids;
-    ids.reserve(devices_.size() * 2);
+void TrafficSource::forEachSeries(const SeriesVisitor& visit) const {
     for (const auto& [mac, device] : devices_) {
         const std::string text = mac.toString();
-        ids.push_back(text + "/rx");
-        ids.push_back(text + "/tx");
+        visit(text + "/rx", device.rx);
+        visit(text + "/tx", device.tx);
     }
-    return ids;
 }
 
 const Series* TrafficSource::series(std::string_view id) const {

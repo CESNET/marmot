@@ -152,15 +152,12 @@ ModuleStatus WifiSource::status() const {
     return status;
 }
 
-std::vector<std::string> WifiSource::seriesIds() const {
-    std::vector<std::string> ids;
-    ids.reserve(radios_.size());
+void WifiSource::forEachSeries(const SeriesVisitor& visit) const {
     for (const auto& [phy, radio] : radios_) {
         if (radio.busy) {
-            ids.push_back(phy + "/busy");
+            visit(phy + "/busy", *radio.busy);
         }
     }
-    return ids;
 }
 
 const Series* WifiSource::series(std::string_view id) const {

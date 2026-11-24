@@ -38,6 +38,7 @@
 #include "tests/support/manual_timer.h"
 #include "tests/support/netlink_socket_test.h"
 #include "tests/support/run_loop.h"
+#include "tests/support/series_ids.h"
 
 namespace marmot {
 
@@ -617,7 +618,7 @@ TEST_CASE("the first dump seeds the table and gives no rates", "[traffic]") {
     CHECK(source.status().counters["connections"] == 1);
     CHECK(source.status().counters["dumps_done"] == 1);
     CHECK(source.status().last_data.has_value());
-    CHECK(source.seriesIds().empty());
+    CHECK(test::seriesIds(source).empty());
 }
 
 TEST_CASE("the next dump gives the rates of the bytes per second", "[traffic]") {
@@ -632,7 +633,7 @@ TEST_CASE("the next dump gives the rates of the bytes per second", "[traffic]") 
     Env::dumped(source, 1, 7000, 11000);
     Env::done(source);
     const std::string mac = TableFixture::mac(1).toString();
-    CHECK(source.seriesIds() == std::vector<std::string>{mac + "/rx", mac + "/tx"});
+    CHECK(test::seriesIds(source) == std::vector<std::string>{mac + "/rx", mac + "/tx"});
     CHECK(lastOf(source, mac + "/tx") == 100);
     CHECK(lastOf(source, mac + "/rx") == 100);
     const Series* series = source.series(mac + "/rx");
@@ -736,13 +737,13 @@ TEST_CASE("a device that left the Inventory loses its series", "[traffic]") {
     env.timers.advance(TrafficSource::kDumpInterval);
     Env::dumped(source, 1, 2000, 5000);
     Env::done(source);
-    REQUIRE(source.seriesIds().size() == 2);
+    REQUIRE(test::seriesIds(source).size() == 2);
 
     env.core.inventory.forgetDevice(TableFixture::mac(1));
     env.timers.advance(TrafficSource::kDumpInterval);
     Env::dumped(source, 1, 3000, 5000);
     Env::done(source);
-    CHECK(source.seriesIds().empty());
+    CHECK(test::seriesIds(source).empty());
     CHECK(source.series(TableFixture::mac(1).toString() + "/tx") == nullptr);
 }
 
@@ -834,7 +835,7 @@ TEST_CASE("a failed dump takes no rate and the next one covers the whole time", 
     Env::failed(source);
     CHECK(source.status().message == "the conntrack dump failed");
     CHECK(source.status().counters["dumps_done"] == 1);
-    CHECK(source.seriesIds().empty());
+    CHECK(test::seriesIds(source).empty());
 
     // The 2000 bytes since the first dump are counted once, over its 120 seconds.
     env.timers.advance(TrafficSource::kDumpInterval);
@@ -921,7 +922,7 @@ TEST_CASE("the replies of a request that was asked for again are stale", "[traff
         source, kNew, payload(Message{.id = 1, .orig_bytes = 90000, .reply_bytes = 5000}), old_seq);
     Env::done(source, old_seq);
     CHECK(source.status().counters["dumps_done"] == 1);
-    CHECK(source.seriesIds().empty());
+    CHECK(test::seriesIds(source).empty());
 
     Env::dumped(source, 1, 2000, 5000);
     Env::done(source);
@@ -1008,7 +1009,7 @@ TEST_CASE("a stopped source is empty and has no timer", "[traffic]") {
     Env::dumped(source, 1, 2000, 5000);
     Env::done(source);
     source.stop();
-    CHECK(source.seriesIds().empty());
+    CHECK(test::seriesIds(source).empty());
     CHECK(source.status().counters["connections"] == 0);
     env.timers.advance(TrafficSource::kDumpInterval);
     CHECK(source.status().counters["dumps"] == 2);
@@ -1016,7 +1017,7 @@ TEST_CASE("a stopped source is empty and has no timer", "[traffic]") {
     REQUIRE(TrafficSourceTest::start(source, env.context).has_value());
     Env::dumped(source, 1, 3000, 5000);
     Env::done(source);
-    CHECK(source.seriesIds().empty());
+    CHECK(test::seriesIds(source).empty());
 }
 
 TEST_CASE("the source provides the traffic samples", "[traffic]") {

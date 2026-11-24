@@ -119,7 +119,10 @@ class SeriesModule final : public Module {
     void deviceQuery(const MacAddr& mac, BlobBuilder& reply) const override {
         reply.addString("query_mac", mac.toString());
     }
-    std::vector<std::string> seriesIds() const override { return {"cpu", "idle"}; }
+    void forEachSeries(const SeriesVisitor& visit) const override {
+        visit("cpu", cpu);
+        visit("idle", idle);
+    }
     const Series* series(std::string_view id) const override {
         if (id == "cpu") {
             return &cpu;

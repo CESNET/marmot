@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -72,6 +73,9 @@ struct ModuleStatus {
     std::map<std::string, uint64_t> counters;  ///< Counters worth showing, by name.
 };
 
+/// Receives the id and the series of one measurement series of a module.
+using SeriesVisitor = std::function<void(std::string_view id, const Series& series)>;
+
 /// A source of observations or a consumer of alerts, switched on and off by the configuration.
 ///
 /// Plugins implement it too. All calls come from the main loop, and none may block.
@@ -113,8 +117,9 @@ class Module {
     /// off, which is how the daemon tells that nobody provides an input.
     virtual std::vector<Input> inputs() const { return {}; }
 
-    /// Returns the ids of the measurement series that the module keeps, none by default.
-    virtual std::vector<std::string> seriesIds() const { return {}; }
+    /// Calls @p visit with the id and the series of each measurement series that the module
+    /// keeps, none by default. The series stay valid until the module stops.
+    virtual void forEachSeries(const SeriesVisitor& visit) const { static_cast<void>(visit); }
 
     /// Returns the series @p id, or nullptr if the module has none of that id.
     ///

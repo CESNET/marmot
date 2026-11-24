@@ -35,6 +35,7 @@
 #include "tests/support/notifying_ubus_object.h"
 #include "tests/support/private_ubusd.h"
 #include "tests/support/run_loop.h"
+#include "tests/support/series_ids.h"
 
 namespace marmot {
 namespace {
@@ -555,7 +556,7 @@ TEST_CASE("stopping the source cancels the calls in flight", "[wifi]") {
     CHECK(env.counter("objects") == 0);
     CHECK_FALSE(env.wifi().has_value());
     CHECK(ap.clients_calls == 1);
-    CHECK(env.source.seriesIds().empty());
+    CHECK(test::seriesIds(env.source).empty());
 
     // The clock moves on, so that a new reply is told from the old one.
     env.timers.advance(seconds{1});
@@ -592,11 +593,11 @@ TEST_CASE("the channel load is the busy share between two polls", "[wifi]") {
     env.startAndWait();
     // The first poll learns the channel, the survey follows with the second.
     CHECK(env.survey_calls == 0);
-    CHECK(env.source.seriesIds().empty());
+    CHECK(test::seriesIds(env.source).empty());
 
     // Two access points are one radio, and the first reading has nothing to compare with.
     env.pollSurvey(1);
-    CHECK(env.source.seriesIds() == std::vector<std::string>{"phy0/busy"});
+    CHECK(test::seriesIds(env.source) == std::vector<std::string>{"phy0/busy"});
     CHECK(latest(env.source, "phy0/busy") == -1);
 
     env.survey(2412, 11000, 2600);
@@ -664,12 +665,12 @@ TEST_CASE("two radios have a series each, and one without an access point loses 
     Env::await([&] { return env.aps["phy1-ap0"]->clients_calls == 1; });
     settle();
     env.pollSurvey(2);
-    CHECK(env.source.seriesIds() == std::vector<std::string>{"phy0/busy", "phy1/busy"});
+    CHECK(test::seriesIds(env.source) == std::vector<std::string>{"phy0/busy", "phy1/busy"});
 
     env.aps.erase("phy1-ap0");
     settle();
     env.timers.advance(WifiSource::kPollInterval);
-    CHECK(env.source.seriesIds() == std::vector<std::string>{"phy0/busy"});
+    CHECK(test::seriesIds(env.source) == std::vector<std::string>{"phy0/busy"});
     CHECK(env.source.series("phy1/busy") == nullptr);
     env.finish();
 }
@@ -680,7 +681,7 @@ TEST_CASE("a router without iwinfo has no channel load and no failure", "[wifi]"
     env.startAndWait();
     env.poll();
     CHECK(env.source.status().message.find("iwinfo") != std::string::npos);
-    CHECK(env.source.seriesIds().empty());
+    CHECK(test::seriesIds(env.source).empty());
     CHECK(env.counter("call_failures") == 0);
 
     // It shows up later, and the message goes.
@@ -688,7 +689,7 @@ TEST_CASE("a router without iwinfo has no channel load and no failure", "[wifi]"
     env.survey(2412, 1000, 100);
     env.pollSurvey(1);
     CHECK(env.source.status().message.empty());
-    CHECK(env.source.seriesIds() == std::vector<std::string>{"phy0/busy"});
+    CHECK(test::seriesIds(env.source) == std::vector<std::string>{"phy0/busy"});
     env.finish();
 }
 
@@ -701,7 +702,7 @@ TEST_CASE("a survey that fails is a failure, one that is not found is a message"
     env.pollSurvey(1);
     CHECK(env.counter("call_failures") == 1);
     CHECK(env.source.status().message.empty());
-    CHECK(env.source.seriesIds().empty());
+    CHECK(test::seriesIds(env.source).empty());
 
     // iwinfo does not know the device, which says the same as no iwinfo.
     env.survey_status = UbusStatus::kNotFound;

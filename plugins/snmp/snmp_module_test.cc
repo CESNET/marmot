@@ -35,6 +35,7 @@
 #include "snmp/test_agent.h"
 #include "tests/scenarios/scenario.h"
 #include "tests/support/run_loop.h"
+#include "tests/support/series_ids.h"
 #include "tests/support/temp_dir.h"
 
 namespace marmot::snmp {
@@ -708,7 +709,7 @@ TEST_CASE("the series of a port that is gone for a day makes room for another", 
     env.round(milliseconds{1});
     CHECK(env.module.series("sw1/Gi1/rx") == nullptr);
     CHECK(env.module.series("sw1/Gi129/rx") != nullptr);
-    CHECK(env.module.seriesIds().size() == 2 * SnmpModule::kMaxSeriesPorts);
+    CHECK(test::seriesIds(env.module).size() == 2 * SnmpModule::kMaxSeriesPorts);
 }
 
 TEST_CASE("a failed poll drops the series that are a day old and keeps the others",
@@ -739,7 +740,7 @@ TEST_CASE("the ids of the series are those of the ports", "[snmp_module]") {
     env.addFake("sw1", 2);
     env.start();
     env.round(milliseconds{1});
-    const std::vector<std::string> ids = env.module.seriesIds();
+    const std::vector<std::string> ids = test::seriesIds(env.module);
     CHECK(ids.size() == 4);
     CHECK(env.module.series("sw1/Gi1/rx") != nullptr);
     CHECK(env.module.series("sw1/Gi2/tx") != nullptr);
@@ -767,7 +768,7 @@ TEST_CASE("more ports than the series cap keep series for the cap only", "[snmp_
     env.start();
     env.round(milliseconds{1});
     CHECK(env.inventory().ports().size() == 130);
-    CHECK(env.module.seriesIds().size() == 2 * SnmpModule::kMaxSeriesPorts);
+    CHECK(test::seriesIds(env.module).size() == 2 * SnmpModule::kMaxSeriesPorts);
     CHECK(env.module.status().message.find("series are kept for 128 ports only") !=
           std::string::npos);
 }
@@ -867,7 +868,7 @@ TEST_CASE("a new address starts the switch again, other changes keep its state",
         .name = "sw1", .options = {{"address", {"127.0.0.2"}}, {"community", {"other"}}}}});
     env.module.reload(env.context.config);
     CHECK(env.port("sw1", "Gi1") == nullptr);
-    CHECK(env.module.seriesIds().empty());
+    CHECK(test::seriesIds(env.module).empty());
     REQUIRE(env.inventory().switches().contains("sw1"));
     CHECK(env.inventory().switches().find("sw1")->second.addr == ip("127.0.0.2"));
 }

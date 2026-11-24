@@ -615,18 +615,14 @@ UbusStatus MarmotApi::metrics(const BlobView& request, BlobBuilder& reply) const
     }
     if (!id) {
         const auto list = reply.openArray("series");
-        for (const std::string& series_id : module->seriesIds()) {
-            const Series* series = module->series(series_id);
-            if (series == nullptr) {
-                continue;
-            }
+        module->forEachSeries([&](std::string_view series_id, const Series& series) {
             const auto entry = reply.openTable("");
             reply.addString("id", series_id);
-            if (const auto last = series->last()) {
+            if (const auto last = series.last()) {
                 reply.addDouble("last", last->value);
                 reply.addInt64("time", toEpochSeconds(services_.clock, last->time));
             }
-        }
+        });
         return UbusStatus::kOk;
     }
     const Series* series = module->series(*id);

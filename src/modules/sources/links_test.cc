@@ -50,6 +50,7 @@
 #include "tests/support/notifying_ubus_object.h"
 #include "tests/support/private_ubusd.h"
 #include "tests/support/run_loop.h"
+#include "tests/support/series_ids.h"
 #include "tests/support/temp_dir.h"
 
 namespace marmot {
@@ -1228,11 +1229,11 @@ void dumpWithTraffic(Env& env, uint64_t rx_bytes, uint64_t tx_bytes) {
 TEST_CASE("the series of a port are the bytes per second between two dumps", "[links]") {
     Env env;
     REQUIRE(env.source.start(env.context).has_value());
-    CHECK(env.source.seriesIds().empty());
+    CHECK(test::seriesIds(env.source).empty());
 
     // The first dump has nothing to compare with.
     dumpWithTraffic(env, 1000, 2000);
-    CHECK(env.source.seriesIds() == std::vector<std::string>{"lan1/rx", "lan1/tx"});
+    CHECK(test::seriesIds(env.source) == std::vector<std::string>{"lan1/rx", "lan1/tx"});
     CHECK(latest(env.source, "lan1/rx") == -1);
 
     dumpWithTraffic(env, 11000, 2500);
@@ -1262,7 +1263,7 @@ TEST_CASE("only the ports of the board have series, and a port that leaves loses
     feedLink(env, Link{.ifindex = 11, .name = "lan1", .stats = true});
     feedLink(env, Link{.ifindex = 12, .name = "lan2", .stats = true});
     feedLink(env, Link{.ifindex = 13, .name = "wan9", .stats = true});
-    CHECK(env.source.seriesIds() ==
+    CHECK(test::seriesIds(env.source) ==
           std::vector<std::string>{"lan1/rx", "lan1/tx", "lan2/rx", "lan2/tx"});
     CHECK(env.source.series("lan1/rx") != nullptr);
     CHECK(env.source.series("lan1/tx") != nullptr);
@@ -1272,10 +1273,10 @@ TEST_CASE("only the ports of the board have series, and a port that leaves loses
 
     env.dir.write("board.json", R"({"network":{"lan":{"ports":["lan2"]}}})");
     env.timers.advance(LinksSource::kDumpInterval);
-    CHECK(env.source.seriesIds() == std::vector<std::string>{"lan2/rx", "lan2/tx"});
+    CHECK(test::seriesIds(env.source) == std::vector<std::string>{"lan2/rx", "lan2/tx"});
     CHECK(env.source.series("lan1/rx") == nullptr);
     env.source.stop();
-    CHECK(env.source.seriesIds().empty());
+    CHECK(test::seriesIds(env.source).empty());
 }
 
 /// Collects the WanSample events of a Core.

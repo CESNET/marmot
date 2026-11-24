@@ -566,13 +566,11 @@ void LinksSource::reportPort(const LinkObservation& link) {
     status_.last_data = context_->clock.monotonicNow();
 }
 
-std::vector<std::string> LinksSource::seriesIds() const {
-    std::vector<std::string> ids;
+void LinksSource::forEachSeries(const SeriesVisitor& visit) const {
     for (const auto& [netdev, port] : traffic_) {
-        ids.push_back(netdev + "/rx");
-        ids.push_back(netdev + "/tx");
+        visit(netdev + "/rx", port.rx);
+        visit(netdev + "/tx", port.tx);
     }
-    return ids;
 }
 
 const Series* LinksSource::series(std::string_view id) const {

@@ -29,6 +29,7 @@
 #include "tests/support/counting_ids.h"
 #include "tests/support/manual_clock.h"
 #include "tests/support/manual_timer.h"
+#include "tests/support/series_ids.h"
 #include "tests/support/temp_dir.h"
 
 namespace marmot {
@@ -209,14 +210,14 @@ TEST_CASE("the temperature is the highest of the thermal zones", "[system]") {
     Fixture f;
     f.start();
     CHECK(f.source->series("temp") == nullptr);
-    CHECK(f.source->seriesIds() == std::vector<std::string>{"cpu", "mem", "load"});
+    CHECK(test::seriesIds(*f.source) == std::vector<std::string>{"cpu", "mem", "load"});
     f.zone("thermal_zone0", "45000\n");
     f.zone("thermal_zone1", "51500\n");
     f.zone("cooling_device0", "99000\n");
     f.timers.advance(seconds{10});
     REQUIRE(f.values("temp").size() == 1);
     CHECK(f.values("temp")[0] == Approx(51.5));
-    CHECK(f.source->seriesIds() == std::vector<std::string>{"cpu", "mem", "load", "temp"});
+    CHECK(test::seriesIds(*f.source) == std::vector<std::string>{"cpu", "mem", "load", "temp"});
     CHECK(f.counter("read_errors") == 0);
 }
 

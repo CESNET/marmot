@@ -108,15 +108,13 @@ ModuleStatus SnmpModule::status() const {
     return status;
 }
 
-std::vector<std::string> SnmpModule::seriesIds() const {
-    std::vector<std::string> ids;
+void SnmpModule::forEachSeries(const SeriesVisitor& visit) const {
     for (const auto& [id, managed] : switches_) {
         for (const auto& [port, series] : managed.ports) {
-            ids.push_back(std::format("{}/{}/rx", id, port));
-            ids.push_back(std::format("{}/{}/tx", id, port));
+            visit(std::format("{}/{}/rx", id, port), series.rx);
+            visit(std::format("{}/{}/tx", id, port), series.tx);
         }
     }
-    return ids;
 }
 
 const Series* SnmpModule::series(std::string_view id) const {

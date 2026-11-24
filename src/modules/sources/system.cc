@@ -105,12 +105,13 @@ void SystemSource::stop() {
 
 ModuleStatus SystemSource::status() const { return status_; }
 
-std::vector<std::string> SystemSource::seriesIds() const {
-    std::vector<std::string> ids = {"cpu", "mem", "load"};
+void SystemSource::forEachSeries(const SeriesVisitor& visit) const {
+    visit("cpu", cpu_);
+    visit("mem", mem_);
+    visit("load", load_);
     if (temp_.last()) {
-        ids.emplace_back("temp");
+        visit("temp", temp_);
     }
-    return ids;
 }
 
 const Series* SystemSource::series(std::string_view id) const {

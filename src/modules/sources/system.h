@@ -53,7 +53,7 @@ class SystemSource final : public Module {
     void stop() override;
     ModuleStatus status() const override;
     std::vector<Input> inputs() const override { return {Input::kSystemSamples}; }
-    std::vector<std::string> seriesIds() const override;
+    void forEachSeries(const SeriesVisitor& visit) const override;
     const Series* series(std::string_view id) const override;
 
   private:

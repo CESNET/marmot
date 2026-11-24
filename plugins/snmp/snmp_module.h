@@ -98,8 +98,8 @@ class SnmpModule final : public Module {
     /// Returns the input of the switch ports and of the attachments to them, which it provides.
     std::vector<Input> inputs() const override { return {Input::kSwitchLinks}; }
 
-    /// Returns the ids of the series of all the ports of all switches.
-    std::vector<std::string> seriesIds() const override;
+    /// Visits the rx and tx series of all the ports of all switches.
+    void forEachSeries(const SeriesVisitor& visit) const override;
 
     /// Returns the series with the id `<switch>/<port>/rx` or `/tx`, or nullptr.
     const Series* series(std::string_view id) const override;

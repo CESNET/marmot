@@ -277,12 +277,15 @@ config blocklist 'spamhaus_drop'
 ```
 
 A list is plain text. The first word of a line is an IPv4 or IPv6 address or prefix, and `#` and `;`
-start a comment. The router downloads it with an HTTP GET and takes only the status 200. Redirects
-are not followed, so enter the final URL, and a list over http can be changed on the way. A list
-that is not valid (it has no entry and a line that is not a comment) or does not fit
-`blocklist_max_kib` is refused, and the entries and the file of the last download are kept. A failed download is retried
-after 15 minutes, doubled up to 6 hours, and a 429 waits as long as the server says. A list that
-has no successful download for 4 intervals is unloaded and the status says so. The downloaded files
+start a comment. An entry must be followed by a newline, a space or a comment. An address or prefix
+that ends the file without one is not read, because a download that was cut short could have
+shortened it (`192.0.2.0/24` to `192.0.2.0/2`). The router downloads a list with an HTTP GET and
+takes only the status 200. Redirects are not followed, so enter the final URL, and a list over http
+can be changed on the way. A list that is not valid (it has no entry and a line that is not a
+comment) or does not fit `blocklist_max_kib` is refused, and the entries and the file of the last
+download are kept. A failed download is retried after 15 minutes, doubled up to 6 hours, and a 429
+waits as long as the server says, between 1 and 24 hours. A list that has no successful download for
+4 intervals is unloaded and the status says so. The downloaded files
 are in `/var/run/marmot/blocklists`, which is in RAM, so a restart of marmotd does not download
 again. They take at most `blocklist_max_kib` and a download needs as much again while it runs. A
 list that is over `blocklist_max_entries` is cut and the status names the entries that were left
@@ -299,14 +302,14 @@ The alert `ioc_hit` is raised, with the severity of the list, for a device that
 A device has one alert for each list and direction for an hour, and every further contact adds to
 the count of the alert. Peers in private, shared (CGNAT), loopback, link-local, multicast and
 reserved ranges never match, so a list such as FireHOL level 1 does not alert about the local
-network. A flow is checked when ipfixprobe exports its record, when the flow ends or after 5 minutes of a
-longer one.
-The direction is stated only when the record proves it, so inbound UDP and a TCP connection that is
+network. A flow is checked when ipfixprobe exports its record, when the flow ends or after 5 minutes
+of a longer one. The direction is stated only when the record proves it, so inbound UDP and a TCP connection that is
 older than the capture are not seen, nor are offloaded flows, the traffic of the router itself and
 the networks that are not monitored. A list is only as good as its source, and a shared address
-(CDN, hosting) can be listed for another customer, so a hit is a hint and not a proof. A body that
-a server sends in chunks and that is cut inside a chunk may not be noticed, then a part of the list
-is used until the next download. Spamhaus sends `drop.txt` that way.
+(CDN, hosting) can be listed for another customer, so a hit is a hint and not a proof. A server may
+send a list in chunks (Spamhaus sends `drop.txt` that way), and a download cut inside a chunk is not
+always noticed, over http or https. The entries after the cut are then missing until the next
+download, and a list cut within its opening comments looks empty. A cut entry is never read.
 
 Follow the terms of the lists that you use. Spamhaus DROP and DROP IPv6 are free for this use with
 credit to The Spamhaus Project and at most one download an hour, so keep `interval_h` at 1 or more.

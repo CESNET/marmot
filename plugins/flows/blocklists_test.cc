@@ -19,6 +19,7 @@
 
 #include "core/alert_type.h"
 #include "core/clock.h"
+#include "flows/blocklist.h"
 #include "flows/blocklist_config.h"
 #include "flows/flow_record.h"
 #include "flows/test_inventory.h"
@@ -302,6 +303,26 @@ TEST_CASE("a body that is not a list is refused and the old list stays", "[block
     env.serve(2, "# nothing listed today\n");
     CHECK(env.counter("a_entries") == 0);
     CHECK(env.counter("a_failed") == 0);
+}
+
+TEST_CASE("a body of nothing but an unfinished word keeps the old list", "[blocklists]") {
+    for (const std::string_view body : {"192.0.2.0/2", "<html>error</html>"}) {
+        Env env;
+        env.configure({list("a")});
+        env.lists.poll();
+        env.serve(0, kThree);
+        const std::string path = env.lists.lists()[0].path;
+        env.clock.advance(hours{24});
+        env.lists.poll();
+        REQUIRE(env.transport.calls.size() == 2);
+        env.serve(1, body);
+        CHECK(env.counter("a_entries") == 3);
+        CHECK(env.counter("a_failed") == 1);
+        CHECK(env.lists.message() == "a: the last download failed (not a list)");
+        const auto kept = Blocklist::read(path, 10);
+        REQUIRE(kept.has_value());
+        CHECK(kept->size() == 3);
+    }
 }
 
 TEST_CASE("a list without a success for 4 intervals is unloaded", "[blocklists]") {

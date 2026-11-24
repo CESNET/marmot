@@ -71,9 +71,14 @@ class Reader {
         }
     }
 
-    /// Ends the last line, which may have no newline, and returns the list.
+    /// Ends the last line, which may have no newline, and returns the list. A first word that the
+    /// end of the text cuts off is not read, see Blocklist.
     std::expected<Blocklist, BlocklistError> finish() {
-        endLine();
+        if (state_ == State::kWord) {
+            ++bad_lines_;
+        } else {
+            endLine();
+        }
         if (valid_lines_ == 0 && bad_lines_ > 0) {
             return std::unexpected(BlocklistError::kNotAList);
         }

@@ -15,7 +15,9 @@ namespace marmot::flows {
 /// Why a text or a file is not taken as a list.
 enum class BlocklistError : uint8_t {
     kUnreadable,  ///< The file cannot be opened or read.
-    kNotAList,    ///< No entry, and a line that is neither empty nor a comment, such as HTML.
+    /// No entry, and a line that is neither empty nor a comment, such as HTML or an unfinished
+    /// word.
+    kNotAList,
 };
 
 /// The addresses and prefixes of one IP blocklist, sorted for a lookup.
@@ -24,6 +26,21 @@ enum class BlocklistError : uint8_t {
 /// address counts as /32 or /128, and `#` and `;` start a comment. A line that is not valid is
 /// skipped. The host bits of a prefix are cleared. Only the first word of a line is ever kept, so
 /// a file of any size is read with a small buffer.
+///
+/// An entry counts only if its first word has ended, with a newline, whitespace or the start of a
+/// comment. A word that the end of the text cuts off may be only a part of an entry, and a part
+/// can be valid and much wider: `192.0.2.0/24` cut to `192.0.2.0/2` would list a quarter of the
+/// IPv4 addresses. Such a word counts as a line that is not valid, so a text with nothing else is
+/// not a list.
+///
+/// This rule is only a workaround for a bug of libuclient. A body that was cut short should never
+/// be kept, but uclient_notify_eof() reports a chunked body as complete when the connection ends
+/// inside a chunk, before the last chunk of size zero. TLS does not help: ustream-ssl with mbedTLS
+/// gives a dropped, a reset and a properly closed connection as the same end of data.
+///
+/// The rule keeps a cut entry from becoming a wrong one. It does not find the entries that are
+/// missing after the cut. Its price is that an entry at the very end of a text, with nothing after
+/// it, is not read. It can go once libuclient refuses such a body.
 ///
 /// The prefixes are sorted by family, network address and length, so a shorter prefix comes
 /// before a longer one that starts at the same address, and a prefix inside the one before it is

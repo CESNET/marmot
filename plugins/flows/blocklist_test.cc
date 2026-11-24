@@ -48,10 +48,37 @@ TEST_CASE("comments, empty lines and the words after the first are skipped", "[b
     CHECK(found(list, "2001:db8:1::1") == "2001:db8::/32");
 }
 
-TEST_CASE("CRLF and a last line without a newline are read", "[blocklist]") {
-    const Blocklist list = load("192.0.2.1\r\n192.0.2.2\r\n\r\n192.0.2.3");
-    CHECK(list.size() == 3);
-    CHECK(found(list, "192.0.2.3") == "192.0.2.3/32");
+TEST_CASE("CRLF ends a line", "[blocklist]") {
+    const Blocklist list = load("192.0.2.1\r\n192.0.2.2\r\n\r\n");
+    CHECK(list.size() == 2);
+    CHECK(found(list, "192.0.2.2") == "192.0.2.2/32");
+}
+
+TEST_CASE("an entry that the end of the text cuts off is not read", "[blocklist]") {
+    // What is left of 192.0.2.0/24 would list a quarter of the IPv4 addresses.
+    const Blocklist list = load("203.0.113.0/24\n192.0.2.0/2");
+    CHECK(list.size() == 1);
+    CHECK(list.leftOut() == 0);
+    CHECK(found(list, "203.0.113.5") == "203.0.113.0/24");
+    CHECK(found(list, "192.0.2.1") == "none");
+    CHECK(load("203.0.113.0/24\n2001:db8::").size() == 1);
+
+    // Anything that ends the word makes the entry complete, with or without a newline.
+    CHECK(load("192.0.2.0/24\n").size() == 1);
+    CHECK(load("192.0.2.0/24\r").size() == 1);
+    CHECK(load("192.0.2.0/24 ").size() == 1);
+    CHECK(load("192.0.2.0/24;SBL").size() == 1);
+    CHECK(load("192.0.2.0/24 ; SBL123").size() == 1);
+    CHECK(load("192.0.2.0/24 # unfinished comm").size() == 1);
+    CHECK(load("192.0.2.0/24\n# unfinished comm").size() == 1);
+}
+
+TEST_CASE("a text of nothing but an unfinished word is not a list", "[blocklist]") {
+    for (const std::string_view text :
+         {"192.0.2.0/2", "203.0.113.5", "# header\n192.0.2.0/2", "<html>error</html>"}) {
+        const auto list = Blocklist::parse(text, kNoLimit);
+        CHECK(list.error_or(BlocklistError::kUnreadable) == BlocklistError::kNotAList);
+    }
 }
 
 TEST_CASE("a bare address is a host and the host bits of a prefix are cleared", "[blocklist]") {

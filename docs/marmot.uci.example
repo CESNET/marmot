@@ -153,7 +153,8 @@
 # most 60 bytes. A section that is not valid is skipped and named in the status of the module.
 #config blocklist 'spamhaus_drop'
 	# Plain text: an IPv4 or IPv6 address or prefix as the first word of a line, `#` and `;`
-	# start a comment. Required, http:// or https://. Redirects are not followed.
+	# start a comment. An entry at the very end of the file needs a newline, a space or a
+	# comment after it. Required, http:// or https://. Redirects are not followed.
 	#option url 'https://www.spamhaus.org/drop/drop.txt'
 	#option enabled '1'
 	# The name in the alerts, at most 64 bytes. Default: the id.

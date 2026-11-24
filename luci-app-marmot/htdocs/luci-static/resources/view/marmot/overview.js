@@ -324,7 +324,9 @@ return view.extend({
 
         // Time that is not synchronized and storage that is unavailable are in the warnings.
         for (const warning of status.warnings || [])
-            notices.push(E('div', { 'class': 'alert-message warning' }, [ warning ]));
+            notices.push(E('div', { 'class': 'alert-message warning' }, [
+                E('strong', {}, [ _('Warning') ]), ': ', warning
+            ]));
 
         this.notices.replaceChildren(...notices);
     },

@@ -77,6 +77,9 @@ class HttpTransport {
     /// body that is cut short, a failure to write and every other failure give an error. After a
     /// failure and after `too_large` the file may exist and hold part of the body, which the
     /// caller removes. The callback never runs before this function returns.
+    ///
+    /// Limitation: libuclient reports a chunked body that is cut inside a chunk as complete, so
+    /// such a body can be taken as a whole one.
     virtual std::unique_ptr<HttpRequest> download(const std::string& url, const std::string& path,
                                                   uint64_t max_bytes, Callback callback) = 0;
 

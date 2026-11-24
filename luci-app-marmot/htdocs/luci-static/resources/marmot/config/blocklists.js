@@ -56,8 +56,8 @@ return baseclass.extend({
         // The state of the module comes first, filled in by modules.update(). It holds the
         // reasons why a list failed.
         n.description = modules.stateMarkup('flows') +
-            '<p>%s</p><p>%s<br />IPv4: <code>%h</code><br />IPv6: <code>%h</code><br />%s</p><p>%s</p>'
-                .format(
+            ('<p>%s</p><p>%s<br />IPv4: <code>%h</code><br />IPv6: <code>%h</code><br />%s</p>' +
+                '<p>%s</p>').format(
                     _('Marmot can raise the alert "Contact with a listed address" when a device ' +
                         'talks to an address on an IP blocklist. No list is set up by default.'),
                     _('A good start is %s by The Spamhaus Project, a free list of networks used ' +

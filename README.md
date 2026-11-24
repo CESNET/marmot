@@ -72,7 +72,8 @@ as the expected speed, so a different speed alerts then.
   returns), error rate on a port, WAN down, device moved to another port.
 - `resource_rules`: high CPU load, high memory use, high temperature, low flash space.
 - `load_rules`: WAN saturated, a device with a high traffic rate, overloaded Wi-Fi channel.
-- the module `flows` (see below): a device that scans ports or hosts.
+- the module `flows` (see below): a device that scans ports or hosts, contact of a device with an
+  address on an IP blocklist.
 - the module `snmp` (see below): a managed switch that does not answer (`switch_unreachable`).
 
 Time: a router has no real-time clock, so its wall time may be wrong for a while after the boot.
@@ -283,11 +284,14 @@ shortened it (`192.0.2.0/24` to `192.0.2.0/2`). The router downloads a list with
 takes only the status 200. Redirects are not followed, so enter the final URL, and a list over http
 can be changed on the way. A list that is not valid (it has no entry and a line that is not a
 comment) or does not fit `blocklist_max_kib` is refused, and the entries and the file of the last
-download are kept. A failed download is retried after 15 minutes, doubled up to 6 hours, and a 429
-waits as long as the server says, between 1 and 24 hours. A list that has no successful download for
-4 intervals is unloaded and the status says so. The downloaded files
-are in `/var/run/marmot/blocklists`, which is in RAM, so a restart of marmotd does not download
-again. They take at most `blocklist_max_kib` and a download needs as much again while it runs. A
+download are kept. A download that gets no answer, a part of a list or a server error (5xx) is
+retried after 15 minutes, doubled up to 6 hours, and a 429 waits as long as the server says, between
+1 and 24 hours. After any other answer (404, a redirect, a list that was refused) the next try is
+after `interval_h`, or for a list that was too large after a reload that leaves it more room. A list
+that has no successful download for 4 intervals is unloaded and the status says so. The downloaded
+files are in `/var/run/marmot/blocklists`, which is in RAM, so a restart of marmotd does not
+download again. They take at most `blocklist_max_kib` and a download needs as much again while it
+runs. A lower `blocklist_max_kib` deletes the files that no longer fit and unloads their lists. A
 list that is over `blocklist_max_entries` is cut and the status names the entries that were left
 out. The status of the module shows for each list the entries, the age and the hits.
 
@@ -299,21 +303,22 @@ The alert `ioc_hit` is raised, with the severity of the list, for a device that
 - answered a TCP connection attempt from a listed address ("answered a TCP connection attempt from
   1.10.16.5 to port 22"), a connection that the capture saw from the SYN, answered with SYN and ACK.
 
-A device has one alert for each list and direction for an hour, and every further contact adds to
-the count of the alert. Peers in private, shared (CGNAT), loopback, link-local, multicast and
-reserved ranges never match, so a list such as FireHOL level 1 does not alert about the local
-network. A flow is checked when ipfixprobe exports its record, when the flow ends or after 5 minutes
-of a longer one. The direction is stated only when the record proves it, so inbound UDP and a TCP connection that is
-older than the capture are not seen, nor are offloaded flows, the traffic of the router itself and
-the networks that are not monitored. A list is only as good as its source, and a shared address
+A device has one alert for each list and direction for an hour, and further contacts add to the
+count of the alert, once for up to 256 flow records that are processed together. Peers in private,
+shared (CGNAT), loopback, link-local, multicast and reserved ranges never match, so a list such as
+FireHOL level 1 does not alert about the local network. A flow is checked when ipfixprobe exports
+its record, when the flow ends or after 5 minutes of a longer one. The direction is stated only when
+the record proves it, so inbound UDP and a TCP connection that is older than the capture are not
+seen, nor are offloaded flows, the traffic of the router itself and the networks that are not
+monitored. A list is only as good as its source, and a shared address
 (CDN, hosting) can be listed for another customer, so a hit is a hint and not a proof. A server may
 send a list in chunks (Spamhaus sends `drop.txt` that way), and a download cut inside a chunk is not
 always noticed, over http or https. The entries after the cut are then missing until the next
 download, and a list cut within its opening comments looks empty. A cut entry is never read.
 
 Follow the terms of the lists that you use. A good start is
-[Spamhaus DROP](https://www.spamhaus.org/blocklists/do-not-route-or-peer/) by The Spamhaus Project, a
-free list of networks used by spammers and cyber criminals, as `drop.txt` (the example above) for
+[Spamhaus DROP](https://www.spamhaus.org/blocklists/do-not-route-or-peer/) by The Spamhaus Project,
+a free list of networks used by spammers and cyber criminals, as `drop.txt` (the example above) for
 IPv4 and `https://www.spamhaus.org/drop/dropv6.txt` for IPv6. Spamhaus asks not to download it more
 than once a day, which is the default `interval_h`. Each list also costs a lookup for each flow
 record.

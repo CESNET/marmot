@@ -294,8 +294,9 @@ class UclientRequest final : public HttpRequest {
         if (!request->save(client)) {
             return;
         }
-        // libuclient also ends a body that the server cut short, but then it does not set this.
-        // A TLS error is the other sign of a body that is not whole.
+        // libuclient also ends a body that the server cut short, but then it does not set this,
+        // unless the body is chunked and cut inside a chunk. A TLS error is the other sign of a
+        // body that is not whole.
         if (!client->data_eof || !request->tls_message_.empty()) {
             request->finish(std::unexpected("the response is incomplete"));
             return;

@@ -18,8 +18,8 @@ The views:
 - **Ports** and a page per port (`port?port=…&switch=…`): the router ports and the ports of the
   managed switches, the history of the WAN interface, and for a port its link timeline, link
   changes, traffic and alerts.
-- **Configuration:** General, Notifications, Modules, Switches (with the snmp module) and
-  Advanced.
+- **Configuration:** General, Notifications, Modules, Switches (with the snmp module), Blocklists
+  (with the flows module) and Advanced.
 
 Every view refreshes what it shows every 10 seconds (series that change once a minute every 60),
 and keeps what the user typed. The charts use [uPlot](https://github.com/leeoniya/uPlot) 1.6.32

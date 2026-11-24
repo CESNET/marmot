@@ -101,18 +101,20 @@ void ErrorRateRule::tick() {
         }
         // After a gap in the observations the baseline is dropped, as at the first look.
         const bool gap = state.seen && port.last_seen - *state.seen > kMaxTickGap;
-        const std::optional<Counters64> before = gap ? std::nullopt : state.last;
-        state.last = port.counters;
+        const std::optional<Counters64> previous = std::exchange(state.last, port.counters);
         state.seen = port.last_seen;
-        // The first look at a port, a gap, a new epoch and a counter that went back only set the
-        // baseline.
-        if (!before || port.counters.epoch != before->epoch ||
-            errorsOf(port.counters) < errorsOf(*before) ||
-            packetsOf(port.counters) < packetsOf(*before)) {
+        // The first look at a port and a gap only set the baseline.
+        if (gap || !previous) {
             return;
         }
-        const uint64_t errors = errorsOf(port.counters) - errorsOf(*before);
-        const uint64_t packets = packetsOf(port.counters) - packetsOf(*before);
+        const Counters64 before = *previous;
+        // So do a new epoch and a counter that went back.
+        if (port.counters.epoch != before.epoch || errorsOf(port.counters) < errorsOf(before) ||
+            packetsOf(port.counters) < packetsOf(before)) {
+            return;
+        }
+        const uint64_t errors = errorsOf(port.counters) - errorsOf(before);
+        const uint64_t packets = packetsOf(port.counters) - packetsOf(before);
         // An interval without packets has no share. The share is capped, the error counter can
         // grow faster than the packet counters.
         std::optional<double> share;

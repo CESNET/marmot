@@ -622,6 +622,25 @@ TEST_CASE("a limit raised during a download does not hide the refusal", "[blockl
     CHECK(env.transport.calls[1].max_bytes == 200);
 }
 
+TEST_CASE("a limit lowered during a download refuses a body that no longer fits", "[blocklists]") {
+    Env env(Blocklists::Limits{.max_entries = 1000, .max_bytes = 100});
+    env.configure({list("a"), list("b")});
+    env.lists.poll();
+    REQUIRE(env.transport.calls.size() == 1);
+    CHECK(env.transport.calls[0].max_bytes == 100);
+    env.limits.max_bytes = 40;
+    env.configure({list("a"), list("b")});
+
+    // The 60 bytes were allowed at the start. Keeping them would leave no room for the others.
+    env.serve(0, kSix);
+    CHECK_FALSE(env.lists.lists()[0].loaded.has_value());
+    CHECK_FALSE(exists(env.lists.lists()[0].path));
+    CHECK(env.lists.message() ==
+          "a: the last download failed (larger than the rest of blocklist_max_kib)");
+    REQUIRE(env.transport.calls.size() == 2);
+    CHECK(env.transport.calls[1].max_bytes == 40);
+}
+
 TEST_CASE("the old file of a list does not count against its download", "[blocklists]") {
     Env env(Blocklists::Limits{.max_entries = 1000, .max_bytes = 100});
     env.configure({list("a")});

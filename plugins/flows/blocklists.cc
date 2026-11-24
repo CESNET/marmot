@@ -5,6 +5,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <chrono>
 #include <cstddef>
@@ -15,15 +16,20 @@
 #include <format>
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include "core/address.h"
 #include "core/clock.h"
+#include "core/inventory.h"
 #include "core/utf8.h"
 #include "flows/blocklist.h"
 #include "flows/blocklist_config.h"
+#include "flows/flow_record.h"
+#include "flows/ownership.h"
 #include "openwrt/file.h"
 #include "openwrt/http_client.h"
 
@@ -35,6 +41,41 @@ constexpr size_t kMaxDirectoryEntries = 4096;
 
 /// Why a download that is too large for the byte limit is refused.
 constexpr std::string_view kTooLarge = "larger than the rest of blocklist_max_kib";
+
+/// Returns the IPv4 prefix @p first.@p second.0.0 of the length @p length.
+constexpr IpPrefix v4Prefix(uint8_t first, uint8_t second, uint8_t length) {
+    return IpPrefix{.addr = IpAddr{.bytes = {first, second}, .v6 = false}, .len = length};
+}
+
+/// Returns the IPv6 prefix that starts with the bytes @p first and @p second, of the length
+/// @p length.
+constexpr IpPrefix v6Prefix(uint8_t first, uint8_t second, uint8_t length) {
+    return IpPrefix{.addr = IpAddr{.bytes = {first, second}, .v6 = true}, .len = length};
+}
+
+/// The ranges that no list is checked for: a device talks to them all the time, and a list such
+/// as FireHOL level 1 holds them. The documentation ranges and 198.18.0.0/15 are not here, so
+/// that tests and benchmarks can use them.
+constexpr std::array kSpecialRanges{
+    v4Prefix(0, 0, 8),         // "this" network, unspecified
+    v4Prefix(10, 0, 8),        // private
+    v4Prefix(100, 64, 10),     // shared address space (CGNAT)
+    v4Prefix(127, 0, 8),       // loopback
+    v4Prefix(169, 254, 16),    // link-local
+    v4Prefix(172, 16, 12),     // private
+    v4Prefix(192, 168, 16),    // private
+    v4Prefix(224, 0, 3),       // multicast and reserved
+    v6Prefix(0, 0, 127),       // unspecified and loopback
+    v6Prefix(0xfc, 0, 7),      // unique local
+    v6Prefix(0xfe, 0x80, 10),  // link-local
+    v6Prefix(0xff, 0, 8),      // multicast
+};
+
+/// Tells whether @p ip is in a range that is never looked up.
+bool isSpecial(const IpAddr& ip) {
+    return std::ranges::any_of(kSpecialRanges,
+                               [&ip](const IpPrefix& range) { return range.contains(ip); });
+}
 
 /// The size and the modification time of a file.
 struct FileInfo {
@@ -377,6 +418,57 @@ void Blocklists::finish(size_t index, const std::string& staging, uint64_t max_b
     entry.failed = false;
     entry.stale = false;
     entry.problem.clear();
+}
+
+void Blocklists::matchSide(size_t index, bool outbound, const FlowRecord& flow,
+                           std::vector<Hit>& hits) {
+    const std::optional<Blocklist>& loaded = lists_[index].loaded;
+    const IpAddr& peer = outbound ? flow.dst_ip : flow.src_ip;
+    const std::optional<IpPrefix> range = loaded ? loaded->find(peer) : std::nullopt;
+    if (!range) {
+        return;
+    }
+    ++lists_[index].hits;
+    const MacAddr& device = outbound ? flow.src_mac : flow.dst_mac;
+    const bool seen = std::ranges::any_of(hits, [&](const Hit& hit) {
+        return hit.device == device && hit.list == index && hit.outbound == outbound;
+    });
+    if (!seen) {
+        hits.push_back(Hit{.device = device,
+                           .list = index,
+                           .outbound = outbound,
+                           .peer = peer,
+                           .range = *range,
+                           .protocol = flow.protocol,
+                           .port = flow.dst_port});
+    }
+}
+
+std::vector<Blocklists::Hit> Blocklists::match(const Inventory& inventory,
+                                               std::span<const FlowRecord> flows) {
+    std::vector<Hit> hits;
+    const bool any =
+        std::ranges::any_of(lists_, [](const Entry& entry) { return entry.loaded.has_value(); });
+    if (!any) {
+        return hits;
+    }
+    for (const FlowRecord& flow : flows) {
+        const bool can_be_outbound = (flow.protocol != kTcp || sourceIsClient(flow)) &&
+                                     owns(inventory, flow.src_mac, flow.src_ip) &&
+                                     !isSpecial(flow.dst_ip);
+        const bool can_be_inbound =
+            flow.protocol == kTcp && serverIsDestination(flow.tcp_syn_size, flow.tcp_flags_rev) &&
+            owns(inventory, flow.dst_mac, flow.dst_ip) && !isSpecial(flow.src_ip);
+        for (size_t index = 0; index < lists_.size(); ++index) {
+            if (can_be_outbound) {
+                matchSide(index, true, flow, hits);
+            }
+            if (can_be_inbound) {
+                matchSide(index, false, flow, hits);
+            }
+        }
+    }
+    return hits;
 }
 
 std::map<std::string, uint64_t> Blocklists::counters() const {

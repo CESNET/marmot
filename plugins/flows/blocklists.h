@@ -6,19 +6,24 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "core/address.h"
 #include "core/clock.h"
+#include "core/inventory.h"
 #include "core/retry.h"
 #include "flows/blocklist.h"
 #include "flows/blocklist_config.h"
+#include "flows/flow_record.h"
 #include "openwrt/http_client.h"
 
 namespace marmot::flows {
 
-/// The blocklists that are configured: their files, downloads and loaded entries.
+/// The blocklists that are configured: their files, downloads, loaded entries and the matching of
+/// flows against them, which counts the hits of each list.
 ///
 /// The files are kept in a directory of tmpfs, so that a restart does not download again. A
 /// file is called `<id>-<hash of the URL>.txt`, so a list with another URL has none, and every
@@ -99,11 +104,32 @@ class Blocklists {
     /// once, with the first wait again. Call poll() after it.
     void wanUp();
 
+    /// A device that contacted an address of a list, or answered one.
+    struct Hit {
+        MacAddr device;         ///< The device.
+        size_t list = 0;        ///< The index of the list in lists().
+        bool outbound = false;  ///< The device contacted the address, else it answered a peer.
+        IpAddr peer;            ///< The listed address.
+        IpPrefix range;         ///< The prefix of the list that contains the peer.
+        uint8_t protocol = 0;   ///< The IP protocol of the record.
+        uint16_t port = 0;      ///< The port of the peer (outbound) or of the device (inbound).
+    };
+
+    /// Looks the peers of @p flows up in the loaded lists and counts every matching record in the
+    /// hits of its list. It returns the first match of each device, list and direction, so that
+    /// a device that sends many records to one address makes one call of AlertManager::fire().
+    ///
+    /// A device is outbound when its MAC owns the source address, the destination is listed and
+    /// the record is not TCP or starts with the SYN of the client. It is inbound when the record
+    /// is a TCP connection that it accepted (see serverIsDestination()), it owns the destination
+    /// address and the source is listed. A record proves no more than that, as ipfixprobe splits
+    /// a long connection and the next record may begin at either side. A peer that is private,
+    /// shared, loopback, link-local, multicast or reserved is never looked up. Without a loaded
+    /// list nothing is done.
+    std::vector<Hit> match(const Inventory& inventory, std::span<const FlowRecord> flows);
+
     /// Returns the lists in the order of the configuration.
     const std::vector<Entry>& lists() const { return lists_; }
-
-    /// Adds @p count to the hits of the list at @p index of lists().
-    void addHits(size_t index, uint64_t count) { lists_[index].hits += count; }
 
     /// Returns the counters of the status, `blocklist_<id>_hits`, `_failed`, and for a loaded
     /// list `_entries`, `_left_out` and `_age_min`.
@@ -129,6 +155,11 @@ class Blocklists {
 
     /// Deletes the files in the directory that no list expects and no download writes.
     void removeUnknownFiles() const;
+
+    /// Looks the peer of @p flow up in the list at @p index, on the side of the device that is
+    /// the source if @p outbound and the destination if not. A match is counted, and added to
+    /// @p hits unless it has one for the device, list and direction already.
+    void matchSide(size_t index, bool outbound, const FlowRecord& flow, std::vector<Hit>& hits);
 
     /// Cancels the running download and deletes its staging file.
     void cancel();

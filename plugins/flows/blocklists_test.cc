@@ -14,11 +14,14 @@
 #include <string_view>
 #include <vector>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include "core/alert_type.h"
 #include "core/clock.h"
 #include "flows/blocklist_config.h"
+#include "flows/flow_record.h"
+#include "flows/test_inventory.h"
 #include "openwrt/http_client.h"
 #include "tests/support/fake_transport.h"
 #include "tests/support/manual_clock.h"
@@ -27,12 +30,15 @@
 namespace marmot::flows {
 namespace {
 
+using flows::test::address;
+using flows::test::BareInventory;
+using flows::test::deviceMac;
+using ::marmot::test::FakeTransport;
+using ::marmot::test::ManualClock;
+using ::marmot::test::TempDir;
 using std::chrono::hours;
 using std::chrono::minutes;
 using std::chrono::seconds;
-using test::FakeTransport;
-using test::ManualClock;
-using test::TempDir;
 
 /// The wall time at the start of every test, in seconds since the epoch.
 constexpr int64_t kWallStart = 1'800'000'000;
@@ -792,6 +798,244 @@ TEST_CASE("files that no list expects are deleted, but not the running download"
     env.configure({list("a"), list("b")});
     CHECK(exists(env.transport.calls[0].path));
     CHECK_FALSE(exists(env.files + "/download.8.tmp"));
+}
+
+/// Loads the list @p id with the entries @p body into @p env.
+void loadList(Env& env, const std::string& id, std::string_view body) {
+    env.configure({list(id)});
+    env.lists.poll();
+    env.serve(env.transport.calls.size() - 1, body);
+}
+
+/// A record of a TCP connection of the device 192.168.1.<device> to @p peer that starts with the
+/// SYN of the client.
+FlowRecord outbound(uint8_t device, const std::string& peer) {
+    FlowRecord flow;
+    flow.src_ip = address("192.168.1." + std::to_string(device));
+    flow.dst_ip = address(peer);
+    flow.src_mac = deviceMac(device);
+    flow.protocol = kTcp;
+    flow.src_port = 40000;
+    flow.dst_port = 443;
+    flow.tcp_syn_size = 60;
+    return flow;
+}
+
+/// A record of a TCP connection of @p peer to the device 192.168.1.<device> that the device
+/// accepted.
+FlowRecord inbound(uint8_t device, const std::string& peer) {
+    FlowRecord flow;
+    flow.src_ip = address(peer);
+    flow.dst_ip = address("192.168.1." + std::to_string(device));
+    flow.dst_mac = deviceMac(device);
+    flow.protocol = kTcp;
+    flow.src_port = 50000;
+    flow.dst_port = 22;
+    flow.tcp_syn_size = 60;
+    flow.tcp_flags_rev = kTcpSyn | kTcpAck;
+    return flow;
+}
+
+TEST_CASE("a TCP connection of a device to a listed address is an outbound hit", "[blocklists]") {
+    Env env;
+    BareInventory inventory;
+    inventory.addDevice(12);
+    loadList(env, "a", "203.0.113.0/24\n");
+
+    const std::vector<FlowRecord> flows{outbound(12, "203.0.113.5")};
+    const std::vector<Blocklists::Hit> hits = env.lists.match(inventory.inventory, flows);
+    REQUIRE(hits.size() == 1);
+    CHECK(hits[0].device == deviceMac(12));
+    CHECK(hits[0].list == 0);
+    CHECK(hits[0].outbound);
+    CHECK(hits[0].peer == address("203.0.113.5"));
+    CHECK(hits[0].range.toString() == "203.0.113.0/24");
+    CHECK(hits[0].protocol == kTcp);
+    CHECK(hits[0].port == 443);
+    CHECK(env.counter("a_hits") == 1);
+}
+
+TEST_CASE("a TCP connection that a listed address refused is an outbound hit", "[blocklists]") {
+    Env env;
+    BareInventory inventory;
+    inventory.addDevice(12);
+    loadList(env, "a", "203.0.113.0/24\n");
+
+    // The SYN was answered with RST and ACK, and it was still an attempt.
+    FlowRecord refused = outbound(12, "203.0.113.5");
+    refused.tcp_flags_rev = 0x14;
+    const std::vector<FlowRecord> flows{refused};
+    const std::vector<Blocklists::Hit> hits = env.lists.match(inventory.inventory, flows);
+    REQUIRE(hits.size() == 1);
+    CHECK(hits[0].outbound);
+}
+
+TEST_CASE("other traffic to a listed address is an outbound hit, answered or not", "[blocklists]") {
+    Env env;
+    BareInventory inventory;
+    inventory.addDevice(12);
+    loadList(env, "a", "203.0.113.0/24\n");
+
+    FlowRecord udp = outbound(12, "203.0.113.5");
+    udp.protocol = kUdp;
+    udp.tcp_syn_size = 0;
+    FlowRecord answered = udp;
+    answered.dst_ip = address("203.0.113.6");
+    answered.packets_rev = 3;
+    FlowRecord ping = udp;
+    ping.dst_ip = address("203.0.113.7");
+    ping.protocol = 1;
+    const std::vector<FlowRecord> flows{udp, answered, ping};
+    // One hit for the device, list and direction, which is the first record, and all are counted.
+    const std::vector<Blocklists::Hit> hits = env.lists.match(inventory.inventory, flows);
+    REQUIRE(hits.size() == 1);
+    CHECK(hits[0].protocol == kUdp);
+    CHECK(hits[0].peer == address("203.0.113.5"));
+    CHECK(env.counter("a_hits") == 3);
+}
+
+TEST_CASE("a TCP connection that a device accepted from a listed address is an inbound hit",
+          "[blocklists]") {
+    Env env;
+    BareInventory inventory;
+    inventory.addDevice(11);
+    loadList(env, "a", "203.0.113.0/24\n");
+
+    const std::vector<FlowRecord> flows{inbound(11, "203.0.113.7")};
+    const std::vector<Blocklists::Hit> hits = env.lists.match(inventory.inventory, flows);
+    REQUIRE(hits.size() == 1);
+    CHECK(hits[0].device == deviceMac(11));
+    CHECK_FALSE(hits[0].outbound);
+    CHECK(hits[0].peer == address("203.0.113.7"));
+    CHECK(hits[0].protocol == kTcp);
+    CHECK(hits[0].port == 22);
+}
+
+TEST_CASE("a record that does not prove the direction is no hit", "[blocklists]") {
+    Env env;
+    BareInventory inventory;
+    inventory.addDevice(12);
+    loadList(env, "a", "203.0.113.0/24\n");
+
+    // TCP that does not start with a SYN, which may be the reply of the device.
+    FlowRecord no_syn = outbound(12, "203.0.113.5");
+    no_syn.tcp_syn_size = 0;
+    // UDP that the device answered, or that began at the peer.
+    FlowRecord udp_in = inbound(12, "203.0.113.5");
+    udp_in.protocol = kUdp;
+    udp_in.packets_rev = 2;
+    // A SYN that no SYN and ACK answered.
+    FlowRecord unanswered_in = inbound(12, "203.0.113.5");
+    unanswered_in.tcp_flags_rev = 0;
+    // A SYN that the peer refused with RST and ACK.
+    FlowRecord refused_in = inbound(12, "203.0.113.5");
+    refused_in.tcp_flags_rev = 0x14;
+    // The MAC of the record does not own the address, as for a routed flow.
+    FlowRecord not_owner = outbound(12, "203.0.113.5");
+    not_owner.src_mac = deviceMac(99);
+    FlowRecord not_owner_in = inbound(12, "203.0.113.5");
+    not_owner_in.dst_mac = deviceMac(99);
+    // A peer that is not listed.
+    const FlowRecord other = outbound(12, "198.51.100.5");
+    const std::vector<FlowRecord> flows{no_syn,    udp_in,       unanswered_in, refused_in,
+                                        not_owner, not_owner_in, other};
+    CHECK(env.lists.match(inventory.inventory, flows).empty());
+    CHECK(env.counter("a_hits") == 0);
+}
+
+TEST_CASE("nothing matches without a loaded list", "[blocklists]") {
+    Env env;
+    BareInventory inventory;
+    inventory.addDevice(12);
+    const std::vector<FlowRecord> flows{outbound(12, "203.0.113.5")};
+    CHECK(env.lists.match(inventory.inventory, flows).empty());
+
+    // A download that is refused loads nothing.
+    env.configure({list("a")});
+    env.lists.poll();
+    env.serve(0, "<html>\n");
+    CHECK(env.lists.match(inventory.inventory, flows).empty());
+    CHECK(env.counter("a_hits") == 0);
+}
+
+TEST_CASE("private and special peers are never looked up, the other ranges are", "[blocklists]") {
+    Env env;
+    BareInventory inventory;
+    inventory.addDevice(12);
+    loadList(env, "a", "0.0.0.0/0\n::/0\n");
+
+    const auto hit = [&](const std::string& peer) {
+        const std::vector<FlowRecord> flows{outbound(12, peer)};
+        return !env.lists.match(inventory.inventory, flows).empty();
+    };
+    for (const std::string peer : {"0.0.0.1",
+                                   "10.1.2.3",
+                                   "10.255.255.255",
+                                   "127.255.255.255",
+                                   "169.254.255.255",
+                                   "192.168.255.255",
+                                   "100.64.0.1",
+                                   "100.127.255.255",
+                                   "127.0.0.1",
+                                   "169.254.1.1",
+                                   "172.16.0.1",
+                                   "172.31.255.255",
+                                   "192.168.1.1",
+                                   "224.0.0.1",
+                                   "239.1.2.3",
+                                   "255.255.255.255",
+                                   "::",
+                                   "::1",
+                                   "fc00::1",
+                                   "fdff::1",
+                                   "fe80::1",
+                                   "febf::1",
+                                   "ff02::1"}) {
+        INFO(peer);
+        CHECK_FALSE(hit(peer));
+    }
+    for (const std::string peer :
+         {"1.0.0.1",     "9.255.255.255",   "11.0.0.0",    "126.255.255.255",
+          "128.0.0.0",   "169.253.255.255", "169.255.0.0", "192.167.255.255",
+          "192.169.0.0", "198.19.255.255",  "198.20.0.0",  "100.63.255.255",
+          "100.128.0.0", "172.15.255.255",  "172.32.0.0",  "192.0.2.1",
+          "198.18.0.1",  "198.51.100.1",    "203.0.113.5", "223.255.255.255",
+          "::2",         "fb00::1",         "fe00::1",     "fec0::1",
+          "2001:db8::1"}) {
+        INFO(peer);
+        CHECK(hit(peer));
+    }
+    // The peer of an inbound record is checked too.
+    const std::vector<FlowRecord> flows{inbound(12, "10.1.2.3")};
+    CHECK(env.lists.match(inventory.inventory, flows).empty());
+}
+
+TEST_CASE("each device, list and direction gives one hit of a slice, and every record counts",
+          "[blocklists]") {
+    Env env;
+    BareInventory inventory;
+    inventory.addDevice(12);
+    inventory.addDevice(13);
+    env.configure({list("a"), list("b")});
+    env.lists.poll();
+    env.serve(0, "203.0.113.0/24\n");
+    env.serve(1, "203.0.113.5\n198.51.100.0/24\n");
+
+    const std::vector<FlowRecord> flows{outbound(12, "203.0.113.5"), outbound(12, "203.0.113.6"),
+                                        outbound(13, "203.0.113.5"), inbound(12, "203.0.113.5"),
+                                        outbound(12, "198.51.100.1")};
+    const std::vector<Blocklists::Hit> hits = env.lists.match(inventory.inventory, flows);
+    // List a: device 12 out (twice, the first counts), device 13 out and device 12 in. List b:
+    // device 12 out (203.0.113.5 and 198.51.100.1), device 13 out and device 12 in.
+    REQUIRE(hits.size() == 6);
+    CHECK(hits[0].list == 0);
+    CHECK(hits[0].peer == address("203.0.113.5"));
+    CHECK(env.counter("a_hits") == 4);
+    CHECK(env.counter("b_hits") == 4);
+
+    // The counters go on over slices.
+    CHECK(env.lists.match(inventory.inventory, flows).size() == 6);
+    CHECK(env.counter("a_hits") == 8);
 }
 
 }  // namespace

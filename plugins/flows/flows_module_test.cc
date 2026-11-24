@@ -4,13 +4,16 @@ extern "C" {
 #include <unirec/unirec.h>
 }
 
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <filesystem>  // NOLINT(build/c++17): makes the script executable.
 #include <fstream>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -22,17 +25,20 @@ extern "C" {
 #include "core/inventory.h"
 #include "core/inventory_types.h"
 #include "core/module.h"
+#include "core/options.h"
 #include "core/subject.h"
 #include "flows/test_producer.h"
 #include "openwrt/blob.h"
 #include "openwrt/uloop.h"
 #include "tests/scenarios/scenario.h"
 #include "tests/support/blob_path.h"
+#include "tests/support/fake_transport.h"
 #include "tests/support/run_loop.h"
 
 namespace marmot::flows {
 namespace {
 
+using ::marmot::test::FakeTransport;
 using ::marmot::test::hasAt;
 using ::marmot::test::ip;
 using ::marmot::test::itemsAt;
@@ -93,6 +99,9 @@ struct Env {
                                               ip("192.168.1.11"), "br-lan");
     }
 
+    /// Returns the directory of the blocklists, which the module makes when it needs it.
+    std::string files() const { return tools.file("blocklists"); }
+
     /// Returns the script that stands for the helper of the profile.
     std::string helper() const { return tools.file("helper.sh"); }
 
@@ -151,6 +160,7 @@ struct Env {
     Scenario scenario;                                      ///< The Core and its timers.
     ScopedDir conf;                                         ///< The UCI directory.
     ScopedDir tools;                                        ///< The script and what it writes.
+    FakeTransport transport;                                ///< Takes the downloads of the lists.
 };
 
 TEST_CASE("the module reads flows and tells the Inventory", "[module]") {
@@ -467,7 +477,7 @@ TEST_CASE("the module raises the alert of a scan with its key and summary", "[mo
     CHECK(module.status().counters["scan_findings"] == 1);
     CHECK(module.status().counters["scan_untracked"] == 0);
     CHECK(module.status().counters["stats_untracked"] == 0);
-    CHECK(module.alertTypes() == std::vector<AlertType>{AlertType::kScan});
+    CHECK(module.alertTypes() == std::vector<AlertType>{AlertType::kScan, AlertType::kIocHit});
     module.stop();
 }
 
@@ -843,6 +853,278 @@ TEST_CASE("the messages are shown together, the most important first", "[firewal
     CHECK(cannot < offloading);
     CHECK(offloading < format);
     module.stop();
+}
+
+/// Returns the alerts of the type ioc_hit.
+std::vector<Alert> iocAlerts(const Env& env) {
+    std::vector<Alert> found;
+    env.scenario.core->alerts.alerts().forEach([&](uint64_t, const Alert& alert) {
+        if (alert.type == AlertType::kIocHit) {
+            found.push_back(alert);
+        }
+    });
+    return found;
+}
+
+/// Returns the value of the detail @p key of @p alert, or a text that tells it is missing.
+std::string detailOf(const Alert& alert, std::string_view key) {
+    for (const Detail& detail : alert.details) {
+        if (detail.key == key) {
+            return detail.value;
+        }
+    }
+    return "(missing)";
+}
+
+/// Returns the section of the list @p id with the URL of the test and the @p more options.
+ConfigSection listSection(const std::string& id, Options more = {}) {
+    Options options{{"url", {"https://lists.example.net/" + id + ".txt"}}};
+    options.insert(more.begin(), more.end());
+    return ConfigSection{.name = id, .options = std::move(options)};
+}
+
+/// The samples of a device 192.168.1.12 that opens @p count connections to @p peer, port 443.
+std::vector<Sample> contactSamples(size_t count, std::array<uint8_t, 4> peer) {
+    std::vector<Sample> samples(count);
+    for (Sample& sample : samples) {
+        sample.src = {192, 168, 1, 12};
+        sample.dst = peer;
+        sample.src_port = 40000;
+        sample.dst_port = 443;
+        sample.syn_size = 60;
+    }
+    return samples;
+}
+
+/// A module on the flows of some samples with the lists of some sections, which the test starts.
+struct ListEnv : Env {
+    /// Prepares the module, which is not started.
+    ListEnv(const std::vector<Sample>& samples, const std::vector<ConfigSection>& sections)
+        : module("f:" + dir.file("flows.trap"), helper(), files(), &transport) {
+        scenario.core->inventory.neighborSeen(MacAddr{.bytes = {2, 0, 0, 0, 0, 12}},
+                                              ip("192.168.1.12"), "br-lan");
+        // A file without a record is an error of the reader, so a test without flows gets one that
+        // matches nothing.
+        REQUIRE(produce("f:" + dir.file("flows.trap") + ":w",
+                        samples.empty() ? sshSamples(1) : samples));
+        start_context.config.sections["blocklist"] = sections;
+    }
+
+    /// Answers the call @p index with a 200 and the staging file with the list @p body.
+    void serve(size_t index, const std::string& body) {
+        std::ofstream(transport.calls[index].path) << body;
+        transport.respond(index, 200);
+    }
+
+    ScopedDir dir;                      ///< The input.
+    FlowsModule module;                 ///< The module under test.
+    Context start_context = context();  ///< What the module starts with.
+};
+
+TEST_CASE("a device that contacts a listed address raises ioc_hit", "[module][ioc]") {
+    ListEnv env(contactSamples(2, {203, 0, 113, 5}),
+                {listSection("drop", {{"name", {"Spamhaus DROP"}}})});
+    REQUIRE(env.module.start(env.start_context).has_value());
+    REQUIRE(env.transport.calls.size() == 1);
+    env.serve(0, "203.0.113.0/24\n");
+    REQUIRE(runUntil([&] { return !iocAlerts(env).empty(); }));
+
+    const MacAddr mac{.bytes = {2, 0, 0, 0, 0, 12}};
+    const std::vector<Alert> alerts = iocAlerts(env);
+    REQUIRE(alerts.size() == 1);
+    CHECK(alerts[0].subject == Subject(mac));
+    CHECK(alerts[0].key == "drop:out");
+    CHECK(alerts[0].severity == Severity::kCritical);
+    CHECK(alerts[0].summary == env.scenario.core->inventory.displayName(mac) +
+                                   " attempted to connect to 203.0.113.5 (TCP port 443), which is "
+                                   "on the blocklist Spamhaus DROP");
+    REQUIRE(alerts[0].details.size() == 7);
+    CHECK(detailOf(alerts[0], "mac") == "02:00:00:00:00:0c");
+    CHECK(detailOf(alerts[0], "list") == "Spamhaus DROP");
+    CHECK(detailOf(alerts[0], "direction") == "out");
+    CHECK(detailOf(alerts[0], "peer") == "203.0.113.5");
+    CHECK(detailOf(alerts[0], "range") == "203.0.113.0/24");
+    CHECK(detailOf(alerts[0], "protocol") == "TCP");
+    CHECK(detailOf(alerts[0], "port") == "443");
+    CHECK(env.module.sectionTypes() == std::vector<std::string>{"blocklist"});
+
+    ModuleStatus status = env.module.status();
+    CHECK(status.counters["blocklist_drop_hits"] == 2);
+    CHECK(status.counters["blocklist_drop_entries"] == 1);
+    CHECK(status.counters["blocklist_drop_failed"] == 0);
+    CHECK(status.message.empty());
+    env.module.stop();
+}
+
+TEST_CASE("a TCP connection that a device accepted raises ioc_hit with the severity of the list",
+          "[module][ioc]") {
+    Sample sample;
+    sample.src = {203, 0, 113, 7};
+    sample.dst = {192, 168, 1, 11};
+    sample.src_port = 50000;
+    sample.dst_port = 22;
+    sample.syn_size = 60;
+    sample.flags_rev = 0x12;
+    ListEnv env({sample}, {listSection("bad", {{"severity", {"info"}}})});
+    REQUIRE(env.module.start(env.start_context).has_value());
+    env.serve(0, "203.0.113.7\n");
+    REQUIRE(runUntil([&] { return !iocAlerts(env).empty(); }));
+
+    const MacAddr server{.bytes = {2, 0, 0, 0, 0, 11}};
+    const std::vector<Alert> alerts = iocAlerts(env);
+    REQUIRE(alerts.size() == 1);
+    CHECK(alerts[0].subject == Subject(server));
+    CHECK(alerts[0].key == "bad:in");
+    CHECK(alerts[0].severity == Severity::kInfo);
+    CHECK(alerts[0].summary == env.scenario.core->inventory.displayName(server) +
+                                   " answered a TCP connection attempt from 203.0.113.7 to port "
+                                   "22, which is on the blocklist bad");
+    CHECK(detailOf(alerts[0], "direction") == "in");
+    CHECK(detailOf(alerts[0], "range") == "203.0.113.7/32");
+    CHECK(detailOf(alerts[0], "port") == "22");
+    env.module.stop();
+}
+
+TEST_CASE("traffic that is not TCP is told by its protocol, and has no port when it is no UDP",
+          "[module][ioc]") {
+    std::vector<Sample> samples = contactSamples(2, {203, 0, 113, 5});
+    samples[0].protocol = 17;
+    samples[0].syn_size = 0;
+    samples[0].dst_port = 53;
+    samples[1].src = {192, 168, 1, 13};
+    samples[1].protocol = 1;
+    samples[1].syn_size = 0;
+    samples[1].dst_port = 0;
+    ListEnv env(samples, {listSection("drop")});
+    env.scenario.core->inventory.neighborSeen(MacAddr{.bytes = {2, 0, 0, 0, 0, 13}},
+                                              ip("192.168.1.13"), "br-lan");
+    REQUIRE(env.module.start(env.start_context).has_value());
+    env.serve(0, "203.0.113.5\n");
+    REQUIRE(runUntil([&] { return iocAlerts(env).size() == 2; }));
+
+    const std::vector<Alert> alerts = iocAlerts(env);
+    const bool udp_first = alerts[0].subject == Subject(MacAddr{.bytes = {2, 0, 0, 0, 0, 12}});
+    const Alert& udp = alerts[udp_first ? 0 : 1];
+    const Alert& other = alerts[udp_first ? 1 : 0];
+    CHECK(udp.summary.ends_with(
+        "sent traffic to 203.0.113.5 (UDP port 53), which is on the blocklist drop"));
+    CHECK(detailOf(udp, "protocol") == "UDP");
+    CHECK(detailOf(udp, "port") == "53");
+    CHECK(other.summary.ends_with(
+        "sent traffic to 203.0.113.5 (IP protocol 1), which is on the blocklist drop"));
+    CHECK(detailOf(other, "protocol") == "1");
+    CHECK(other.details.size() == 6);
+    CHECK(detailOf(other, "port") == "(missing)");
+    env.module.stop();
+}
+
+TEST_CASE("a device that keeps contacting an address is one alert, which counts the slices",
+          "[module][ioc]") {
+    // More records than a slice holds, which are two slices of the pump.
+    ListEnv env(contactSamples(300, {203, 0, 113, 5}), {listSection("drop")});
+    REQUIRE(env.module.start(env.start_context).has_value());
+    env.serve(0, "203.0.113.5\n");
+    REQUIRE(runUntil([&] { return env.module.status().counters["blocklist_drop_hits"] == 300; }));
+
+    const std::vector<Alert> alerts = iocAlerts(env);
+    REQUIRE(alerts.size() == 1);
+    CHECK(alerts[0].count == 2);
+    CHECK(env.module.status().counters["blocklist_drop_hits"] == 300);
+    env.module.stop();
+}
+
+TEST_CASE("an address that is on no list raises nothing", "[module][ioc]") {
+    ListEnv env(contactSamples(1, {198, 51, 100, 5}), {listSection("drop")});
+    REQUIRE(env.module.start(env.start_context).has_value());
+    env.serve(0, "203.0.113.5\n");
+    REQUIRE(runUntil([&] { return env.module.status().counters["records"] == 1; }));
+    CHECK(iocAlerts(env).empty());
+    CHECK(env.module.status().counters["blocklist_drop_hits"] == 0);
+    env.module.stop();
+}
+
+TEST_CASE("the interface of the WAN coming up makes a list without an answer due",
+          "[module][ioc]") {
+    ListEnv env({}, {listSection("drop")});
+    REQUIRE(env.module.start(env.start_context).has_value());
+    REQUIRE(env.transport.calls.size() == 1);
+    env.transport.answer(0, std::unexpected(std::string("connection failed")));
+    CHECK(env.module.status().message.find("drop: the last download failed") != std::string::npos);
+
+    // Another interface does nothing, the WAN starts the download at once.
+    env.addInterface("guest", "br-guest", false);
+    env.scenario.timers.advance(milliseconds{0});
+    CHECK(env.transport.calls.size() == 1);
+    env.addInterface("wan", "eth1", false);
+    REQUIRE(runUntil([&] {
+        env.scenario.timers.advance(milliseconds{0});
+        return env.transport.calls.size() == 2;
+    }));
+    env.module.stop();
+}
+
+TEST_CASE("a reload takes the lists and the limits, and reports what is wrong", "[module][ioc]") {
+    ListEnv env({}, {});
+    env.start_context.config.options["blocklist_max_entries"] = {"many"};
+    REQUIRE(env.module.start(env.start_context).has_value());
+    CHECK(env.transport.calls.empty());
+    CHECK(env.module.status().message.find("blocklist_max_entries") != std::string::npos);
+
+    // A list is downloaded at once, and a section without a URL is named.
+    ModuleConfig config = env.start_context.config;
+    config.options = {{"blocklist_max_entries", {"1024"}}, {"blocklist_max_kib", {"64"}}};
+    config.sections["blocklist"] = {listSection("drop"),
+                                    ConfigSection{.name = "broken", .options = {}}};
+    env.module.reload(config);
+    const std::string message = env.module.status().message;
+    CHECK(message.find("blocklist_max") == std::string::npos);
+    CHECK(message.find("broken") != std::string::npos);
+    REQUIRE(env.transport.calls.size() == 1);
+    CHECK(env.transport.calls[0].max_bytes == 64 * 1024);
+    env.serve(0, "203.0.113.5\n");
+    CHECK(env.module.status().counters["blocklist_drop_entries"] == 1);
+
+    // A list that is removed takes its counters with it.
+    config.sections.clear();
+    env.module.reload(config);
+    const ModuleStatus status = env.module.status();
+    CHECK(status.message.empty());
+    CHECK_FALSE(status.counters.contains("blocklist_drop_entries"));
+    CHECK_FALSE(status.counters.contains("blocklist_drop_hits"));
+    env.module.stop();
+}
+
+TEST_CASE("many blocklist warnings are cut and bury no other message", "[module][ioc]") {
+    std::vector<ConfigSection> sections;
+    sections.reserve(60);
+    for (int i = 0; i < 60; ++i) {
+        sections.push_back(
+            ConfigSection{.name = "broken_list_" + std::to_string(i), .options = {}});
+    }
+    ListEnv env({}, sections);
+    env.writeFirewall("\toption flow_offloading '1'\n");
+    REQUIRE(env.module.start(env.start_context).has_value());
+    const std::string message = env.module.status().message;
+    CHECK(message.size() <= 1024);
+    CHECK(message.starts_with("Flow offloading"));
+    CHECK(message.find("broken_list_0") != std::string::npos);
+    env.module.stop();
+}
+
+TEST_CASE("stopping the module cancels the download and keeps the files", "[module][ioc]") {
+    ListEnv env({}, {listSection("a"), listSection("b")});
+    REQUIRE(env.module.start(env.start_context).has_value());
+    env.serve(0, "203.0.113.5\n");
+    REQUIRE(env.transport.calls.size() == 2);
+    env.module.stop();
+    CHECK(*env.transport.calls[1].cancelled);
+    size_t files = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(env.files())) {
+        if (entry.path().filename().string().starts_with("a-")) {
+            ++files;
+        }
+    }
+    CHECK(files == 1);
 }
 
 }  // namespace

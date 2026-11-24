@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstddef>
 #include <expected>
 #include <memory>
 #include <optional>
@@ -15,12 +16,15 @@
 #include "core/event_bus.h"
 #include "core/module.h"
 #include "core/timer.h"
+#include "flows/blocklists.h"
 #include "flows/flow_pump.h"
 #include "flows/flow_reader.h"
 #include "flows/flow_stats.h"
 #include "flows/scan_detector.h"
 #include "openwrt/blob.h"
 #include "openwrt/child_process.h"
+#include "openwrt/http_client.h"
+#include "openwrt/http_helper.h"
 
 namespace marmot::flows {
 
@@ -53,6 +57,20 @@ namespace marmot::flows {
 /// `scan_ports` (default 50), `scan_hosts_inside` (10) and `scan_hosts_outside` (30), each from 2
 /// to 1000, and the status shows the counters `scan_findings` of the findings, folded or not,
 /// and `scan_untracked` of the probes that the detector had no room for.
+///
+/// It downloads the IP blocklists that the sections `blocklist` name (see Blocklists) and raises
+/// the alert `ioc_hit` when a device attempts a TCP connection to a listed address or sends other
+/// traffic to one, or answers a TCP connection attempt from one (see Blocklists::match()). The
+/// subject is the MAC of the device, the key is `<list id>:out` or `<list id>:in`, and the
+/// severity is that of the list. The matcher gives one hit per device, list and direction for each
+/// slice of flows, so the count of an alert is the number of slices that hit. The details of the
+/// alert as it opened are `mac`, `list` (the name), `direction` (`out` or `in`), `peer`, `range`
+/// (the prefix of the list), `protocol` (`TCP`, `UDP` or the number) and `port` (not for a
+/// protocol without ports). The options `blocklist_max_entries` and `blocklist_max_kib` limit all
+/// lists together, and the status shows the counters of Blocklists::counters(), and the lists that
+/// are cut or failed in its message. The lists are downloaded through the helper of marmotd with an
+/// HTTP client of the module, one at a time, from the tick of the module and when the WAN comes
+/// up.
 ///
 /// A device that leaves the Inventory (DeviceRemoved) is forgotten by the statistics and by the
 /// scan detector at once, so that the same MAC address starts empty when it is seen again.
@@ -98,11 +116,24 @@ class FlowsModule final : public Module {
     /// How often the profile and the offloading are checked.
     static constexpr std::chrono::seconds kSyncInterval{60};
 
-    /// Reads from @p ifc_spec, a libtrap interface, and runs the script @p helper. Tests pass a
-    /// file or a socket and a script of their own.
+    /// The longest message of the status, in bytes.
+    static constexpr size_t kMaxStatusBytes = 1024;
+
+    /// The directory of the downloaded blocklists, in tmpfs.
+    static constexpr std::string_view kDefaultBlocklistDirectory = "/var/run/marmot/blocklists";
+
+    /// Reads from @p ifc_spec, a libtrap interface, runs the script @p helper and keeps the
+    /// blocklists in @p blocklist_directory. It sends the downloads with @p transport, which must
+    /// outlive the module, or with the helper of marmotd if there is none. Tests pass a file or a
+    /// socket, a script, a directory and a transport of their own.
     explicit FlowsModule(std::string ifc_spec = std::string(kDefaultInterface),
-                         std::string helper = std::string(kDefaultHelper))
-        : ifc_spec_(std::move(ifc_spec)), helper_(std::move(helper)) {}
+                         std::string helper = std::string(kDefaultHelper),
+                         std::string blocklist_directory = std::string(kDefaultBlocklistDirectory),
+                         HttpTransport* transport = nullptr)
+        : ifc_spec_(std::move(ifc_spec)),
+          helper_(std::move(helper)),
+          blocklist_directory_(std::move(blocklist_directory)),
+          injected_transport_(transport) {}
 
     /// Returns the name of the module and of its configuration section.
     std::string_view name() const override { return "flows"; }
@@ -119,8 +150,13 @@ class FlowsModule final : public Module {
     /// Returns the state, when flows were last processed and the counters.
     ModuleStatus status() const override;
 
-    /// Returns the alert type of a scan, the only one that the module raises.
-    std::vector<AlertType> alertTypes() const override { return {AlertType::kScan}; }
+    /// Returns the section type of the blocklists, `blocklist`.
+    std::vector<std::string> sectionTypes() const override { return {"blocklist"}; }
+
+    /// Returns the alert types of a scan and of a contact with a listed address.
+    std::vector<AlertType> alertTypes() const override {
+        return {AlertType::kScan, AlertType::kIocHit};
+    }
 
     /// Adds the flow statistics of @p mac to @p reply, if there are any.
     void deviceDetail(const MacAddr& mac, BlobBuilder& reply) const override;
@@ -151,17 +187,22 @@ class FlowsModule final : public Module {
     /// Looks at the firewall configuration for flow offloading.
     void checkOffloading();
 
-    /// Reads the thresholds of the scan detector from @p config.
+    /// Reads the thresholds of the scan detector, the limits and the blocklists from @p config.
     void applyOptions(const ModuleConfig& config);
 
     /// Raises the alert of the scan @p finding.
     void raiseScan(const ScanFinding& finding);
+
+    /// Raises the alert of the contact @p hit with a listed address.
+    void raiseIoc(const Blocklists::Hit& hit);
 
     /// Does the periodic work and arms the timer again.
     void onTick();
 
     std::string ifc_spec_;                 ///< The interface to read.
     std::string helper_;                   ///< The script that sets up the profile.
+    std::string blocklist_directory_;      ///< Where the blocklists are kept.
+    HttpTransport* injected_transport_;    ///< The transport of a test, none in production.
     Context* context_ = nullptr;           ///< Set between start() and stop().
     std::string confdir_;                  ///< Where the helper and the firewall look.
     Subscription interface_changed_;       ///< The subscription to InterfaceChanged.
@@ -171,15 +212,19 @@ class FlowsModule final : public Module {
     bool running_ = false;                 ///< The helper has not ended yet.
     /// The helper is told to reload ipfixprobe even if the profile matches, until a run succeeds.
     bool force_ = true;
-    std::string helper_error_;            ///< Why the last run failed, empty if it did not.
-    bool offloading_ = false;             ///< The firewall has flow offloading on.
-    std::optional<TimePoint> last_data_;  ///< When the last flows were processed.
-    std::unique_ptr<FlowReader> reader_;  ///< Reads on a thread, destroyed after pump_.
-    std::unique_ptr<FlowPump> pump_;      ///< Passes the flows to the Inventory.
-    FlowStats stats_;                     ///< The traffic of the devices.
-    ScanDetector scans_;                  ///< Finds the devices that scan.
-    std::string option_message_;          ///< The options that were ignored, for the status.
-    uint64_t scan_findings_ = 0;          ///< The scans that were reported.
+    std::string helper_error_;                ///< Why the last run failed, empty if it did not.
+    bool offloading_ = false;                 ///< The firewall has flow offloading on.
+    std::optional<TimePoint> last_data_;      ///< When the last flows were processed.
+    std::unique_ptr<FlowReader> reader_;      ///< Reads on a thread, destroyed after pump_.
+    std::unique_ptr<FlowPump> pump_;          ///< Passes the flows to the Inventory.
+    FlowStats stats_;                         ///< The traffic of the devices.
+    ScanDetector scans_;                      ///< Finds the devices that scan.
+    std::string option_message_;              ///< The options that were ignored, for the status.
+    std::string blocklist_warnings_;          ///< The blocklist sections that were skipped.
+    std::string wan_interface_;               ///< The network whose coming up makes the lists due.
+    std::unique_ptr<HelperHttpClient> http_;  ///< Sends the downloads unless a test brought one.
+    std::unique_ptr<Blocklists> blocklists_;  ///< The lists, set between start() and stop().
+    uint64_t scan_findings_ = 0;              ///< The scans that were reported.
 };
 
 }  // namespace marmot::flows

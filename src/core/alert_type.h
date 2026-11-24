@@ -32,6 +32,7 @@ enum class AlertType : uint8_t {
     kWifiChannelOverloaded,  ///< Condition: a Wi-Fi channel is busy.
     kScan,                   ///< One-off: a device scans the network.
     kSwitchUnreachable,      ///< Condition: a managed switch does not answer.
+    kIocHit,                 ///< One-off: a device contacted an address on a blocklist.
     kCount,                  ///< The number of types, not a type.
 };
 

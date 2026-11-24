@@ -93,6 +93,9 @@ TEST_CASE("alert type properties follow the catalogue", "[alert_type]") {
     CHECK(alertTypeInfo(AlertType::kWanDown).severity == Severity::kCritical);
     CHECK(alertTypeInfo(AlertType::kSwitchUnreachable).name ==
           std::string_view{"switch_unreachable"});
+    CHECK(alertTypeInfo(AlertType::kIocHit).kind == AlertKind::kOneOff);
+    CHECK(alertTypeInfo(AlertType::kIocHit).severity == Severity::kCritical);
+    CHECK(alertTypeInfo(AlertType::kIocHit).name == std::string_view{"ioc_hit"});
 }
 
 TEST_CASE("every alert type is reported from the input of the catalogue", "[alert_type]") {

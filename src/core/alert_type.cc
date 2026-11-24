@@ -94,6 +94,7 @@ constexpr std::array kTypes{
     oneOff(AlertType::kScan, "scan", "Scan", Severity::kWarning),
     condition(AlertType::kSwitchUnreachable, "switch_unreachable", "Switch unreachable",
               Severity::kWarning),
+    oneOff(AlertType::kIocHit, "ioc_hit", "Contact with a listed address", Severity::kCritical),
 };
 
 // Guards that every type has a row.

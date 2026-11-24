@@ -139,7 +139,29 @@
 	#option scan_ports '50'
 	#option scan_hosts_inside '10'
 	#option scan_hosts_outside '30'
+	# Advanced. The most entries of all blocklists together, from 1024 to 131072. A list that does
+	# not fit is cut, and the status says so. Applies on reload.
+	#option blocklist_max_entries '16384'
+	# Advanced. The most KiB of /tmp that the files of all blocklists may take together, at least
+	# 64. A download that does not fit is rejected. A download needs as much again while it runs.
+	# /tmp is RAM, so a large value can take the memory of the router. Applies on reload.
+	#option blocklist_max_kib '2048'
 	# Any other option or list is handed to the module itself.
+
+# An IP blocklist that marmotd downloads and matches the flows against. Needs the plugin
+# marmot-mod-flows. The name of the section is the id of the list: letters, digits and `_`, at
+# most 60 bytes. A section that is not valid is skipped and named in the status of the module.
+#config blocklist 'spamhaus_drop'
+	# Plain text: an IPv4 or IPv6 address or prefix as the first word of a line, `#` and `;`
+	# start a comment. Required, http:// or https://. Redirects are not followed.
+	#option url 'https://www.spamhaus.org/drop/drop.txt'
+	#option enabled '1'
+	# The name in the alerts, at most 64 bytes. Default: the id.
+	#option name 'Spamhaus DROP'
+	# Advanced. `info`, `warning` or `critical` (the default).
+	#option severity 'critical'
+	# Advanced. Hours between the downloads, from 1 to 168. Default: 24.
+	#option interval_h '24'
 
 #config module 'snmp'
 	# Polls the switches (sections snmp_target below). 0 stops the module, 1 (the default) runs it.

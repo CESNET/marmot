@@ -1060,6 +1060,18 @@ TEST_CASE("the interface of the WAN coming up makes a list without an answer due
         env.scenario.timers.advance(milliseconds{0});
         return env.transport.calls.size() == 2;
     }));
+
+    // A reload takes another interface as the WAN.
+    env.transport.answer(1, std::unexpected(std::string("connection failed")));
+    ModuleConfig config = env.start_context.config;
+    config.wan_interface = "wwan";
+    env.module.reload(config);
+    CHECK(env.transport.calls.size() == 2);
+    env.addInterface("wwan", "wwan0", false);
+    REQUIRE(runUntil([&] {
+        env.scenario.timers.advance(milliseconds{0});
+        return env.transport.calls.size() == 3;
+    }));
     env.module.stop();
 }
 

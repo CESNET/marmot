@@ -45,6 +45,12 @@ constexpr size_t kBlocklistEntries = 131072;
 /// The room that the heap needs beyond the entries, for the allocator.
 constexpr size_t kBlocklistSlack = size_t{64} * 1024;
 
+/// Returns the bytes that are allocated, with the large blocks that malloc() maps on their own.
+size_t allocatedBytes() {
+    const struct mallinfo2 info = mallinfo2();
+    return info.uordblks + info.hblkhd;
+}
+
 /// Returns @p count different IPv6 prefixes, one on each line.
 std::string ipv6Lines(size_t count) {
     std::string text;
@@ -57,23 +63,23 @@ std::string ipv6Lines(size_t count) {
 TEST_CASE("the most entries of IPv6 prefixes stay under their bound, also while replaced",
           "[blocklist]") {
     const std::string text = ipv6Lines(kBlocklistEntries);
-    const size_t before = mallinfo2().uordblks;
+    constexpr size_t kEntryBytes = kBlocklistEntries * sizeof(IpPrefix);
+    const size_t before = allocatedBytes();
     auto list = Blocklist::parse(text, kBlocklistEntries);
     REQUIRE(list.has_value());
     CHECK(list->size() == kBlocklistEntries);
-    const size_t vector_bytes = list->capacity() * sizeof(IpPrefix);
-    const size_t loaded = mallinfo2().uordblks - before;
+    const size_t loaded = allocatedBytes() - before;
     WARN("heap growth of the loaded list: " << loaded << " bytes");
-    CHECK(loaded < vector_bytes + kBlocklistSlack);
+    CHECK(loaded < kEntryBytes + kBlocklistSlack);
 
     // The new list is read while the old one is still there.
     auto replacement = Blocklist::parse(text, kBlocklistEntries);
     REQUIRE(replacement.has_value());
-    const size_t replaced = mallinfo2().uordblks - before;
+    const size_t replaced = allocatedBytes() - before;
     WARN("heap growth while the list is replaced: " << replaced << " bytes");
-    CHECK(replaced < (2 * vector_bytes) + kBlocklistSlack);
+    CHECK(replaced < (2 * kEntryBytes) + kBlocklistSlack);
     list = std::move(replacement);
-    CHECK(mallinfo2().uordblks - before < vector_bytes + kBlocklistSlack);
+    CHECK(allocatedBytes() - before < kEntryBytes + kBlocklistSlack);
 }
 
 TEST_CASE("the full state stays under its bound", "[flow_stats]") {

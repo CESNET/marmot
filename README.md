@@ -260,9 +260,61 @@ and 139, printer drivers on 9100 and 631, smart home hubs, apps that list the de
 scan, though a harmless one. Raise the thresholds with the options above, or ignore the scan
 alerts of the device to silence it.
 
+The module can also match the flows against IP blocklists, none are configured by default. Add a
+section `blocklist` to `/etc/config/marmot` for each list, or in LuCI under Services → Marmot →
+Configuration → Blocklists. The name of the section is the id of the list (letters, digits and `_`,
+at most 60 bytes), `url` is required and starts with `http://` or `https://`. `enabled`, `name` (in
+the alerts, the id by default), `severity` (`critical` by default) and `interval_h` (hours between
+the downloads, 1 to 168, 24 by default) are optional, and `blocklist_max_entries` and
+`blocklist_max_kib` of the section `module 'flows'` limit the lists together. See
+`docs/marmot.uci.example`. A section with a bad option is skipped and named in the status of the
+module.
+
+```
+config blocklist 'spamhaus_drop'
+	option url 'https://www.spamhaus.org/drop/drop.txt'
+	option name 'Spamhaus DROP'
+```
+
+A list is plain text. The first word of a line is an IPv4 or IPv6 address or prefix, and `#` and `;`
+start a comment. The router downloads it with an HTTP GET and takes only the status 200. Redirects
+are not followed, so enter the final URL, and a list over http can be changed on the way. A list
+that is not valid (it has no entry and a line that is not a comment) or does not fit
+`blocklist_max_kib` is refused, and the entries and the file of the last download are kept. A failed download is retried
+after 15 minutes, doubled up to 6 hours, and a 429 waits as long as the server says. A list that
+has no successful download for 4 intervals is unloaded and the status says so. The downloaded files
+are in `/var/run/marmot/blocklists`, which is in RAM, so a restart of marmotd does not download
+again. They take at most `blocklist_max_kib` and a download needs as much again while it runs. A
+list that is over `blocklist_max_entries` is cut and the status names the entries that were left
+out. The status of the module shows for each list the entries, the age and the hits.
+
+The alert `ioc_hit` is raised, with the severity of the list, for a device that
+- attempted to connect to a listed address ("client1 attempted to connect to 1.10.16.5 (TCP port
+  443), which is on the blocklist Spamhaus DROP"), a TCP connection that the capture saw from the
+  SYN of the client on
+- sent other traffic to a listed address, UDP or another protocol, "sent traffic to"
+- answered a TCP connection attempt from a listed address ("answered a TCP connection attempt from
+  1.10.16.5 to port 22"), a connection that the capture saw from the SYN, answered with SYN and ACK.
+
+A device has one alert for each list and direction for an hour, and every further contact adds to
+the count of the alert. Peers in private, shared (CGNAT), loopback, link-local, multicast and
+reserved ranges never match, so a list such as FireHOL level 1 does not alert about the local
+network. A flow is checked when ipfixprobe exports its record, when the flow ends or after 5 minutes of a
+longer one.
+The direction is stated only when the record proves it, so inbound UDP and a TCP connection that is
+older than the capture are not seen, nor are offloaded flows, the traffic of the router itself and
+the networks that are not monitored. A list is only as good as its source, and a shared address
+(CDN, hosting) can be listed for another customer, so a hit is a hint and not a proof. A body that
+a server sends in chunks and that is cut inside a chunk may not be noticed, then a part of the list
+is used until the next download. Spamhaus sends `drop.txt` that way.
+
+Follow the terms of the lists that you use. Spamhaus DROP and DROP IPv6 are free for this use with
+credit to The Spamhaus Project and at most one download an hour, so keep `interval_h` at 1 or more.
+Each list also costs a lookup for each flow record.
+
 `marmot-mod-snmp` polls managed switches with SNMPv2c and shows their ports next to those of the
 router. Add a section for each switch to `/etc/config/marmot`, or in LuCI under Services → Marmot →
-Configuration → Modules, and apply it with `ubus call marmot reload`:
+Configuration → Switches, and apply it with `ubus call marmot reload`:
 
 ```
 config snmp_target 'switch1'

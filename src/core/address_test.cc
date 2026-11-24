@@ -86,6 +86,12 @@ TEST_CASE("IpAddr rejects malformed text", "[address]") {
     CHECK_FALSE(IpAddr::parse("1.1.1.1 ").has_value());
     CHECK_FALSE(IpAddr::parse("fe80::1%eth0").has_value());
     CHECK_FALSE(IpAddr::parse("host.example").has_value());
+    CHECK_FALSE(IpAddr::parse(std::string_view("192.0.2.1\0zz", 12)).has_value());
+    CHECK_FALSE(IpAddr::parse(std::string_view("2001:db8::1\0", 12)).has_value());
+    CHECK_FALSE(IpPrefix::parse(std::string_view("192.0.2.0\0"
+                                                 "4/2",
+                                                 13))
+                    .has_value());
     CHECK_FALSE(IpAddr::parse(std::string(100, '1')).has_value());
 }
 

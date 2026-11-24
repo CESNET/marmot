@@ -32,7 +32,7 @@ struct IpAddr {
 
     /// Parses a dotted IPv4 or a colon IPv6 address.
     ///
-    /// A v4-mapped IPv6 address stays IPv6.
+    /// A v4-mapped IPv6 address stays IPv6. A text with a NUL is refused.
     static std::optional<IpAddr> parse(std::string_view text);
 
     /// Formats the address in its canonical text form.

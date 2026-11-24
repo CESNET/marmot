@@ -78,9 +78,9 @@ std::string MacAddr::toString() const {
 }
 
 std::optional<IpAddr> IpAddr::parse(std::string_view text) {
-    // inet_pton() needs a terminated string.
+    // inet_pton() needs a terminated string, and would ignore what follows a NUL in the text.
     std::array<char, INET6_ADDRSTRLEN> terminated{};
-    if (text.empty() || text.size() >= terminated.size()) {
+    if (text.empty() || text.size() >= terminated.size() || text.contains('\0')) {
         return std::nullopt;
     }
     std::ranges::copy(text, terminated.begin());

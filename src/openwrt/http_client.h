@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <functional>
 #include <memory>
@@ -21,6 +22,9 @@ struct HttpResponse {
     int status = 0;           ///< The status code, such as 204.
     std::string retry_after;  ///< The `Retry-After` header, empty if there was none.
     std::string body;         ///< The start of the body, cut to HttpClient::kMaxBodyBytes.
+    /// A download whose body was longer than the limit: the status is 200 and the file is not
+    /// complete.
+    bool too_large = false;
 };
 
 /// Returns the wait that the `Retry-After` header of @p response asks for, if it is a positive
@@ -64,6 +68,18 @@ class HttpTransport {
                                               const std::vector<HttpHeader>& headers,
                                               std::string body, Callback callback) = 0;
 
+    /// Sends a GET to @p url and writes the body to the new file @p path (mode 0600, it must not
+    /// exist and must not be empty), without waiting.
+    ///
+    /// Any status but 200 ends the request at the end of the headers, with the status and
+    /// `retry_after` and no file. A 200 gives the status and an empty body once the whole body is
+    /// in the file. A body of more than @p max_bytes stops the request with `too_large` set. A
+    /// body that is cut short, a failure to write and every other failure give an error. After a
+    /// failure and after `too_large` the file may exist and hold part of the body, which the
+    /// caller removes. The callback never runs before this function returns.
+    virtual std::unique_ptr<HttpRequest> download(const std::string& url, const std::string& path,
+                                                  uint64_t max_bytes, Callback callback) = 0;
+
   protected:
     HttpTransport() = default;
 };
@@ -96,6 +112,9 @@ class HttpClient final : public HttpTransport {
     std::unique_ptr<HttpRequest> post(const std::string& url,
                                       const std::vector<HttpHeader>& headers, std::string body,
                                       Callback callback) override;
+
+    std::unique_ptr<HttpRequest> download(const std::string& url, const std::string& path,
+                                          uint64_t max_bytes, Callback callback) override;
 
   private:
     Duration timeout_;          ///< The wait for the connection and the data.

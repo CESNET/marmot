@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <expected>
 #include <memory>
@@ -23,12 +24,24 @@ struct ReceivedRequest {
     std::string header(const std::string& name) const;
 };
 
+/// How a reply tells where its body ends.
+enum class Framing : uint8_t {
+    kLength,   ///< Content-Length.
+    kChunked,  ///< Chunks of at most 1024 bytes and the last chunk.
+    kNone,     ///< Neither, the body ends when the connection closes.
+};
+
 /// What the server answers to one request.
 struct ScriptedReply {
     int status = 204;                                          ///< The status code.
     std::vector<std::pair<std::string, std::string>> headers;  ///< Added to the response.
     std::string body;                                          ///< The body.
-    bool silent = false;  ///< Reads the request and never answers, for timeouts.
+    bool silent = false;                 ///< Reads the request and never answers, for timeouts.
+    Framing framing = Framing::kLength;  ///< How the body is framed.
+    /// Bytes that Content-Length promises beyond the body, so that the body is cut short.
+    size_t missing_bytes = 0;
+    bool keep_open =
+        false;  ///< Does not close the connection after the reply, so the body never ends.
 };
 
 /// A small HTTP/1.1 server on 127.0.0.1 and the uloop, for tests of the HTTP client.

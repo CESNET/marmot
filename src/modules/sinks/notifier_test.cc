@@ -22,6 +22,7 @@
 #include "modules/sinks/channel.h"
 #include "modules/sinks/notification.h"
 #include "openwrt/http_client.h"
+#include "tests/support/fake_transport.h"
 #include "tests/support/manual_clock.h"
 #include "tests/support/manual_timer.h"
 
@@ -30,58 +31,7 @@ namespace {
 
 using std::chrono::minutes;
 using std::chrono::seconds;
-
-/// A request of the fake transport, which notes when it is cancelled.
-class FakeRequest final : public HttpRequest {
-  public:
-    /// Notes in @p cancelled that the request is gone.
-    explicit FakeRequest(std::shared_ptr<bool> cancelled) : cancelled_(std::move(cancelled)) {}
-
-    FakeRequest(const FakeRequest&) = delete;
-    FakeRequest& operator=(const FakeRequest&) = delete;
-    ~FakeRequest() override { *cancelled_ = true; }
-
-  private:
-    std::shared_ptr<bool> cancelled_;  ///< Set when the request is destroyed.
-};
-
-/// A transport that records the requests and lets the test answer them.
-class FakeTransport final : public HttpTransport {
-  public:
-    /// A request that was made.
-    struct Call {
-        std::string url;                  ///< Where to.
-        std::string body;                 ///< What was sent.
-        Callback callback;                ///< Receives the answer.
-        std::shared_ptr<bool> cancelled;  ///< Whether the request was destroyed.
-    };
-
-    std::unique_ptr<HttpRequest> post(const std::string& url,
-                                      const std::vector<HttpHeader>& /*headers*/, std::string body,
-                                      Callback callback) override {
-        auto cancelled = std::make_shared<bool>(false);
-        calls.push_back(Call{.url = url,
-                             .body = std::move(body),
-                             .callback = std::move(callback),
-                             .cancelled = cancelled});
-        return std::make_unique<FakeRequest>(cancelled);
-    }
-
-    /// Answers the call @p index with @p result.
-    void answer(size_t index, HttpResult result) {
-        Callback callback = std::move(calls[index].callback);
-        callback(std::move(result));
-    }
-
-    /// Answers the call @p index with a response.
-    void respond(size_t index, int status, std::string retry_after = "", std::string body = "") {
-        answer(index, HttpResponse{.status = status,
-                                   .retry_after = std::move(retry_after),
-                                   .body = std::move(body)});
-    }
-
-    std::vector<Call> calls;  ///< Every request so far.
-};
+using test::FakeTransport;
 
 /// A notifier with a fake transport, manual time and a log that the test reads.
 struct Fixture {

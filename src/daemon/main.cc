@@ -14,8 +14,8 @@
 int main(int argc, char** argv) {
     // Internal: the HTTP requests are sent by this program started again, so that a slow name
     // lookup cannot hold the main loop (see HelperHttpClient). It is not an option of the daemon.
-    if (argc == 3 && std::string_view(argv[1]) == "--http-post") {
-        return marmot::runHttpPost(argv[2]);
+    if (argc == 3 && std::string_view(argv[1]) == "--http-request") {
+        return marmot::runHttpHelper(argv[2]);
     }
     std::vector<std::string_view> args;
     for (int i = 1; i < argc; ++i) {

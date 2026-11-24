@@ -14,6 +14,7 @@
 #include <expected>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace marmot {
@@ -42,6 +43,20 @@ class Fd {
 };
 
 }  // namespace
+
+bool writeAll(int fd, std::string_view text) {
+    while (!text.empty()) {
+        const ssize_t count = write(fd, text.data(), text.size());
+        if (count < 0 && errno == EINTR) {
+            continue;
+        }
+        if (count <= 0) {
+            return false;
+        }
+        text.remove_prefix(static_cast<size_t>(count));
+    }
+    return true;
+}
 
 std::optional<std::string> readFile(const std::string& path, size_t max_bytes) {
     const Fd fd(open(path.c_str(), O_RDONLY | O_CLOEXEC));

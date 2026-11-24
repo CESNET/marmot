@@ -1,5 +1,8 @@
 #include "openwrt/file.h"
 
+#include <fcntl.h>
+#include <unistd.h>
+
 #include <algorithm>
 #include <string>
 #include <vector>
@@ -18,6 +21,22 @@ TEST_CASE("readFile returns the whole file within the bound", "[file]") {
     CHECK(readFile(dir.file("big"), kMaxSmallFileBytes) == big + "\nend");
     dir.write("empty", "");
     CHECK(readFile(dir.file("empty"), 10) == "");
+}
+
+TEST_CASE("writeAll writes the whole text, and fails on a descriptor that cannot write", "[file]") {
+    const test::TempDir dir;
+    const std::string text(100000, 'y');
+    const int fd = open(dir.file("out").c_str(), O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
+    REQUIRE(fd >= 0);
+    CHECK(writeAll(fd, text));
+    CHECK(writeAll(fd, ""));
+    close(fd);
+    CHECK(readFile(dir.file("out"), text.size() + 1) == text);
+
+    const int reader = open(dir.file("out").c_str(), O_RDONLY | O_CLOEXEC);
+    REQUIRE(reader >= 0);
+    CHECK_FALSE(writeAll(reader, "x"));
+    close(reader);
 }
 
 TEST_CASE("readFile fails on a missing, unreadable or too large file", "[file]") {

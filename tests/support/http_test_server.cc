@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <expected>
+#include <format>
 #include <memory>
 #include <string>
 #include <utility>
@@ -37,6 +38,10 @@ const char* reason(int status) {
             return "OK";
         case 204:
             return "No Content";
+        case 206:
+            return "Partial Content";
+        case 301:
+            return "Moved Permanently";
         case 404:
             return "Not Found";
         case 429:
@@ -47,6 +52,9 @@ const char* reason(int status) {
             return "Status";
     }
 }
+
+/// The most bytes of a chunk that the server sends.
+constexpr size_t kChunkBytes = 1024;
 
 /// Decodes the chunked body at the start of @p data.
 /// @return True if the body is complete, with the decoded bytes in @p body.
@@ -68,6 +76,32 @@ bool decodeChunked(const std::string& data, std::string& body) {
         body.append(data, at, size);
         at += size + 2;
     }
+}
+
+/// Returns the bytes that the server sends for @p reply.
+std::string responseOf(const ScriptedReply& reply) {
+    std::string response = "HTTP/1.1 " + std::to_string(reply.status) + " " + reason(reply.status) +
+                           "\r\nConnection: close\r\n";
+    if (reply.framing == Framing::kLength) {
+        response +=
+            "Content-Length: " + std::to_string(reply.body.size() + reply.missing_bytes) + "\r\n";
+    } else if (reply.framing == Framing::kChunked) {
+        response += "Transfer-Encoding: chunked\r\n";
+    }
+    for (const auto& [name, value] : reply.headers) {
+        response.append(name).append(": ").append(value).append("\r\n");
+    }
+    response += "\r\n";
+    if (reply.framing == Framing::kChunked) {
+        for (size_t at = 0; at < reply.body.size(); at += kChunkBytes) {
+            const std::string chunk = reply.body.substr(at, kChunkBytes);
+            response += std::format("{:x}\r\n", chunk.size()) + chunk + "\r\n";
+        }
+        response += "0\r\n\r\n";
+    } else {
+        response += reply.body;
+    }
+    return response;
 }
 
 }  // namespace
@@ -212,15 +246,11 @@ void HttpTestServer::serve(Connection& connection) {
     if (reply.silent) {
         return;
     }
-    std::string response = "HTTP/1.1 " + std::to_string(reply.status) + " " + reason(reply.status) +
-                           "\r\nContent-Length: " + std::to_string(reply.body.size()) +
-                           "\r\nConnection: close\r\n";
-    for (const auto& [name, value] : reply.headers) {
-        response.append(name).append(": ").append(value).append("\r\n");
-    }
-    response += "\r\n" + reply.body;
+    const std::string response = responseOf(reply);
     static_cast<void>(send(connection.fd, response.data(), response.size(), MSG_NOSIGNAL));
-    shutdown(connection.fd, SHUT_WR);
+    if (!reply.keep_open) {
+        shutdown(connection.fd, SHUT_WR);
+    }
 }
 
 }  // namespace marmot::test

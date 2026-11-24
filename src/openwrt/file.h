@@ -6,6 +6,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace marmot {
@@ -18,6 +19,10 @@ inline constexpr size_t kMaxSmallFileBytes = size_t{256} * 1024;
 /// Returns std::nullopt if the file cannot be read or is longer than @p max_bytes, so the
 /// memory used stays bounded whatever the file holds.
 std::optional<std::string> readFile(const std::string& path, size_t max_bytes);
+
+/// Writes all of @p text to the file descriptor @p fd, again after a signal and after a short
+/// write. Returns false on a failure.
+bool writeAll(int fd, std::string_view text);
 
 /// Returns the names of the entries of the directory @p path, in no particular order and
 /// without the entries for the directory itself and for its parent.

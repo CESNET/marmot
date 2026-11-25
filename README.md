@@ -215,8 +215,8 @@ left alone. When none of the networks is up, the module sets `enabled '0'` in it
 removes its interfaces, until one is up again. The module sets `enabled '1'` in its profile each
 time it has netdevs, so to stop the capture set `enabled '0'` in the section `module 'flows'` of
 `/etc/config/marmot` and `enabled '0'` in the profile, or remove the package, which deletes the
-profile. Flow offloading hides most traffic from the capture, the status
-of the module warns about it. From the flows Marmot learns the open TCP ports (with the SSH banner)
+profile. Hardware flow offloading hides most traffic from the capture, the status
+of the module warns about it. Software flow offloading does not. From the flows Marmot learns the open TCP ports (with the SSH banner)
 and the mDNS names of devices, and the `new_open_port` alert needs them. A port counts only for a
 connection that the capture saw from the SYN of the client on, `basicplus` provides that. The
 `ipfixprobe` of the feed does it for a SYN with ECN flags (common from Apple clients) too, an
@@ -310,9 +310,8 @@ shared (CGNAT), loopback, link-local, multicast and reserved ranges never match,
 FireHOL level 1 does not alert about the local network. A flow is checked when ipfixprobe exports
 its record, when the flow ends or after 5 minutes of a longer one. The direction is stated only when
 the record proves it, so inbound UDP and a TCP connection that is older than the capture are not
-seen, nor are offloaded flows, the traffic of the router itself and the networks that are not
-monitored. A list is only as good as its source, and a shared address
-(CDN, hosting) can be listed for another customer, so a hit is a hint and not a proof. A server may
+seen, nor are flows offloaded to the hardware, the traffic of the router itself and the networks
+that are not monitored. A list is only as good as its source, and a shared address (CDN, hosting) can be listed for another customer, so a hit is a hint and not a proof. A server may
 send a list in chunks (Spamhaus sends `drop.txt` that way), and a download cut inside a chunk is not
 always noticed, over http or https. The entries after the cut are then missing until the next
 download, and a list cut within its opening comments looks empty. A cut entry is never read.

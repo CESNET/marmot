@@ -217,8 +217,9 @@ void FlowsModule::checkOffloading() {
     if (!firewall) {
         return;
     }
+    // Software offloading takes the packets of br-lan after the capture saw them.
     for (const UciSection& defaults : (*firewall)->sections("defaults")) {
-        if (defaults.option("flow_offloading") == "1" ||
+        if (defaults.option("flow_offloading") == "1" &&
             defaults.option("flow_offloading_hw") == "1") {
             offloading_ = true;
         }
@@ -363,7 +364,8 @@ ModuleStatus FlowsModule::status() const {
         };
         add(helper_error_);
         add(option_message_);
-        add(offloading_ ? "Flow offloading is on, so most packets bypass the flow capture" : "");
+        add(offloading_ ? "Hardware flow offloading is on, so most packets bypass the flow capture"
+                        : "");
         add(reader_->note());
         add(blocklist_warnings_);
         add(blocklists_->message());

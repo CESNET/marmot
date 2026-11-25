@@ -42,7 +42,7 @@ namespace marmot::flows {
 /// tick, with an option that makes the helper reload ipfixprobe even if the profile matches,
 /// because the failure may be the reload after the commit of the profile. The first run after the
 /// start does that too, as the daemon may have stopped between the two. The status also warns when
-/// flow offloading is on, because offloaded packets do not reach the flow capture.
+/// hardware flow offloading is on, because its packets do not reach the flow capture.
 ///
 /// It raises the alert `scan` for a device that probes many ports of a host or one port on many
 /// hosts (see ScanDetector). The subject is the MAC of the device, and the key is only the kind:
@@ -184,7 +184,7 @@ class FlowsModule final : public Module {
     /// After a success it runs the helper again at once only if the netdevs changed meanwhile.
     void onHelperExit(const std::vector<std::string>& netdevs, int status);
 
-    /// Looks at the firewall configuration for flow offloading.
+    /// Looks at the firewall configuration for hardware flow offloading.
     void checkOffloading();
 
     /// Reads the thresholds of the scan detector, the limits and the blocklists from @p config.
@@ -213,7 +213,7 @@ class FlowsModule final : public Module {
     /// The helper is told to reload ipfixprobe even if the profile matches, until a run succeeds.
     bool force_ = true;
     std::string helper_error_;                ///< Why the last run failed, empty if it did not.
-    bool offloading_ = false;                 ///< The firewall has flow offloading on.
+    bool offloading_ = false;                 ///< Hardware flow offloading is on.
     std::optional<TimePoint> last_data_;      ///< When the last flows were processed.
     std::unique_ptr<FlowReader> reader_;      ///< Reads on a thread, destroyed after pump_.
     std::unique_ptr<FlowPump> pump_;          ///< Passes the flows to the Inventory.

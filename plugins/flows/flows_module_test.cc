@@ -807,17 +807,21 @@ TEST_CASE("stopping the module lets the script finish and reports nothing", "[pr
     CHECK(env.runs().size() == 1);
 }
 
-TEST_CASE("flow offloading in the firewall is a warning, checked at the ticks", "[firewall]") {
+TEST_CASE("hardware flow offloading is a warning, checked at the ticks", "[firewall]") {
     ProfileEnv env("exit 0");
     Context context = env.context();
-    env.writeFirewall("\toption flow_offloading '1'\n");
+    env.writeFirewall("\toption flow_offloading '1'\n\toption flow_offloading_hw '1'\n");
     REQUIRE(env.module.start(context).has_value());
-    CHECK(env.module.status().message.find("Flow offloading is on") != std::string::npos);
+    CHECK(env.module.status().message.find("Hardware flow offloading is on") != std::string::npos);
     CHECK_FALSE(env.module.status().failed);
 
+    // Software offloading does not hide the packets, and the hardware alone is not used.
+    env.writeFirewall("\toption flow_offloading '1'\n");
+    env.scenario.timers.advance(seconds{60});
+    CHECK(env.module.status().message.empty());
     env.writeFirewall("\toption flow_offloading '0'\n\toption flow_offloading_hw '1'\n");
     env.scenario.timers.advance(seconds{60});
-    CHECK(env.module.status().message.find("Flow offloading is on") != std::string::npos);
+    CHECK(env.module.status().message.empty());
 
     env.writeFirewall("\toption synflood_protect '1'\n");
     env.scenario.timers.advance(seconds{60});
@@ -840,12 +844,12 @@ TEST_CASE("the messages are shown together, the most important first", "[firewal
                              test::kPlainBytes, false));
     FlowsModule module("f:" + dir.file("plain.trap"), env.tools.file("missing.sh"));
     Context context = env.context();
-    env.writeFirewall("\toption flow_offloading '1'\n");
+    env.writeFirewall("\toption flow_offloading '1'\n\toption flow_offloading_hw '1'\n");
     REQUIRE(module.start(context).has_value());
     REQUIRE(runUntil([&] { return module.status().counters["records"] == 2; }));
     const std::string message = module.status().message;
     const auto cannot = message.find("cannot set up");
-    const auto offloading = message.find("Flow offloading");
+    const auto offloading = message.find("Hardware flow offloading");
     const auto format = message.find("format lacks");
     REQUIRE(cannot != std::string::npos);
     REQUIRE(offloading != std::string::npos);
@@ -1128,11 +1132,11 @@ TEST_CASE("many blocklist warnings are cut and bury no other message", "[module]
             ConfigSection{.name = "broken_list_" + std::to_string(i), .options = {}});
     }
     ListEnv env({}, sections);
-    env.writeFirewall("\toption flow_offloading '1'\n");
+    env.writeFirewall("\toption flow_offloading '1'\n\toption flow_offloading_hw '1'\n");
     REQUIRE(env.module.start(env.start_context).has_value());
     const std::string message = env.module.status().message;
     CHECK(message.size() <= 1024);
-    CHECK(message.starts_with("Flow offloading"));
+    CHECK(message.starts_with("Hardware flow offloading"));
     CHECK(message.find("broken_list_0") != std::string::npos);
     env.module.stop();
 }

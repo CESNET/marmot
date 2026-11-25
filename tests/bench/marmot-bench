@@ -114,8 +114,9 @@ def parse_samples(text: str) -> list[Sample]:
                 samples[-1]["avail"] = int(re.search(r"\d+", rest).group())
             elif tag == "ct":
                 samples[-1]["ct"], samples[-1]["ct_max"] = (int(x) for x in rest.split())
-            elif tag == "invalid":
-                samples[-1]["invalid"] = sum(int(x, 16) for x in rest.split())
+            elif tag == "ctstat":
+                if numbers := [int(x, 16) for x in rest.split()]:
+                    samples[-1].update(invalid=sum(numbers[::2]), clash=sum(numbers[1::2]))
             elif tag == "status":
                 before, after, js = rest.split(" ", 2)
                 samples[-1]["status_s"] = round(float(after) - float(before), 2)
@@ -149,8 +150,9 @@ def summarize_samples(samples: list[Sample], lo: float, hi: float) -> dict[str, 
     out["mem_avail_min_kb"] = min([s["avail"] for s in window if "avail" in s], default=None)
     out["conntrack_peak"] = max([s["ct"] for s in window if "ct" in s], default=None)
     out["conntrack_max"] = max([s["ct_max"] for s in window if "ct_max" in s], default=None)
-    invalid = [s["invalid"] for s in window if "invalid" in s]
-    out["conntrack_invalid"] = invalid[-1] - invalid[0] if invalid else None
+    for name in ("invalid", "clash"):
+        counts = [s[name] for s in window if name in s]
+        out["conntrack_" + name] = counts[-1] - counts[0] if counts else None
     durations = [s["status_s"] for s in window if "status_s" in s and "status" in s]
     out["status_call_p50_s"] = percentile(durations, 50)
     out["status_call_max_s"] = max(durations, default=None)
@@ -1150,6 +1152,7 @@ COLUMNS = {
         "forwarded_kpps",
         "ping_p95_ms",
         "conntrack_invalid",
+        "conntrack_clash",
         "cpu_busy_pct",
         "cpu_softirq_pct",
         "cpu_marmotd_pct",
@@ -1201,6 +1204,7 @@ COLUMNS = {
         "profile",
         "loss_pct",
         "conntrack_invalid",
+        "conntrack_clash",
         "truth_up_bytes",
         "truth_down_bytes",
         "traffic_missing_pct",

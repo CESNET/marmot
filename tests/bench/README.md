@@ -175,14 +175,20 @@ that passed) and writes a CSV file of each next to the results.
 - There is no NAT. A replayed reply cannot be translated back, so the masquerading of the WAN zone is
   off, and the numbers are those of routing and firewalling.
 - The firewall forwards from the WAN to the LAN. A replay at a fixed rate does not keep the gaps of
-  the profile, so a reply can reach the WAN port before its request has passed the LAN port, and
-  some flows of the profile start with a packet of the server. The default firewall rejects such
+  the profile, so a reply of `small` can reach the WAN port before its request has passed the LAN
+  port, and some flows of `mix` start with a packet of the server. The default firewall rejects such
   replies, which would count as loss. Conntrack and the rules of fw4 still see every packet.
 - Conntrack does not check the TCP windows (`nf_conntrack_tcp_be_liberal`). ft-generator gives its
   TCP a window of 64512 bytes without scaling, and a side often sends more than that before the
   other one answers, so conntrack would take half of the packets of `mix` as invalid: they would
   be forwarded, but on another path through the firewall, and be missing in the counters of
   conntrack. `conntrack_invalid` is the number of packets of a trial that were invalid anyway.
+- The first reply of a flow of `mix` comes about 8000 packets after its first packet (fewer at the
+  start of the trace). A real reply takes a round trip, but a replay at a fixed rate sends it right
+  behind its request. When two CPUs handle the two at once, conntrack drops one of them and takes
+  more as invalid. 8000 is more than what can wait in a router with four CPUs (a receive ring and the
+  backlog of each CPU). `conntrack_clash` is the number of inserts of a trial that failed
+  (`insert_failed`), so a router for which the gap is too small shows many of them.
 - The flow statistics keep 64 devices, so there are 60 emulated hosts. With more of them than places,
   `accuracy` would measure that limit.
 - The raw input of ipfixprobe has no counter of the packets that it missed. A shortfall of the capture

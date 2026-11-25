@@ -30,7 +30,7 @@ while true; do
 		done
 		echo "avail $(grep MemAvailable /proc/meminfo)"
 		echo "ct $(cat /proc/sys/net/netfilter/nf_conntrack_count) $(cat /proc/sys/net/netfilter/nf_conntrack_max)"
-		echo "invalid $(awk 'NR > 1 { printf "%s ", $5 }' /proc/net/stat/nf_conntrack)"
+		echo "ctstat $(awk 'NR > 1 { printf "%s %s ", $5, $10 }' /proc/net/stat/nf_conntrack)"
 		read -r before _ </proc/uptime
 		status=$(ubus call marmot status 2>/dev/null | tr -d '\n\t')
 		read -r after _ </proc/uptime

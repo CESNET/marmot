@@ -46,22 +46,27 @@ MARMOT_PACKAGES = [
     "libtrap",
     "libunirec",
 ]
-# Prints the stat line of the main marmotd (procd started it, so its parent is init, and it has
-# short-lived children of the same name).
-MARMOTD_STAT = """
-for pid in $(pidof marmotd); do
+# Prints the stat line of the main process of NAME (procd started it, so its parent is init, and
+# marmotd has short-lived children of the same name).
+MAIN_STAT = """
+for pid in $(pidof NAME); do
 	if read -r _ _ _ ppid _ <"/proc/$pid/stat" && [ "$ppid" = 1 ]; then
 		cat "/proc/$pid/stat"
 		break
 	fi
 done
 """
-# Prints the rates of the traffic module on one line, then for the flows of the replayed traffic
-# (an address of 198.18.0.0/15 that is not an end of the WAN link) in the conntrack table: their
-# number, the number of those that are offloaded, and the bytes of all and of the offloaded ones.
+# Prints the rates of the traffic module and then the status of marmotd, on one line each.
 POLL = r"""
 ubus call marmot metrics '{"module":"traffic"}' | tr -d '\n\t'
 echo
+ubus call marmot status | tr -d '\n\t'
+echo
+"""
+# Prints for the flows of the replayed traffic (an address of 198.18.0.0/15 that is not an end of
+# the WAN link) in the conntrack table: their number, the number of those that are offloaded, and the
+# bytes of all and of the offloaded ones. It reads the whole table, which costs the router CPU.
+SCAN = r"""
 awk '
 function replayed(a) { return a ~ /^198\.1[89]\./ && a != "198.18.0.1" && a != "198.18.0.2" }
 {
@@ -161,16 +166,14 @@ class Dut:
             time.sleep(1)
         return None
 
-    def identity(self) -> str | None:
-        """Returns the pid and start time of marmotd, which tell a restart, None if it is not running."""
-        try:
-            stat = self.run(MARMOTD_STAT, check=False, timeout=30)
-        except subprocess.TimeoutExpired:
-            return None
-        try:
-            return f"{stat.split()[0]}/{stat.rsplit(')', 1)[1].split()[19]}"
-        except IndexError:
-            return None
+    def identity(self, name: str, tries: int = 3) -> str | None:
+        """Returns the pid and start time of a service, which tell a restart, None if it is not running."""
+        for _ in range(tries):
+            with contextlib.suppress(subprocess.TimeoutExpired, IndexError):
+                stat = self.run(MAIN_STAT.replace("NAME", name), check=False, timeout=30)
+                return f"{stat.split()[0]}/{stat.rsplit(')', 1)[1].split()[19]}"
+            time.sleep(1)
+        return None
 
     def mac(self, host: str) -> str:
         """Returns the MAC address of br-lan of the router at `host`, empty when none answers."""
@@ -179,21 +182,23 @@ class Dut:
             return run(*SSH, "root@" + host, script, check=False, timeout=30).strip().lower()
         return ""
 
-    def poll(self) -> dict[str, Any] | None:
-        """Reads the rates of the traffic module and the replayed flows (POLL), None if it failed."""
+    def poll(self, scan: bool) -> dict[str, Any] | None:
+        """Reads the rates of the traffic module (POLL) and with `scan` the replayed flows (SCAN), None
+        if it failed."""
         try:
-            dump, flows = self.run(POLL, timeout=30).splitlines()[:2]
-            numbers = [int(x) for x in flows.split()]
-            return {
+            lines = self.run(POLL + (SCAN if scan else ""), timeout=30).splitlines()
+            modules = {m["name"]: m["counters"] for m in json.loads(lines[1])["modules"]}
+            poll = {
                 "epoch": round(time.time(), 1),
-                "dump": json.loads(dump),
-                "flows": numbers[0],
-                "offload_flows": numbers[1],
-                "bytes": numbers[2],
-                "offload_bytes": numbers[3],
+                "dump": json.loads(lines[0]),
+                "dumps_done": modules["traffic"]["dumps_done"],
             }
-        except (RuntimeError, ValueError, IndexError, subprocess.TimeoutExpired):
+            if scan:
+                keys = ("flows", "offload_flows", "bytes", "offload_bytes")
+                poll.update(zip(keys, (int(x) for x in lines[2].split()), strict=True))
+        except (RuntimeError, ValueError, IndexError, KeyError, subprocess.TimeoutExpired):
             return None
+        return poll
 
     def put(self, path: str, text: str, mode: str = "0644") -> None:
         run(*SSH, "root@" + self.host, f"cat > {path} && chmod {mode} {path}", stdin=text)

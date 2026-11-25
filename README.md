@@ -215,9 +215,10 @@ left alone. When none of the networks is up, the module sets `enabled '0'` in it
 removes its interfaces, until one is up again. The module sets `enabled '1'` in its profile each
 time it has netdevs, so to stop the capture set `enabled '0'` in the section `module 'flows'` of
 `/etc/config/marmot` and `enabled '0'` in the profile, or remove the package, which deletes the
-profile. Hardware flow offloading hides most traffic from the capture, the status
-of the module warns about it. Software flow offloading does not. From the flows Marmot learns the open TCP ports (with the SSH banner)
-and the mDNS names of devices, and the `new_open_port` alert needs them. A port counts only for a
+profile. Hardware flow offloading hides most traffic from the capture, the status of the module
+warns about it. Software flow offloading did not hide any in a test with OpenWrt 25.12 and the
+capture on `br-lan`. From the flows Marmot learns the open TCP ports (with the SSH banner) and the
+mDNS names of devices, and the `new_open_port` alert needs them. A port counts only for a
 connection that the capture saw from the SYN of the client on, `basicplus` provides that. The
 `ipfixprobe` of the feed does it for a SYN with ECN flags (common from Apple clients) too, an
 unpatched one skips such a connection and its service is missed.

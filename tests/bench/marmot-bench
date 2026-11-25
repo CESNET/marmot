@@ -14,6 +14,7 @@ import argparse
 import contextlib
 import csv
 import datetime
+import itertools
 import json
 import os
 import re
@@ -36,6 +37,8 @@ Sample = dict[str, Any]
 
 ALL_TESTS = ["footprint", "idle", "forwarding", "flows", "accuracy", "inventory", "alerts"]
 ALL_STATES = ["S0", "S1", "S2", "S3"]
+# The services that a state needs, a trial in which one restarts fails.
+SERVICES = {"S1": ["marmotd"], "S2": ["marmotd", "ipfixprobe"], "S3": ["marmotd", "ipfixprobe"]}
 FLOWTEST_COMMIT = "59d4069d85ba94891f1122a4b6b1154f2c00dae4"
 ACCURACY_MBPS = 10  # Low, so that the capture ring of ipfixprobe does not overflow.
 EXPORT_WAIT_S = 60  # The inactive timeout of ipfixprobe (30 s), its export and a margin.
@@ -153,6 +156,15 @@ def summarize_samples(samples: list[Sample], lo: float, hi: float) -> dict[str, 
     for name in ("invalid", "clash"):
         counts = [s[name] for s in window if name in s]
         out["conntrack_" + name] = counts[-1] - counts[0] if counts else None
+    dumps = [
+        m["counters"]["dumps_done"]
+        for s in window
+        if "status" in s
+        for m in s["status"]["modules"]
+        if m["name"] == "traffic" and "dumps_done" in m["counters"]
+    ]
+    # The count goes back when marmotd restarts.
+    out["traffic_dumps"] = dumps[-1] - dumps[0] if dumps and dumps[-1] >= dumps[0] else None
     durations = [s["status_s"] for s in window if "status_s" in s and "status" in s]
     out["status_call_p50_s"] = percentile(durations, 50)
     out["status_call_max_s"] = max(durations, default=None)
@@ -194,6 +206,19 @@ def integrate(polls: list[dict[str, Any]], after: float) -> dict[str, list[float
             mac, _, direction = series_id.rpartition("/")
             out.setdefault(mac.lower(), [0, 0])[direction == "rx"] += rate * (when - previous[when])
     return out
+
+
+def missed_dumps(polls: list[dict[str, Any]], began: float) -> int:
+    """Returns how many dumps of the traffic module the polls did not see.
+
+    integrate() would count the rate of the dump after one for the time of both, and it needs a dump
+    that ended before the replay began. Two polls that saw dumps a and b miss b - a - 1.
+    """
+    times = [series["time"] for poll in polls for series in poll["dump"]["series"]]
+    missed = sum(
+        max(0, b["dumps_done"] - a["dumps_done"] - 1) for a, b in itertools.pairwise(polls)
+    )
+    return missed + (not times or min(times) > began)
 
 
 def missing_pct(truth: float, measured: float) -> float | None:
@@ -257,14 +282,14 @@ def parse_ping(path: str) -> dict[str, Any]:
 class Poller(threading.Thread):
     """Polls the router every 10 s while a trial runs, a poll that failed is skipped."""
 
-    def __init__(self, dut: Dut) -> None:
+    def __init__(self, dut: Dut, scan: bool) -> None:
         super().__init__(daemon=True)
-        self.dut, self.polls = dut, []
+        self.dut, self.scan, self.polls = dut, scan, []
         self.done = threading.Event()
 
     def run(self) -> None:
         while not self.done.is_set():
-            poll = self.dut.poll()
+            poll = self.dut.poll(self.scan)
             if poll:
                 self.polls.append(poll)
             self.done.wait(10)
@@ -345,20 +370,23 @@ class Bench:
         os.makedirs(directory, exist_ok=True)
         dut = self.dut
         t = Trial(self, directory)
-        s0 = i0 = None
+        s0 = None
+        services = SERVICES.get(self.state, []) if dut else []
         if dut:
             dut.flush_conntrack()
-            i0 = dut.identity()
+            i0 = {service: dut.identity(service) for service in services}
             s0 = dut.status()
             dut.start_sampler()
         try:
             extra = body(t) or {}
         finally:
             t.cleanup()
-        s1 = i1 = None
+        s1 = None
+        restarted: list[str] = []
         if dut:
             s1 = dut.status()
-            i1 = dut.identity()
+            i1 = {service: dut.identity(service) for service in services}
+            restarted = [s for s in services if i0[s] is None or i0[s] != i1[s]]
         summary = dict(fields, name=name)
         seconds = t.t1 - t.t0
         for key, direction in (("offered", "tx"), ("forwarded", "rx")):
@@ -389,20 +417,21 @@ class Bench:
             summary.update(parse_ping(os.path.join(directory, "ping.txt")))
             summary["devices_start"] = s0["counters"]["devices"] if s0 else None
             summary["devices_end"] = s1["counters"]["devices"] if s1 else None
-            # The identity is missing when marmotd does not run, which is no restart in S0.
-            summary["marmotd_restarted"] = i0 != i1 or (i0 is None and self.state != "S0")
+            summary["restarted"] = restarted
             summary["counters_delta"] = None
-            if s0 and s1 and i0 and i0 == i1:
+            if s0 and s1 and "marmotd" not in restarted:
                 a, b = flat(s0), flat(s1)
                 # Some counters are missing until they count.
                 summary["counters_delta"] = {
                     k: b[k] - a.get(k, 0) for k in b if b[k] != a.get(k, 0)
                 }
         summary.update(extra)
-        summary["pass"], why = judge(summary)
-        if dut and summary["marmotd_restarted"]:
-            why = ", ".join(x for x in (why, "marmotd restarted") if x)
-        summary["why"] = why
+        summary["pass"], summary["why"] = judge(summary)
+        if restarted:
+            summary["pass"] = False
+            summary["why"] = ", ".join(
+                filter(None, [summary["why"], " and ".join(restarted) + " restarted"])
+            )
         with Path(directory, "summary.json").open("w") as f:
             json.dump(summary, f, indent=2)
         self.trials.append(summary)
@@ -475,6 +504,7 @@ class Bench:
                     time.sleep(2)
                 else:
                     raise RuntimeError("the flows module does not run")
+                time.sleep(10)  # The module may reload ipfixprobe once more.
         self.state = state
         self.gen.speak_ping()
         if speak:
@@ -755,7 +785,7 @@ class Bench:
         hosts = {traffic.host_mac(i): traffic.host_ip(i) for i in range(traffic.HOSTS)}
 
         def body(t: Trial) -> dict[str, Any]:
-            poller = Poller(self.dut)
+            poller = Poller(self.dut, state == "S3")
             poller.start()
             try:
                 self.play(t, pcap, ["-M", str(ACCURACY_MBPS)], 1, 900)
@@ -763,11 +793,14 @@ class Bench:
             finally:
                 poller.stop()
             Path(t.directory, "accuracy.json").write_text(json.dumps(poller.polls, indent=1))
-            by_traffic = {
-                hosts[mac]: (up, down)
-                for mac, (up, down) in integrate(poller.polls, t.t0).items()
-                if mac in hosts
-            }
+            missed = missed_dumps(poller.polls, t.t0)
+            by_traffic: dict[str, tuple[float, float]] | None = None
+            if not missed:
+                by_traffic = {
+                    hosts[mac]: (up, down)
+                    for mac, (up, down) in integrate(poller.polls, t.t0).items()
+                    if mac in hosts
+                }
             by_flows: dict[str, tuple[int, int]] | None = None
             peers_seen: dict[str, int] = {}
             if state in ("S2", "S3"):
@@ -785,8 +818,9 @@ class Bench:
                                 peers_seen.get(peer["ip"], 0) + peer["sent"] + peer["received"]
                             )
                     by_flows[ip] = (sent, received)
-            live = [p for p in poller.polls if t.t0 <= p["epoch"] <= t.t1]
+            live = [p for p in poller.polls if t.t0 <= p["epoch"] <= t.t1 and "flows" in p]
             return {
+                "traffic_dumps_missed": missed,
                 "truth_up_bytes": sum(v[0] for v in truth.values()),
                 "truth_down_bytes": sum(v[1] for v in truth.values()),
                 **compare("traffic_", by_traffic, truth),
@@ -803,7 +837,10 @@ class Bench:
             s["traffic_overruns"] = self.delta(s, "traffic.overruns")
             # Recorded, not judged.
             sources = [n for n in ("traffic", "flows") if s[n + "_missing_pct"] is not None]
-            return True, ", ".join(f"{n} {s[n + '_missing_pct']} % missing" for n in sources)
+            parts = [f"{n} {s[n + '_missing_pct']} % missing" for n in sources]
+            if s["traffic_dumps_missed"]:
+                parts.append("dumps were not seen, no bytes of traffic")
+            return True, ", ".join(parts)
 
         self.measure(
             f"accuracy-{state}-mix",
@@ -879,8 +916,9 @@ class Bench:
                 s["reload_s"] = round(time.time() - start, 1)
                 break
             time.sleep(1)
-        s["pass"] = s["reload_s"] is not None and s["devices_end"] <= limit
-        s["why"] = f"{devices} devices, reload {s['reload_s']} s, {s['evicted']} evicted"
+        s["pass"] = s["pass"] and s["reload_s"] is not None and s["devices_end"] <= limit
+        why = f"{devices} devices, reload {s['reload_s']} s, {s['evicted']} evicted"
+        s["why"] = ", ".join(filter(None, [s["why"], why]))
         self.write()
         print(f"  inventory {state}: {s['why']}", flush=True)
 
@@ -929,7 +967,7 @@ class Bench:
                 )
 
             name = f"alerts-S1-{level}-r{repeat}"
-            return self.measure(
+            s = self.measure(
                 name,
                 body,
                 judge,
@@ -939,6 +977,8 @@ class Bench:
                 level=level,
                 repeat=repeat,
             )
+            s["delivery_pass"] = s["delivery_pass"] and not s["restarted"]
+            return s
 
         limit = self.dut.status()["counters"]["device_limit"] if self.dut.status() else 500
         result, levels = self.search(
@@ -1131,6 +1171,7 @@ def cmd_calibrate(args: argparse.Namespace) -> None:
 COLUMNS = {
     "idle": [
         "state",
+        "pass",
         "cpu_busy_pct",
         "cpu_marmotd_pct",
         "cpu_ipfixprobe_pct",
@@ -1153,6 +1194,7 @@ COLUMNS = {
         "ping_p95_ms",
         "conntrack_invalid",
         "conntrack_clash",
+        "traffic_dumps",
         "cpu_busy_pct",
         "cpu_softirq_pct",
         "cpu_marmotd_pct",
@@ -1188,6 +1230,7 @@ COLUMNS = {
     ],
     "inventory": [
         "state",
+        "pass",
         "device_limit",
         "devices_first",
         "devices_after",
@@ -1201,12 +1244,14 @@ COLUMNS = {
     ],
     "accuracy": [
         "state",
+        "pass",
         "profile",
         "loss_pct",
         "conntrack_invalid",
         "conntrack_clash",
         "truth_up_bytes",
         "truth_down_bytes",
+        "traffic_dumps_missed",
         "traffic_missing_pct",
         "traffic_missing_up_pct",
         "traffic_missing_down_pct",

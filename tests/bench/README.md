@@ -63,13 +63,22 @@ is negative when it counted too much, `host_error_*` are absolute deviations of 
 module, so its `flows_*` are null. During the trial the harness polls the router every 10 s (the
 polls are in `accuracy.json`). The traffic module gives rates between two dumps, one minute apart,
 so its bytes are the rates integrated over the dumps after the replay began. The dumps have their
-times in whole seconds, which makes the total uncertain by about 0.25 %. `traffic_overruns` is the
-change of the counter of the traffic module that tells it lost conntrack events.
+times in whole seconds, which makes the total uncertain by about 0.25 %. When the polls did not
+see a dump that marmotd counts (`traffic_dumps_missed`), the bytes of `traffic` are null, since the
+next rate would be taken for both minutes. `traffic_overruns` is the change of the counter of the traffic
+module that tells it lost conntrack events.
 
-The same poll counts the replayed flows in the conntrack table. `offload_flows_peak` is the most of
-them that showed `[OFFLOAD]`, `offload_flows_share` and `offload_bytes_share` are the medians over
-the polls during the replay of their share of the flows and of the bytes in the table. A flow that
-is over stays in the table without the mark, so the shares are lower than what was offloaded.
+In `S3` the same poll also reads the replayed flows of the conntrack table. `offload_flows_peak` is
+the most of them that showed `[OFFLOAD]`, `offload_flows_share` and `offload_bytes_share` are the
+medians over the polls during the replay of their share of the flows and of the bytes in the table.
+The bytes of a marked flow include those that were counted before it was offloaded, and a flow that
+is over stays in the table without the mark, so they are only a rough measure. The other states do
+not read the table, it costs the router CPU.
+
+A lost SYN,ACK leaves a flow in `SYN_SENT`, and conntrack counts none of the packets after it (a
+replay sends no packet again), so the bytes of `traffic` are only exact while almost nothing is lost.
+A few flows carry most of the bytes, so near the capacity the result also depends on which of them
+lose it.
 
 ## Setting up the generator
 
@@ -162,10 +171,11 @@ that finds another router stops before it changes anything and does not reset.
 - one directory per trial with `samples.txt` (what the router sampled, raw), `ping.txt` and its
   `summary.json`: offered and forwarded Mbit/s and kpps, the loss and the counters of the ports, the
   ping, the CPU, memory and conntrack, the time of the status call, and the change of the counters of
-  Marmot (flows records, dropped, alerts opened, devices, channels). marmotd counts as restarted
-  (`marmotd_restarted`, said in `why`, the verdict is not changed) when its pid or start time is not
-  the same before and after the trial, or when it is missing before although the state has it. The
-  change of the counters is `null` then.
+  Marmot (flows records, dropped, alerts opened, devices, channels), and how many dumps of the
+  conntrack table ended during the traffic (`traffic_dumps`). A trial fails when a service that the
+  state needs (`marmotd` from `S1` on, `ipfixprobe` in `S2` and `S3`) restarted (`restarted`), which
+  is when its pid or start time is not the same before and after the trial, or when it is missing
+  before. The change of the counters is `null` when marmotd restarted.
 
 `report` prints one Markdown table per test (the bracket and the key metrics at the highest level
 that passed) and writes a CSV file of each next to the results.

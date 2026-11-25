@@ -284,16 +284,17 @@ shortened it (`192.0.2.0/24` to `192.0.2.0/2`). The router downloads a list with
 takes only the status 200. Redirects are not followed, so enter the final URL, and a list over http
 can be changed on the way. A list that is not valid (it has no entry and a line that is not a
 comment) or does not fit `blocklist_max_kib` is refused, and the entries and the file of the last
-download are kept. A download that gets no answer, a part of a list or a server error (5xx) is
-retried after 15 minutes, doubled up to 6 hours, and a 429 waits as long as the server says, between
-1 and 24 hours. After any other answer (404, a redirect, a list that was refused) the next try is
-after `interval_h`, or for a list that was too large after a reload that leaves it more room. A list
-that has no successful download for 4 intervals is unloaded and the status says so. The downloaded
-files are in `/var/run/marmot/blocklists`, which is in RAM, so a restart of marmotd does not
-download again. They take at most `blocklist_max_kib` and a download needs as much again while it
-runs. A lower `blocklist_max_kib` deletes the files that no longer fit and unloads their lists. A
-list that is over `blocklist_max_entries` is cut and the status names the entries that were left
-out. The status of the module shows for each list the entries, the age and the hits.
+download are kept. A download that gets no answer, a response that is detected as incomplete or a
+server error (5xx) is retried after 15 minutes, doubled up to 6 hours, and a 429 waits as long as
+the server says, between 1 and 24 hours. After any other answer (404, a redirect, a list that was
+refused) the next try is after `interval_h`, or for a list that was too large after a reload that
+leaves it more room. A list that has no successful download for 4 intervals is unloaded and the
+status says so. The downloaded files are in `/var/run/marmot/blocklists`, which is in RAM, so a
+restart of marmotd does not download again. They take at most `blocklist_max_kib` and a download
+needs as much again while it runs. A lower `blocklist_max_kib` deletes the files that no longer fit
+and unloads their lists. A list that is over `blocklist_max_entries` is cut and the status names the
+entries that were left out. The status of the module shows for each list the entries, the age and
+the hits.
 
 The alert `ioc_hit` is raised, with the severity of the list, for a device that
 - attempted to connect to a listed address ("client1 attempted to connect to 1.10.16.5 (TCP port

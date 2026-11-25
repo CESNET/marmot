@@ -249,7 +249,11 @@ class Dut:
         }
 
     def configure_network(self) -> None:
-        """Gives the router the benchmark addressing, from the default configuration."""
+        """Gives the router the benchmark addressing, from the default configuration.
+
+        ft-generator does not scale the window of its TCP, and a side often sends more than the
+        window without an answer, so conntrack would take half of the mix as invalid. It must
+        not check the windows."""
         self.run("""
 uci -q delete network.lan.ipaddr
 uci add_list network.lan.ipaddr='10.0.0.1/16'
@@ -267,6 +271,8 @@ uci set firewall.@forwarding[-1].dest='lan'
 uci -q delete system.ntp.server
 uci add_list system.ntp.server='10.0.0.2'
 uci commit
+echo net.netfilter.nf_conntrack_tcp_be_liberal=1 > /etc/sysctl.d/90-marmot-bench.conf
+sysctl -qp /etc/sysctl.d/90-marmot-bench.conf
 cat > /tmp/bench-apply.sh <<'EOF'
 #!/bin/sh
 sleep 1

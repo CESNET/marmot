@@ -178,6 +178,11 @@ that passed) and writes a CSV file of each next to the results.
   the profile, so a reply can reach the WAN port before its request has passed the LAN port, and
   some flows of the profile start with a packet of the server. The default firewall rejects such
   replies, which would count as loss. Conntrack and the rules of fw4 still see every packet.
+- Conntrack does not check the TCP windows (`nf_conntrack_tcp_be_liberal`). ft-generator gives its
+  TCP a window of 64512 bytes without scaling, and a side often sends more than that before the
+  other one answers, so conntrack would take half of the packets of `mix` as invalid: they would
+  be forwarded, but on another path through the firewall, and be missing in the counters of
+  conntrack. `conntrack_invalid` is the number of packets of a trial that were invalid anyway.
 - The flow statistics keep 64 devices, so there are 60 emulated hosts. With more of them than places,
   `accuracy` would measure that limit.
 - The raw input of ipfixprobe has no counter of the packets that it missed. A shortfall of the capture

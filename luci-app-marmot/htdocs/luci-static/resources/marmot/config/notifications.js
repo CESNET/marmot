@@ -4,6 +4,7 @@
 'require ui';
 'require uci';
 'require marmot.api as api';
+'require marmot.config.names as names';
 'require marmot.elements as elements';
 'require marmot.format as format';
 
@@ -103,6 +104,7 @@ return baseclass.extend({
         };
 
         elements.namePlaceholder(n, _('Name'));
+        names.check(n, 0);
 
         n.modaltitle = section_id => _('Notification channel') + ' » ' + section_id;
 

@@ -1,6 +1,7 @@
 'use strict';
 'require baseclass';
 'require form';
+'require marmot.config.names as names';
 'require marmot.elements as elements';
 
 /* The longest name of a switch, which is the name of its section. */
@@ -27,18 +28,7 @@ function add(s) {
     n.description = _('The managed switches that the module snmp polls. The name of a row is the ' +
         'name of the switch in Marmot.');
 
-    // The name is the name of the section, which the form checks as a name in the configuration.
-    const add = n.handleAdd;
-
-    n.handleAdd = function(ev, name) {
-        if (name && name.length > MAX_SWITCH_NAME) {
-            elements.notify(_('The name can have at most %d characters.').format(MAX_SWITCH_NAME),
-                'warning');
-            return null;
-        }
-
-        return add.call(this, ev, name);
-    };
+    names.check(n, MAX_SWITCH_NAME);
 
     let f = n.option(form.Value, 'address', _('Address'),
         _('The IPv4 or IPv6 address of the switch, not a host name.'));

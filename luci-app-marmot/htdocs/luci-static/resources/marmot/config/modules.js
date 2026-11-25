@@ -96,6 +96,11 @@ const MODULES = {
 };
 
 return baseclass.extend({
+    /* Tells whether @p name is the name of a module, installed or not. */
+    known(name) {
+        return format.ownValue(MODULES, name) != null;
+    },
+
     /* Returns the title of the module @p name, or the name if it has none. */
     title(name) {
         const known = format.ownValue(MODULES, name);

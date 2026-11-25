@@ -3,6 +3,7 @@
 'require form';
 'require marmot.api as api';
 'require marmot.config.modules as modules';
+'require marmot.config.names as names';
 'require marmot.elements as elements';
 'require marmot.format as format';
 
@@ -70,18 +71,7 @@ return baseclass.extend({
                     _('Any other plain text list with one address or prefix per line works too. ' +
                         'Follow its terms.'));
 
-        // The name is the name of the section, which the form checks for its characters.
-        const add = n.handleAdd;
-
-        n.handleAdd = function(ev, name) {
-            if (name && name.length > MAX_LIST_ID) {
-                elements.notify(_('The name can have at most %d characters.').format(MAX_LIST_ID),
-                    'warning');
-                return null;
-            }
-
-            return add.call(this, ev, name);
-        };
+        names.check(n, MAX_LIST_ID);
 
         let f = n.option(form.Flag, 'enabled', _('Enabled'));
         f.default = f.enabled;

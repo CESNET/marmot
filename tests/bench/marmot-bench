@@ -2,10 +2,10 @@
 """Benchmarks Marmot on a router, with the traffic of a generator that is cabled to the LAN and
 the WAN port of the router. See README.md for the testbed and the tests.
 
-  marmot-bench run --lan <if> --wan <if>        runs the tests, writes results/<time>-<board>/
-  marmot-bench reset --lan <if> --wan <if>      resets the router and the generator
-  marmot-bench calibrate --lan <if> --wan <if>  the same search with the ports cabled to each other
-  marmot-bench report <run dir>...              prints tables and writes CSV files
+  marmot-bench run --lan <if> --wan <if> --dut-mac <mac>    runs the tests, writes results/
+  marmot-bench reset --lan <if> --wan <if> --dut-mac <mac>  resets the router and the generator
+  marmot-bench calibrate --lan <if> --wan <if>              the same search, ports cabled together
+  marmot-bench report <run dir>...                          prints tables and writes CSV files
 
 It runs on the generator as root and uses the standard library only.
 """
@@ -21,6 +21,7 @@ import signal
 import statistics
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -123,7 +124,7 @@ def parse_samples(text: str) -> list[Sample]:
 
 
 def summarize_samples(samples: list[Sample], lo: float, hi: float) -> dict[str, Any]:
-    """Returns the load of the router between two wall times, and whether marmotd restarted at all."""
+    """Returns the load of the router between two wall times."""
     window = [s for s in samples if "cpu" in s and lo <= s["epoch"] <= hi]
     out: dict[str, Any] = {}
     if len(window) >= 2:
@@ -138,10 +139,6 @@ def summarize_samples(samples: list[Sample], lo: float, hi: float) -> dict[str, 
                 out[f"cpu_{name}_pct"] = round(
                     100 * (seen[-1]["ticks"] - seen[0]["ticks"]) / total, 2
                 )
-    starts = {
-        s["procs"]["marmotd"]["start"] for s in samples if "start" in s["procs"].get("marmotd", {})
-    }
-    out["marmotd_restarted"] = len(starts) > 1
     for name in ("marmotd", "ipfixprobe"):
         out[f"rss_{name}_kb"] = max(
             [s["procs"][name]["rss"] for s in window if "rss" in s["procs"].get(name, {})],
@@ -158,6 +155,86 @@ def summarize_samples(samples: list[Sample], lo: float, hi: float) -> dict[str, 
     return out
 
 
+def bracket(levels: dict[int, list[Summary]], key: str) -> tuple[int | None, int | None]:
+    """Returns the highest level whose trials all have the key true and the lowest that has one not."""
+    ok = {lv: all(s[key] for s in ss) for lv, ss in levels.items()}
+    passed = max([lv for lv, v in ok.items() if v], default=None)
+    return passed, min([lv for lv, v in ok.items() if not v], default=None)
+
+
+def level_table(levels: dict[int, list[Summary]], keys: list[str]) -> dict[str, Any]:
+    """Returns the trials of every level for the result of a search: `pass` and the `keys`."""
+    return {
+        str(lv): {"pass": [s["pass"] for s in ss], **{k: [s.get(k) for s in ss] for k in keys}}
+        for lv, ss in sorted(levels.items())
+    }
+
+
+def integrate(polls: list[dict[str, Any]], after: float) -> dict[str, list[float]]:
+    """Returns the bytes [upload, download] per MAC address that the traffic module counted after a time.
+
+    Its rates are averages between two dumps, all series of a dump have the same `time`, and
+    several polls see the same dump. Each rate counts for the time since the dump before it.
+    """
+    rates: dict[tuple[str, int], float] = {}
+    for poll in polls:
+        for series in poll["dump"]["series"]:
+            rates[series["id"], series["time"]] = series["last"]
+    times = sorted({when for _, when in rates})
+    previous = dict(zip(times[1:], times, strict=False))
+    out: dict[str, list[float]] = {}
+    for (series_id, when), rate in rates.items():
+        if when > after and when in previous:
+            mac, _, direction = series_id.rpartition("/")
+            out.setdefault(mac.lower(), [0, 0])[direction == "rx"] += rate * (when - previous[when])
+    return out
+
+
+def missing_pct(truth: float, measured: float) -> float | None:
+    return round(100 * (truth - measured) / truth, 2) if truth else None
+
+
+def compare(
+    prefix: str, measured: dict[str, tuple[float, float]] | None, truth: dict[str, list[int]]
+) -> dict[str, Any]:
+    """Compares the bytes [upload, download] per host that a source counted with the truth.
+
+    The names of the result have the prefix, the values are None when the state has no such source.
+    """
+    keys = [
+        "up_bytes",
+        "down_bytes",
+        "missing_up_pct",
+        "missing_down_pct",
+        "missing_pct",
+        "host_error_median",
+        "host_error_max",
+    ]
+    if measured is None:
+        return {prefix + k: None for k in keys}
+    up, down = (sum(m[i] for m in measured.values()) for i in (0, 1))
+    true_up, true_down = (sum(t[i] for t in truth.values()) for i in (0, 1))
+    errors = [
+        abs(sum(measured.get(ip, (0, 0))) - sum(t)) / max(1, sum(t)) for ip, t in truth.items()
+    ]
+    values = [
+        round(up),
+        round(down),
+        missing_pct(true_up, up),
+        missing_pct(true_down, down),
+        missing_pct(true_up + true_down, up + down),
+        round(statistics.median(errors), 4),
+        round(max(errors), 4),
+    ]
+    return {prefix + k: v for k, v in zip(keys, values, strict=True)}
+
+
+def median_share(polls: list[dict[str, Any]], part: str, whole: str) -> float | None:
+    """Returns the median over the polls of `part` / `whole`, those with no bytes are left out."""
+    shares = [p[part] / p[whole] for p in polls if p["bytes"] > 0]
+    return round(statistics.median(shares), 3) if shares else None
+
+
 def parse_ping(path: str) -> dict[str, Any]:
     text = Path(path).read_text()
     rtts = [float(x) for x in re.findall(r"time=([\d.]+) ms", text)]
@@ -169,6 +246,26 @@ def parse_ping(path: str) -> dict[str, Any]:
         "ping_sent": int(sent.group(1)) if sent else None,
         "ping_received": int(sent.group(2)) if sent else None,
     }
+
+
+class Poller(threading.Thread):
+    """Polls the router every 10 s while a trial runs, a poll that failed is skipped."""
+
+    def __init__(self, dut: Dut) -> None:
+        super().__init__(daemon=True)
+        self.dut, self.polls = dut, []
+        self.done = threading.Event()
+
+    def run(self) -> None:
+        while not self.done.is_set():
+            poll = self.dut.poll()
+            if poll:
+                self.polls.append(poll)
+            self.done.wait(10)
+
+    def stop(self) -> None:
+        self.done.set()
+        self.join()
 
 
 class Trial:
@@ -242,16 +339,20 @@ class Bench:
         os.makedirs(directory, exist_ok=True)
         dut = self.dut
         t = Trial(self, directory)
-        s0 = None
+        s0 = i0 = None
         if dut:
             dut.flush_conntrack()
+            i0 = dut.identity()
             s0 = dut.status()
             dut.start_sampler()
         try:
             extra = body(t) or {}
         finally:
             t.cleanup()
-        s1 = dut.status() if dut else None
+        s1 = i1 = None
+        if dut:
+            s1 = dut.status()
+            i1 = dut.identity()
         summary = dict(fields, name=name)
         seconds = t.t1 - t.t0
         for key, direction in (("offered", "tx"), ("forwarded", "rx")):
@@ -282,12 +383,20 @@ class Bench:
             summary.update(parse_ping(os.path.join(directory, "ping.txt")))
             summary["devices_start"] = s0["counters"]["devices"] if s0 else None
             summary["devices_end"] = s1["counters"]["devices"] if s1 else None
+            # The identity is missing when marmotd does not run, which is no restart in S0.
+            summary["marmotd_restarted"] = i0 != i1 or (i0 is None and self.state != "S0")
             summary["counters_delta"] = None
-            if s0 and s1 and not summary["marmotd_restarted"]:
+            if s0 and s1 and i0 and i0 == i1:
                 a, b = flat(s0), flat(s1)
-                summary["counters_delta"] = {k: b[k] - a[k] for k in b if k in a and b[k] != a[k]}
+                # Some counters are missing until they count.
+                summary["counters_delta"] = {
+                    k: b[k] - a.get(k, 0) for k in b if b[k] != a.get(k, 0)
+                }
         summary.update(extra)
-        summary["pass"], summary["why"] = judge(summary)
+        summary["pass"], why = judge(summary)
+        if dut and summary["marmotd_restarted"]:
+            why = ", ".join(x for x in (why, "marmotd restarted") if x)
+        summary["why"] = why
         with Path(directory, "summary.json").open("w") as f:
             json.dump(summary, f, indent=2)
         self.trials.append(summary)
@@ -459,26 +568,20 @@ class Bench:
         for edge in (low, high):
             for repeat in range(1, self.args.repeats if edge else 0):
                 run(edge, repeat)
+        passed, failed = bracket(levels, "pass")
         result = {
             "test": test,
             "state": state,
             "profile": profile,
             "metric": metric,
-            "passed": max(
-                [lv for lv, ss in levels.items() if all(s["pass"] for s in ss)], default=None
-            ),
-            "failed": min(
-                [lv for lv, ss in levels.items() if not all(s["pass"] for s in ss)], default=None
-            ),
+            "passed": passed,
+            "failed": failed,
             # A level that the generator could not send tells nothing about the router.
             "lower_bound": bool(low and not high)
             or bool(
                 low and self.dut and any(s.get("generator_limit") for s in levels.get(high, []))
             ),
-            "levels": {
-                str(lv): {"pass": [s["pass"] for s in ss], metric: [s.get(metric) for s in ss]}
-                for lv, ss in sorted(levels.items())
-            },
+            "levels": level_table(levels, [metric]),
         }
         self.searches.append(result)
         self.write()
@@ -559,14 +662,29 @@ class Bench:
         if not self.needs_flows("flows"):
             return
         self.set_state("S2")
+        # The pings of the setup are exported as flows, they would count in the first trial.
+        time.sleep(EXPORT_WAIT_S)
         pcap = self.traffic("flowrate")[0]
 
         def trial(level: int, repeat: int) -> Summary:
-            def body(t: Trial) -> None:
+            def body(t: Trial) -> dict[str, Any]:
                 self.play(t, pcap, ["-p", str(level)], 1, self.args.trial_s)
                 time.sleep(EXPORT_WAIT_S)
+                # The flows that the generator sent, without the ping.
+                ping_sent = parse_ping(os.path.join(t.directory, "ping.txt"))["ping_sent"] or 0
+                sent = t.nic1["lan"]["tx_packets"] - t.nic0["lan"]["tx_packets"] - ping_sent
+                return {"flows_offered_s": round(sent / (t.t1 - t.t0), 1)}
 
             def judge(s: Summary) -> tuple[bool, str]:
+                # The table at its limit is reported, not judged.
+                s["conntrack_full"] = bool(
+                    s["conntrack_peak"] is not None
+                    and s["conntrack_max"] is not None
+                    and s["conntrack_peak"] >= s["conntrack_max"]
+                )
+                s["generator_limit"] = s["flows_offered_s"] < 0.95 * level
+                if s["generator_limit"]:
+                    return False, f"the generator sent only {s['flows_offered_s']} flows/s"
                 # The datagrams that came through the router are those that reached the WAN port.
                 delivered = s["nic"]["wan"]["rx_packets"] - (s["ping_received"] or 0)
                 records, dropped = self.delta(s, "flows.records"), self.delta(s, "flows.dropped")
@@ -591,26 +709,22 @@ class Bench:
                 repeat=repeat,
             )
 
-        self.search(
+        result, levels = self.search(
             "flows",
             "S2",
             "flowrate",
             500,
             2000 if self.args.quick else 20000,
             trial,
-            "offered_kpps",
+            "flows_offered_s",
         )
+        full = [lv for lv, ss in levels.items() if any(s["conntrack_full"] for s in ss)]
+        result["conntrack_full_from"] = min(full, default=None)
+        self.write()
 
     def test_accuracy(self) -> None:
-        if not self.needs_flows("accuracy"):
-            return
-        self.set_state("S2")
+        states = [state for state in self.states("accuracy") if state != "S0"]
         pcap, report = self.traffic("mix")
-
-        def body(t: Trial) -> None:
-            self.play(t, pcap, ["-M", str(ACCURACY_MBPS)], 1, 900)
-            time.sleep(90)
-
         truth: dict[str, list[int]] = {}
         peers: dict[str, int] = {}
         with Path(report).open(newline="") as f:
@@ -620,48 +734,81 @@ class Bench:
                 host[0] += sent
                 host[1] += received
                 peers[row["DST_IP"]] = peers.get(row["DST_IP"], 0) + sent + received
-        s = self.measure(
-            "accuracy-S2-mix",
+        for state in states:
+            self.set_state(state)
+            # The setup is exported, and the traffic module has made its second dump, the first one
+            # that a replay can be counted from.
+            time.sleep(EXPORT_WAIT_S)
+            self.accuracy_state(state, pcap, truth, peers)
+
+    def accuracy_state(
+        self, state: str, pcap: str, truth: dict[str, list[int]], peers: dict[str, int]
+    ) -> None:
+        """Plays the profile once and compares what the traffic module and the flows module counted
+        with the truth (upload is what the host sent, download what it received)."""
+        hosts = {traffic.host_mac(i): traffic.host_ip(i) for i in range(traffic.HOSTS)}
+
+        def body(t: Trial) -> dict[str, Any]:
+            poller = Poller(self.dut)
+            poller.start()
+            try:
+                self.play(t, pcap, ["-M", str(ACCURACY_MBPS)], 1, 900)
+                time.sleep(90)
+            finally:
+                poller.stop()
+            Path(t.directory, "accuracy.json").write_text(json.dumps(poller.polls, indent=1))
+            by_traffic = {
+                hosts[mac]: (up, down)
+                for mac, (up, down) in integrate(poller.polls, t.t0).items()
+                if mac in hosts
+            }
+            by_flows: dict[str, tuple[int, int]] | None = None
+            peers_seen: dict[str, int] = {}
+            if state in ("S2", "S3"):
+                by_flows = {}
+                for mac, ip in hosts.items():
+                    data = self.dut.json(
+                        f'ubus call marmot module_device \'{{"module":"flows","mac":"{mac}"}}\''
+                    )
+                    sent = received = 0
+                    for hour in (data or {}).get("hours", []):
+                        sent += hour["outside"]["sent"]
+                        received += hour["outside"]["received"]
+                        for peer in hour.get("peers", []):
+                            peers_seen[peer["ip"]] = (
+                                peers_seen.get(peer["ip"], 0) + peer["sent"] + peer["received"]
+                            )
+                    by_flows[ip] = (sent, received)
+            live = [p for p in poller.polls if t.t0 <= p["epoch"] <= t.t1]
+            return {
+                "truth_up_bytes": sum(v[0] for v in truth.values()),
+                "truth_down_bytes": sum(v[1] for v in truth.values()),
+                **compare("traffic_", by_traffic, truth),
+                **compare("flows_", by_flows, truth),
+                "flows_top10_overlap": len(top_peers(peers) & top_peers(peers_seen))
+                if by_flows is not None
+                else None,
+                "offload_flows_peak": max([p["offload_flows"] for p in live], default=None),
+                "offload_flows_share": median_share(live, "offload_flows", "flows"),
+                "offload_bytes_share": median_share(live, "offload_bytes", "bytes"),
+            }
+
+        def judge(s: Summary) -> tuple[bool, str]:
+            s["traffic_overruns"] = self.delta(s, "traffic.overruns")
+            # Recorded, not judged.
+            sources = [n for n in ("traffic", "flows") if s[n + "_missing_pct"] is not None]
+            return True, ", ".join(f"{n} {s[n + '_missing_pct']} % missing" for n in sources)
+
+        self.measure(
+            f"accuracy-{state}-mix",
             body,
-            always,
+            judge,
             test="accuracy",
-            state="S2",
+            state=state,
             profile="mix",
             level=ACCURACY_MBPS,
             repeat=0,
         )
-        measured: dict[str, tuple[int, int]] = {}
-        peers_seen: dict[str, int] = {}
-        for i in range(traffic.HOSTS):
-            data = self.dut.json(
-                f'ubus call marmot module_device \'{{"module":"flows","mac":"{traffic.host_mac(i)}"}}\''
-            )
-            sent = received = 0
-            for hour in (data or {}).get("hours", []):
-                sent += hour["outside"]["sent"]
-                received += hour["outside"]["received"]
-                for peer in hour.get("peers", []):
-                    peers_seen[peer["ip"]] = (
-                        peers_seen.get(peer["ip"], 0) + peer["sent"] + peer["received"]
-                    )
-            measured[traffic.host_ip(i)] = (sent, received)
-        errors = []
-        for ip, (sent, received) in truth.items():
-            errors.append(
-                abs(sum(measured.get(ip, (0, 0))) - sent - received) / max(1, sent + received)
-            )
-        true_total = sum(a + b for a, b in truth.values())
-        s.update(
-            truth_bytes=true_total,
-            measured_bytes=sum(a + b for a, b in measured.values()),
-            host_error_median=round(statistics.median(errors), 4),
-            host_error_max=round(max(errors), 4),
-            top10_overlap=len(top_peers(peers) & top_peers(peers_seen)),
-        )
-        s["missing_pct"] = round(100 * (true_total - s["measured_bytes"]) / true_total, 2)
-        # Recorded, not judged.
-        s["pass"], s["why"] = True, f"{s['missing_pct']} % of the bytes are missing"
-        self.write()
 
     def test_inventory(self) -> None:
         for state in ("S1", "S2"):
@@ -792,9 +939,13 @@ class Bench:
             "alerts", "S1", None, 16, 32 if self.args.quick else limit * 9 // 10, trial, "delivered"
         )
         # The delivery has its own bracket, the search did not stop at the first failure of it.
-        ok = {lv: all(s["delivery_pass"] for s in ss) for lv, ss in levels.items()}
-        result["delivery_passed"] = max([lv for lv, v in ok.items() if v], default=None)
-        result["delivery_failed"] = min([lv for lv, v in ok.items() if not v], default=None)
+        # Its edges are repeated like those of the search, the bracket is not refined again.
+        for edge in bracket(levels, "delivery_pass"):
+            while edge is not None and len(levels[edge]) < self.args.repeats:
+                levels[edge].append(trial(edge, len(levels[edge])))
+        result["passed"], result["failed"] = bracket(levels, "pass")
+        result["delivery_passed"], result["delivery_failed"] = bracket(levels, "delivery_pass")
+        result["levels"] = level_table(levels, ["delivered", "delivery_pass"])
         self.write()
 
     def states(self, test: str) -> list[str]:
@@ -828,22 +979,60 @@ def start_directory(args: argparse.Namespace, board: str) -> str:
     return directory
 
 
-def reset(gen: Generator) -> None:
-    """Resets the router to its defaults and the generator to the first contact addressing."""
-    dut = Dut()
+def find_router(gen: Generator, dut: Dut, mac: str) -> None:
+    """Looks for the router with the MAC address `mac` at its two addresses and points `dut` to it.
+
+    Another router may answer at 192.168.1.1. When none has the MAC address, the generator is
+    left at the first contact addressing and it is an error.
+    """
+    seen = []
     for mode, host in (("default", DEFAULT_IP), ("bench", BENCH_IP)):
         gen.plumb(mode)
-        if dut.alive(host):
+        found = dut.mac(host)
+        if found == mac:
             dut.host = host
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                dut.run("firstboot -y && reboot", check=False, timeout=20)
-            break
-    else:
-        print("the router does not answer at either address", file=sys.stderr)
+            return
+        if found:
+            seen.append(f"{found} at {host}")
     gen.plumb("default")
-    time.sleep(25)
-    dut.wait(DEFAULT_IP, 300)
-    print(f"the router is at {DEFAULT_IP} with its defaults")
+    raise RuntimeError(
+        "no router with the MAC address {} answers (seen: {}), check the cabling".format(
+            mac, ", ".join(seen) or "none"
+        )
+    )
+
+
+def reset(gen: Generator, mac: str) -> None:
+    """Resets the router with the MAC address `mac` to its defaults and the generator to the first
+    contact addressing."""
+    dut = Dut()
+    find_router(gen, dut, mac)
+    boot_id = dut.run("cat /proc/sys/kernel/random/boot_id").strip()
+    # firstboot returns 0 even when it deleted nothing, so the file shows that it did.
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        dut.run(
+            f'[ "$(cat /sys/class/net/br-lan/address)" = "{mac}" ] && '
+            "touch /etc/marmot-bench-reset && firstboot -y && reboot",
+            check=False,
+            timeout=20,
+        )
+    gen.plumb("default")
+    dut.host = DEFAULT_IP
+    end = time.time() + 300
+    while time.time() < end:
+        # A router that goes down may hang.
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            now = dut.run(
+                "cat /sys/class/net/br-lan/address /proc/sys/kernel/random/boot_id; "
+                "ls /etc/marmot-bench-reset 2>/dev/null",
+                check=False,
+                timeout=15,
+            ).split()
+            if len(now) == 2 and now[0].lower() == mac and now[1] != boot_id:
+                print(f"the router is at {DEFAULT_IP} with its defaults")
+                return
+        time.sleep(3)
+    raise RuntimeError(f"the router has not come back reset at {DEFAULT_IP}")
 
 
 def generator_facts() -> dict[str, Any]:
@@ -866,15 +1055,11 @@ def cmd_run(args: argparse.Namespace) -> None:
         args.profiles, args.states, args.repeats = ["mix"], ["S0", "S2"], 1
         args.tests = [t for t in ("idle", "forwarding", "flows", "alerts") if t in args.tests]
     gen = Generator(args.lan, args.wan)
-    gen.plumb("default")
     dut = Dut()
-    if not dut.alive():
-        gen.plumb("bench")
-        if not dut.alive(BENCH_IP):
-            raise SystemExit(
-                "the router does not answer, run `marmot-bench reset` or check the cabling"
-            )
-        dut.host = BENCH_IP
+    try:
+        find_router(gen, dut, args.dut_mac)
+    except RuntimeError as e:
+        raise SystemExit(str(e)) from None
     meta = dut.meta()
     directory = start_directory(args, meta["board"])
     bench = Bench(args, gen, dut, directory)
@@ -914,7 +1099,7 @@ def cmd_run(args: argparse.Namespace) -> None:
         if bench.receiver:
             bench.receiver.close()
         if not args.no_reset:
-            reset(gen)
+            reset(gen, args.dut_mac)
 
 
 def cmd_calibrate(args: argparse.Namespace) -> None:
@@ -972,8 +1157,10 @@ COLUMNS = {
         "passed",
         "failed",
         "lower_bound",
-        "offered_kpps",
+        "flows_offered_s",
         "flows_records",
+        "conntrack_full_from",
+        "conntrack_peak",
         "ping_p95_ms",
         "cpu_busy_pct",
         "cpu_marmotd_pct",
@@ -1008,12 +1195,23 @@ COLUMNS = {
         "state",
         "profile",
         "loss_pct",
-        "truth_bytes",
-        "measured_bytes",
-        "missing_pct",
-        "host_error_median",
-        "host_error_max",
-        "top10_overlap",
+        "truth_up_bytes",
+        "truth_down_bytes",
+        "traffic_missing_pct",
+        "traffic_missing_up_pct",
+        "traffic_missing_down_pct",
+        "traffic_host_error_median",
+        "traffic_host_error_max",
+        "traffic_overruns",
+        "flows_missing_pct",
+        "flows_missing_up_pct",
+        "flows_missing_down_pct",
+        "flows_host_error_median",
+        "flows_host_error_max",
+        "flows_top10_overlap",
+        "offload_flows_peak",
+        "offload_flows_share",
+        "offload_bytes_share",
     ],
 }
 
@@ -1085,6 +1283,13 @@ def main() -> None:
             required=True,
             help="the port of the generator that is cabled to the WAN of the router",
         )
+        if name != "calibrate":
+            p.add_argument(
+                "--dut-mac",
+                required=True,
+                type=str.lower,
+                help="the MAC address of br-lan of the router, so that no other one is reset",
+            )
         if name != "reset":
             p.add_argument("--out", default="results")
             p.add_argument(
@@ -1103,7 +1308,7 @@ def main() -> None:
                 nargs="+",
                 default=ALL_STATES,
                 choices=ALL_STATES,
-                help="the states of idle and forwarding",
+                help="the states of idle, forwarding and accuracy",
             )
             p.add_argument(
                 "--quick",
@@ -1125,7 +1330,7 @@ def main() -> None:
         raise SystemExit("run it as root")
     signal.signal(signal.SIGTERM, terminate)
     if args.command == "reset":
-        reset(Generator(args.lan, args.wan))
+        reset(Generator(args.lan, args.wan), args.dut_mac)
     elif args.command == "run":
         cmd_run(args)
     else:

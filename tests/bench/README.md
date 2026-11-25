@@ -33,10 +33,17 @@ call took. The `forwarding` and `flows` tests fail a trial when it loses more th
 | `footprint` | the installed size of the Marmot packages and the free flash, once |
 | `idle` | 60 s without traffic in each state |
 | `forwarding` | in each state, for the profiles `small` (64 byte frames) and `mix` (a 1 Gbit/s traffic profile of FlowTest), the highest Mbit/s with a loss of at most 0.1 % |
-| `flows` | `S2`, the highest number of new flows per second (one UDP datagram each) that the flows module counts: a loss within `--loss`, `records` of the module at least as many as the datagrams delivered, `dropped` 0 |
-| `accuracy` | `S2`, the `mix` profile played once at 10 Mbit/s (about 7 minutes, 509 MB of frames at 10 Mbit/s, plus 90 s for the export), the bytes per host and the top 10 peers of the flows module against the ground truth of the profile |
+| `flows` | `S2`, the highest number of new flows per second (one UDP datagram each, without the ping) that the flows module counts: a loss within `--loss`, `records` of the module at least as many as the datagrams delivered, `dropped` 0 |
+| `accuracy` | `S1`, `S2` and `S3` (`--states`), the `mix` profile played once at 10 Mbit/s in each (about 7 minutes, 509 MB of frames at 10 Mbit/s, plus 90 s for the export), the bytes per host that the traffic module and the flows module counted, and the top 10 peers of the flows module, against the ground truth of the profile |
 | `inventory` | `S1` and `S2`, hosts up to 10 % more than `max_devices` appear: devices, dropped, evicted, memory, the size of the saved inventory and the time to load it again after a restart |
-| `alerts` | `S1` with new device alerts only, bursts of 16, 32, 64, ... new devices: the highest burst for which Marmot opens one alert per device, and the highest burst for which the webhook receiver gets one message per device |
+| `alerts` | `S1` with new device alerts only, bursts of 16, 32, 64, ... new devices: the highest burst for which Marmot opens one alert per device, and the highest burst for which the webhook receiver gets one message per device (the trials at both ends of the second bracket are repeated too) |
+
+The `flows` test gives the number of flows per second that the generator sent (the frames of the
+LAN port without the ping), and a level fails when the generator sent less than 95 % of it. The
+conntrack table at its limit does not fail a trial but is reported (`conntrack_full`, and
+`conntrack_full_from`, the lowest level where the table was full). The number of entries depends on
+the length of the trial and on `nf_conntrack_udp_timeout` (in `meta.json`), because a datagram that
+goes one way stays in the table that long.
 
 The capacity tests double the level until a trial fails, then bisect until the bracket is within
 10 %, then repeat the trials at both ends of the bracket (`--repeats`, 3 by default). The result is
@@ -47,9 +54,22 @@ could not send the level that failed (less than 95 % of it), it is a lower bound
 The traffic is made once and kept in `/var/cache/marmot-bench`: the profile is generated, then
 rewritten for the testbed, so that the clients are 60 emulated hosts (10.0.0.0/16, a macvlan each),
 the servers are in 198.18.0.0/15, the frames go through the router, and the checksums are right.
-`accuracy` compares IP bytes, the length of the IP packets, which is what the flows module counts
-and what the profile reports. `missing_pct` is the share of these bytes that the flows module did not
-count, so it is negative when it counted too much. `host_error_*` are absolute deviations of a host.
+`accuracy` compares IP bytes, the length of the IP packets, which is what the traffic module and the
+flows module count and what the profile reports. The upload of a host is what it sent, the
+download what it received. `traffic_*` and `flows_*` are the two sources, `missing_pct` (and
+`missing_up_pct`, `missing_down_pct`) is the share of the bytes that the source did not count, so it
+is negative when it counted too much, `host_error_*` are absolute deviations of a host, and
+`flows_top10_overlap` is how many of the top 10 peers the flows module got right. `S1` has no flows
+module, so its `flows_*` are null. During the trial the harness polls the router every 10 s (the
+polls are in `accuracy.json`). The traffic module gives rates between two dumps, one minute apart,
+so its bytes are the rates integrated over the dumps after the replay began. The dumps have their
+times in whole seconds, which makes the total uncertain by about 0.25 %. `traffic_overruns` is the
+change of the counter of the traffic module that tells it lost conntrack events.
+
+The same poll counts the replayed flows in the conntrack table. `offload_flows_peak` is the most of
+them that showed `[OFFLOAD]`, `offload_flows_share` and `offload_bytes_share` are the medians over
+the polls during the replay of their share of the flows and of the bytes in the table. A flow that
+is over stays in the table without the mark, so the shares are lower than what was offloaded.
 
 ## Setting up the generator
 
@@ -93,7 +113,9 @@ chronyd is confined by AppArmor on Debian, so the harness writes its configurati
 A router with OpenWrt 25.12, the packages of Marmot (`marmotd`, `marmot-mod-flows` with `ipfixprobe`,
 and the others for the footprint) and its default configuration (LAN 192.168.1.1/24, root without a
 password, SSH). Wi-Fi is never touched. The harness gives the generator 192.168.1.2/24 on the LAN
-port, reads the router (board, packages, MAC addresses), sets the addressing of the benchmark
+port and looks for the router with the MAC address of its `br-lan` (`--dut-mac`) at 192.168.1.1 and
+at 10.0.0.1, so that it never changes or resets another router that answers there. It reads the
+router (board, packages, MAC addresses), sets the addressing of the benchmark
 (LAN 10.0.0.1/16, WAN 198.18.0.2/30 with the generator as gateway, no masquerading, forwarding
 from the WAN to the LAN, NTP from the generator) and moves the generator to the benchmark
 addressing. Packages that are missing skip their tests and states ("skipped: package missing").
@@ -101,23 +123,31 @@ addressing. Packages that are missing skip their tests and states ("skipped: pac
 ## Running it
 
 ```
-./marmot-bench run --lan eth1 --wan eth2             # everything, hours
-./marmot-bench run --lan eth1 --wan eth2 --quick     # a dry run
-./marmot-bench run --lan eth1 --wan eth2 --tests idle forwarding --states S0 S2 --profiles mix
+MAC=02:11:22:33:44:55                                # the MAC address of br-lan of the router
+./marmot-bench run --lan eth1 --wan eth2 --dut-mac $MAC            # everything, hours
+./marmot-bench run --lan eth1 --wan eth2 --dut-mac $MAC --quick    # a dry run
+./marmot-bench run --lan eth1 --wan eth2 --dut-mac $MAC --tests idle forwarding --states S0 S2 \
+  --profiles mix
 ./marmot-bench calibrate --lan eth1 --wan eth2       # the ports cabled to each other, no router
-./marmot-bench reset --lan eth1 --wan eth2
+./marmot-bench reset --lan eth1 --wan eth2 --dut-mac $MAC
 ./marmot-bench report results/<run>...
 ```
 
 `--lan` is the port of the generator that is cabled to the LAN port of the router, `--wan` the other
 one. `--quick` runs the `mix` profile in `S0` and `S2`, one trial per level and a coarse search, for
-`idle`, `forwarding`, `flows` and `alerts`. `--states` is for `idle` and `forwarding`, the other tests
-use their own state. `calibrate` finds what the generator itself can send and receive, so that a
-result at that level is known to be a limit of the generator.
+`idle`, `forwarding`, `flows` and `alerts`. `--states` is for `idle`, `forwarding` and `accuracy`
+(which has no `S0`), the other tests use their own state. `calibrate` finds what the generator
+itself can send and receive, so that a result at that level is known to be a limit of it.
 
 At the end, or after a failure or Ctrl-C, the run resets the router with `firstboot -y && reboot`,
 removes what it made on the generator (namespaces, addresses, chronyd), gives the LAN port
 192.168.1.2/24 and waits until the router answers at 192.168.1.1 again. `--no-reset` skips that.
+The reset goes to the router with the MAC address `--dut-mac`: the command on the router checks the
+address again and leaves a file, `/etc/marmot-bench-reset`, that `firstboot` deletes with the rest
+of the overlay. The reset is done when the router at 192.168.1.1 has the same MAC address, another
+`boot_id`, and no such file (`firstboot` returns 0 even when it deleted nothing). It fails when no
+router has the MAC address, and after 5 minutes when the router does not come back reset. A run
+that finds another router stops before it changes anything and does not reset.
 
 ## The results
 
@@ -132,8 +162,10 @@ removes what it made on the generator (namespaces, addresses, chronyd), gives th
 - one directory per trial with `samples.txt` (what the router sampled, raw), `ping.txt` and its
   `summary.json`: offered and forwarded Mbit/s and kpps, the loss and the counters of the ports, the
   ping, the CPU, memory and conntrack, the time of the status call, and the change of the counters of
-  Marmot (flows records, dropped, alerts opened, devices, channels). The change of the counters is
-  `null` when marmotd restarted during the trial.
+  Marmot (flows records, dropped, alerts opened, devices, channels). marmotd counts as restarted
+  (`marmotd_restarted`, said in `why`, the verdict is not changed) when its pid or start time is not
+  the same before and after the trial, or when it is missing before although the state has it. The
+  change of the counters is `null` then.
 
 `report` prints one Markdown table per test (the bracket and the key metrics at the highest level
 that passed) and writes a CSV file of each next to the results.

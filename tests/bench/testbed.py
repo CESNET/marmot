@@ -46,6 +46,42 @@ MARMOT_PACKAGES = [
     "libtrap",
     "libunirec",
 ]
+# Prints the stat line of the main marmotd (procd started it, so its parent is init, and it has
+# short-lived children of the same name).
+MARMOTD_STAT = """
+for pid in $(pidof marmotd); do
+	if read -r _ _ _ ppid _ <"/proc/$pid/stat" && [ "$ppid" = 1 ]; then
+		cat "/proc/$pid/stat"
+		break
+	fi
+done
+"""
+# Prints the rates of the traffic module on one line, then for the flows of the replayed traffic
+# (an address of 198.18.0.0/15 that is not an end of the WAN link) in the conntrack table: their
+# number, the number of those that are offloaded, and the bytes of all and of the offloaded ones.
+POLL = r"""
+ubus call marmot metrics '{"module":"traffic"}' | tr -d '\n\t'
+echo
+awk '
+function replayed(a) { return a ~ /^198\.1[89]\./ && a != "198.18.0.1" && a != "198.18.0.2" }
+{
+	hit = 0
+	size = 0
+	for (i = 1; i <= NF; i++) {
+		if ($i ~ /^(src|dst)=/ && replayed(substr($i, 5))) hit = 1
+		else if ($i ~ /^bytes=/) size += substr($i, 7)
+	}
+	if (!hit) next
+	n++
+	all += size
+	if ($0 ~ /\[OFFLOAD\]/) {
+		off++
+		offsize += size
+	}
+}
+END { printf "%.0f %.0f %.0f %.0f\n", n, off, all, offsize }
+' /proc/net/nf_conntrack
+"""
 
 
 def run(
@@ -125,6 +161,40 @@ class Dut:
             time.sleep(1)
         return None
 
+    def identity(self) -> str | None:
+        """Returns the pid and start time of marmotd, which tell a restart, None if it is not running."""
+        try:
+            stat = self.run(MARMOTD_STAT, check=False, timeout=30)
+        except subprocess.TimeoutExpired:
+            return None
+        try:
+            return f"{stat.split()[0]}/{stat.rsplit(')', 1)[1].split()[19]}"
+        except IndexError:
+            return None
+
+    def mac(self, host: str) -> str:
+        """Returns the MAC address of br-lan of the router at `host`, empty when none answers."""
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            script = "cat /sys/class/net/br-lan/address"
+            return run(*SSH, "root@" + host, script, check=False, timeout=30).strip().lower()
+        return ""
+
+    def poll(self) -> dict[str, Any] | None:
+        """Reads the rates of the traffic module and the replayed flows (POLL), None if it failed."""
+        try:
+            dump, flows = self.run(POLL, timeout=30).splitlines()[:2]
+            numbers = [int(x) for x in flows.split()]
+            return {
+                "epoch": round(time.time(), 1),
+                "dump": json.loads(dump),
+                "flows": numbers[0],
+                "offload_flows": numbers[1],
+                "bytes": numbers[2],
+                "offload_bytes": numbers[3],
+            }
+        except (RuntimeError, ValueError, IndexError, subprocess.TimeoutExpired):
+            return None
+
     def put(self, path: str, text: str, mode: str = "0644") -> None:
         run(*SSH, "root@" + self.host, f"cat > {path} && chmod {mode} {path}", stdin=text)
 
@@ -168,6 +238,9 @@ class Dut:
                 self.run("sed -n 's/^MemTotal: *\\([0-9]*\\).*/\\1/p' /proc/meminfo")
             ),
             "nf_conntrack_max": int(self.run("cat /proc/sys/net/netfilter/nf_conntrack_max")),
+            "nf_conntrack_udp_timeout": int(
+                self.run("cat /proc/sys/net/netfilter/nf_conntrack_udp_timeout")
+            ),
             "neigh_gc_thresh3": int(self.run("cat /proc/sys/net/ipv4/neigh/default/gc_thresh3")),
             "cpus": int(self.run("grep -c ^processor /proc/cpuinfo")),
             "present": packages,

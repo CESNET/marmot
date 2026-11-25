@@ -26,7 +26,8 @@ namespace marmot {
 
 namespace {
 
-/// The size of the buffer that receives a datagram. A larger one is counted as damaged.
+/// The size of the buffer that receives a datagram, of which a larger one is counted as damaged,
+/// and how much of a dump is handled before the rest of the loop gets its turn.
 constexpr size_t kBufferBytes = size_t{64} * 1024;
 
 /// The size of the receive buffer in the kernel, so that a burst of events fits.
@@ -76,23 +77,31 @@ int dumpError(const NetlinkMessage& done) {
     return error;
 }
 
+std::optional<NetlinkAttr> takeNetlinkAttr(std::span<const std::byte>& bytes) {
+    // An attribute header is the length and the type, two 16 bit numbers.
+    std::array<uint16_t, 2> header{};
+    if (bytes.size() < sizeof(header)) {
+        return std::nullopt;
+    }
+    std::memcpy(header.data(), bytes.data(), sizeof(header));
+    const size_t length = header[0];
+    if (length < sizeof(header) || length > bytes.size()) {
+        return std::nullopt;
+    }
+    const NetlinkAttr attr{.type = static_cast<uint16_t>(header[1] & NLA_TYPE_MASK),
+                           .data = bytes.subspan(sizeof(header), length - sizeof(header))};
+    bytes = bytes.subspan(std::min(align(length), bytes.size()));
+    return attr;
+}
+
 std::optional<std::vector<NetlinkAttr>> parseNetlinkAttrs(std::span<const std::byte> bytes) {
     std::vector<NetlinkAttr> attrs;
     while (!bytes.empty()) {
-        // An attribute header is the length and the type, two 16 bit numbers.
-        std::array<uint16_t, 2> header{};
-        if (bytes.size() < sizeof(header)) {
+        const auto attr = takeNetlinkAttr(bytes);
+        if (!attr) {
             return std::nullopt;
         }
-        std::memcpy(header.data(), bytes.data(), sizeof(header));
-        const size_t length = header[0];
-        if (length < sizeof(header) || length > bytes.size()) {
-            return std::nullopt;
-        }
-        attrs.push_back(
-            NetlinkAttr{.type = static_cast<uint16_t>(header[1] & NLA_TYPE_MASK),
-                        .data = bytes.subspan(sizeof(header), length - sizeof(header))});
-        bytes = bytes.subspan(std::min(align(length), bytes.size()));
+        attrs.push_back(*attr);
     }
     return attrs;
 }
@@ -199,7 +208,10 @@ void NetlinkSocket::handle(std::span<const std::byte> bytes) {
 }
 
 void NetlinkSocket::onReadable() {
-    while (true) {
+    // The kernel goes on with a dump while it is read, so without a limit the dump of a large
+    // table would be handled in one go. uloop calls again while there is more.
+    size_t handled = 0;
+    while (handled < kBufferBytes) {
         sockaddr_nl from{};
         socklen_t from_length = sizeof(from);
         // MSG_TRUNC makes the result the real size, so a datagram that did not fit is seen.
@@ -212,6 +224,7 @@ void NetlinkSocket::onReadable() {
             return;
         } else if (received >= 0 && from.nl_pid == 0) {
             // Only the kernel (port 0) is trusted.
+            handled += static_cast<size_t>(received);
             if (std::cmp_greater(received, buffer_.size())) {
                 ++damaged_;
             } else {

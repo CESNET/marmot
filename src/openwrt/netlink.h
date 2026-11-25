@@ -41,9 +41,14 @@ struct NetlinkAttr {
     std::span<const std::byte> data;  ///< The value, without header and padding.
 };
 
-/// Reads the attributes in @p bytes, which start after the fixed header of the message.
+/// Takes the first attribute off @p bytes, which must not be empty.
 ///
 /// Reads with memcpy, so the bytes need no alignment.
+/// @return The attribute, or nullopt if it is truncated or has a bad length.
+std::optional<NetlinkAttr> takeNetlinkAttr(std::span<const std::byte>& bytes);
+
+/// Reads the attributes in @p bytes, which start after the fixed header of the message.
+///
 /// @return The attributes in order, or nullopt if one is truncated or has a bad length.
 std::optional<std::vector<NetlinkAttr>> parseNetlinkAttrs(std::span<const std::byte> bytes);
 
@@ -105,7 +110,8 @@ class NetlinkSocket {
     /// Takes over @p fd, which is not on the loop yet.
     NetlinkSocket(int fd, MessageHandler on_message, std::move_only_function<void()> on_overrun);
 
-    /// Reads all datagrams that wait and hands out their messages.
+    /// Reads the datagrams that wait and hands out their messages, but not more than a piece of
+    /// a long dump, so that the rest of the loop gets its turn in between.
     void onReadable();
     /// Hands out the messages of one datagram and counts what is damaged.
     void handle(std::span<const std::byte> bytes);

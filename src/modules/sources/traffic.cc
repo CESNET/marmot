@@ -6,7 +6,6 @@
 #include <linux/netlink.h>  // NOLINT(misc-include-cleaner)
 #include <sys/socket.h>
 
-#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -62,16 +61,24 @@ constexpr const char* kAccountingOff =
 /// The resolution of the rates: a day at 5 min.
 std::vector<SeriesTier> rateTiers() { return {{.step = std::chrono::minutes{5}, .capacity = 288}}; }
 
-/// Returns the attribute of type @p type in @p attrs, or nullptr.
-const NetlinkAttr* find(const std::vector<NetlinkAttr>& attrs, uint16_t type) {
-    const auto found =
-        std::ranges::find_if(attrs, [type](const NetlinkAttr& attr) { return attr.type == type; });
-    return found == attrs.end() ? nullptr : &*found;
-}
+/// The value of an attribute, or nullopt if the attribute is not there.
+using AttrData = std::optional<std::span<const std::byte>>;
 
-/// Returns the attributes nested in @p attr, or nullopt if @p attr is missing or damaged.
-std::optional<std::vector<NetlinkAttr>> nested(const NetlinkAttr* attr) {
-    return attr == nullptr ? std::nullopt : parseNetlinkAttrs(attr->data);
+/// Returns the value of the attribute of type @p type in the attributes @p attrs, or nullopt if
+/// there is none, or one of them is damaged.
+AttrData find(const AttrData& attrs, uint16_t type) {
+    AttrData found;
+    std::span<const std::byte> rest = attrs.value_or(std::span<const std::byte>{});
+    while (!rest.empty()) {
+        const auto attr = takeNetlinkAttr(rest);
+        if (!attr) {
+            return std::nullopt;
+        }
+        if (attr->type == type) {
+            found = attr->data;
+        }
+    }
+    return found;
 }
 
 /// Returns the number in @p bytes, which is in network order, or nullopt if it has another size.
@@ -89,31 +96,28 @@ std::optional<T> bigEndian(std::span<const std::byte> bytes) {
     }
 }
 
-/// Returns the source address of the tuple of type @p tuple_type in @p attrs, or nullopt if there
-/// is none.
-std::optional<IpAddr> sourceOf(const std::vector<NetlinkAttr>& attrs, uint16_t tuple_type) {
-    const auto tuple = nested(find(attrs, tuple_type));
-    const auto ips = tuple ? nested(find(*tuple, CTA_TUPLE_IP)) : std::nullopt;
-    const NetlinkAttr* v4 = ips ? find(*ips, CTA_IP_V4_SRC) : nullptr;
-    const NetlinkAttr* v6 = ips ? find(*ips, CTA_IP_V6_SRC) : nullptr;
+/// Returns the source address of @p tuple, or nullopt if there is none.
+std::optional<IpAddr> sourceOf(const AttrData& tuple) {
+    const AttrData ips = find(tuple, CTA_TUPLE_IP);
+    const AttrData v4 = find(ips, CTA_IP_V4_SRC);
+    const AttrData v6 = find(ips, CTA_IP_V6_SRC);
     IpAddr ip;
-    if (v4 != nullptr && v4->data.size() == 4) {
-        std::memcpy(ip.bytes.data(), v4->data.data(), 4);
+    if (v4 && v4->size() == 4) {
+        std::memcpy(ip.bytes.data(), v4->data(), 4);
         return ip;
     }
-    if (v6 != nullptr && v6->data.size() == 16) {
-        std::memcpy(ip.bytes.data(), v6->data.data(), 16);
+    if (v6 && v6->size() == 16) {
+        std::memcpy(ip.bytes.data(), v6->data(), 16);
         ip.v6 = true;
         return ip;
     }
     return std::nullopt;
 }
 
-/// Returns the bytes of the counters nested in @p attr, or nullopt if they are not all there.
-std::optional<uint64_t> bytesOf(const NetlinkAttr* attr) {
-    const auto counters = nested(attr);
-    const NetlinkAttr* bytes = counters ? find(*counters, CTA_COUNTERS_BYTES) : nullptr;
-    return bytes == nullptr ? std::nullopt : bigEndian<uint64_t>(bytes->data);
+/// Returns the bytes of @p counters, or nullopt if they are not there.
+std::optional<uint64_t> bytesOf(const AttrData& counters) {
+    const AttrData bytes = find(counters, CTA_COUNTERS_BYTES);
+    return bytes ? bigEndian<uint64_t>(*bytes) : std::nullopt;
 }
 
 }  // namespace
@@ -122,20 +126,28 @@ std::expected<ConntrackEntry, ConntrackReject> parseConntrack(std::span<const st
     if (payload.size() < sizeof(nfgenmsg)) {
         return std::unexpected(ConntrackReject::kMalformed);
     }
-    const auto attrs = parseNetlinkAttrs(payload.subspan(sizeof(nfgenmsg)));
-    if (!attrs) {
-        return std::unexpected(ConntrackReject::kMalformed);
+    // A dump has thousands of entries, so the attributes are read in place.
+    std::array<AttrData, CTA_ID + 1> attrs;
+    std::span<const std::byte> rest = payload.subspan(sizeof(nfgenmsg));
+    while (!rest.empty()) {
+        const auto attr = takeNetlinkAttr(rest);
+        if (!attr) {
+            return std::unexpected(ConntrackReject::kMalformed);
+        }
+        if (attr->type < attrs.size()) {
+            attrs[attr->type] = attr->data;
+        }
     }
-    const NetlinkAttr* id = find(*attrs, CTA_ID);
-    const auto id_value = id != nullptr ? bigEndian<uint32_t>(id->data) : std::nullopt;
-    const auto orig_src = sourceOf(*attrs, CTA_TUPLE_ORIG);
-    const auto reply_src = sourceOf(*attrs, CTA_TUPLE_REPLY);
+    const AttrData& id = attrs[CTA_ID];
+    const auto id_value = id ? bigEndian<uint32_t>(*id) : std::nullopt;
+    const auto orig_src = sourceOf(attrs[CTA_TUPLE_ORIG]);
+    const auto reply_src = sourceOf(attrs[CTA_TUPLE_REPLY]);
     if (!id_value || !orig_src || !reply_src || orig_src->v6 != reply_src->v6) {
         return std::unexpected(ConntrackReject::kMalformed);
     }
-    const NetlinkAttr* orig = find(*attrs, CTA_COUNTERS_ORIG);
-    const NetlinkAttr* reply = find(*attrs, CTA_COUNTERS_REPLY);
-    if (orig == nullptr || reply == nullptr) {
+    const AttrData& orig = attrs[CTA_COUNTERS_ORIG];
+    const AttrData& reply = attrs[CTA_COUNTERS_REPLY];
+    if (!orig || !reply) {
         return std::unexpected(ConntrackReject::kNoCounters);
     }
     const auto orig_bytes = bytesOf(orig);

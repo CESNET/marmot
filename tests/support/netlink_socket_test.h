@@ -27,6 +27,16 @@ struct NetlinkSocketTest {
     static void receive(NetlinkSocket& socket, std::span<const std::byte> bytes) {
         socket.handle(bytes);
     }
+
+    /// Puts @p fd under the descriptor of @p socket, so that it reads from there.
+    static void readFrom(NetlinkSocket& socket, int fd) {
+        if (dup2(fd, socket.fd_) < 0) {
+            std::abort();
+        }
+    }
+
+    /// Tells @p socket once that it is readable, as the loop does.
+    static void readable(NetlinkSocket& socket) { socket.onReadable(); }
 };
 
 }  // namespace marmot

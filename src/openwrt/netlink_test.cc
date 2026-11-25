@@ -4,6 +4,7 @@
 #include <linux/netlink.h>
 #include <linux/rtnetlink.h>
 #include <sys/socket.h>
+#include <unistd.h>
 
 #include <array>
 #include <cerrno>
@@ -11,12 +12,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <iterator>
 #include <memory>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include "openwrt/uloop.h"
+#include "tests/support/netlink_socket_test.h"
 #include "tests/support/run_loop.h"
 
 namespace marmot {
@@ -210,6 +213,36 @@ TEST_CASE("a neighbour dump ends with a message that says so", "[netlink]") {
     CHECK(overruns == 0);
     CHECK((*socket)->damaged() == 0);
     CHECK((*socket)->kernelErrors() == 0);
+}
+
+TEST_CASE("a long dump is read in pieces", "[netlink]") {
+    auto loop = Uloop::create();
+    REQUIRE(loop.has_value());
+    int messages = 0;
+    auto socket = NetlinkSocket::create(
+        NETLINK_ROUTE, {}, [&](const NetlinkMessage& /*message*/) { ++messages; }, [] {});
+    REQUIRE(socket.has_value());
+    // Six datagrams of 16 KiB with a message each, of which a piece has four.
+    std::array<int, 2> ends{};
+    REQUIRE(socketpair(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, ends.data()) == 0);
+    std::vector<std::byte> datagram(size_t{16} * 1024);
+    const nlmsghdr header{.nlmsg_len = static_cast<uint32_t>(datagram.size()),
+                          .nlmsg_type = kNewNeigh,
+                          .nlmsg_flags = 0,
+                          .nlmsg_seq = 0,
+                          .nlmsg_pid = 0};
+    std::memcpy(datagram.data(), &header, sizeof(header));
+    for (int i = 0; i < 6; ++i) {
+        REQUIRE(write(ends[1], datagram.data(), datagram.size()) == std::ssize(datagram));
+    }
+    NetlinkSocketTest::readFrom(**socket, ends[0]);
+    NetlinkSocketTest::readable(**socket);
+    CHECK(messages == 4);
+    NetlinkSocketTest::readable(**socket);
+    CHECK(messages == 6);
+    CHECK((*socket)->damaged() == 0);
+    close(ends[0]);
+    close(ends[1]);
 }
 
 TEST_CASE("the end of a dump carries the sequence number of its request", "[netlink]") {

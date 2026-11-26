@@ -35,6 +35,7 @@ call took. The `forwarding` and `flows` tests fail a trial when it loses more th
 | `forwarding` | in each state, for the profiles `small` (64 byte frames) and `mix` (a 1 Gbit/s traffic profile of FlowTest), the highest Mbit/s with a loss of at most 0.1 % |
 | `flows` | `S2`, the highest number of new flows per second (one UDP datagram each, without the ping) that the flows module counts: a loss within `--loss`, `records` of the module at least as many as the datagrams delivered, `dropped` 0 |
 | `accuracy` | `S1`, `S2` and `S3` (`--states`), the `mix` profile played once at 10 Mbit/s in each (about 7 minutes, 509 MB of frames at 10 Mbit/s, plus 90 s for the export), the bytes per host that the traffic module and the flows module counted, and the top 10 peers of the flows module, against the ground truth of the profile |
+| `blocklist` | `S2`, two checks of the IP blocklists of the flows module: `ioc_hit` fires for the host that sent datagrams to a listed peer and not for the host that sent the same ones to an unlisted peer, and the alert reaches the receiver. The memory of marmotd and the files in `/tmp` with Spamhaus DROP loaded, against without it (3 minutes idle each) |
 | `inventory` | `S1` and `S2`, hosts up to 10 % more than `max_devices` appear: devices, dropped, evicted, memory, the size of the saved inventory and the time to load it again after a restart |
 | `alerts` | `S1` with new device alerts only, bursts of 16, 32, 64, ... new devices: the highest burst for which Marmot opens one alert per device, and the highest burst for which the webhook receiver gets one message per device (the trials at both ends of the second bracket are repeated too) |
 
@@ -84,8 +85,54 @@ replay sends no packet again), so the bytes of `traffic` are only exact while al
 A few flows carry most of the bytes, so near the capacity the result also depends on which of them
 lose it.
 
-The search is tested on the host with a fake trial function, no router or generator needed:
-`python3 -m unittest test_search` in this directory.
+The search, the synthetic blocklists and the fixture of the `blocklist` test are tested on the host,
+no router or generator needed: `python3 -m unittest` in this directory.
+
+### The blocklist test
+
+The router has no internet on its WAN port, so the receiver of the generator (the webhook receiver
+on the LAN address, port 8080) also serves the lists, as `/lists/<name>`, and the lists point there.
+
+The first part runs `S2` with every other alert producer off (and the new device alert too, so that
+`alerts_opened` moves only for `ioc_hit`) and the list `bench_fixture` with one `/32`, the listed
+peer. Two emulated hosts send the same 20 UDP datagrams, one to the listed peer and one to an
+unlisted one (both in 198.18.0.0/15, beyond the servers of the profiles), and the test waits for the
+export. A trial fails before the replay when the list does not load with one entry or Marmot does
+not know a host with its address, and as "not seen" when the flow statistics of a host (`ubus call
+marmot module_device` with the module `flows`, every hour that it returns) lack its peer, so the
+host without an alert cannot pass because its record was lost. Then the alerts of the daemon and
+the messages that the receiver got are each counted per (device, list, direction, peer) and must be
+exactly one `ioc_hit` of the listed host, and `alerts_opened` must rise by 1. `daemon_pass` and
+`delivery_pass` are recorded apart, with the alerts and messages as found.
+
+The second part needs the snapshot of Spamhaus DROP, which is not part of the repository: the
+files are downloaded once by hand from the addresses that the LuCI app suggests and kept as they
+are, with their attribution, in a directory that `--drop-dir` names:
+
+```
+drop.txt        https://www.spamhaus.org/drop/drop.txt
+drop_v6.txt     https://www.spamhaus.org/drop/dropv6.txt
+sources.txt     one line per file: its name, the URL and the date of the download
+```
+
+for example `drop.txt https://www.spamhaus.org/drop/drop.txt 2026-11-26`. Without `--drop-dir`
+this part is skipped and `meta.json` says so. A directory that is given but lacks a list, or has a
+missing or malformed `sources.txt`, stops the run at the start. `meta.json` also gets the URL, the
+date, the size and the sha256 of both files (`drop_snapshot`). The part measures 3 minutes of idle
+`S2` without lists, then adds the lists `drop_v4` and `drop_v6` with `uci` and a reload of marmotd,
+waits until they are loaded, lets 30 s pass and measures 3 minutes again. The entries of a list are
+not its lines: Marmot drops duplicates and prefixes inside another one, so the harness counts them
+the same way (it reads the first word of a line, `#` and `;` start a comment) and `entries` must
+equal `entries_expected` with 0 entries `left_out`. It does not merge neighbouring prefixes, which
+Marmot keeps apart. marmotd must be the same process (PID and start time) before the first trial,
+after the reload and after the second trial. The report gives the median and the spread (maximum
+minus minimum) of the RSS of marmotd in each trial, their difference `rss_delta_kb`, the difference
+of the files in `/var/run/marmot/blocklists` (`du -k`) and the least `MemAvailable`. The list is
+small (about 1,750 entries of 18 bytes, 31 KiB), so a difference of the RSS within the spread of the
+trial without lists is marked `rss_inconclusive`.
+
+`traffic.synthetic_list()` writes a list of distinct IPv4 addresses in random order from the seed,
+outside the special ranges of Marmot and 198.18.0.0/15, for experiments with larger lists.
 
 ## Setting up the generator
 
@@ -151,7 +198,8 @@ MAC=02:11:22:33:44:55                                # the MAC address of br-lan
 
 `--lan` is the port of the generator that is cabled to the LAN port of the router, `--wan` the other
 one. `--quick` runs the `mix` profile in `S0` and `S2`, one trial per level and a coarse search, for
-`idle`, `forwarding`, `flows` and `alerts`. `--states` is for `idle`, `forwarding` and `accuracy`
+`idle`, `forwarding`, `flows` and `alerts`. `--drop-dir` is the snapshot of Spamhaus DROP for
+`blocklist` (see above). `--states` is for `idle`, `forwarding` and `accuracy`
 (which has no `S0`), the other tests use their own state. `calibrate` finds what the generator
 itself can send and receive, so that a result at that level is known to be a limit of it.
 
@@ -171,7 +219,7 @@ that finds another router stops before it changes anything and does not reset.
 
 - `meta.json`: the board, OpenWrt release, packages (the Marmot commit is in their version), disk and
   memory, the Marmot configuration of every state, the parameters, the profiles with seed and the
-  sha256 of the source, and the facts of the generator.
+  sha256 of the source, the facts of the generator, and the provenance of the DROP snapshot.
 - `summary.json`: every trial and the search results (`passed`, `failed`, the levels with their
   repeats) per test, state and profile. A value that was measured as zero is 0, one that could not
   be measured is `null`.

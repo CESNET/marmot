@@ -5,7 +5,8 @@ come from one range and its MAC addresses are random, so every pcap is rewritten
 before it is replayed: the clients become the emulated hosts (10.0.0.0/16), the servers get
 addresses of 198.18.0.0/15 (outside the WAN link), the MAC addresses lead through the router,
 the checksums are updated, and the replies of `mix` are moved away from their requests. The
-profile `flowrate` is written directly, one UDP datagram per flow. The standard library only.
+profile `flowrate` is written directly, one UDP datagram per flow, and so is `blocklist`, the two
+flows of the blocklist test. The standard library only.
 """
 
 import csv
@@ -51,6 +52,23 @@ PROFILE_HEAD = (
     "START_TIME,END_TIME,L3_PROTO,L4_PROTO,SRC_PORT,DST_PORT,PACKETS,BYTES,PACKETS_REV,BYTES_REV"
 )
 SERVER_BASE = struct.unpack("!I", socket.inet_aton("198.18.0.4"))[0]
+# The peers of the blocklist test, beyond the servers of the profiles.
+LISTED_PEER = "198.19.254.1"
+UNLISTED_PEER = "198.19.254.2"
+BLOCKLIST_DATAGRAMS = 20  # Of each of the two hosts.
+# The addresses that Marmot never looks up in a blocklist (its special ranges) and the benchmark
+# range, which the replayed servers use. The first address and the length of each.
+EXCLUDED_RANGES = [
+    ("0.0.0.0", 8),
+    ("10.0.0.0", 8),
+    ("100.64.0.0", 10),
+    ("127.0.0.0", 8),
+    ("169.254.0.0", 16),
+    ("172.16.0.0", 12),
+    ("192.168.0.0", 16),
+    ("224.0.0.0", 3),
+    ("198.18.0.0", 15),
+]
 
 
 def host_ip(i: int) -> str:
@@ -311,10 +329,51 @@ def write_flowrate(pcap: str, macs: Macs, seed: int) -> None:
             )
 
 
+def write_blocklist(pcap: str, macs: Macs, _seed: int) -> None:
+    """Writes the profile `blocklist`: the first host sends the datagrams to the listed peer, the
+    second one the same datagrams to the unlisted peer, one flow each."""
+    lan_mac = mac_bytes(macs["lan"])
+    with Path(pcap).open("wb") as out:
+        out.write(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+        for i in range(BLOCKLIST_DATAGRAMS):
+            for host, peer in enumerate((LISTED_PEER, UNLISTED_PEER)):
+                frame = udp_frame(
+                    mac_bytes(host_mac(host)),
+                    lan_mac,
+                    socket.inet_aton(host_ip(host)),
+                    socket.inet_aton(peer),
+                    40000,
+                    9000,
+                    b"marmot-bench-list\0",
+                )
+                out.write(
+                    struct.pack("<IIII", 0, (2 * i + host) * 1000, len(frame), len(frame)) + frame
+                )
+
+
+def synthetic_list(count: int, seed: int) -> bytes:
+    """Returns a blocklist of `count` distinct IPv4 addresses (/32) in random order, none in a
+    special range of Marmot or in 198.18.0.0/15."""
+    excluded = []
+    for start, bits in EXCLUDED_RANGES:
+        first = struct.unpack("!I", socket.inet_aton(start))[0]
+        excluded.append((first, first + (1 << (32 - bits))))
+    rng = random.Random(seed)
+    addresses: dict[int, None] = {}
+    while len(addresses) < count:
+        address = rng.getrandbits(32)
+        if not any(first <= address < end for first, end in excluded):
+            addresses[address] = None
+    return "".join(socket.inet_ntoa(struct.pack("!I", a)) + "\n" for a in addresses).encode()
+
+
+WRITERS = {"flowrate": write_flowrate, "blocklist": write_blocklist}
+
+
 def prepare(name: str, seed: int, macs: Macs) -> tuple[str, str]:
     """Returns the pcap and the report of a profile rewritten for the MAC addresses.
 
-    The profile `flowrate` has no report, its name is empty.
+    The profiles `flowrate` and `blocklist` have no report, its name is empty.
     """
     key = hashlib.sha1(repr((HOSTS, REPLY_GAP, sorted(macs.items()))).encode()).hexdigest()[:10]
     directory = os.path.join(CACHE, f"{name}-s{seed}")
@@ -324,8 +383,8 @@ def prepare(name: str, seed: int, macs: Macs) -> tuple[str, str]:
     if not os.path.exists(done):
         for old in glob.glob(os.path.join(directory, "rewritten-*")):
             os.remove(old)
-        if name == "flowrate":
-            write_flowrate(pcap, macs, seed)
+        if name in WRITERS:
+            WRITERS[name](pcap, macs, seed)
         else:
             source = generate(name, seed)
             rewrite(source[0], source[1], pcap, report, macs)
@@ -334,4 +393,4 @@ def prepare(name: str, seed: int, macs: Macs) -> tuple[str, str]:
                 space_replies(pcap + ".part", pcap)
                 os.remove(pcap + ".part")
         Path(done).touch()
-    return pcap, report if name != "flowrate" else ""
+    return pcap, "" if name in WRITERS else report

@@ -14,6 +14,7 @@ import argparse
 import contextlib
 import csv
 import datetime
+import ipaddress
 import itertools
 import json
 import os
@@ -24,6 +25,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -35,13 +37,27 @@ Status = dict[str, Any]
 Summary = dict[str, Any]
 Sample = dict[str, Any]
 
-ALL_TESTS = ["footprint", "idle", "forwarding", "flows", "accuracy", "inventory", "alerts"]
+ALL_TESTS = [
+    "footprint",
+    "idle",
+    "forwarding",
+    "flows",
+    "accuracy",
+    "blocklist",
+    "inventory",
+    "alerts",
+]
 ALL_STATES = ["S0", "S1", "S2", "S3"]
 # The services that a state needs, a trial in which one restarts fails.
 SERVICES = {"S1": ["marmotd"], "S2": ["marmotd", "ipfixprobe"], "S3": ["marmotd", "ipfixprobe"]}
 FLOWTEST_COMMIT = "59d4069d85ba94891f1122a4b6b1154f2c00dae4"
 ACCURACY_MBPS = 10  # Low, so that the capture ring of ipfixprobe does not overflow.
 EXPORT_WAIT_S = 60  # The inactive timeout of ipfixprobe (30 s), its export and a margin.
+LISTS_URL = "http://10.0.0.2:8080/lists/"  # The receiver serves the blocklists there.
+DROP_LISTS = {"drop_v4": "drop.txt", "drop_v6": "drop_v6.txt"}  # The id of a list and its file.
+DROP_IDLE_S = 180
+NO_ALERTS = "marmotd does not list its alerts"
+IOC_DETAILS = ("list", "direction", "peer")  # What an ioc_hit says besides the device.
 ALERT_CONFIG = """
 config module 'inventory_rules'
 	option new_device_enabled '1'
@@ -58,11 +74,67 @@ config module 'load_rules'
 config module 'resource_rules'
 	option enabled '0'
 """
+# The same without the new device alert, so that only the blocklist can open one.
+QUIET_CONFIG = ALERT_CONFIG.replace("new_device_enabled '1'", "new_device_enabled '0'")
 
 
 def top_peers(peers: dict[str, int]) -> set[str]:
     """Returns the ten peers with the most bytes."""
     return {ip for ip, _ in sorted(peers.items(), key=lambda kv: -kv[1])[:10]}
+
+
+def expected_entries(text: str) -> int:
+    """Returns how many entries Marmot keeps of a list.
+
+    It takes the first word of each line (`#` and `;` start a comment) and drops the duplicates and
+    the prefixes inside another one. Neighbouring prefixes stay apart, which collapse_addresses()
+    would merge.
+    """
+    prefixes = []
+    for line in text.split("\n"):
+        word = re.split(r"[ \t\r#;]", line.lstrip(" \t\r"), maxsplit=1)[0]
+        with contextlib.suppress(ValueError):  # Marmot counts the line as bad.
+            prefixes.append(ipaddress.ip_network(word, strict=False))
+    kept: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+    for prefix in sorted(prefixes, key=lambda p: (p.version, p.network_address, p.prefixlen)):
+        if not kept or prefix.network_address not in kept[-1]:
+            kept.append(prefix)
+    return len(kept)
+
+
+def flows_module(status: Status | None) -> dict[str, Any]:
+    """Returns the flows module of a status, with no counters when there is no status."""
+    modules = status["modules"] if status else []
+    return next((m for m in modules if m["name"] == "flows"), {"counters": {}, "message": ""})
+
+
+def tally(rows: list[tuple[Any, ...]]) -> list[list[Any]]:
+    """Returns the rows with their counts, sorted, for comparing and for the results."""
+    return sorted(([*row, count] for row, count in Counter(rows).items()), key=str)
+
+
+def read_snapshot(directory: str) -> tuple[dict[str, bytes], dict[str, dict[str, Any]]]:
+    """Reads the DROP snapshot in a directory, returns the files and where they come from (the URL
+    and date of `sources.txt`, the size and the sha256). Stops the run when something is wrong."""
+    try:
+        sources = {}
+        for line in Path(directory, "sources.txt").read_text().splitlines():
+            if line.strip():
+                name, url, date = line.split()
+                sources[name] = {"url": url, "date": date}
+        files = {name: Path(directory, name).read_bytes() for name in DROP_LISTS.values()}
+        provenance = {
+            name: dict(
+                sources[name], sha256=traffic.sha256(os.path.join(directory, name)), bytes=len(data)
+            )
+            for name, data in files.items()
+        }
+    except (OSError, ValueError, KeyError) as e:
+        raise SystemExit(
+            f"--drop-dir {directory}: sources.txt or a list is missing or malformed "
+            f"({type(e).__name__}: {e}), see README.md"
+        ) from None
+    return files, provenance
 
 
 def always(_summary: Summary) -> tuple[bool, str]:
@@ -345,6 +417,7 @@ class Bench:
         self.macs: dict[str, str] = {}
         self.state: str | None = None
         self.skipped: dict[str, str] = {}
+        self.drop: dict[str, bytes] | None = None  # The files of the DROP snapshot.
 
     # The results.
 
@@ -471,7 +544,9 @@ class Bench:
 
     # The states of the router.
 
-    def set_state(self, state: str, extra: str = "", speak: bool = True) -> None:
+    def set_state(
+        self, state: str, extra: str = "", speak: bool = True, tag: str = "alerts"
+    ) -> None:
         dut = self.dut
         dut.set_flow_offloading(state == "S3")
         flows = state in ("S2", "S3")
@@ -489,7 +564,7 @@ class Bench:
             dut.run("ip neigh flush dev br-lan; echo 1 > /sys/class/net/br-lan/bridge/flush")
             config = "config main 'main'\n\nconfig notifier 'bench'\n\toption type 'webhook'\n\toption url 'http://10.0.0.2:8080/'\n"
             config += f"\nconfig module 'flows'\n\toption enabled '{int(flows)}'\n{extra}"
-            self.meta.setdefault("uci_marmot", {})[state + ("+alerts" if extra else "")] = config
+            self.meta.setdefault("uci_marmot", {})[state + ("+" + tag if extra else "")] = config
             dut.marmot_reset(config)
             if flows:
                 dut.run("/etc/init.d/ipfixprobe enable; /etc/init.d/ipfixprobe restart")
@@ -552,6 +627,56 @@ class Bench:
             offset += len(page["devices"])
             if not page["devices"] or offset >= page["total"]:
                 return macs
+
+    def alerts(self, tries: int = 3) -> list[dict[str, Any]] | None:
+        """Returns every alert of marmotd, open and resolved, None when it does not list them."""
+        out: dict[int, dict[str, Any]] = {}  # An alert that opens while paging may show twice.
+        offset = 0
+        while True:
+            for _ in range(tries):
+                page = self.dut.json(
+                    f'ubus call marmot alerts \'{{"limit":100,"offset":{offset}}}\''
+                )
+                if page:
+                    break
+                time.sleep(1)
+            else:
+                return None
+            out.update((a["id"], a) for a in page["alerts"])
+            offset += len(page["alerts"])
+            if not page["alerts"] or offset >= page["total"]:
+                return list(out.values())
+
+    def wait_delivered(self, limit: float = 180) -> None:
+        """Waits until the channel of the receiver has nothing queued (or the limit)."""
+        end = time.time() + limit
+        while time.time() < end:
+            status = self.dut.status()
+            if status and status["channels"][0]["queued"] == 0:
+                return
+            time.sleep(5)
+
+    def wait_lists(self, ids: list[str], limit: float = 60) -> tuple[bool, dict[str, Any]]:
+        """Waits until the lists are loaded (or the limit), returns whether they are and the flows module."""
+        end = time.time() + limit
+        while True:
+            module = flows_module(self.dut.status(1))
+            loaded = all(f"blocklist_{i}_entries" in module["counters"] for i in ids)
+            if loaded or time.time() >= end:
+                return loaded, module
+            time.sleep(2)
+
+    def peers_seen(self, mac: str) -> set[str]:
+        """Returns the peers in the flow statistics of a device, in every hour that Marmot returns."""
+        data = self.dut.json(
+            f'ubus call marmot module_device \'{{"module":"flows","mac":"{mac}"}}\''
+        )
+        return {p["ip"] for hour in (data or {}).get("hours", []) for p in hour.get("peers", [])}
+
+    def owns(self, mac: str, ip: str) -> bool:
+        """Tells whether the inventory has the device with this address as its own."""
+        device = self.dut.json(f'ubus call marmot device \'{{"mac":"{mac}"}}\'')
+        return any(a["ip"] == ip and a.get("owner") for a in (device or {}).get("addrs", []))
 
     # The search.
 
@@ -879,6 +1004,237 @@ class Bench:
             repeat=0,
         )
 
+    def test_blocklist(self) -> None:
+        if not self.needs_flows("blocklist"):
+            return
+        self.blocklist_detection()
+        if self.drop:
+            self.blocklist_memory(self.drop)
+        else:
+            self.skipped["blocklist memory"] = "skipped: no DROP snapshot"
+            print("  blocklist memory: skipped: no DROP snapshot")
+
+    def blocklist_detection(self) -> None:
+        """Two hosts send the same datagrams, to a listed peer and to an unlisted one. Marmot must
+        raise `ioc_hit` for the first host only, and the receiver must get that alert."""
+        pcap = self.traffic("blocklist")[0]
+        self.receiver.lists["fixture.txt"] = (
+            f"# the listed peer\n{traffic.LISTED_PEER}/32\n".encode()
+        )
+        self.set_state(
+            "S2",
+            QUIET_CONFIG
+            + f"\nconfig blocklist 'bench_fixture'\n\toption url '{LISTS_URL}fixture.txt'\n",
+            tag="blocklist",
+        )
+        listed = (traffic.host_mac(0), traffic.host_ip(0))
+        unlisted = (traffic.host_mac(1), traffic.host_ip(1))
+        expected = [[listed[0], "bench_fixture", "out", traffic.LISTED_PEER, 1]]
+
+        def ready() -> str:
+            """Returns why the trial cannot start, empty when it can."""
+            loaded, module = self.wait_lists(["bench_fixture"])
+            entries = module["counters"].get("blocklist_bench_fixture_entries")
+            if not loaded or entries != 1:
+                return "the list has {} entries, failed {}: {}".format(
+                    entries,
+                    module["counters"].get("blocklist_bench_fixture_failed"),
+                    module["message"],
+                )
+            end = time.time() + 60
+            while time.time() < end:
+                if all(self.owns(*host) for host in (listed, unlisted)):
+                    return ""
+                time.sleep(2)
+            return "Marmot does not know both hosts with their addresses"
+
+        def body(t: Trial) -> dict[str, Any]:
+            if problem := ready():
+                t.begin()
+                t.end()
+                return {"ready": False, "not_ready": problem}
+            if (known := self.alerts()) is None:
+                t.begin()
+                t.end()
+                return {"ready": False, "not_ready": NO_ALERTS}
+            before = {a["id"] for a in known}
+            self.receiver.messages.clear()
+            self.play(t, pcap, ["-p", "10"], 1, 60)
+            time.sleep(EXPORT_WAIT_S)
+            self.wait_delivered()
+            found = self.alerts()
+            if found is None:
+                return {"ready": False, "not_ready": NO_ALERTS}
+            found = [a for a in found if a["id"] not in before]
+            messages = [m for _, m in self.receiver.messages if m]
+            counters = flows_module(self.dut.status())["counters"]
+            return {
+                "ready": True,
+                # Marmot got the record of each flow, or the negative control would mean nothing.
+                "seen_listed": traffic.LISTED_PEER in self.peers_seen(listed[0]),
+                "seen_unlisted": traffic.UNLISTED_PEER in self.peers_seen(unlisted[0]),
+                "daemon_alerts": tally(
+                    [
+                        (a["subject"].get("mac"), *(a["details"].get(k) for k in IOC_DETAILS))
+                        for a in found
+                        if a["alert_type"] == "ioc_hit"
+                    ]
+                ),
+                "delivered_alerts": tally(
+                    [
+                        (m["details"].get("mac"), *(m["details"].get(k) for k in IOC_DETAILS))
+                        for m in messages
+                        if m.get("type") == "ioc_hit" and m.get("status") == "firing"
+                    ]
+                ),
+                "new_alerts": found,
+                "served": list(self.receiver.served),
+                "messages": messages,
+                "entries": counters.get("blocklist_bench_fixture_entries"),
+                "entries_expected": 1,
+                "left_out": counters.get("blocklist_bench_fixture_left_out"),
+            }
+
+        def judge(s: Summary) -> tuple[bool, str]:
+            if not s["ready"]:
+                return False, s["not_ready"]
+            s["list_hits"] = self.delta(s, "flows.blocklist_bench_fixture_hits")
+            if not (s["seen_listed"] and s["seen_unlisted"]):
+                return False, "not seen: Marmot has no record of the flow of {}".format(
+                    " and ".join(n for n in ("listed", "unlisted") if not s["seen_" + n])
+                )
+            opened = self.delta(s, "alerts_opened")
+            s["daemon_pass"] = s["daemon_alerts"] == expected and opened == 1
+            s["delivery_pass"] = s["delivered_alerts"] == expected
+            return (
+                s["daemon_pass"] and s["delivery_pass"],
+                "{} alerts opened, {} ioc_hit in the daemon, {} delivered".format(
+                    opened,
+                    sum(row[-1] for row in s["daemon_alerts"]),
+                    sum(row[-1] for row in s["delivered_alerts"]),
+                ),
+            )
+
+        self.measure(
+            "blocklist-S2-fixture",
+            body,
+            judge,
+            test="blocklist",
+            part="detection",
+            state="S2",
+            profile="blocklist",
+            level=None,
+            repeat=0,
+        )
+
+    def memory_facts(self, t: Trial) -> dict[str, Any]:
+        """Returns the memory of marmotd, the files of the lists and their counters at the end of an
+        idle trial, whose sampler it stops."""
+        t.raw = self.dut.stop_sampler()
+        rss = [
+            s["procs"]["marmotd"]["rss"]
+            for s in parse_samples(t.raw)
+            if t.t0 <= s["epoch"] <= t.t1 and "rss" in s["procs"].get("marmotd", {})
+        ]
+        module = flows_module(self.dut.status())
+        used = self.dut.run("du -sk /var/run/marmot/blocklists 2>/dev/null", check=False).split()
+        return {
+            "rss_marmotd_median_kb": statistics.median(rss) if rss else None,
+            "rss_marmotd_spread_kb": max(rss) - min(rss) if rss else None,
+            "tmpfs_kb": int(used[0]) if used else 0,
+            "blocklist_counters": {
+                k: v for k, v in module["counters"].items() if k.startswith("blocklist_")
+            },
+            "flows_message": module["message"],
+        }
+
+    def blocklist_memory(self, files: dict[str, bytes]) -> None:
+        """Compares an idle trial without lists with one with the DROP lists loaded."""
+        expected = {
+            i: expected_entries(files[name].decode(errors="replace"))
+            for i, name in DROP_LISTS.items()
+        }
+        self.receiver.lists.update(files)
+        self.set_state("S2")
+        # One marmotd must run from the first trial to the end of the second.
+        identities = [self.dut.identity("marmotd")]
+        fields = {"test": "blocklist", "state": "S2", "profile": "drop", "level": None, "repeat": 0}
+
+        def body(t: Trial) -> dict[str, Any]:
+            t.begin()
+            time.sleep(DROP_IDLE_S)
+            t.end()
+            return self.memory_facts(t)
+
+        base = self.measure("blocklist-S2-drop-base", body, always, part="memory-base", **fields)
+        identities.append(self.dut.identity("marmotd"))
+        self.dut.run(
+            "".join(
+                f"uci set marmot.{i}=blocklist; uci set marmot.{i}.url='{LISTS_URL}{name}'; "
+                for i, name in DROP_LISTS.items()
+            )
+            + "uci commit marmot; /etc/init.d/marmot reload"
+        )
+        loaded, module = self.wait_lists(list(DROP_LISTS))
+        if not loaded:
+            counters = {k: v for k, v in module["counters"].items() if k.startswith("blocklist_")}
+            failed = [i for i in DROP_LISTS if counters.get(f"blocklist_{i}_failed")]
+            summary = dict(
+                fields,
+                name="blocklist-S2-drop-loaded",
+                part="memory-loaded",
+                blocklist_counters=counters,
+                flows_message=module["message"],
+            )
+            summary["pass"] = False
+            summary["why"] = "the lists did not load within 60 s, failed {}: {}".format(
+                failed or "none", module["message"]
+            )
+            self.trials.append(summary)
+            self.write()
+            print("  blocklist-S2-drop-loaded: FAIL " + summary["why"], flush=True)
+            return
+        time.sleep(30)
+        identities.append(self.dut.identity("marmotd"))
+
+        def loaded_body(t: Trial) -> dict[str, Any]:
+            facts = body(t)
+            identities.append(self.dut.identity("marmotd"))
+            return facts
+
+        def judge(s: Summary) -> tuple[bool, str]:
+            counters = s["blocklist_counters"]
+            entries = {i: counters.get(f"blocklist_{i}_entries") for i in DROP_LISTS}
+            s["entries"] = sum(v or 0 for v in entries.values())
+            s["entries_expected"] = sum(expected.values())
+            s["left_out"] = sum(counters.get(f"blocklist_{i}_left_out") or 0 for i in DROP_LISTS)
+            for name, key in (("rss", "rss_marmotd_median_kb"), ("tmpfs", "tmpfs_kb")):
+                both = s[key] is not None and base[key] is not None
+                s[f"{name}_delta_kb"] = s[key] - base[key] if both else None
+            problems = [
+                f"{i} has {entries[i]} entries instead of {expected[i]}"
+                for i in DROP_LISTS
+                if entries[i] != expected[i]
+            ]
+            if s["left_out"]:
+                problems.append(f"{s['left_out']} entries left out")
+            if any(counters.get(f"blocklist_{i}_failed") for i in DROP_LISTS):
+                problems.append(f"a download failed: {s['flows_message']}")
+            if None in identities or len(set(identities)) != 1:
+                problems.append("marmotd restarted")
+            delta, spread = s["rss_delta_kb"], base["rss_marmotd_spread_kb"]
+            s["rss_inconclusive"] = (
+                delta is not None and spread is not None and abs(delta) <= spread
+            )
+            note = f"RSS {delta} kB, tmpfs {s['tmpfs_delta_kb']} kB" + (
+                " (RSS within the spread of the baseline, inconclusive)"
+                if s["rss_inconclusive"]
+                else ""
+            )
+            return not problems, ", ".join(problems or [f"{s['entries']} entries", note])
+
+        self.measure("blocklist-S2-drop-loaded", loaded_body, judge, part="memory-loaded", **fields)
+
     def test_inventory(self) -> None:
         for state in ("S1", "S2"):
             if state == "S2" and not self.needs_flows("inventory"):
@@ -1126,6 +1482,7 @@ def cmd_run(args: argparse.Namespace) -> None:
     if args.quick:
         args.profiles, args.states, args.repeats = ["mix"], ["S0", "S2"], 1
         args.tests = [t for t in ("idle", "forwarding", "flows", "alerts") if t in args.tests]
+    snapshot = read_snapshot(args.drop_dir) if args.drop_dir and "blocklist" in args.tests else None
     gen = Generator(args.lan, args.wan)
     dut = Dut()
     try:
@@ -1145,9 +1502,11 @@ def cmd_run(args: argparse.Namespace) -> None:
                 "seed": args.seed,
                 "source_sha256": traffic.PROFILE_SHA256 if p == "mix" else None,
             }
-            for p in ("mix", "small", "flowrate")
+            for p in ("mix", "small", "flowrate", "blocklist")
         ],
     )
+    if snapshot:
+        bench.drop, bench.meta["drop_snapshot"] = snapshot
     print("results in " + directory)
     try:
         if dut.host == DEFAULT_IP:
@@ -1253,6 +1612,25 @@ COLUMNS = {
         "delivered",
         "delivery_last_s",
         "channel",
+    ],
+    "blocklist": [
+        "part",
+        "pass",
+        "seen_listed",
+        "seen_unlisted",
+        "daemon_pass",
+        "delivery_pass",
+        "list_hits",
+        "entries",
+        "entries_expected",
+        "left_out",
+        "rss_marmotd_median_kb",
+        "rss_marmotd_spread_kb",
+        "rss_delta_kb",
+        "rss_inconclusive",
+        "tmpfs_kb",
+        "tmpfs_delta_kb",
+        "mem_avail_min_kb",
     ],
     "inventory": [
         "state",
@@ -1395,6 +1773,10 @@ def main() -> None:
                 "--quick",
                 action="store_true",
                 help="a short run, the mix profile, S0 and S2, one trial per level",
+            )
+            p.add_argument(
+                "--drop-dir",
+                help="the directory of the DROP snapshot for `blocklist`, see README.md",
             )
             p.add_argument(
                 "--no-reset",

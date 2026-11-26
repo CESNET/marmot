@@ -338,6 +338,18 @@ def median_share(polls: list[dict[str, Any]], part: str, whole: str) -> float | 
     return round(statistics.median(shares), 3) if shares else None
 
 
+def capture_delta(
+    before: dict[str, int] | None, after: dict[str, int] | None
+) -> dict[str, int | None]:
+    """Returns the packets that ipfixprobe read and those that the kernel dropped between two
+    answers of its capture totals, None when either is missing or a total went back."""
+    out: dict[str, int | None] = {"capture_packets_read": None, "capture_drops": None}
+    if before and after and all(after[k] >= before[k] for k in before):
+        out["capture_packets_read"] = after["packets_read"] - before["packets_read"]
+        out["capture_drops"] = after["dropped"] - before["dropped"]
+    return out
+
+
 def parse_ping(path: str) -> dict[str, Any]:
     text = Path(path).read_text()
     rtts = [float(x) for x in re.findall(r"time=([\d.]+) ms", text)]
@@ -380,6 +392,8 @@ class Trial:
         self.nic0: dict[str, dict[str, int]] = {}
         self.nic1: dict[str, dict[str, int]] = {}
         self.raw: str | None = None
+        self.capture0: dict[str, int] | None = None
+        self.capture1: dict[str, int] | None = None
         self.t0 = self.t1 = 0.0
 
     def begin(self) -> None:
@@ -389,13 +403,15 @@ class Trial:
             self.ping = self.bench.gen.start_ping(os.path.join(self.directory, "ping.txt"))
 
     def end(self) -> None:
-        """Stops the ping, then reads the counters 2 s later."""
+        """Stops the ping, then reads the counters (and the capture totals of the router) 2 s later."""
         self.t1 = time.time()
         if self.ping:
             stop(self.ping)
             self.ping = None
         time.sleep(2)
         self.nic1 = self.bench.gen.nic()
+        if "ipfixprobe" in self.bench.services():
+            self.capture1 = self.bench.dut.capture()
 
     def cleanup(self) -> None:
         if self.ping:
@@ -444,12 +460,12 @@ class Bench:
         dut = self.dut
         t = Trial(self, directory)
         s0 = None
-        services = SERVICES.get(self.state, []) if dut else []
+        services = self.services()
         if dut:
             dut.flush_conntrack()
-            i0 = {service: dut.identity(service) for service in services}
-            s0 = dut.status()
-            dut.start_sampler()
+            start = dut.snapshot(services, "ipfixprobe" in services)
+            i0, s0, t.capture0 = start["identity"], start["status"], start["capture"]
+            dut.start_sampler({name: i0[name].split("/")[0] for name in services if i0.get(name)})
         try:
             extra = body(t) or {}
         finally:
@@ -457,9 +473,9 @@ class Bench:
         s1 = None
         restarted: list[str] = []
         if dut:
-            s1 = dut.status()
-            i1 = {service: dut.identity(service) for service in services}
-            restarted = [s for s in services if i0[s] is None or i0[s] != i1[s]]
+            end = dut.snapshot(services, False)
+            s1, i1 = end["status"], end["identity"]
+            restarted = [s for s in services if i0.get(s) is None or i0[s] != i1.get(s)]
         summary = dict(fields, name=name)
         seconds = t.t1 - t.t0
         for key, direction in (("offered", "tx"), ("forwarded", "rx")):
@@ -491,6 +507,9 @@ class Bench:
             summary["devices_start"] = s0["counters"]["devices"] if s0 else None
             summary["devices_end"] = s1["counters"]["devices"] if s1 else None
             summary["restarted"] = restarted
+            # A restart of ipfixprobe resets its totals.
+            both = (None, None) if "ipfixprobe" in restarted else (t.capture0, t.capture1)
+            summary.update(capture_delta(*both))
             summary["counters_delta"] = None
             if s0 and s1 and "marmotd" not in restarted:
                 a, b = flat(s0), flat(s1)
@@ -514,6 +533,10 @@ class Bench:
             flush=True,
         )
         return summary
+
+    def services(self) -> list[str]:
+        """Returns the services that the state needs, none without a router."""
+        return SERVICES.get(self.state, []) if self.dut else []
 
     def delta(self, summary: Summary, key: str) -> int | None:
         """Returns the change of a counter during a trial, None when it is not known."""
@@ -1576,6 +1599,7 @@ COLUMNS = {
         "lower_bound",
         "forwarded_mbps",
         "forwarded_kpps",
+        "capture_drops",
         "ping_p95_ms",
         "conntrack_invalid",
         "conntrack_clash",
@@ -1594,6 +1618,7 @@ COLUMNS = {
         "lower_bound",
         "flows_offered_s",
         "flows_records",
+        "capture_drops",
         "conntrack_full_from",
         "conntrack_peak",
         "ping_p95_ms",
@@ -1651,6 +1676,8 @@ COLUMNS = {
         "pass",
         "profile",
         "loss_pct",
+        "capture_drops",
+        "capture_packets_read",
         "conntrack_invalid",
         "conntrack_clash",
         "truth_up_bytes",

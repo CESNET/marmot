@@ -227,10 +227,16 @@ that finds another router stops before it changes anything and does not reset.
   `summary.json`: offered and forwarded Mbit/s and kpps, the loss and the counters of the ports, the
   ping, the CPU, memory and conntrack, the time of the status call, and the change of the counters of
   Marmot (flows records, dropped, alerts opened, devices, channels), and how many dumps of the
-  conntrack table ended during the traffic (`traffic_dumps`). A trial fails when a service that the
-  state needs (`marmotd` from `S1` on, `ipfixprobe` in `S2` and `S3`) restarted (`restarted`), which
-  is when its pid or start time is not the same before and after the trial, or when it is missing
-  before. The change of the counters is `null` when marmotd restarted.
+  conntrack table ended during the traffic (`traffic_dumps`). In `S2` and `S3` it has the packets
+  that ipfixprobe read (`capture_packets_read`) and the packets that the kernel dropped because the
+  capture ring was full (`capture_drops`), from `ubus call ipfixprobe.marmot stats` (the totals since
+  ipfixprobe started) before the trial and 2 s after the traffic, which is `null` when either answer
+  is missing or invalid or ipfixprobe restarted. The drops explain a shortfall of the records, they
+  do not decide a trial. A trial fails when a service that the state needs (`marmotd` from `S1` on,
+  `ipfixprobe` in `S2` and `S3`) restarted (`restarted`), which is when its pid or start time is not
+  the same before and after the trial, or when it is missing before. The harness finds the processes
+  through procd (the service `marmot`, and the instance `marmot` of the service `ipfixprobe`), and
+  hands their pids to the sampler. The change of the counters is `null` when marmotd restarted.
 
 `report` prints one Markdown table per test (the bracket and the key metrics at the highest level
 that passed) and writes a CSV file of each next to the results.
@@ -256,8 +262,8 @@ that passed) and writes a CSV file of each next to the results.
   (`insert_failed`), so a router for which the gap is too small shows many of them.
 - The flow statistics keep 64 devices, so there are 60 emulated hosts. With more of them than places,
   `accuracy` would measure that limit.
-- The raw input of ipfixprobe has no counter of the packets that it missed. A shortfall of the capture
-  shows only as fewer flow records than datagrams (the `flows` test).
+- The capture drops are recorded, not judged: the verdict of the `flows` test stays the flow records
+  against the datagrams that came through, and a shortfall of the capture shows there first.
 - The router is reset with `firstboot` after a run, so use one that may be reset.
 - The generator has its own limits (CPU, network cards), `calibrate` tells what it manages. Use the
   same generator and cables every time to compare results.

@@ -46,16 +46,18 @@ MARMOT_PACKAGES = [
     "libtrap",
     "libunirec",
 ]
-# Prints the stat line of the main process of NAME (procd started it, so its parent is init, and
-# marmotd has short-lived children of the same name).
-MAIN_STAT = """
-for pid in $(pidof NAME); do
-	if read -r _ _ _ ppid _ <"/proc/$pid/stat" && [ "$ppid" = 1 ]; then
-		cat "/proc/$pid/stat"
-		break
-	fi
-done
+# The service of procd and its instance for each process that the harness follows. marmotd is the
+# only instance of its service, ipfixprobe has one for every profile, Marmot's is `marmot`.
+PROCD = {"marmotd": ("marmot", "*"), "ipfixprobe": ("ipfixprobe", "marmot")}
+# Prints the stat line of the process that procd runs for an instance of a service (the first one
+# for a wildcard), marmotd has short-lived children of the same name that this never finds.
+PROCD_STAT = """
+pid=$(ubus call service list '{"name":"SERVICE"}' 2>/dev/null |
+	jsonfilter -e '@.SERVICE.instances.INSTANCE.pid' | head -n 1)
+[ -n "$pid" ] && cat "/proc/$pid/stat" 2>/dev/null
 """
+# Prints the totals of the capture of ipfixprobe, on one line.
+CAPTURE = "ubus call ipfixprobe.marmot stats 2>/dev/null | tr -d '\\n\\t'"
 # Prints the rates of the traffic module and then the status of marmotd, on one line each.
 POLL = r"""
 ubus call marmot metrics '{"module":"traffic"}' | tr -d '\n\t'
@@ -87,6 +89,31 @@ function replayed(a) { return a ~ /^198\.1[89]\./ && a != "198.18.0.1" && a != "
 END { printf "%.0f %.0f %.0f %.0f\n", n, off, all, offsize }
 ' /proc/net/nf_conntrack
 """
+
+
+def stat_script(name: str) -> str:
+    """Returns the script that prints the stat line of the process of a service."""
+    service, instance = PROCD[name]
+    return PROCD_STAT.replace("SERVICE", service).replace("INSTANCE", instance)
+
+
+def parse_identity(stat: str) -> str | None:
+    """Returns the pid and the start time of a stat line, None when the line is not one."""
+    try:
+        return f"{stat.split(maxsplit=1)[0]}/{stat.rsplit(')', 1)[1].split()[19]}"
+    except IndexError:
+        return None
+
+
+def parse_capture(text: str) -> dict[str, int] | None:
+    """Returns the totals of the capture from the answer of ipfixprobe, None when it is not valid."""
+    try:
+        totals = json.loads(text)
+        out = {key: totals[key] for key in ("packets_read", "dropped")}
+    except (ValueError, KeyError, TypeError):
+        return None
+    valid = all(type(v) is int and v >= 0 for v in out.values())
+    return out if valid else None
 
 
 def run(
@@ -187,10 +214,44 @@ class Dut:
     def identity(self, name: str, tries: int = 3) -> str | None:
         """Returns the pid and start time of a service, which tell a restart, None if it is not running."""
         for _ in range(tries):
-            with contextlib.suppress(subprocess.TimeoutExpired, IndexError):
-                stat = self.run(MAIN_STAT.replace("NAME", name), check=False, timeout=30)
-                return f"{stat.split()[0]}/{stat.rsplit(')', 1)[1].split()[19]}"
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                if identity := parse_identity(self.run(stat_script(name), check=False, timeout=30)):
+                    return identity
             time.sleep(1)
+        return None
+
+    def snapshot(self, services: list[str], capture: bool, tries: int = 3) -> dict[str, Any]:
+        """Reads the identity of the services (see identity()), the status of marmotd and with
+        `capture` the totals of the capture of ipfixprobe, in one command. What could not be read
+        is None."""
+        script = "".join(f'echo "id {n} $({stat_script(n)})"\n' for n in services)
+        script += "echo \"status $(ubus call marmot status 2>/dev/null | tr -d '\\n\\t')\"\n"
+        if capture:
+            script += f'echo "capture $({CAPTURE})"\n'
+        out: dict[str, Any] = {}
+        for _ in range(tries):
+            out = {"identity": {}, "status": None, "capture": None}
+            with contextlib.suppress(subprocess.TimeoutExpired, RuntimeError):
+                for line in self.run(script, check=False, timeout=60).splitlines():
+                    tag, _, rest = line.partition(" ")
+                    if tag == "id":
+                        name, _, stat = rest.partition(" ")
+                        out["identity"][name] = parse_identity(stat)
+                    elif tag == "status":
+                        with contextlib.suppress(ValueError):
+                            out["status"] = json.loads(rest)
+                    elif tag == "capture":
+                        out["capture"] = parse_capture(rest)
+            # The capture may be missing on its own, the others are there when the services run.
+            if out["status"] and all(out["identity"].get(n) for n in services):
+                break
+            time.sleep(1)
+        return out
+
+    def capture(self) -> dict[str, int] | None:
+        """Returns the totals of the capture of ipfixprobe, None when it does not answer."""
+        with contextlib.suppress(subprocess.TimeoutExpired, RuntimeError):
+            return parse_capture(self.run(CAPTURE, check=False, timeout=30))
         return None
 
     def mac(self, host: str) -> str:
@@ -307,11 +368,14 @@ chmod +x /tmp/bench-apply.sh
 start-stop-daemon -S -b -x /tmp/bench-apply.sh
 """)
 
-    def start_sampler(self) -> None:
+    def start_sampler(self, pids: dict[str, str]) -> None:
+        """Starts the sampler, which follows the processes `pids` (name to pid) of the services."""
         sampler = Path(HERE, "dut-sampler.sh").read_text()
         self.put("/tmp/dut-sampler.sh", sampler, "0755")
+        targets = " ".join(f"{name}={pid}" for name, pid in pids.items())
         self.run(
-            "killall dut-sampler.sh 2>/dev/null; rm -f /tmp/bench-samples.txt; start-stop-daemon -S -b -x /tmp/dut-sampler.sh"
+            "killall dut-sampler.sh 2>/dev/null; rm -f /tmp/bench-samples.txt; "
+            f"start-stop-daemon -S -b -x /tmp/dut-sampler.sh -- {targets}"
         )
 
     def stop_sampler(self) -> str:

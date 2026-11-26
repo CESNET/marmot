@@ -378,6 +378,16 @@ def memory_problems(loaded: Summary, base: Summary) -> list[str]:
     return problems
 
 
+def baseline_problems(base: Summary) -> list[str]:
+    """Returns what was not measured in the baseline trial, a directory that is absent counts as 0 kB."""
+    problems = []
+    if base["rss_marmotd_median_kb"] is None:
+        problems.append("rss not measured")
+    if base["tmpfs_kb"] is None:
+        problems.append("tmpfs not measured")
+    return problems
+
+
 def parse_ping(path: str) -> dict[str, Any]:
     text = Path(path).read_text()
     rtts = [float(x) for x in re.findall(r"time=([\d.]+) ms", text)]
@@ -1221,7 +1231,13 @@ class Bench:
             t.end()
             return self.memory_facts(t, after_lists)
 
-        base = self.measure("blocklist-S2-drop-base", body, always, part="memory-base", **fields)
+        def judge_base(s: Summary) -> tuple[bool, str]:
+            problems = baseline_problems(s)
+            return not problems, ", ".join(problems)
+
+        base = self.measure(
+            "blocklist-S2-drop-base", body, judge_base, part="memory-base", **fields
+        )
         identities.append(self.dut.identity("marmotd"))
         self.dut.run(
             "".join(
@@ -1748,12 +1764,13 @@ BRACKETS = {
 }
 
 
-def verdicts(search: dict[str, Any], repeats: int) -> dict[str, Any]:
+def verdicts(search: dict[str, Any], repeats: int | None) -> dict[str, Any]:
     """Returns for each bracket of a search whether its passed level is confirmed and how many trials
     of its failed level failed, by the rule of bracket() and from the final levels of the search.
 
     A passed level is confirmed with at least `repeats` trials that all passed. A failed level is
-    failed as soon as one trial failed, so only the count is given ("1/3").
+    failed as soon as one trial failed, so only the count is given ("1/3"). Without `repeats` the
+    confirmation of a passed level is left out.
     """
     out: dict[str, Any] = {}
     for column, (key, extra) in BRACKETS.items():
@@ -1762,7 +1779,8 @@ def verdicts(search: dict[str, Any], repeats: int) -> dict[str, Any]:
         if trials is None:
             continue
         if column.endswith("passed"):
-            out[extra] = len(trials) >= repeats and all(trials)
+            if repeats is not None:
+                out[extra] = len(trials) >= repeats and all(trials)
         else:
             out[extra] = f"{trials.count(False)}/{len(trials)}"
     return out
@@ -1785,12 +1803,15 @@ def seconds_range(trials: list[dict[str, Any]], search: dict[str, Any], level: i
 
 
 def report_rows(data: dict[str, Any], test: str, meta: dict[str, Any]) -> list[dict[str, Any]]:
-    """Returns the rows of the table of a test, a search with the metrics of its passed level."""
+    """Returns the rows of the table of a test, a search with the metrics of its passed level.
+
+    The confirmation is left blank when the run has no repeats in its parameters.
+    """
     trials = [t for t in data["trials"] if t["test"] == test]
     searches = [s for s in data["searches"] if s["test"] == test]
     if not searches:
         return trials
-    repeats = meta["parameters"]["repeats"]
+    repeats = meta.get("parameters", {}).get("repeats")
     rows = []
     for search in searches:
         best = [

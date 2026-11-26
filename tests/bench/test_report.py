@@ -157,6 +157,28 @@ class ReportTest(unittest.TestCase):
         text, _ = report([], trials, meta={})
         self.assertIn("### idle", text)
 
+    def test_search_without_parameters_leaves_the_confirmation_blank(self) -> None:
+        found = {
+            "test": "forwarding",
+            "state": "S1",
+            "profile": None,
+            "passed": 128,
+            "failed": 256,
+            "levels": {"128": {"pass": [True, True, True]}, "256": {"pass": [True, False, False]}},
+        }
+        trials = [
+            {"test": "forwarding", "state": "S1", "profile": None, "level": 128, "pass": True}
+            | {"seconds": 120.0},
+            {"test": "forwarding", "state": "S1", "profile": None, "level": 256, "pass": False}
+            | {"seconds": 119.5},
+        ]
+        text, _ = report([found], trials, meta={})
+        self.assertIn("| 128 |", text)
+        self.assertIn("256 (2/3 failed)", text)
+        self.assertIn("120.0", text)
+        self.assertIn("119.5", text)
+        self.assertNotIn("unconfirmed", text)
+
     def test_skipped_section(self) -> None:
         text, _ = report([], [], skipped={"blocklist memory": "skipped: no DROP snapshot"})
         self.assertIn("### skipped\n\n- blocklist memory: skipped: no DROP snapshot\n", text)
@@ -188,6 +210,15 @@ class MemoryTest(unittest.TestCase):
     def test_absent_directory_after_the_lists_fails(self) -> None:
         problems = bench_module.memory_problems(facts(900, 0, True), facts(800, 0, True))
         self.assertEqual(problems, ["tmpfs not measured"])
+
+    def test_baseline_without_rss_fails(self) -> None:
+        self.assertEqual(bench_module.baseline_problems(facts(None, 0, True)), ["rss not measured"])
+
+    def test_baseline_with_failed_du_fails(self) -> None:
+        self.assertEqual(bench_module.baseline_problems(facts(800, None)), ["tmpfs not measured"])
+
+    def test_baseline_with_absent_directory_is_fine(self) -> None:
+        self.assertEqual(bench_module.baseline_problems(facts(800, 0, True)), [])
 
     def test_clean_baseline_without_a_directory_is_zero(self) -> None:
         class Dut:

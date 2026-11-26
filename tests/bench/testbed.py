@@ -106,13 +106,31 @@ def shell(script: str, check: bool = True) -> str:
 
 
 class Receiver:
-    """The webhook receiver, it records the time and the JSON of every POST and answers 204."""
+    """The webhook receiver, it records the time and the JSON of every POST and answers 204.
+
+    It also serves the blocklists that a test puts in `lists` (name to bytes) at /lists/<name>, and
+    records the time and the name of every request that it answered in `served`.
+    """
 
     def __init__(self) -> None:
         self.messages: list[tuple[float, Any]] = []
-        messages = self.messages
+        self.lists: dict[str, bytes] = {}
+        self.served: list[tuple[float, str]] = []
+        messages, lists, served = self.messages, self.lists, self.served
 
         class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                name = self.path.removeprefix("/lists/")
+                body = lists.get(name) if self.path.startswith("/lists/") else None
+                if body is None:
+                    self.send_error(404)
+                    return
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                served.append((time.time(), name))
+
             def do_POST(self) -> None:
                 body = b""
                 if self.headers.get("Transfer-Encoding") == "chunked":

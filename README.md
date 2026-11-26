@@ -223,6 +223,12 @@ connection that the capture saw from the SYN of the client on, `basicplus` provi
 `ipfixprobe` of the feed does it for a SYN with ECN flags (common from Apple clients) too, an
 unpatched one skips such a connection and its service is missed.
 
+The counter `capture_drops` of the module, in `marmot status` and the Flows row of the LuCI
+Overview, is what `ipfixprobe` reports about its capture: the packets that the kernel dropped
+before `ipfixprobe` saw them, because its capture ring was full, so the flow statistics miss them.
+It counts since the capture started and starts again from 0 when `ipfixprobe` restarts. It is
+absent while `ipfixprobe` does not answer. On a busy router it is often above 0.
+
 Besides that, the flows tell Marmot a few more things about each device, which the `device` call
 and the device dialog of LuCI show. They are facts with counts and times, never a verdict.
 - Experimental observations of the operating system, from three sources that can disagree: the

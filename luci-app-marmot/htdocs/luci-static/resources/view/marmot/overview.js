@@ -40,8 +40,11 @@ function moduleMessage(module) {
     if (module.name !== 'flows' || !module.enabled || !counters)
         return message;
 
-    const text = _('%d records, %d dropped, %d malformed').format(counters.records || 0,
-        counters.dropped || 0, counters.malformed || 0);
+    const text = counters.capture_drops != null
+        ? _('%d flow records, %d flow records dropped, %d packets missed by capture since capture started')
+            .format(counters.records || 0, counters.dropped || 0, counters.capture_drops)
+        : _('%d flow records, %d flow records dropped').format(counters.records || 0,
+            counters.dropped || 0);
 
     return module.message ? '%s (%s)'.format(module.message, text) : text;
 }

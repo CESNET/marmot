@@ -4,7 +4,11 @@ extern "C" {
 #include <unirec/unirec.h>
 }
 
+#include <signal.h>  // NOLINT(modernize-deprecated-headers): kill is not in <csignal>.
+
 #include <array>
+#include <cerrno>
+#include <charconv>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -17,6 +21,7 @@ extern "C" {
 #include <utility>
 #include <vector>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include "core/address.h"
@@ -1155,6 +1160,194 @@ TEST_CASE("stopping the module cancels the download and keeps the files", "[modu
         }
     }
     CHECK(files == 1);
+}
+
+/// A module whose program for the statistics of ipfixprobe is a script of the test.
+struct StatsEnv : Env {
+    /// Creates the module with @p deadline for the script, which is written by stats().
+    explicit StatsEnv(milliseconds deadline = seconds{5})
+        : module("f:" + dir.file("none.trap"), helper(), files(), &transport, program(), deadline) {
+        REQUIRE(produce("f:" + dir.file("none.trap") + ":w", sshSamples(1)));
+    }
+
+    /// Returns the script that stands for `ubus`.
+    std::string program() const { return tools.file("ubus.sh"); }
+
+    /// Returns the file that the script logs its arguments to.
+    std::string statsLog() const { return tools.file("ubus.log"); }
+
+    /// Returns the file in which the script of killable() stores its process ID.
+    std::string pidFile() const { return tools.file("ubus.pid"); }
+
+    /// Returns the file that the script of killable() writes when it was not killed.
+    std::string doneFile() const { return tools.file("ubus.done"); }
+
+    /// Makes the script log its arguments and then run @p tail.
+    void stats(const std::string& tail) const { writeScript(program(), statsLog(), tail); }
+
+    /// Makes the script print @p answer.
+    void answer(const std::string& answer) const { stats("echo '" + answer + "'"); }
+
+    /// Makes the script store its process ID, wait for @p seconds, print a valid answer and write
+    /// the done file.
+    void killable(const std::string& seconds) const {
+        stats("echo $$ > " + pidFile() + "\nsleep " + seconds + "\necho '" + kValid +
+              "' && touch " + doneFile());
+    }
+
+    /// Returns how often the script was started.
+    size_t starts() const { return linesOf(statsLog()).size(); }
+
+    /// Runs the loop until the script was started @p count times.
+    bool waitForStarts(size_t count) const {
+        return runUntil([&] { return starts() >= count; });
+    }
+
+    /// Tells whether the process that killable() stored is gone, which means that it was killed
+    /// and reaped.
+    bool processGone() const {
+        const auto lines = linesOf(pidFile());
+        if (lines.empty()) {
+            return false;
+        }
+        int pid = 0;
+        std::from_chars(lines[0].data(), lines[0].data() + lines[0].size(), pid);
+        return ::kill(pid, 0) != 0 && errno == ESRCH;
+    }
+
+    /// Runs the loop until the counter is @p value.
+    bool waitForDrops(uint64_t value) const {
+        return runUntil([&] {
+            const auto counters = module.status().counters;
+            const auto found = counters.find("capture_drops");
+            return found != counters.end() && found->second == value;
+        });
+    }
+
+    /// Tells whether the status shows the counter.
+    bool hasDrops() const { return module.status().counters.contains("capture_drops"); }
+
+    /// Runs the loop long enough for a script that ended at once to be answered.
+    static void settle() { runFor(milliseconds{300}); }
+
+    /// The answer that the real tool gives.
+    static constexpr const char* kValid = R"({"packets_read": 700, "dropped": 7})";
+
+    ScopedDir dir;       ///< The input file of the module.
+    FlowsModule module;  ///< The module under test.
+};
+
+TEST_CASE("the dropped packets of the last valid answer are a counter", "[capture]") {
+    StatsEnv env;
+    env.answer(StatsEnv::kValid);
+    Context context = env.context();
+    REQUIRE(env.module.start(context).has_value());
+    CHECK_FALSE(env.hasDrops());
+    REQUIRE(env.waitForDrops(7));
+    CHECK(linesOf(env.statsLog())[0] == "-t 5 call ipfixprobe.marmot stats");
+    CHECK(env.module.status().message.empty());
+    env.module.stop();
+}
+
+TEST_CASE("an answer that is not valid removes the counter until the next valid one", "[capture]") {
+    const std::vector<std::string> invalid = {"",
+                                              "not json",
+                                              "[1, 2]",
+                                              R"({"packets_read": 700})",
+                                              R"({"dropped": 7})",
+                                              R"({"packets_read": 700, "dropped": "7"})",
+                                              R"({"packets_read": 700, "dropped": -1})"};
+    StatsEnv env;
+    env.answer(StatsEnv::kValid);
+    Context context = env.context();
+    REQUIRE(env.module.start(context).has_value());
+    REQUIRE(env.waitForDrops(7));
+    size_t starts = 1;
+    for (const std::string& body : invalid) {
+        INFO(body);
+        env.answer(body);
+        env.scenario.timers.advance(seconds{60});
+        REQUIRE(env.waitForStarts(++starts));
+        StatsEnv::settle();
+        CHECK_FALSE(env.hasDrops());
+        env.answer(StatsEnv::kValid);
+        env.scenario.timers.advance(seconds{60});
+        REQUIRE(env.waitForStarts(++starts));
+        REQUIRE(env.waitForDrops(7));
+    }
+    env.module.stop();
+}
+
+TEST_CASE("a lower value than before is shown as it is", "[capture]") {
+    StatsEnv env;
+    env.answer(R"({"packets_read": 900, "dropped": 90})");
+    Context context = env.context();
+    REQUIRE(env.module.start(context).has_value());
+    REQUIRE(env.waitForDrops(90));
+    env.answer(R"({"packets_read": 10, "dropped": 2})");
+    env.scenario.timers.advance(seconds{60});
+    REQUIRE(env.waitForDrops(2));
+    env.module.stop();
+}
+
+TEST_CASE("a helper that hangs does not hold the tick and is killed at the deadline", "[capture]") {
+    StatsEnv env(seconds{1});
+    env.answer(StatsEnv::kValid);
+    Context context = env.context();
+    REQUIRE(env.module.start(context).has_value());
+    REQUIRE(env.waitForDrops(7));
+
+    env.killable("5");
+    const auto before = std::chrono::steady_clock::now();
+    env.scenario.timers.advance(seconds{60});
+    CHECK(std::chrono::steady_clock::now() - before < seconds{1});
+    // The valid answer of before stays until the deadline gives the verdict.
+    REQUIRE(env.waitForStarts(2));
+    REQUIRE(runUntil([&] { return !env.hasDrops(); }, seconds{3}));
+    REQUIRE(runUntil([&] { return env.processGone(); }, seconds{3}));
+    CHECK_FALSE(std::filesystem::exists(env.doneFile()));
+
+    // The next tick starts a new helper.
+    env.answer(R"({"packets_read": 5, "dropped": 4})");
+    env.scenario.timers.advance(seconds{60});
+    REQUIRE(env.waitForStarts(3));
+    REQUIRE(env.waitForDrops(4));
+    env.module.stop();
+}
+
+TEST_CASE("a helper that still runs at the next tick is not started twice", "[capture]") {
+    StatsEnv env;
+    env.killable("1");
+    Context context = env.context();
+    REQUIRE(env.module.start(context).has_value());
+    REQUIRE(env.waitForStarts(1));
+    env.scenario.timers.advance(seconds{60});
+    env.scenario.timers.advance(seconds{60});
+    runFor(milliseconds{200});
+    CHECK(env.starts() == 1);
+    // It ends with its answer, and the next tick asks again.
+    REQUIRE(env.waitForDrops(7));
+    env.scenario.timers.advance(seconds{60});
+    REQUIRE(env.waitForStarts(2));
+    env.module.stop();
+}
+
+TEST_CASE("stopping the module kills the helper and no answer comes afterwards", "[capture]") {
+    StatsEnv env;
+    env.killable("1");
+    // Its own module, which is destroyed to let ASan catch a late callback.
+    auto module =
+        std::make_unique<FlowsModule>("f:" + env.dir.file("none.trap"), env.helper(), env.files(),
+                                      &env.transport, env.program(), seconds{5});
+    Context context = env.context();
+    REQUIRE(module->start(context).has_value());
+    REQUIRE(env.waitForStarts(1));
+    REQUIRE(runUntil([&] { return !linesOf(env.pidFile()).empty(); }));
+    module->stop();
+    module.reset();
+    REQUIRE(runUntil([&] { return env.processGone(); }, seconds{3}));
+    runFor(milliseconds{1200});
+    CHECK_FALSE(std::filesystem::exists(env.doneFile()));
 }
 
 }  // namespace

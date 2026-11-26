@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <memory>
 #include <optional>
@@ -23,6 +24,7 @@
 #include "flows/scan_detector.h"
 #include "openwrt/blob.h"
 #include "openwrt/child_process.h"
+#include "openwrt/helper_process.h"
 #include "openwrt/http_client.h"
 #include "openwrt/http_helper.h"
 
@@ -113,8 +115,14 @@ class FlowsModule final : public Module {
     /// The script that sets up the ipfixprobe profile.
     static constexpr std::string_view kDefaultHelper = "/usr/libexec/marmot-flows-profile";
 
+    /// The tool that asks ipfixprobe for the packets that its capture missed.
+    static constexpr std::string_view kDefaultStatsProgram = "/bin/ubus";
+
     /// How often the profile and the offloading are checked.
     static constexpr std::chrono::seconds kSyncInterval{60};
+
+    /// How long the tool that asks ipfixprobe may take, before it is killed.
+    static constexpr std::chrono::seconds kStatsDeadline{10};
 
     /// The longest message of the status, in bytes.
     static constexpr size_t kMaxStatusBytes = 1024;
@@ -125,15 +133,20 @@ class FlowsModule final : public Module {
     /// Reads from @p ifc_spec, a libtrap interface, runs the script @p helper and keeps the
     /// blocklists in @p blocklist_directory. It sends the downloads with @p transport, which must
     /// outlive the module, or with the helper of marmotd if there is none. Tests pass a file or a
-    /// socket, a script, a directory and a transport of their own.
+    /// socket, a script, a directory, a transport, a program for the statistics of ipfixprobe and
+    /// its deadline of their own.
     explicit FlowsModule(std::string ifc_spec = std::string(kDefaultInterface),
                          std::string helper = std::string(kDefaultHelper),
                          std::string blocklist_directory = std::string(kDefaultBlocklistDirectory),
-                         HttpTransport* transport = nullptr)
+                         HttpTransport* transport = nullptr,
+                         std::string stats_program = std::string(kDefaultStatsProgram),
+                         Duration stats_deadline = kStatsDeadline)
         : ifc_spec_(std::move(ifc_spec)),
           helper_(std::move(helper)),
           blocklist_directory_(std::move(blocklist_directory)),
-          injected_transport_(transport) {}
+          injected_transport_(transport),
+          stats_program_(std::move(stats_program)),
+          stats_deadline_(stats_deadline) {}
 
     /// Returns the name of the module and of its configuration section.
     std::string_view name() const override { return "flows"; }
@@ -184,6 +197,14 @@ class FlowsModule final : public Module {
     /// After a success it runs the helper again at once only if the netdevs changed meanwhile.
     void onHelperExit(const std::vector<std::string>& netdevs, int status);
 
+    /// Asks ipfixprobe for its capture totals, unless an earlier question is still open.
+    ///
+    /// The tool runs in a process of its own, so the loop never waits for ipfixprobe or ubusd.
+    void queryCapture();
+
+    /// Takes the dropped packets from @p answer, or forgets them if it holds no valid one.
+    void onCaptureAnswer(const std::expected<std::string, std::string>& answer);
+
     /// Looks at the firewall configuration for hardware flow offloading.
     void checkOffloading();
 
@@ -203,6 +224,8 @@ class FlowsModule final : public Module {
     std::string helper_;                   ///< The script that sets up the profile.
     std::string blocklist_directory_;      ///< Where the blocklists are kept.
     HttpTransport* injected_transport_;    ///< The transport of a test, none in production.
+    std::string stats_program_;            ///< The tool that asks ipfixprobe for its totals.
+    Duration stats_deadline_;              ///< How long that tool may take.
     Context* context_ = nullptr;           ///< Set between start() and stop().
     std::string confdir_;                  ///< Where the helper and the firewall look.
     Subscription interface_changed_;       ///< The subscription to InterfaceChanged.
@@ -212,7 +235,10 @@ class FlowsModule final : public Module {
     bool running_ = false;                 ///< The helper has not ended yet.
     /// The helper is told to reload ipfixprobe even if the profile matches, until a run succeeds.
     bool force_ = true;
-    std::string helper_error_;                ///< Why the last run failed, empty if it did not.
+    std::string helper_error_;                    ///< Why the last run failed, empty if it did not.
+    std::unique_ptr<HelperProcess> stats_query_;  ///< The question to ipfixprobe, while it runs.
+    /// The packets that the kernel dropped before ipfixprobe read them, since its capture started.
+    std::optional<uint64_t> capture_drops_;
     bool offloading_ = false;                 ///< Hardware flow offloading is on.
     std::optional<TimePoint> last_data_;      ///< When the last flows were processed.
     std::unique_ptr<FlowReader> reader_;      ///< Reads on a thread, destroyed after pump_.

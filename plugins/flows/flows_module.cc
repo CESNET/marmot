@@ -37,6 +37,7 @@
 #include "flows/unirec.h"
 #include "openwrt/blob.h"
 #include "openwrt/child_process.h"
+#include "openwrt/helper_process.h"
 #include "openwrt/http_helper.h"
 #include "openwrt/uci.h"
 
@@ -87,6 +88,7 @@ std::expected<void, std::string> FlowsModule::start(Context& context) {
         blocklist_directory_);
     applyOptions(context.config);
     helper_error_.clear();
+    capture_drops_.reset();
     force_ = true;
     // The dump of netifd is applied interface by interface, so the check waits for the loop to be
     // idle again, when the whole dump is in. The tick also starts the downloads that the WAN
@@ -128,6 +130,8 @@ void FlowsModule::stop() {
     timer_.reset();
     child_.reset();
     running_ = false;
+    // Kills the question to ipfixprobe, its answer is not wanted.
+    stats_query_.reset();
     context_ = nullptr;
     // The pump goes first, it uses the descriptor of the reader.
     pump_.reset();
@@ -340,10 +344,43 @@ void FlowsModule::deviceQuery(const MacAddr& mac, BlobBuilder& reply) const {
     addHours(reply, stats_.hours(context_->core.inventory, mac, now), now, clock);
 }
 
+void FlowsModule::queryCapture() {
+    if (stats_query_) {
+        return;
+    }
+    stats_query_ = HelperProcess::start(
+        stats_program_, {"-t", "5", "call", "ipfixprobe.marmot", "stats"}, "", stats_deadline_,
+        "ipfixprobe statistics helper", [this](std::expected<std::string, std::string> answer) {
+            // Lets go of the finished helper, which a callback may do.
+            stats_query_.reset();
+            onCaptureAnswer(answer);
+        });
+}
+
+void FlowsModule::onCaptureAnswer(const std::expected<std::string, std::string>& answer) {
+    capture_drops_.reset();
+    if (!answer) {
+        return;
+    }
+    const auto reply = BlobBuilder::fromJson(*answer);
+    if (!reply) {
+        return;
+    }
+    const BlobView view = reply->view();
+    const auto read = view.find("packets_read");
+    const auto dropped = view.find("dropped");
+    const auto count = dropped ? dropped->asInt64() : std::nullopt;
+    if (!read || !read->asInt64() || !count || *count < 0) {
+        return;
+    }
+    capture_drops_ = static_cast<uint64_t>(*count);
+}
+
 void FlowsModule::onTick() {
     scans_.prune(context_->clock.monotonicNow());
     blocklists_->poll();
     syncProfile();
+    queryCapture();
     checkOffloading();
     timer_->start(kSyncInterval);
 }
@@ -374,6 +411,9 @@ ModuleStatus FlowsModule::status() const {
             {"records", reader_->records()},        {"dropped", reader_->dropped()},
             {"malformed", reader_->malformed()},    {"scan_findings", scan_findings_},
             {"scan_untracked", scans_.untracked()}, {"stats_untracked", stats_.untracked()}};
+        if (capture_drops_) {
+            status.counters["capture_drops"] = *capture_drops_;
+        }
         status.counters.merge(blocklists_->counters());
     }
     return status;

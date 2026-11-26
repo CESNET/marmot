@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -10,9 +11,15 @@
 #include <string>
 #include <vector>
 
+#include "core/clock.h"
+#include "core/timer.h"
 #include "openwrt/uloop.h"
 
 namespace marmot {
+
+/// How long a socket waits after a piece of a dump before it reads on. The kernel does its part
+/// of the dump inside the reads, so the pause lets the backlog of the packet CPU drain.
+inline constexpr Duration kNetlinkDumpPause = std::chrono::milliseconds{10};
 
 /// One message of a netlink datagram.
 struct NetlinkMessage {
@@ -77,8 +84,8 @@ class NetlinkSocket {
     NetlinkSocket& operator=(const NetlinkSocket&) = delete;
     ~NetlinkSocket();
 
-    /// Asks for a dump of the entries of the message type @p type (such as RTM_GETNEIGH) of the
-    /// address @p family.
+    /// Asks for a dump (see kNetlinkDumpPause) of the entries of the message type @p type (such as
+    /// RTM_GETNEIGH) of the address @p family.
     /// @param type The request type, such as RTM_GETNEIGH.
     /// @param family The address family, the first byte of the body.
     /// @param body_bytes The size of the fixed header after the netlink header, which is that of
@@ -111,10 +118,13 @@ class NetlinkSocket {
     NetlinkSocket(int fd, MessageHandler on_message, std::move_only_function<void()> on_overrun);
 
     /// Reads the datagrams that wait and hands out their messages, but not more than a piece of
-    /// a long dump, so that the rest of the loop gets its turn in between.
+    /// a long dump, so that the rest of the loop gets its turn in between. After a piece of a
+    /// dump it waits kNetlinkDumpPause before it reads on.
     void onReadable();
     /// Hands out the messages of one datagram and counts what is damaged.
     void handle(std::span<const std::byte> bytes);
+    /// Watches the descriptor again after the pause of a dump.
+    void resume();
 
     int fd_;                                      ///< Owned, closed by the destructor.
     MessageHandler on_message_;                   ///< Receives the messages.
@@ -123,6 +133,9 @@ class NetlinkSocket {
     uint32_t sequence_ = 0;                       ///< Sequence number of the last request.
     uint64_t damaged_ = 0;                        ///< See damaged().
     uint64_t kernel_errors_ = 0;                  ///< See kernelErrors().
+    bool dumping_ = false;            ///< Whether a dump runs, from its request to its end.
+    bool paused_ = false;             ///< Whether the descriptor waits out the pause of a dump.
+    std::unique_ptr<Timer> resume_;   ///< Watches the descriptor again after a pause.
     std::unique_ptr<UloopFd> watch_;  ///< Declared last, so it is removed before the fd closes.
 };
 

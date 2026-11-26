@@ -70,6 +70,10 @@ class UloopFd {
     /// Removes the registration.
     ~UloopFd();
 
+    /// Stops or resumes the watching, which a callback may do to itself.
+    /// @return Whether it worked, which only resuming can fail.
+    bool setWatched(bool watched);
+
   private:
     struct Impl;
 

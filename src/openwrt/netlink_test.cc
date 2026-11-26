@@ -14,6 +14,7 @@
 #include <cstring>
 #include <iterator>
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -243,6 +244,158 @@ TEST_CASE("a long dump is read in pieces", "[netlink]") {
     CHECK((*socket)->damaged() == 0);
     close(ends[0]);
     close(ends[1]);
+}
+
+/// A socket that reads from a pair of datagram sockets, so that a test decides what the kernel
+/// sends. Its datagrams have 16 KiB, four of which make a piece.
+struct FakeKernel {
+    std::array<int, 2> ends{};
+    int messages = 0;  ///< The data messages and the end of a dump that were handed out.
+    int done = 0;      ///< How many ends of a dump were handed out.
+    std::unique_ptr<NetlinkSocket> socket;
+
+    /// Starts a dump at once if @p dump is set, which the real kernel answers into the descriptor
+    /// that the pair replaces.
+    explicit FakeKernel(bool dump = false) {
+        auto created = NetlinkSocket::create(
+            NETLINK_ROUTE, {},
+            [this](const NetlinkMessage& received) {
+                ++messages;
+                done += received.type == NLMSG_DONE ? 1 : 0;
+            },
+            [] {});
+        REQUIRE(created.has_value());
+        socket = std::move(*created);
+        if (dump) {
+            REQUIRE(socket->requestDump(kGetNeigh, AF_INET, sizeof(ndmsg)).has_value());
+        }
+        REQUIRE(socketpair(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, ends.data()) ==
+                0);
+        NetlinkSocketTest::readFrom(*socket, ends[0]);
+    }
+    ~FakeKernel() {
+        socket.reset();
+        close(ends[0]);
+        close(ends[1]);
+    }
+    FakeKernel(const FakeKernel&) = delete;
+    FakeKernel& operator=(const FakeKernel&) = delete;
+
+    /// Sends @p count datagrams of @p size bytes with a message of type @p type each, whose
+    /// header says @p length bytes (all of them if zero) and whose first payload word is @p word.
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+    void send(int count, uint16_t type = kNewNeigh, int32_t word = 0,
+              size_t size = size_t{16} * 1024, uint32_t length = 0) const {
+        std::vector<std::byte> datagram(size);
+        const nlmsghdr header{.nlmsg_len = length != 0 ? length : static_cast<uint32_t>(size),
+                              .nlmsg_type = type,
+                              .nlmsg_flags = 0,
+                              .nlmsg_seq = 0,
+                              .nlmsg_pid = 0};
+        std::memcpy(datagram.data(), &header, sizeof(header));
+        std::memcpy(datagram.data() + sizeof(header), &word, sizeof(word));
+        for (int i = 0; i < count; ++i) {
+            REQUIRE(write(ends[1], datagram.data(), datagram.size()) == std::ssize(datagram));
+        }
+    }
+};
+
+TEST_CASE("a long dump is read in pieces with a pause in between", "[netlink]") {
+    auto loop = Uloop::create();
+    REQUIRE(loop.has_value());
+    FakeKernel kernel(true);
+    kernel.send(8);
+    kernel.send(1, NLMSG_DONE);
+    const auto start = std::chrono::steady_clock::now();
+    NetlinkSocketTest::readable(*kernel.socket);
+    CHECK(kernel.messages == 4);
+    CHECK(NetlinkSocketTest::paused(*kernel.socket));
+    // The loop runs meanwhile, and each next piece comes after a pause (of which uloop may
+    // count a part before the call, so the checks are loose).
+    CHECK(test::runUntil([&] { return kernel.messages == 8; }));
+    CHECK(std::chrono::steady_clock::now() - start >= kNetlinkDumpPause / 2);
+    CHECK(test::runUntil([&] { return kernel.done == 1; }));
+    CHECK(std::chrono::steady_clock::now() - start >= kNetlinkDumpPause);
+    CHECK_FALSE(NetlinkSocketTest::paused(*kernel.socket));
+    CHECK(kernel.messages == 9);
+    CHECK(kernel.socket->damaged() == 0);
+}
+
+TEST_CASE("what is read outside a dump is not paused", "[netlink]") {
+    auto loop = Uloop::create();
+    REQUIRE(loop.has_value());
+    FakeKernel kernel;
+    kernel.send(6);
+    NetlinkSocketTest::readable(*kernel.socket);
+    CHECK(kernel.messages == 4);
+    CHECK_FALSE(NetlinkSocketTest::paused(*kernel.socket));
+}
+
+TEST_CASE("the end of a dump ends the pausing", "[netlink]") {
+    auto loop = Uloop::create();
+    REQUIRE(loop.has_value());
+    FakeKernel kernel(true);
+    kernel.send(3);
+    kernel.send(1, NLMSG_DONE);
+    // The end of the dump comes with the last bytes of the piece.
+    NetlinkSocketTest::readable(*kernel.socket);
+    CHECK(kernel.done == 1);
+    CHECK_FALSE(NetlinkSocketTest::paused(*kernel.socket));
+    kernel.send(5);
+    NetlinkSocketTest::readable(*kernel.socket);
+    CHECK(kernel.messages == 8);
+    CHECK_FALSE(NetlinkSocketTest::paused(*kernel.socket));
+}
+
+/// Returns whether a dump is paused after a piece that ends with the error reply @p error.
+bool pausedAfterError(int32_t error) {
+    FakeKernel kernel(true);
+    kernel.send(3);
+    kernel.send(1, NLMSG_ERROR, error);
+    NetlinkSocketTest::readable(*kernel.socket);
+    return NetlinkSocketTest::paused(*kernel.socket);
+}
+
+TEST_CASE("an error reply ends the pausing unless the dump goes on", "[netlink]") {
+    auto loop = Uloop::create();
+    REQUIRE(loop.has_value());
+    // The kernel goes on with the dump after ENOBUFS and EBUSY.
+    CHECK(pausedAfterError(-ENOBUFS));
+    CHECK(pausedAfterError(-EBUSY));
+    CHECK_FALSE(pausedAfterError(-EOPNOTSUPP));
+}
+
+TEST_CASE("a damaged datagram ends the pausing, as it may hold the end of the dump", "[netlink]") {
+    auto loop = Uloop::create();
+    REQUIRE(loop.has_value());
+    {
+        // Too long for the buffer.
+        FakeKernel kernel(true);
+        kernel.send(3);
+        kernel.send(1, kNewNeigh, 0, size_t{70} * 1024);
+        NetlinkSocketTest::readable(*kernel.socket);
+        CHECK(kernel.socket->damaged() == 1);
+        CHECK_FALSE(NetlinkSocketTest::paused(*kernel.socket));
+    }
+    // A message that is longer than its datagram.
+    FakeKernel kernel(true);
+    kernel.send(3);
+    kernel.send(1, kNewNeigh, 0, size_t{16} * 1024, 20000);
+    NetlinkSocketTest::readable(*kernel.socket);
+    CHECK(kernel.socket->damaged() == 1);
+    CHECK_FALSE(NetlinkSocketTest::paused(*kernel.socket));
+}
+
+TEST_CASE("destroying the socket during a pause cancels the resuming", "[netlink]") {
+    auto loop = Uloop::create();
+    REQUIRE(loop.has_value());
+    FakeKernel kernel(true);
+    kernel.send(8);
+    NetlinkSocketTest::readable(*kernel.socket);
+    REQUIRE(NetlinkSocketTest::paused(*kernel.socket));
+    kernel.socket.reset();
+    test::runFor(3 * kNetlinkDumpPause);
+    CHECK(kernel.messages == 4);
 }
 
 TEST_CASE("the end of a dump carries the sequence number of its request", "[netlink]") {

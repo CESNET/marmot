@@ -135,6 +135,7 @@ std::expected<std::unique_ptr<NetlinkSocket>, std::string> NetlinkSocket::create
         return std::unexpected(watch.error());
     }
     self->watch_ = std::move(*watch);
+    self->resume_ = UloopTimerFactory{}.create([raw = self.get()] { raw->resume(); });
     return self;
 }
 
@@ -160,6 +161,7 @@ std::expected<uint32_t, std::string> NetlinkSocket::requestDump(uint16_t type, u
     if (!sent) {
         return std::unexpected(sent.error());
     }
+    dumping_ = true;
     return sequence_;
 }
 
@@ -197,19 +199,36 @@ void NetlinkSocket::handle(std::span<const std::byte> bytes) {
             } else {
                 std::memcpy(&error, message.payload.data(), sizeof(error));
                 kernel_errors_ += error.error != 0 ? 1 : 0;
+                // The dump goes on after ENOBUFS (a full buffer at the first fill) and EBUSY (a
+                // request while the last dump runs). After another error no end comes.
+                const bool goes_on =
+                    error.error == 0 || error.error == -ENOBUFS || error.error == -EBUSY;
+                dumping_ = dumping_ && goes_on;
             }
         } else if (message.type != NLMSG_NOOP) {
+            dumping_ = dumping_ && message.type != NLMSG_DONE;
             on_message_(message);
         }
     }
     if (datagram.malformed) {
+        // The end of the dump may be in the part that is lost.
+        dumping_ = false;
         ++damaged_;
+    }
+}
+
+void NetlinkSocket::resume() {
+    // A failure is tried again after the next pause.
+    paused_ = !watch_->setWatched(true);
+    if (paused_) {
+        resume_->start(kNetlinkDumpPause);
     }
 }
 
 void NetlinkSocket::onReadable() {
     // The kernel goes on with a dump while it is read, so without a limit the dump of a large
-    // table would be handled in one go. uloop calls again while there is more.
+    // table would be handled in one go. Outside a dump uloop calls again while there is more,
+    // during a dump the pause below comes first.
     size_t handled = 0;
     while (handled < kBufferBytes) {
         sockaddr_nl from{};
@@ -226,11 +245,20 @@ void NetlinkSocket::onReadable() {
             // Only the kernel (port 0) is trusted.
             handled += static_cast<size_t>(received);
             if (std::cmp_greater(received, buffer_.size())) {
+                // The end of the dump may be in the datagram that is lost.
+                dumping_ = false;
                 ++damaged_;
             } else {
                 handle(std::span<const std::byte>(buffer_.data(), static_cast<size_t>(received)));
             }
         }
+    }
+    // The kernel does its part of a dump inside the reads, which keeps the CPU that handles the
+    // packets busy, so a pause lets their backlog drain. The descriptor stays readable, so it is
+    // not watched meanwhile.
+    if (dumping_ && watch_->setWatched(false)) {
+        paused_ = true;
+        resume_->start(kNetlinkDumpPause);
     }
 }
 

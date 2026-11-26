@@ -37,6 +37,9 @@ struct NetlinkSocketTest {
 
     /// Tells @p socket once that it is readable, as the loop does.
     static void readable(NetlinkSocket& socket) { socket.onReadable(); }
+
+    /// Tells whether @p socket waits out the pause of a dump, with its descriptor not watched.
+    static bool paused(const NetlinkSocket& socket) { return socket.paused_; }
 };
 
 }  // namespace marmot

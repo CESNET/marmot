@@ -103,6 +103,14 @@ UloopFd::UloopFd(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
 
 UloopFd::~UloopFd() { uloop_fd_delete(impl_.get()); }
 
+bool UloopFd::setWatched(bool watched) {
+    if (!watched) {
+        uloop_fd_delete(impl_.get());
+        return true;
+    }
+    return uloop_fd_add(impl_.get(), ULOOP_READ | ULOOP_ERROR_CB) == 0;
+}
+
 std::expected<std::unique_ptr<UloopFd>, std::string> UloopFd::add(
     int fd, std::move_only_function<void()> on_readable) {
     auto impl = std::make_unique<Impl>();

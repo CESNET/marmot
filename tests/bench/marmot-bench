@@ -350,6 +350,34 @@ def capture_delta(
     return out
 
 
+def counters_delta(s0: Status, s1: Status) -> dict[str, float]:
+    """Returns the numeric counters of marmotd that changed between two statuses.
+
+    `flows.capture_drops` is left out, marmotd keeps a copy of it that is up to a minute old and
+    that goes back with ipfixprobe. The trial has the totals of ipfixprobe itself.
+    """
+    a, b = flat(s0), flat(s1)
+    # Some counters are missing until they count.
+    return {k: b[k] - a.get(k, 0) for k in b if b[k] != a.get(k, 0) and k != "flows.capture_drops"}
+
+
+def parse_tmpfs(answer: str) -> tuple[bool, int | None]:
+    """Returns whether the directory of the lists is absent and its size in kB, None when `du` failed."""
+    word, _, size = answer.strip().partition(" ")
+    return word == "absent", int(size) if word == "size" and size.isdigit() else None
+
+
+def memory_problems(loaded: Summary, base: Summary) -> list[str]:
+    """Returns what was not measured in the memory trials, so that the check does not pass on it."""
+    problems = []
+    if loaded["rss_marmotd_median_kb"] is None or base["rss_marmotd_median_kb"] is None:
+        problems.append("rss not measured")
+    # Before the lists the directory may be absent, which counts as 0 kB, after them it may not.
+    if loaded["tmpfs_absent"] or loaded["tmpfs_kb"] is None or base["tmpfs_kb"] is None:
+        problems.append("tmpfs not measured")
+    return problems
+
+
 def parse_ping(path: str) -> dict[str, Any]:
     text = Path(path).read_text()
     rtts = [float(x) for x in re.findall(r"time=([\d.]+) ms", text)]
@@ -512,11 +540,7 @@ class Bench:
             summary.update(capture_delta(*both))
             summary["counters_delta"] = None
             if s0 and s1 and "marmotd" not in restarted:
-                a, b = flat(s0), flat(s1)
-                # Some counters are missing until they count.
-                summary["counters_delta"] = {
-                    k: b[k] - a.get(k, 0) for k in b if b[k] != a.get(k, 0)
-                }
+                summary["counters_delta"] = counters_delta(s0, s1)
         summary.update(extra)
         summary["pass"], summary["why"] = judge(summary)
         if restarted:
@@ -1150,9 +1174,9 @@ class Bench:
             repeat=0,
         )
 
-    def memory_facts(self, t: Trial) -> dict[str, Any]:
+    def memory_facts(self, t: Trial, after_lists: bool = False) -> dict[str, Any]:
         """Returns the memory of marmotd, the files of the lists and their counters at the end of an
-        idle trial, whose sampler it stops."""
+        idle trial, whose sampler it stops. Before the lists an absent directory is 0 kB."""
         t.raw = self.dut.stop_sampler()
         rss = [
             s["procs"]["marmotd"]["rss"]
@@ -1160,11 +1184,19 @@ class Bench:
             if t.t0 <= s["epoch"] <= t.t1 and "rss" in s["procs"].get("marmotd", {})
         ]
         module = flows_module(self.dut.status())
-        used = self.dut.run("du -sk /var/run/marmot/blocklists 2>/dev/null", check=False).split()
+        # check=False returns the output of a failed command too, so `du` is checked on the router.
+        answer = self.dut.run(
+            "d=/var/run/marmot/blocklists; if [ ! -d $d ]; then echo absent; "
+            "elif kb=$(du -sk $d 2>/dev/null); then set -- $kb; echo size $1; "
+            "else echo failed; fi",
+            check=False,
+        )
+        absent, size = parse_tmpfs(answer)
         return {
             "rss_marmotd_median_kb": statistics.median(rss) if rss else None,
             "rss_marmotd_spread_kb": max(rss) - min(rss) if rss else None,
-            "tmpfs_kb": int(used[0]) if used else 0,
+            "tmpfs_absent": absent,
+            "tmpfs_kb": 0 if absent and not after_lists else size,
             "blocklist_counters": {
                 k: v for k, v in module["counters"].items() if k.startswith("blocklist_")
             },
@@ -1183,11 +1215,11 @@ class Bench:
         identities = [self.dut.identity("marmotd")]
         fields = {"test": "blocklist", "state": "S2", "profile": "drop", "level": None, "repeat": 0}
 
-        def body(t: Trial) -> dict[str, Any]:
+        def body(t: Trial, after_lists: bool = False) -> dict[str, Any]:
             t.begin()
             time.sleep(DROP_IDLE_S)
             t.end()
-            return self.memory_facts(t)
+            return self.memory_facts(t, after_lists)
 
         base = self.measure("blocklist-S2-drop-base", body, always, part="memory-base", **fields)
         identities.append(self.dut.identity("marmotd"))
@@ -1221,7 +1253,7 @@ class Bench:
         identities.append(self.dut.identity("marmotd"))
 
         def loaded_body(t: Trial) -> dict[str, Any]:
-            facts = body(t)
+            facts = body(t, after_lists=True)
             identities.append(self.dut.identity("marmotd"))
             return facts
 
@@ -1234,7 +1266,8 @@ class Bench:
             for name, key in (("rss", "rss_marmotd_median_kb"), ("tmpfs", "tmpfs_kb")):
                 both = s[key] is not None and base[key] is not None
                 s[f"{name}_delta_kb"] = s[key] - base[key] if both else None
-            problems = [
+            problems = memory_problems(s, base)
+            problems += [
                 f"{i} has {entries[i]} entries instead of {expected[i]}"
                 for i in DROP_LISTS
                 if entries[i] != expected[i]
@@ -1595,7 +1628,9 @@ COLUMNS = {
         "state",
         "profile",
         "passed",
+        "passed_seconds",
         "failed",
+        "failed_seconds",
         "lower_bound",
         "forwarded_mbps",
         "forwarded_kpps",
@@ -1614,7 +1649,9 @@ COLUMNS = {
     "flows": [
         "state",
         "passed",
+        "passed_seconds",
         "failed",
+        "failed_seconds",
         "lower_bound",
         "flows_offered_s",
         "flows_records",
@@ -1702,6 +1739,86 @@ COLUMNS = {
 }
 
 
+# The columns that the CSV has in addition after a bracket column, the Markdown shows them in the cell.
+BRACKETS = {
+    "passed": ("pass", "passed_confirmed"),
+    "failed": ("pass", "failed_count"),
+    "delivery_passed": ("delivery_pass", "delivery_passed_confirmed"),
+    "delivery_failed": ("delivery_pass", "delivery_failed_count"),
+}
+
+
+def verdicts(search: dict[str, Any], repeats: int) -> dict[str, Any]:
+    """Returns for each bracket of a search whether its passed level is confirmed and how many trials
+    of its failed level failed, by the rule of bracket() and from the final levels of the search.
+
+    A passed level is confirmed with at least `repeats` trials that all passed. A failed level is
+    failed as soon as one trial failed, so only the count is given ("1/3").
+    """
+    out: dict[str, Any] = {}
+    for column, (key, extra) in BRACKETS.items():
+        level = search.get(column)
+        trials = search["levels"].get(str(level), {}).get(key) if level is not None else None
+        if trials is None:
+            continue
+        if column.endswith("passed"):
+            out[extra] = len(trials) >= repeats and all(trials)
+        else:
+            out[extra] = f"{trials.count(False)}/{len(trials)}"
+    return out
+
+
+def seconds_range(trials: list[dict[str, Any]], search: dict[str, Any], level: int | None) -> str:
+    """Returns the lengths of the trials of a level, for example "120.0-120.1" in seconds."""
+    lengths = [
+        t["seconds"]
+        for t in trials
+        if t["state"] == search["state"]
+        and t["profile"] == search["profile"]
+        and t["level"] == level
+        and t.get("seconds") is not None
+    ]
+    if not lengths:
+        return ""
+    low, high = min(lengths), max(lengths)
+    return str(low) if low == high else f"{low}-{high}"
+
+
+def report_rows(data: dict[str, Any], test: str, meta: dict[str, Any]) -> list[dict[str, Any]]:
+    """Returns the rows of the table of a test, a search with the metrics of its passed level."""
+    trials = [t for t in data["trials"] if t["test"] == test]
+    searches = [s for s in data["searches"] if s["test"] == test]
+    if not searches:
+        return trials
+    repeats = meta["parameters"]["repeats"]
+    rows = []
+    for search in searches:
+        best = [
+            t
+            for t in trials
+            if t["state"] == search["state"]
+            and t["profile"] == search["profile"]
+            and t["level"] == search["passed"]
+            and t["pass"]
+        ]
+        row = dict(best[0] if best else {}, **search, **verdicts(search, repeats))
+        row["passed_seconds"] = seconds_range(trials, search, search["passed"])
+        row["failed_seconds"] = seconds_range(trials, search, search["failed"])
+        rows.append(row)
+    return rows
+
+
+def cell(row: dict[str, Any], column: str, markdown: bool) -> str:
+    text = "" if row.get(column) is None else str(row[column])
+    if markdown and column in BRACKETS and text:
+        extra = row.get(BRACKETS[column][1])
+        if extra is False:
+            text += " (unconfirmed)"
+        elif column.endswith("failed") and extra is not None:
+            text += f" ({extra} failed)"
+    return text
+
+
 def cmd_report(args: argparse.Namespace) -> None:
     for directory in args.runs:
         data = json.loads(Path(directory, "summary.json").read_text())
@@ -1717,35 +1834,26 @@ def cmd_report(args: argparse.Namespace) -> None:
             for name, size in data["footprint"]["installed_size"].items():
                 print(f"- {name}: {size}")
             print("\n" + "\n".join("    " + line for line in data["footprint"]["df"]) + "\n")
+        if meta.get("skipped"):
+            print("### skipped\n")
+            for name, why in meta["skipped"].items():
+                print(f"- {name}: {why}")
+            print()
         for test, columns in COLUMNS.items():
-            trials = [t for t in data["trials"] if t["test"] == test]
-            rows = trials
-            searches = [s for s in data["searches"] if s["test"] == test]
-            if searches:
-                rows = []
-                for search in searches:
-                    best = [
-                        t
-                        for t in trials
-                        if t["state"] == search["state"]
-                        and t["profile"] == search["profile"]
-                        and t["level"] == search["passed"]
-                        and t["pass"]
-                    ]
-                    rows.append(dict(best[0] if best else {}, **search))
+            rows = report_rows(data, test, meta)
             if not rows:
                 continue
-            table = [[("" if r.get(c) is None else str(r.get(c))) for c in columns] for r in rows]
+            csv_columns = [x for c in columns for x in [c, *BRACKETS.get(c, ())[1:]]]
             print(f"### {test}\n")
             print("| " + " | ".join(columns) + " |")
             print("|" + "---|" * len(columns))
-            for line in table:
-                print("| " + " | ".join(line) + " |")
+            for r in rows:
+                print("| " + " | ".join(cell(r, c, True) for c in columns) + " |")
             print()
             with Path(directory, test + ".csv").open("w", newline="") as f:
                 out = csv.writer(f)
-                out.writerow(columns)
-                out.writerows(table)
+                out.writerow(csv_columns)
+                out.writerows([[cell(r, c, False) for c in csv_columns] for r in rows])
 
 
 def terminate(_signum: int, _frame: object) -> None:

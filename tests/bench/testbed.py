@@ -119,7 +119,7 @@ def parse_capture(text: str) -> dict[str, int] | None:
 def run(
     *cmd: str, check: bool = True, stdin: str | None = None, timeout: float | None = None
 ) -> str:
-    """Runs a command and returns its output, which is empty when it failed and `check` is off."""
+    """Runs a command and returns its output, also when it failed and `check` is off."""
     done = subprocess.run(
         cmd, input=stdin, capture_output=True, text=True, timeout=timeout, check=False
     )

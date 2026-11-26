@@ -127,7 +127,10 @@ equal `entries_expected` with 0 entries `left_out`. It does not merge neighbouri
 Marmot keeps apart. marmotd must be the same process (PID and start time) before the first trial,
 after the reload and after the second trial. The report gives the median and the spread (maximum
 minus minimum) of the RSS of marmotd in each trial, their difference `rss_delta_kb`, the difference
-of the files in `/var/run/marmot/blocklists` (`du -k`) and the least `MemAvailable`. The list is
+of the files in `/var/run/marmot/blocklists` (`du -k`) and the least `MemAvailable`. A part that has
+no RSS sample of marmotd, or no size of the directory (it is absent after the lists loaded, or `du`
+failed), fails as not measured. Before the lists an absent directory counts as 0 kB, Marmot makes it
+only when a download starts. The list is
 small (about 1,750 entries of 18 bytes, 31 KiB), so a difference of the RSS within the spread of the
 trial without lists is marked `rss_inconclusive`.
 
@@ -226,7 +229,8 @@ that finds another router stops before it changes anything and does not reset.
 - one directory per trial with `samples.txt` (what the router sampled, raw), `ping.txt` and its
   `summary.json`: offered and forwarded Mbit/s and kpps, the loss and the counters of the ports, the
   ping, the CPU, memory and conntrack, the time of the status call, and the change of the counters of
-  Marmot (flows records, dropped, alerts opened, devices, channels), and how many dumps of the
+  Marmot (flows records, dropped, alerts opened, devices, channels, without `flows.capture_drops`,
+  the `capture_drops` of the trial below is the measured one), and how many dumps of the
   conntrack table ended during the traffic (`traffic_dumps`). In `S2` and `S3` it has the packets
   that ipfixprobe read (`capture_packets_read`) and the packets that the kernel dropped because the
   capture ring was full (`capture_drops`), from `ubus call ipfixprobe.marmot stats` (the totals since
@@ -239,7 +243,15 @@ that finds another router stops before it changes anything and does not reset.
   hands their pids to the sampler. The change of the counters is `null` when marmotd restarted.
 
 `report` prints one Markdown table per test (the bracket and the key metrics at the highest level
-that passed) and writes a CSV file of each next to the results.
+that passed) and writes a CSV file of each next to the results. A passed level is confirmed when it
+has at least `repeats` trials and all of them passed, otherwise the table writes it as
+`75 (unconfirmed)`. The failed level shows how many of its trials failed (`72 (1/3 failed)`), one
+failure is enough to fail it. The verdicts come from the final levels of each search. The forwarding
+and flows tables give the range of the trial lengths at both ends (`passed_seconds`,
+`failed_seconds`), since a trial ends early when the traffic runs out. In the CSV the levels stay
+numbers and the confirmation (`passed_confirmed`, `delivery_passed_confirmed`) and the failure count
+(`failed_count`, `delivery_failed_count`) are columns of their own. The parts that a run skipped are
+listed in a section of their own.
 
 ## Limits
 

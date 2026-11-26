@@ -210,9 +210,10 @@ by installing its package, for example `marmot-mod-snmp` for managed switches or
 `libunirec`). The module creates and maintains the profile `marmot` in `/etc/config/ipfixprobe`: it
 captures on the network devices of the monitored networks that are up, with the plugins `basicplus`,
 `dnssd` (keeping the TXT keys of `/usr/share/marmot/dnssd-txt.conf`), `http`, `idpcontent` and `tls`,
-and sends the flows to the UniRec interface `u:marmot-flows`. Other profiles and the cache size are
-left alone. When none of the networks is up, the module sets `enabled '0'` in its profile and
-removes its interfaces, until one is up again. The module sets `enabled '1'` in its profile each
+and sends the flows to the UniRec interface `u:marmot-flows` (the profile has `timeout=-2`, so that
+ipfixprobe does not wait forever for a reader). Other profiles and the cache size are left alone.
+When none of the networks is up, the module sets `enabled '0'` in its profile and removes its
+interfaces, until one is up again. The module sets `enabled '1'` in its profile each
 time it has netdevs, so to stop the capture set `enabled '0'` in the section `module 'flows'` of
 `/etc/config/marmot` and `enabled '0'` in the profile, or remove the package, which deletes the
 profile. Hardware flow offloading hides most traffic from the capture, the status of the module

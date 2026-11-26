@@ -42,7 +42,7 @@ profile_is() {
     equals marmot "ipfixprobe.marmot=profile
 ipfixprobe.marmot.enabled='1'
 ipfixprobe.marmot.output='unirec'
-ipfixprobe.marmot.unirec_ifc='u:marmot-flows'
+ipfixprobe.marmot.unirec_ifc='u:marmot-flows:timeout=-2'
 ipfixprobe.marmot.plugins='basicplus' 'dnssd;txt=/usr/share/marmot/dnssd-txt.conf' 'http' 'idpcontent' 'tls'
 ipfixprobe.marmot.interfaces=$1"
 }
@@ -79,6 +79,12 @@ uci -c "$conf" -t "$dir/save" commit ipfixprobe
 run eth1 eth2 eth3
 check equals marmot.plugins "ipfixprobe.marmot.plugins='basicplus' 'dnssd;txt=/usr/share/marmot/dnssd-txt.conf' 'http' 'idpcontent' 'tls'"
 check equals marmot.cache_size "ipfixprobe.marmot.cache_size='19'"
+
+# A profile with the old interface spec gets the timeout.
+uci -c "$conf" -t "$dir/save" set ipfixprobe.marmot.unirec_ifc=u:marmot-flows
+uci -c "$conf" -t "$dir/save" commit ipfixprobe
+run eth1 eth2 eth3
+check equals marmot.unirec_ifc "ipfixprobe.marmot.unirec_ifc='u:marmot-flows:timeout=-2'"
 
 # A disabled profile is enabled again.
 uci -c "$conf" -t "$dir/save" set ipfixprobe.marmot.enabled=0

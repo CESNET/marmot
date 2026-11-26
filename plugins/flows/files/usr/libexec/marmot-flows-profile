@@ -62,12 +62,15 @@ if [ "$enabled" = 0 ] && ! uci_run -q show "ipfixprobe.$profile" >/dev/null 2>&1
     exit 0
 fi
 
+# The timeout of -2 (TRAP_HALFWAIT) has to be part of the interface spec, ipfixprobe sets one
+# later that does not reach the sender of libtrap, which then waits forever at a full buffer
+# without a reading client and ipfixprobe hangs at a stop.
 # What the profile has to look like, in the form of `uci show`, which tells a list from an
 # option.
 wanted="ipfixprobe.$profile=profile
 ipfixprobe.$profile.enabled='$enabled'
 ipfixprobe.$profile.output='unirec'
-ipfixprobe.$profile.unirec_ifc='u:marmot-flows'
+ipfixprobe.$profile.unirec_ifc='u:marmot-flows:timeout=-2'
 ipfixprobe.$profile.plugins='basicplus' 'dnssd;txt=$txt_whitelist' 'http' 'idpcontent' 'tls'"
 # An empty list is not shown by uci.
 if [ $# -gt 0 ]; then
@@ -87,7 +90,7 @@ set_all() {
     uci_run set "ipfixprobe.$profile=profile" &&
         uci_run set "ipfixprobe.$profile.enabled=$enabled" &&
         uci_run set "ipfixprobe.$profile.output=unirec" &&
-        uci_run set "ipfixprobe.$profile.unirec_ifc=u:marmot-flows" &&
+        uci_run set "ipfixprobe.$profile.unirec_ifc=u:marmot-flows:timeout=-2" &&
         { uci_run -q delete "ipfixprobe.$profile.plugins" || true; } &&
         uci_run add_list "ipfixprobe.$profile.plugins=basicplus" &&
         uci_run add_list "ipfixprobe.$profile.plugins=dnssd;txt=$txt_whitelist" &&

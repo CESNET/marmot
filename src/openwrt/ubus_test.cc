@@ -584,6 +584,22 @@ TEST_CASE("UbusSubscriber stops when it is destroyed", "[ubus]") {
     removeAndSettle(*object);
 }
 
+TEST_CASE("the loop ends when ubusd goes away", "[ubus]") {
+    auto env = startEnv();
+    bool watchdog_fired = false;
+    UloopTimerFactory timers;
+    const auto watchdog = timers.create([&] {
+        watchdog_fired = true;
+        Uloop::stop();
+    });
+    watchdog->start(seconds{3});
+    const auto killer = timers.create([&] { env->ubusd.reset(); });
+    killer->start(milliseconds{50});
+
+    Uloop::run();
+    CHECK(!watchdog_fired);
+}
+
 TEST_CASE("UbusConnection reports a socket that nobody listens on", "[ubus]") {
     auto loop = Uloop::create();
     REQUIRE(loop.has_value());

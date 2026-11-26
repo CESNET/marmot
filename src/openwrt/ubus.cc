@@ -84,7 +84,12 @@ std::expected<std::unique_ptr<UbusConnection>, std::string> UbusConnection::conn
     if (raw == nullptr) {
         return std::unexpected("cannot connect to ubus at " + socket_path);
     }
-    ubus_add_uloop(raw);
+    // Like ubus_add_uloop(), but with ULOOP_ERROR_CB. Without it libubox deletes the fd on a hangup
+    // before libubus can call connection_lost, which ends the loop only while the fd is registered.
+    if (uloop_fd_add(&raw->sock, ULOOP_BLOCKING | ULOOP_READ | ULOOP_ERROR_CB) != 0) {
+        ubus_free(raw);
+        return std::unexpected("cannot add the ubus socket to the loop");
+    }
     return std::unique_ptr<UbusConnection>(new UbusConnection(raw));
 }
 

@@ -566,7 +566,8 @@ class Bench:
         metric: str,
     ) -> tuple[dict[str, Any], dict[int, list[Summary]]]:
         """Doubles the level until a trial fails (halves it when the first one fails), bisects, and
-        repeats the trials at the bracket.
+        repeats the trials at the bracket. When a repeat at the lower end fails, that level becomes the
+        upper end and the search goes on below it (at most twice).
 
         `trial(level, repeat)` returns a summary with `pass`. Records the bracket: the highest level
         that passed in all trials and the lowest level that failed in one."""
@@ -591,19 +592,46 @@ class Bench:
                 if low:
                     break
                 level //= 2  # Fails already at the start, so look below it.
-        steps = 0
-        while low and high and high - low > 0.1 * low and steps < (1 if quick else 4):
-            middle = round((low + high) / 2)
-            if middle in (low, high):
+
+        def bisect(low: int | None, high: int | None) -> tuple[int | None, int | None]:
+            steps = 0
+            while low and high and high - low > 0.1 * low and steps < (1 if quick else 4):
+                middle = round((low + high) / 2)
+                if middle in (low, high):
+                    break
+                if run(middle):
+                    low = middle
+                else:
+                    high = middle
+                steps += 1
+            return low, high
+
+        def confirm(*edges: int | None) -> None:
+            for edge in filter(None, edges):
+                for repeat in range(len(levels[edge]), self.args.repeats):
+                    run(edge, repeat)
+
+        low, high = bisect(low, high)
+        confirm(low, high)
+        # A repeat at the lower end may fail. That level is the new upper end, and the search goes on
+        # below it, so that the level reported as passed is confirmed by all its repeats.
+        for _ in range(2):
+            if not low or all(s["pass"] for s in levels[low]):
                 break
-            if run(middle):
-                low = middle
-            else:
-                high = middle
-            steps += 1
-        for edge in (low, high):
-            for repeat in range(1, self.args.repeats if edge else 0):
-                run(edge, repeat)
+            high = low
+            low = max(
+                [lv for lv, ss in levels.items() if lv < high and all(s["pass"] for s in ss)],
+                default=None,
+            )
+            level = high // 2
+            while not low and level >= 1:  # Nothing below passed, so look lower as at the start.
+                if run(level):
+                    low = level
+                else:
+                    high = level
+                    level //= 2
+            low, high = bisect(low, high)
+            confirm(low, high)
         passed, failed = bracket(levels, "pass")
         result = {
             "test": test,
@@ -613,10 +641,8 @@ class Bench:
             "passed": passed,
             "failed": failed,
             # A level that the generator could not send tells nothing about the router.
-            "lower_bound": bool(low and not high)
-            or bool(
-                low and self.dut and any(s.get("generator_limit") for s in levels.get(high, []))
-            ),
+            "lower_bound": bool(passed and not failed)
+            or bool(passed and self.dut and any(s.get("generator_limit") for s in levels[failed])),
             "levels": level_table(levels, [metric]),
         }
         self.searches.append(result)

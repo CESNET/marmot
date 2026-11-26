@@ -46,10 +46,14 @@ the length of the trial and on `nf_conntrack_udp_timeout` (in `meta.json`), beca
 goes one way stays in the table that long.
 
 The capacity tests double the level until a trial fails, then bisect until the bracket is within
-10 %, then repeat the trials at both ends of the bracket (`--repeats`, 3 by default). The result is
-the highest level that passed in all trials and the lowest that failed. When the ceiling passes
-(twice the speed of the ports, 20000 flows per second, 90 % of `max_devices`), or when the generator
-could not send the level that failed (less than 95 % of it), it is a lower bound.
+10 %, then repeat the trials at both ends of the bracket (`--repeats`, 3 by default). When a repeat
+at the lower end fails, that level becomes the upper end, the lower end becomes the highest level
+below it that passed in all its trials (a lower one is tried when none did), and the search
+bisects and repeats again (at most twice). After that bound the reported level may be unconfirmed,
+with fewer repeats than `--repeats`. The result is the highest level that passed in all trials and
+the lowest that failed. When the ceiling passes (twice the speed of the ports, 20000 flows per
+second, 90 % of `max_devices`), or when the generator could not send the level that failed (less
+than 95 % of it), it is a lower bound.
 
 The traffic is made once and kept in `/var/cache/marmot-bench`: the profile is generated, then
 rewritten for the testbed, so that the clients are 60 emulated hosts (10.0.0.0/16, a macvlan each),
@@ -79,6 +83,9 @@ A lost SYN,ACK leaves a flow in `SYN_SENT`, and conntrack counts none of the pac
 replay sends no packet again), so the bytes of `traffic` are only exact while almost nothing is lost.
 A few flows carry most of the bytes, so near the capacity the result also depends on which of them
 lose it.
+
+The search is tested on the host with a fake trial function, no router or generator needed:
+`python3 -m unittest test_search` in this directory.
 
 ## Setting up the generator
 

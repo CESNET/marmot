@@ -65,6 +65,21 @@ echo
 ubus call marmot status | tr -d '\n\t'
 echo
 """
+# Prints the flowtable of fw4, a line ===, and the devices that the flowtable must have: the ports of
+# br-lan and the WAN device, a VLAN by its lower device like fw4 does (resolve_lower_devices). It
+# fails when the flowtable cannot be read.
+FLOWTABLE = """
+nft list flowtable inet fw4 ft || exit 1
+echo ===
+for d in $(ls /sys/class/net/br-lan/brif) $(uci -q get network.wan.device); do
+	set -- /sys/class/net/$d/lower_*
+	if grep -qx DEVTYPE=vlan /sys/class/net/$d/uevent 2>/dev/null && [ -e "$1" ]; then
+		for l; do echo "${l##*/lower_}"; done
+	else
+		echo "$d"
+	fi
+done
+"""
 # Prints the flow offloading options of fw4, software and hardware.
 OFFLOAD_GET = """
 uci -q get firewall.@defaults[0].flow_offloading || echo 0
@@ -107,6 +122,20 @@ def parse_flowtable(text: str) -> list[str] | None:
         return None
     names = [d.strip().strip('"') for d in devices.group(1).split(",") if d.strip()]
     return names or None
+
+
+def hw_flowtable(text: str) -> list[str] | None:
+    """Returns the devices of the flowtable of fw4 from the output of FLOWTABLE, None when fw4 fell
+    back to software. Raises when the flowtable leaves out a port of br-lan or the WAN device, through
+    which the traffic of the benchmark comes in."""
+    table, required = [*text.split("===\n"), ""][:2]
+    devices = parse_flowtable(table)
+    if devices is None:
+        return None
+    missing = sorted(set(required.split()) - set(devices))
+    if missing:
+        raise RuntimeError(f"the flowtable leaves out {', '.join(missing)}")
+    return devices
 
 
 def stat_script(name: str) -> str:
@@ -417,7 +446,7 @@ start-stop-daemon -S -b -x /tmp/bench-apply.sh
             time.sleep(5)
         if mode != "hw":
             return None
-        return parse_flowtable(self.run("nft list flowtable inet fw4 ft 2>/dev/null", check=False))
+        return hw_flowtable(self.run(FLOWTABLE))
 
     def marmot_reset(self, config: str) -> None:
         """Stops marmotd, forgets its state, writes the config and starts it again."""

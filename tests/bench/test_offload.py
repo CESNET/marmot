@@ -53,12 +53,25 @@ class FakeDut(testbed.Dut):
                 self.options[name] = value
             self.reloads += 1
             return ""
-        if script.startswith("nft list flowtable"):
+        if script == testbed.FLOWTABLE:
             if self.options["flow_offloading"] != "1":
-                return ""
+                raise RuntimeError("ssh failed: Error: No such file or directory")
             hw = self.options["flow_offloading_hw"] == "1" and self.hw_capable
-            return HW_TABLE if hw else SW_TABLE
+            return (HW_TABLE if hw else SW_TABLE) + PORTS
         raise AssertionError(script)
+
+
+# What FLOWTABLE prints after the flowtable on the Archer: the ports of br-lan and the WAN device.
+PORTS = "===\nlan1\nlan2\nlan3\nlan4\nwan\n"
+
+
+class UnreachableDut(FakeDut):
+    """A router that does not answer when the flowtable is read."""
+
+    def run(self, script: str, check: bool = True, timeout: float = 60) -> str:
+        if script == testbed.FLOWTABLE:
+            raise RuntimeError("ssh failed: Connection timed out")
+        return super().run(script, check, timeout)
 
 
 class FlowtableTest(unittest.TestCase):
@@ -97,6 +110,17 @@ class SetOffloadingTest(unittest.TestCase):
     def test_fallback_to_software_is_none(self) -> None:
         self.assertIsNone(FakeDut(hw_capable=False).set_flow_offloading("hw"))
 
+    def test_a_failed_read_raises(self) -> None:
+        with self.assertRaises(RuntimeError):
+            UnreachableDut().set_flow_offloading("hw")
+
+    def test_a_flowtable_without_a_port_raises(self) -> None:
+        table = HW_TABLE.replace('"lan4", ', "")
+        with self.assertRaisesRegex(RuntimeError, "lan4"):
+            testbed.hw_flowtable(table + PORTS)
+        self.assertEqual(testbed.hw_flowtable(HW_TABLE + PORTS)[-1], "wan")
+        self.assertIsNone(testbed.hw_flowtable(SW_TABLE + PORTS))
+
 
 @mock.patch("time.sleep", lambda _: None)
 class StatesTest(unittest.TestCase):
@@ -131,6 +155,47 @@ class StatesTest(unittest.TestCase):
                 bench.skipped[f"idle {state}"], "skipped: hardware offloading unavailable"
             )
         self.assertFalse(bench.meta["hw_offload"])
+
+    def test_a_failed_probe_is_not_taken_as_unavailable(self) -> None:
+        bench = self.bench(flows=True, hw_capable=True)
+        bench.dut = UnreachableDut()
+        with self.assertRaises(RuntimeError):
+            self.states(bench)
+        self.assertNotIn("hw_offload", bench.meta)
+
+
+class AccuracyVerdictTest(unittest.TestCase):
+    def summary(self, **changes: object) -> dict:
+        s = {
+            "replay_exit": 0,
+            "traffic_dumps_missed": 0,
+            "flows_reads_failed": 0,
+            "traffic_missing_pct": 94.0,
+            "flows_missing_pct": 99.9,
+        }
+        return {**s, **changes}
+
+    def test_a_complete_trial_passes_whatever_is_missing(self) -> None:
+        ok, why = bench_module.accuracy_verdict(self.summary())
+        self.assertTrue(ok)
+        self.assertEqual(why, "traffic 94.0 % missing, flows 99.9 % missing")
+
+    def test_an_incomplete_trial_is_not_measured(self) -> None:
+        for changes in (
+            {"replay_exit": None},
+            {"replay_exit": 1},
+            {"traffic_dumps_missed": 1},
+            {"flows_reads_failed": 60, "flows_missing_pct": None},
+        ):
+            ok, why = bench_module.accuracy_verdict(self.summary(**changes))
+            self.assertFalse(ok, changes)
+            self.assertTrue(why.startswith("not measured: "), why)
+
+    def test_s1_has_no_flow_reads(self) -> None:
+        ok, _ = bench_module.accuracy_verdict(
+            self.summary(flows_reads_failed=None, flows_missing_pct=None)
+        )
+        self.assertTrue(ok)
 
 
 class LenientDut(FakeDut):

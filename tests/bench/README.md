@@ -27,11 +27,13 @@ The router is put in one of these states (the Marmot configuration and data are 
 Hardware flow offloading is `flow_offloading` and `flow_offloading_hw` of fw4 (it takes the second
 only with the first). fw4 falls back to software offloading on a router that cannot offload to
 hardware, so after the firewall is reloaded the harness reads the flowtable that it loaded, which
-must have `flags offload`, and keeps its devices in `meta.json` (`hw_flowtable`). That shows that
+must have `flags offload` and every port of `br-lan` and the WAN device (a VLAN by its lower device,
+as fw4 resolves them), and keeps its devices in `meta.json` (`hw_flowtable`). That shows that
 hardware offloading is configured, not that the hardware forwards anything. The harness tries it
 once before the first state that needs it (`hw_offload` in `meta.json`), and on a router where the
 flowtable has no `flags offload` it skips `S0+` and `S4` ("skipped: hardware offloading
-unavailable"). The other states turn both options off, `S3` turns on the first only.
+unavailable"). A flowtable that cannot be read, or that leaves out a port, stops the run. The other
+states turn both options off, `S3` turns on the first only.
 
 Every trial runs a ping from an emulated host to the generator (RTT p50, p95, p99), and a sampler
 on the router that records once a second the CPU (total, softirq, marmotd, ipfixprobe, in percent of
@@ -82,7 +84,11 @@ so its bytes are the rates integrated over the dumps after the replay began. The
 times in whole seconds, which makes the total uncertain by about 0.25 %. When the polls did not
 see a dump that marmotd counts (`traffic_dumps_missed`), the bytes of `traffic` are null, since the
 next rate would be taken for both minutes. `traffic_overruns` is the change of the counter of the traffic
-module that tells it lost conntrack events.
+module that tells it lost conntrack events. A trial passes when it measured everything, whatever the
+sources missed: it fails as "not measured" when the replay did not end by itself with exit status 0
+(`replay_exit`), when dumps were missed, or when a read of the flow statistics of a host failed
+(`flows_reads_failed`, every host is known to Marmot, so no answer is a failure and not an empty
+history, and the `flows_*` are then null).
 
 In `S3` and `S4` the same poll also reads the replayed flows of the conntrack table.
 `offload_flows_peak` is the most of them that showed `[OFFLOAD]` or `[HW_OFFLOAD]`,

@@ -302,6 +302,21 @@ def missed_dumps(polls: list[dict[str, Any]], began: float) -> int:
     return missed + (not times or min(times) > began)
 
 
+def accuracy_verdict(s: Summary) -> tuple[bool, str]:
+    """Judges an accuracy trial: it passes when it measured what it should, whatever the shortfall."""
+    gaps = []
+    if s["replay_exit"] != 0:
+        gaps.append(f"the replay did not complete (exit {s['replay_exit']})")
+    if s["traffic_dumps_missed"]:
+        gaps.append("dumps of traffic were not seen")
+    if s["flows_reads_failed"]:
+        gaps.append(f"{s['flows_reads_failed']} reads of the flow statistics failed")
+    if gaps:
+        return False, "not measured: " + ", ".join(gaps)
+    sources = [n for n in ("traffic", "flows") if s[n + "_missing_pct"] is not None]
+    return True, ", ".join(f"{n} {s[n + '_missing_pct']} % missing" for n in sources)
+
+
 def missing_pct(truth: float, measured: float) -> float | None:
     return round(100 * (truth - measured) / truth, 2) if truth else None
 
@@ -441,6 +456,7 @@ class Trial:
         self.raw: str | None = None
         self.capture0: dict[str, int] | None = None
         self.capture1: dict[str, int] | None = None
+        self.replay_exit: int | None = None
         self.t0 = self.t1 = 0.0
 
     def begin(self) -> None:
@@ -602,6 +618,8 @@ class Bench:
             with contextlib.suppress(subprocess.TimeoutExpired):
                 proc.wait(timeout=seconds)
         finally:
+            # None when the time was up first, a replay of every loop exits with 0.
+            t.replay_exit = proc.poll()
             stop(proc)
         t.end()
 
@@ -1025,14 +1043,19 @@ class Bench:
                 }
             by_flows: dict[str, tuple[int, int]] | None = None
             peers_seen: dict[str, int] = {}
+            reads_failed = None
             if state in FLOW_STATES:
-                by_flows = {}
+                by_flows, reads_failed = {}, 0
                 for mac, ip in hosts.items():
+                    # Every host is known to Marmot, so no answer is a failed read, not no data.
                     data = self.dut.json(
                         f'ubus call marmot module_device \'{{"module":"flows","mac":"{mac}"}}\''
                     )
+                    if data is None:
+                        reads_failed += 1
+                        continue
                     sent = received = 0
-                    for hour in (data or {}).get("hours", []):
+                    for hour in data.get("hours", []):
                         sent += hour["outside"]["sent"]
                         received += hour["outside"]["received"]
                         for peer in hour.get("peers", []):
@@ -1040,8 +1063,12 @@ class Bench:
                                 peers_seen.get(peer["ip"], 0) + peer["sent"] + peer["received"]
                             )
                     by_flows[ip] = (sent, received)
+                if reads_failed:
+                    by_flows = None
             live = [p for p in poller.polls if t.t0 <= p["epoch"] <= t.t1 and "flows" in p]
             return {
+                "replay_exit": t.replay_exit,
+                "flows_reads_failed": reads_failed,
                 "traffic_dumps_missed": missed,
                 "truth_up_bytes": sum(v[0] for v in truth.values()),
                 "truth_down_bytes": sum(v[1] for v in truth.values()),
@@ -1058,12 +1085,7 @@ class Bench:
 
         def judge(s: Summary) -> tuple[bool, str]:
             s["traffic_overruns"] = self.delta(s, "traffic.overruns")
-            # Recorded, not judged.
-            sources = [n for n in ("traffic", "flows") if s[n + "_missing_pct"] is not None]
-            parts = [f"{n} {s[n + '_missing_pct']} % missing" for n in sources]
-            if s["traffic_dumps_missed"]:
-                parts.append("dumps were not seen, no bytes of traffic")
-            return True, ", ".join(parts)
+            return accuracy_verdict(s)
 
         self.measure(
             f"accuracy-{state}-mix",

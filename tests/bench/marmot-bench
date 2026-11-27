@@ -289,17 +289,19 @@ def integrate(polls: list[dict[str, Any]], after: float) -> dict[str, list[float
     return out
 
 
-def missed_dumps(polls: list[dict[str, Any]], began: float) -> int:
+def missed_dumps(polls: list[dict[str, Any]], began: float, ended: float) -> int:
     """Returns how many dumps of the traffic module the polls did not see.
 
-    integrate() would count the rate of the dump after one for the time of both, and it needs a dump
-    that ended before the replay began. Two polls that saw dumps a and b miss b - a - 1.
+    integrate() would count the rate of the dump after one for the time of both, it needs a dump
+    that ended before the replay began and one that ended after it (by the time of the dump, a poll
+    after the replay can still show the last dump before its end). Two polls that saw dumps a and b
+    miss b - a - 1.
     """
     times = [series["time"] for poll in polls for series in poll["dump"]["series"]]
     missed = sum(
         max(0, b["dumps_done"] - a["dumps_done"] - 1) for a, b in itertools.pairwise(polls)
     )
-    return missed + (not times or min(times) > began)
+    return missed + (not times or min(times) > began) + (not times or max(times) < ended)
 
 
 def accuracy_verdict(s: Summary) -> tuple[bool, str]:
@@ -497,6 +499,7 @@ class Bench:
         self.state: str | None = None
         self.skipped: dict[str, str] = {}
         self.drop: dict[str, bytes] | None = None  # The files of the DROP snapshot.
+        self.hw_loaded = False  # Hardware offloading was on since the router booted.
 
     # The results.
 
@@ -633,8 +636,15 @@ class Bench:
     ) -> None:
         dut = self.dut
         mode = OFFLOAD.get(state, "off")
+        if mode != "hw" and self.hw_loaded:
+            # The PPE forwards a flow that it had forwarded again, also without a flowtable, so a
+            # state without hardware offloading starts from a boot without it.
+            dut.set_flow_offloading(mode)
+            dut.reboot()
+            self.hw_loaded = False
         flowtable = dut.set_flow_offloading(mode)
         if mode == "hw":
+            self.hw_loaded = True
             if flowtable is None:
                 raise RuntimeError("the firewall did not load a flowtable offloaded to hardware")
             self.meta.setdefault("hw_flowtable", {})[state] = flowtable
@@ -1033,7 +1043,7 @@ class Bench:
             finally:
                 poller.stop()
             Path(t.directory, "accuracy.json").write_text(json.dumps(poller.polls, indent=1))
-            missed = missed_dumps(poller.polls, t.t0)
+            missed = missed_dumps(poller.polls, t.t0, t.t1)
             by_traffic: dict[str, tuple[float, float]] | None = None
             if not missed:
                 by_traffic = {
@@ -1506,6 +1516,7 @@ class Bench:
         """Whether fw4 loads a flowtable offloaded to hardware, tried once (fw4 falls back to software
         offloading on a router that cannot)."""
         if "hw_offload" not in self.meta:
+            self.hw_loaded = True
             self.meta["hw_offload"] = self.dut.set_flow_offloading("hw") is not None
         return self.meta["hw_offload"]
 
@@ -1643,6 +1654,14 @@ def cmd_run(args: argparse.Namespace) -> None:
         bench.macs = {"lan": meta["lan_mac"], "wan": meta["wan_mac"], "gen_wan": gen.mac(args.wan)}
         print("waiting for the clock of the router")
         dut.wait_synced()
+        # The probe of hardware offloading comes first, then the router boots with both options off:
+        # the PPE forwards a flow that it had forwarded again, also after an earlier run.
+        if any(OFFLOAD.get(state) == "hw" for state in args.states):
+            bench.has_hw_offload()
+        print("rebooting the router")
+        dut.set_flow_offloading("off")
+        dut.reboot()
+        bench.hw_loaded = False
         for test in args.tests:
             print(test, flush=True)
             getattr(bench, "test_" + test)()

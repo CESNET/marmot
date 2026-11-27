@@ -62,7 +62,7 @@ class FakeDut(testbed.Dut):
 
 
 # What FLOWTABLE prints after the flowtable on the Archer: the ports of br-lan and the WAN device.
-PORTS = "===\nlan1\nlan2\nlan3\nlan4\nwan\n"
+PORTS = "===\nlan1\nlan2\nlan3\nlan4\n===\nwan\n"
 
 
 class UnreachableDut(FakeDut):
@@ -120,6 +120,12 @@ class SetOffloadingTest(unittest.TestCase):
             testbed.hw_flowtable(table + PORTS)
         self.assertEqual(testbed.hw_flowtable(HW_TABLE + PORTS)[-1], "wan")
         self.assertIsNone(testbed.hw_flowtable(SW_TABLE + PORTS))
+
+    def test_ports_that_were_not_found_raise(self) -> None:
+        with self.assertRaisesRegex(RuntimeError, "br-lan"):
+            testbed.hw_flowtable(HW_TABLE + "===\n===\nwan\n")
+        with self.assertRaisesRegex(RuntimeError, "WAN"):
+            testbed.hw_flowtable(HW_TABLE + "===\nlan1\n===\n")
 
 
 @mock.patch("time.sleep", lambda _: None)
@@ -266,6 +272,67 @@ class PollTest(unittest.TestCase):
         expected = {"flows": 3, "offload_flows": 2, "hw_offload_flows": 1, "bytes": 500}
         self.assertEqual({k: poll[k] for k in expected}, expected)
         self.assertEqual(poll["offload_bytes"], 400)
+
+
+class RebootDut(LenientDut):
+    """A LenientDut that records the offload options at every reboot, marmotd answers at once."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.reboots: list[tuple[str, str]] = []
+
+    def reboot(self) -> None:
+        self.reboots.append((self.options["flow_offloading"], self.options["flow_offloading_hw"]))
+
+    def marmot_reset(self, config: str) -> None:
+        del config
+
+
+@mock.patch("time.sleep", lambda _: None)
+class TransitionTest(unittest.TestCase):
+    def bench(self) -> "bench_module.Bench":
+        bench = bench_module.Bench.__new__(bench_module.Bench)
+        bench.meta, bench.dut, bench.gen = {}, RebootDut(), mock.Mock()
+        bench.hw_loaded = False
+        return bench
+
+    def test_leaving_a_hardware_state_reboots_with_the_new_options(self) -> None:
+        bench = self.bench()
+        bench.set_state("S0+")
+        bench.set_state("S1")
+        self.assertEqual(bench.dut.reboots, [("0", "0")])
+        self.assertFalse(bench.hw_loaded)
+
+    def test_no_reboot_without_hardware_offloading_before(self) -> None:
+        bench = self.bench()
+        bench.set_state("S0")
+        bench.set_state("S1")
+        bench.set_state("S0+")
+        self.assertEqual(bench.dut.reboots, [])
+        self.assertTrue(bench.hw_loaded)
+
+    def test_the_probe_counts_as_hardware_offloading(self) -> None:
+        bench = self.bench()
+        self.assertTrue(bench.has_hw_offload())
+        bench.set_state("S0")
+        self.assertEqual(bench.dut.reboots, [("0", "0")])
+
+
+class DumpTest(unittest.TestCase):
+    @staticmethod
+    def poll(done: int, *times: int) -> dict:
+        return {"dumps_done": done, "dump": {"series": [{"time": t} for t in times]}}
+
+    def test_dumps_before_and_after_the_replay(self) -> None:
+        polls = [self.poll(1, 90), self.poll(2, 150), self.poll(3, 210)]
+        self.assertEqual(bench_module.missed_dumps(polls, 100, 200), 0)
+
+    def test_polling_that_stopped_before_the_end_is_missed(self) -> None:
+        self.assertEqual(bench_module.missed_dumps([self.poll(1, 90)], 100, 200), 1)
+
+    def test_a_poll_after_the_end_with_an_older_dump_is_missed(self) -> None:
+        polls = [self.poll(1, 90), self.poll(2, 150), self.poll(2, 150)]
+        self.assertEqual(bench_module.missed_dumps(polls, 100, 200), 1)
 
 
 if __name__ == "__main__":

@@ -65,20 +65,22 @@ echo
 ubus call marmot status | tr -d '\n\t'
 echo
 """
-# Prints the flowtable of fw4, a line ===, and the devices that the flowtable must have: the ports of
-# br-lan and the WAN device, a VLAN by its lower device like fw4 does (resolve_lower_devices). It
-# fails when the flowtable cannot be read.
+# Prints the flowtable of fw4 and the devices that it must have, the ports of br-lan and the WAN
+# device, each part after a line ===. A VLAN is printed as its lower device, like fw4 resolves it
+# (resolve_lower_devices). It fails when the flowtable cannot be read.
 FLOWTABLE = """
+lower() {
+	if grep -qx DEVTYPE=vlan /sys/class/net/$1/uevent 2>/dev/null; then
+		for l in /sys/class/net/$1/lower_*; do [ -e "$l" ] && echo "${l##*/lower_}"; done
+	else
+		echo "$1"
+	fi
+}
 nft list flowtable inet fw4 ft || exit 1
 echo ===
-for d in $(ls /sys/class/net/br-lan/brif) $(uci -q get network.wan.device); do
-	set -- /sys/class/net/$d/lower_*
-	if grep -qx DEVTYPE=vlan /sys/class/net/$d/uevent 2>/dev/null && [ -e "$1" ]; then
-		for l; do echo "${l##*/lower_}"; done
-	else
-		echo "$d"
-	fi
-done
+for d in $(ls /sys/class/net/br-lan/brif 2>/dev/null); do lower "$d"; done
+echo ===
+for d in $(uci -q get network.wan.device); do lower "$d"; done
 """
 # Prints the flow offloading options of fw4, software and hardware.
 OFFLOAD_GET = """
@@ -128,11 +130,15 @@ def hw_flowtable(text: str) -> list[str] | None:
     """Returns the devices of the flowtable of fw4 from the output of FLOWTABLE, None when fw4 fell
     back to software. Raises when the flowtable leaves out a port of br-lan or the WAN device, through
     which the traffic of the benchmark comes in."""
-    table, required = [*text.split("===\n"), ""][:2]
+    table, lan, wan = [*text.split("===\n"), "", ""][:3]
     devices = parse_flowtable(table)
     if devices is None:
         return None
-    missing = sorted(set(required.split()) - set(devices))
+    if not lan.split():
+        raise RuntimeError("found no port of br-lan")
+    if not wan.split():
+        raise RuntimeError("found no WAN device")
+    missing = sorted(set(lan.split() + wan.split()) - set(devices))
     if missing:
         raise RuntimeError(f"the flowtable leaves out {', '.join(missing)}")
     return devices
@@ -479,6 +485,22 @@ start-stop-daemon -S -b -x /tmp/bench-apply.sh
 
     def flush_conntrack(self) -> None:
         self.run("echo f > /proc/net/nf_conntrack", check=False)
+
+    def reboot(self) -> None:
+        """Reboots the router and waits until it answers after a new boot with its clock synced."""
+        boot_id = self.run("cat /proc/sys/kernel/random/boot_id").strip()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            self.run("reboot", check=False, timeout=20)
+        end = time.time() + 300
+        while time.time() < end:
+            # A router that goes down may hang.
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                now = self.run("cat /proc/sys/kernel/random/boot_id", check=False, timeout=15)
+                if now.strip() and now.strip() != boot_id:
+                    self.wait_synced()
+                    return
+            time.sleep(3)
+        raise RuntimeError("the router has not come back after a reboot")
 
 
 class Generator:

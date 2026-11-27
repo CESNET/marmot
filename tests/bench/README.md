@@ -30,10 +30,19 @@ hardware, so after the firewall is reloaded the harness reads the flowtable that
 must have `flags offload` and every port of `br-lan` and the WAN device (a VLAN by its lower device,
 as fw4 resolves them), and keeps its devices in `meta.json` (`hw_flowtable`). That shows that
 hardware offloading is configured, not that the hardware forwards anything. The harness tries it
-once before the first state that needs it (`hw_offload` in `meta.json`), and on a router where the
-flowtable has no `flags offload` it skips `S0+` and `S4` ("skipped: hardware offloading
-unavailable"). A flowtable that cannot be read, or that leaves out a port, stops the run. The other
-states turn both options off, `S3` turns on the first only.
+once at the start of a run (`hw_offload` in `meta.json`), and on a router where the flowtable has no
+`flags offload` it skips `S0+` and `S4` ("skipped: hardware offloading unavailable"). A flowtable
+that cannot be read, or that leaves out a port, stops the run, and so does a router on which no port
+of `br-lan` or no WAN device is found. The other states turn both options off, `S3` turns on the
+first only.
+
+A router with hardware offloading (tested on the Archer C6 v3, MT7621) forwards a flow that it had
+forwarded in hardware again when its packets come back, also after both options are off and fw4
+loaded no flowtable, out of sight of conntrack and the capture. So every run reboots the router with
+both options off before its first test (after it tried hardware offloading), and `set_state` reboots
+it with the options of the next state when it leaves `S0+` or `S4` for any other state. After a
+reboot the router must answer with another `boot_id` and its clock synced. A reboot takes about two
+minutes, a full run of the default tests makes six.
 
 Every trial runs a ping from an emulated host to the generator (RTT p50, p95, p99), and a sampler
 on the router that records once a second the CPU (total, softirq, marmotd, ipfixprobe, in percent of
@@ -73,22 +82,22 @@ The traffic is made once and kept in `/var/cache/marmot-bench`: the profile is g
 rewritten for the testbed, so that the clients are 60 emulated hosts (10.0.0.0/16, a macvlan each),
 the servers are in 198.18.0.0/15, the frames go through the router, and the checksums are right.
 `accuracy` compares IP bytes, the length of the IP packets, which is what the traffic module and the
-flows module count and what the profile reports. The upload of a host is what it sent, the
-download what it received. `traffic_*` and `flows_*` are the two sources, `missing_pct` (and
+flows module count and what the profile reports. The upload of a host is what it sent, the download
+what it received. `traffic_*` and `flows_*` are the two sources, `missing_pct` (and
 `missing_up_pct`, `missing_down_pct`) is the share of the bytes that the source did not count, so it
 is negative when it counted too much, `host_error_*` are absolute deviations of a host, and
 `flows_top10_overlap` is how many of the top 10 peers the flows module got right. `S1` has no flows
 module, so its `flows_*` are null. During the trial the harness polls the router every 10 s (the
 polls are in `accuracy.json`). The traffic module gives rates between two dumps, one minute apart,
 so its bytes are the rates integrated over the dumps after the replay began. The dumps have their
-times in whole seconds, which makes the total uncertain by about 0.25 %. When the polls did not
-see a dump that marmotd counts (`traffic_dumps_missed`), the bytes of `traffic` are null, since the
-next rate would be taken for both minutes. `traffic_overruns` is the change of the counter of the traffic
+times in whole seconds, which makes the total uncertain by about 0.25 %. When the polls did not see
+a dump that marmotd counts (`traffic_dumps_missed`), the bytes of `traffic` are null, since the next
+rate would be taken for both minutes. `traffic_overruns` is the change of the counter of the traffic
 module that tells it lost conntrack events. A trial passes when it measured everything, whatever the
 sources missed: it fails as "not measured" when the replay did not end by itself with exit status 0
-(`replay_exit`), when dumps were missed, or when a read of the flow statistics of a host failed
-(`flows_reads_failed`, every host is known to Marmot, so no answer is a failure and not an empty
-history, and the `flows_*` are then null).
+(`replay_exit`), when dumps were missed or none ended after the replay (by the time of the dump), or
+when a read of the flow statistics of a host failed (`flows_reads_failed`, every host is known to
+Marmot, so no answer is a failure and not an empty history, and the `flows_*` are then null).
 
 In `S3` and `S4` the same poll also reads the replayed flows of the conntrack table.
 `offload_flows_peak` is the most of them that showed `[OFFLOAD]` or `[HW_OFFLOAD]`,

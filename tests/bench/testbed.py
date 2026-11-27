@@ -36,6 +36,7 @@ DEFAULT_IP, BENCH_IP = "192.168.1.1", "10.0.0.1"
 GEN_LAN_IP, GEN_WAN_IP, DUT_WAN_IP = "10.0.0.2", "198.18.0.1", "198.18.0.2"
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOSTS_NS, PING_NS = "bench-hosts", "bench-ping"
+TCP_NS = "bench-tcp"  # The client of iperf3 in the calibration, on the LAN port.
 MARMOT_PACKAGES = [
     "marmotd",
     "marmot-mod-flows",
@@ -82,6 +83,14 @@ for d in $(ls /sys/class/net/br-lan/brif 2>/dev/null); do lower "$d"; done
 echo ===
 for d in $(uci -q get network.wan.device); do lower "$d"; done
 """
+# Turns the masquerading of the WAN zone on (1) or off (0) and reloads the firewall.
+MASQ = """
+for z in $(uci show firewall | sed -n "s/^\\(firewall\\.[^.=]*\\)\\.name='wan'$/\\1/p"); do
+	[ "$(uci -q get "$z")" = zone ] && uci set "$z.masq=VALUE"
+done
+uci commit firewall
+/etc/init.d/firewall reload
+"""
 # Prints the flow offloading options of fw4, software and hardware.
 OFFLOAD_GET = """
 uci -q get firewall.@defaults[0].flow_offloading || echo 0
@@ -116,6 +125,22 @@ END { printf "%.0f %.0f %.0f %.0f %.0f\n", n, off, hw, all, offsize }
 """
 
 
+def parse_iperf(text: str) -> dict[str, Any]:
+    """Returns the Mbit/s that the receiver got and the retransmissions of the sender from the JSON of
+    an iperf3 client, None with the error when the test failed."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return {"tcp_mbps": None, "tcp_retransmits": None, "tcp_error": "no JSON from iperf3"}
+    end = data.get("end", {}) if isinstance(data, dict) else {}
+    received = end.get("sum_received", {}).get("bits_per_second")
+    return {
+        "tcp_mbps": round(received / 1e6, 1) if received and not data.get("error") else None,
+        "tcp_retransmits": end.get("sum_sent", {}).get("retransmits"),
+        "tcp_error": data.get("error") if isinstance(data, dict) else "malformed JSON",
+    }
+
+
 def parse_flowtable(text: str) -> list[str] | None:
     """Returns the devices of a flowtable as `nft list flowtable` prints it, None when it is not
     offloaded to hardware (no `flags offload`) or has no devices."""
@@ -130,14 +155,18 @@ def hw_flowtable(text: str) -> list[str] | None:
     """Returns the devices of the flowtable of fw4 from the output of FLOWTABLE, None when fw4 fell
     back to software. Raises when the flowtable leaves out a port of br-lan or the WAN device, through
     which the traffic of the benchmark comes in."""
-    table, lan, wan = [*text.split("===\n"), "", ""][:3]
-    devices = parse_flowtable(table)
-    if devices is None:
-        return None
+    parts = text.split("===\n")
+    if len(parts) != 3:
+        raise RuntimeError("the output of the flowtable and the ports is incomplete")
+    table, lan, wan = parts
+    # The ports are checked before the table, a broken discovery is no fallback to software.
     if not lan.split():
         raise RuntimeError("found no port of br-lan")
     if not wan.split():
         raise RuntimeError("found no WAN device")
+    devices = parse_flowtable(table)
+    if devices is None:
+        return None
     missing = sorted(set(lan.split() + wan.split()) - set(devices))
     if missing:
         raise RuntimeError(f"the flowtable leaves out {', '.join(missing)}")
@@ -454,6 +483,11 @@ start-stop-daemon -S -b -x /tmp/bench-apply.sh
             return None
         return hw_flowtable(self.run(FLOWTABLE))
 
+    def set_masquerade(self, on: bool) -> None:
+        """Turns NAT of the WAN zone on or off, the benchmark has it off."""
+        self.run(MASQ.replace("VALUE", str(int(on))))
+        time.sleep(5)
+
     def marmot_reset(self, config: str) -> None:
         """Stops marmotd, forgets its state, writes the config and starts it again."""
         self.stop_marmot()
@@ -546,7 +580,7 @@ class Generator:
             "[ -f /run/chrony/marmot-bench.pid ] && kill $(cat /run/chrony/marmot-bench.pid); rm -f /run/chrony/marmot-bench.pid",
             check=False,
         )
-        for ns in (HOSTS_NS, PING_NS):
+        for ns in (HOSTS_NS, PING_NS, TCP_NS):
             run("ip", "netns", "del", ns, check=False)
         Path("/etc/chrony/marmot-bench.conf").unlink(missing_ok=True)
         self.nhosts = 0
@@ -648,6 +682,52 @@ class Generator:
     def speak_ping(self) -> None:
         """Makes the host of the ping known to the router, so that it is no new device during a trial."""
         run("ip", "netns", "exec", PING_NS, "ping", "-c1", "-W1", BENCH_IP, check=False)
+
+    def start_tcp_server(self, calibrate: bool) -> subprocess.Popen:
+        """Starts the server of iperf3 at the address of the WAN port. The client is the host of the
+        ping, in the calibration a namespace of its own on the LAN port, cabled to the WAN port."""
+        if calibrate:
+            shell(f"ip addr add {GEN_WAN_IP}/30 dev {self.wan}")
+            self.namespace(TCP_NS)
+            run(
+                "ip",
+                "-batch",
+                "-",
+                stdin=f"link add link {self.lan} name t0 netns {TCP_NS} type macvlan mode private\n",
+            )
+            run(
+                "ip",
+                "-n",
+                TCP_NS,
+                "-batch",
+                "-",
+                stdin=f"addr add {DUT_WAN_IP}/30 dev t0\nlink set t0 up\n",
+            )
+        server = subprocess.Popen(
+            ["iperf3", "-s", "-B", GEN_WAN_IP],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        time.sleep(1)
+        return server
+
+    def tcp(self, calibrate: bool, download: bool, streams: int, seconds: int) -> dict[str, Any]:
+        """Runs iperf3 for `seconds` (after 2 s that are left out) with `streams` TCP streams, the
+        client uploads or with `download` downloads, and returns what the receiver got."""
+        cmd = ["ip", "netns", "exec", TCP_NS if calibrate else PING_NS]
+        cmd += ["iperf3", "-c", GEN_WAN_IP, "-J", "-t", str(seconds), "-O", "2", "-P", str(streams)]
+        try:
+            done = subprocess.run(
+                [*cmd, *(["-R"] if download else [])],
+                capture_output=True,
+                text=True,
+                timeout=seconds + 60,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            # A failed trial, not the end of the run (subprocess.run kills the client).
+            return {"tcp_mbps": None, "tcp_retransmits": None, "tcp_error": "iperf3 did not end"}
+        return parse_iperf(done.stdout)
 
     def start_ping(self, path: str) -> subprocess.Popen:
         with Path(path).open("w") as out:

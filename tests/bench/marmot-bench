@@ -41,6 +41,7 @@ ALL_TESTS = [
     "footprint",
     "idle",
     "forwarding",
+    "tcp",
     "flows",
     "accuracy",
     "blocklist",
@@ -48,10 +49,17 @@ ALL_TESTS = [
     "alerts",
 ]
 ALL_STATES = ["S0", "S0+", "S1", "S2", "S3", "S4"]
+CALIBRATE_TESTS = ["forwarding", "tcp"]
 # The flow offloading of a state, the others have none.
 OFFLOAD = {"S0+": "hw", "S3": "sw", "S4": "hw"}
 NO_MARMOT = ("S0", "S0+")  # The states with marmotd and ipfixprobe stopped.
 FLOW_STATES = ("S2", "S3", "S4")  # The states with the flows module.
+STATE_TESTS = (
+    "idle",
+    "forwarding",
+    "accuracy",
+    "tcp",
+)  # The tests that take the states of --states.
 # The services that a state needs, a trial in which one restarts fails.
 SERVICES = {
     "S1": ["marmotd"],
@@ -61,6 +69,7 @@ SERVICES = {
 }
 FLOWTEST_COMMIT = "59d4069d85ba94891f1122a4b6b1154f2c00dae4"
 ACCURACY_MBPS = 10  # Low, so that the capture ring of ipfixprobe does not overflow.
+TCP_S = 30  # The length of an iperf3 test, after 2 s that it leaves out.
 EXPORT_WAIT_S = 60  # The inactive timeout of ipfixprobe (30 s), its export and a margin.
 LISTS_URL = "http://10.0.0.2:8080/lists/"  # The receiver serves the blocklists there.
 DROP_LISTS = {"drop_v4": "drop.txt", "drop_v6": "drop_v6.txt"}  # The id of a list and its file.
@@ -910,6 +919,55 @@ class Bench:
                 repeat=0,
             )
 
+    def test_tcp(self) -> None:
+        """iperf3 between a LAN host and the WAN port of the generator, upload and download, routed and
+        with NAT in every state, recorded, not judged. The calibration has no router and no NAT."""
+        calibrate = self.dut is None
+        server = self.gen.start_tcp_server(calibrate)
+        try:
+            for state in self.states("tcp"):
+                if not calibrate:
+                    self.set_state(state)
+                for nat in (False,) if calibrate else (False, True):
+                    if not calibrate:
+                        self.dut.set_masquerade(nat)
+                    for direction in ("upload", "download"):
+                        for repeat in range(self.args.repeats):
+                            self.tcp_trial(state, nat, direction, repeat)
+        finally:
+            stop(server)
+            if not calibrate:
+                self.dut.set_masquerade(False)
+
+    def tcp_trial(self, state: str, nat: bool, direction: str, repeat: int) -> None:
+        calibrate = self.dut is None
+
+        def body(t: Trial) -> dict[str, Any]:
+            t.begin()
+            result = self.gen.tcp(calibrate, direction == "download", self.args.tcp_streams, TCP_S)
+            t.end()
+            return result
+
+        def judge(s: Summary) -> tuple[bool, str]:
+            if s["tcp_mbps"] is None:
+                return False, f"iperf3 failed: {s['tcp_error']}"
+            return True, f"{s['tcp_mbps']} Mbit/s"
+
+        routing = "nat" if nat else "routed"
+        self.measure(
+            f"tcp-{state}-{routing}-{direction}-r{repeat}",
+            body,
+            judge,
+            test="tcp",
+            state=state,
+            profile=None,
+            level=None,
+            repeat=repeat,
+            nat=nat,
+            direction=direction,
+            streams=self.args.tcp_streams,
+        )
+
     def test_forwarding(self) -> None:
         ceiling = 2 * self.gen.speed()  # The rate of ft-replay is the total of both ports.
         for state in self.states("forwarding"):
@@ -1009,7 +1067,9 @@ class Bench:
         self.write()
 
     def test_accuracy(self) -> None:
-        states = [state for state in self.states("accuracy") if state not in NO_MARMOT]
+        states = self.states("accuracy")
+        if not states:
+            return
         pcap, report = self.traffic("mix")
         truth: dict[str, list[int]] = {}
         peers: dict[str, int] = {}
@@ -1495,22 +1555,43 @@ class Bench:
         result["levels"] = level_table(levels, ["delivered", "delivery_pass"])
         self.write()
 
-    def states(self, test: str) -> list[str]:
-        """Returns the states to run, those that need the flows module are skipped without it, those
-        with hardware offloading where the firewall cannot load it."""
+    def eligible(self, test: str, record: bool = True) -> list[str]:
+        """Returns the states of `--states` that a test can run, before hardware offloading is tried:
+        `accuracy` has no `S0` and `S0+`, the states with the flows module need its package."""
         states = []
         for state in self.args.states:
-            why = None
+            if test == "accuracy" and state in NO_MARMOT:
+                continue
             if state in FLOW_STATES and not self.has_flows():
-                why = "skipped: package missing"
-            elif OFFLOAD.get(state) == "hw" and not self.has_hw_offload():
-                why = "skipped: hardware offloading unavailable"
-            if why:
-                self.skipped[f"{test} {state}"] = why
-                print(f"  {test} {state}: {why}")
+                if record:
+                    self.skip(test, state, "skipped: package missing")
+                continue
+            states.append(state)
+        return states
+
+    def states(self, test: str) -> list[str]:
+        """Returns the states to run, the eligible ones without those with hardware offloading where
+        the firewall cannot load it."""
+        states = []
+        for state in self.eligible(test):
+            if OFFLOAD.get(state) == "hw" and not self.has_hw_offload():
+                self.skip(test, state, "skipped: hardware offloading unavailable")
             else:
                 states.append(state)
         return states
+
+    def skip(self, test: str, state: str, why: str) -> None:
+        self.skipped[f"{test} {state}"] = why
+        print(f"  {test} {state}: {why}")
+
+    def needs_hw_offload(self) -> bool:
+        """Whether a test of the run takes S0+ or S4, the same rule as states()."""
+        return any(
+            OFFLOAD.get(state) == "hw"
+            for test in self.args.tests
+            if test in STATE_TESTS
+            for state in self.eligible(test, record=False)
+        )
 
     def has_hw_offload(self) -> bool:
         """Whether fw4 loads a flowtable offloaded to hardware, tried once (fw4 falls back to software
@@ -1656,7 +1737,7 @@ def cmd_run(args: argparse.Namespace) -> None:
         dut.wait_synced()
         # The probe of hardware offloading comes first, then the router boots with both options off:
         # the PPE forwards a flow that it had forwarded again, also after an earlier run.
-        if any(OFFLOAD.get(state) == "hw" for state in args.states):
+        if bench.needs_hw_offload():
             bench.has_hw_offload()
         print("rebooting the router")
         dut.set_flow_offloading("off")
@@ -1686,7 +1767,9 @@ def cmd_calibrate(args: argparse.Namespace) -> None:
     bench.meta = {"board": "calibrate", "parameters": vars(args), "generator": generator_facts()}
     print("results in " + directory)
     try:
-        bench.test_forwarding()
+        for test in args.tests:
+            print(test, flush=True)
+            getattr(bench, "test_" + test)()
     finally:
         bench.write()
         gen.plumb("default")
@@ -1695,6 +1778,23 @@ def cmd_calibrate(args: argparse.Namespace) -> None:
 # The report.
 
 COLUMNS = {
+    "tcp": [
+        "state",
+        "nat",
+        "direction",
+        "streams",
+        "trials",
+        "pass",
+        "tcp_mbps_median",
+        "tcp_mbps_min",
+        "tcp_mbps_max",
+        "tcp_retransmits",
+        "cpu_busy_pct",
+        "cpu_softirq_pct",
+        "cpu_marmotd_pct",
+        "cpu_ipfixprobe_pct",
+        "ping_p95_ms",
+    ],
     "idle": [
         "state",
         "pass",
@@ -1878,6 +1978,8 @@ def report_rows(data: dict[str, Any], test: str, meta: dict[str, Any]) -> list[d
     The confirmation is left blank when the run has no repeats in its parameters.
     """
     trials = [t for t in data["trials"] if t["test"] == test]
+    if test == "tcp":
+        return tcp_rows(trials)
     searches = [s for s in data["searches"] if s["test"] == test]
     if not searches:
         return trials
@@ -1897,6 +1999,43 @@ def report_rows(data: dict[str, Any], test: str, meta: dict[str, Any]) -> list[d
         row["failed_seconds"] = seconds_range(trials, search, search["failed"])
         rows.append(row)
     return rows
+
+
+def tcp_rows(trials: list[Summary]) -> list[dict[str, Any]]:
+    """Returns a row for the repeats of each state, NAT, direction and number of streams: the median,
+    the least and the most Mbit/s, the medians of the other metrics."""
+    groups: dict[tuple, list[Summary]] = {}
+    for t in trials:
+        groups.setdefault((t["state"], t["nat"], t["direction"], t["streams"]), []).append(t)
+    rows = []
+    for (state, nat, direction, streams), repeats in groups.items():
+        mbps = [t["tcp_mbps"] for t in repeats if t.get("tcp_mbps") is not None]
+        row = {
+            "state": state,
+            "nat": nat,
+            "direction": direction,
+            "streams": streams,
+            "trials": len(repeats),
+            "pass": all(t["pass"] for t in repeats),
+            "tcp_mbps_median": round(statistics.median(mbps), 1) if mbps else None,
+            "tcp_mbps_min": min(mbps, default=None),
+            "tcp_mbps_max": max(mbps, default=None),
+        }
+        for key in ("tcp_retransmits", *TCP_MEDIANS):
+            values = [t[key] for t in repeats if t.get(key) is not None]
+            row[key] = round(statistics.median(values), 2) if values else None
+        rows.append(row)
+    return rows
+
+
+# The metrics of the tcp table that are the medians of the repeats.
+TCP_MEDIANS = (
+    "cpu_busy_pct",
+    "cpu_softirq_pct",
+    "cpu_marmotd_pct",
+    "cpu_ipfixprobe_pct",
+    "ping_p95_ms",
+)
 
 
 def cell(row: dict[str, Any], column: str, markdown: bool) -> str:
@@ -1986,6 +2125,17 @@ def main() -> None:
             )
             p.add_argument("--repeats", type=int, default=3)
             p.add_argument("--seed", type=int, default=1)
+            p.add_argument(
+                "--tcp-streams", type=int, default=4, help="the parallel streams of iperf3 in `tcp`"
+            )
+        if name == "calibrate":
+            p.add_argument(
+                "--tests",
+                nargs="+",
+                default=CALIBRATE_TESTS,
+                choices=CALIBRATE_TESTS,
+                help="what to calibrate",
+            )
         if name == "run":
             p.add_argument("--tests", nargs="+", default=ALL_TESTS, choices=ALL_TESTS)
             p.add_argument(
@@ -1993,7 +2143,7 @@ def main() -> None:
                 nargs="+",
                 default=ALL_STATES,
                 choices=ALL_STATES,
-                help="the states of idle, forwarding and accuracy",
+                help="the states of idle, forwarding, tcp and accuracy",
             )
             p.add_argument(
                 "--quick",

@@ -42,7 +42,7 @@ loaded no flowtable, out of sight of conntrack and the capture. So every run reb
 both options off before its first test (after it tried hardware offloading), and `set_state` reboots
 it with the options of the next state when it leaves `S0+` or `S4` for any other state. After a
 reboot the router must answer with another `boot_id` and its clock synced. A reboot takes about two
-minutes, a full run of the default tests makes six.
+minutes, a full run of the default tests makes eight.
 
 Every trial runs a ping from an emulated host to the generator (RTT p50, p95, p99), and a sampler
 on the router that records once a second the CPU (total, softirq, marmotd, ipfixprobe, in percent of
@@ -55,6 +55,7 @@ call took. The `forwarding` and `flows` tests fail a trial when it loses more th
 | `footprint` | the installed size of the Marmot packages and the free flash, once |
 | `idle` | 60 s without traffic in each state |
 | `forwarding` | in each state, for the profiles `small` (64 byte frames) and `mix` (a 1 Gbit/s traffic profile of FlowTest), the highest Mbit/s with a loss of at most 0.1 % |
+| `tcp` | in each state, the TCP throughput of iperf3 (`--tcp-streams` streams, 4 by default) from an emulated host on the LAN to the WAN port of the generator, upload and download, routed and with NAT, 3 trials of 30 s each, recorded, not judged |
 | `flows` | `S2`, the highest number of new flows per second (one UDP datagram each, without the ping) that the flows module counts: a loss within `--loss`, `records` of the module at least as many as the datagrams delivered, `dropped` 0 |
 | `accuracy` | `S1` to `S4` (`--states`, not `S0` and `S0+`), the `mix` profile played once at 10 Mbit/s in each (about 7 minutes, 509 MB of frames at 10 Mbit/s, plus 90 s for the export), the bytes per host that the traffic module and the flows module counted, and the top 10 peers of the flows module, against the ground truth of the profile |
 | `blocklist` | `S2`, two checks of the IP blocklists of the flows module: `ioc_hit` fires for the host that sent datagrams to a listed peer and not for the host that sent the same ones to an unlisted peer, and the alert reaches the receiver. The memory of marmotd and the files in `/tmp` with Spamhaus DROP loaded, against without it (3 minutes idle each) |
@@ -67,6 +68,18 @@ conntrack table at its limit does not fail a trial but is reported (`conntrack_f
 `conntrack_full_from`, the lowest level where the table was full). The number of entries depends on
 the length of the trial and on `nf_conntrack_udp_timeout` (in `meta.json`), because a datagram that
 goes one way stays in the table that long.
+
+The `tcp` test runs a server of iperf3 at the address of the WAN port of the generator (198.18.0.1)
+and the client in the namespace of the ping (10.0.0.10), so the TCP goes through the router like a
+download of a host. In every state it measures upload and download (`-R`) as routed, the setting of
+the other tests, then with the masquerading of the WAN zone on (`nat`), and turns it off again. A
+trial is 30 s after 2 s that iperf3 leaves out (`-O 2`), `tcp_mbps` is what the receiver got,
+`tcp_retransmits` the retransmissions of the sender. The table gives for each state, NAT and
+direction the median, the least and the most Mbit/s of the repeats and the medians of the CPU and
+the ping. A trial fails only when iperf3 failed. One long flow is the easiest traffic for a router:
+it is offloaded in `S0+` and `S4` and costs the modules of Marmot one connection, so `tcp` is the
+best case next to `mix`. The generator sends and receives every byte, `calibrate` measures what it
+manages over the cable alone.
 
 The capacity tests double the level until a trial fails, then bisect until the bracket is within
 10 %, then repeat the trials at both ends of the bracket (`--repeats`, 3 by default). When a repeat
@@ -176,7 +189,7 @@ Debian 13 on x86-64 with two spare ports (and a management port that is never to
 ```
 apt install git cmake g++ make pkg-config ca-certificates libpcap-dev libxxhash-dev libglpk-dev \
   libssl-dev libnuma-dev libbpf-dev libxdp-dev libyaml-cpp-dev python3-dev \
-  curl chrony nftables iproute2 tcpdump ethtool
+  curl chrony nftables iproute2 tcpdump ethtool iperf3
 systemctl disable --now chrony
 ```
 
@@ -227,6 +240,7 @@ MAC=02:11:22:33:44:55                                # the MAC address of br-lan
 ./marmot-bench run --lan eth1 --wan eth2 --dut-mac $MAC --tests idle forwarding --states S0 S2 \
   --profiles mix
 ./marmot-bench calibrate --lan eth1 --wan eth2       # the ports cabled to each other, no router
+./marmot-bench calibrate --lan eth1 --wan eth2 --tests tcp --tcp-streams 1
 ./marmot-bench reset --lan eth1 --wan eth2 --dut-mac $MAC
 ./marmot-bench report results/<run>...
 ```
@@ -234,9 +248,11 @@ MAC=02:11:22:33:44:55                                # the MAC address of br-lan
 `--lan` is the port of the generator that is cabled to the LAN port of the router, `--wan` the other
 one. `--quick` runs the `mix` profile in `S0` and `S2`, one trial per level and a coarse search, for
 `idle`, `forwarding`, `flows` and `alerts`. `--drop-dir` is the snapshot of Spamhaus DROP for
-`blocklist` (see above). `--states` is for `idle`, `forwarding` and `accuracy`
-(which has no `S0` and `S0+`), the other tests use their own state. `calibrate` finds what the generator
-itself can send and receive, so that a result at that level is known to be a limit of it.
+`blocklist` (see above). `--states` is for `idle`, `forwarding`, `tcp` and `accuracy` (which has no
+`S0` and `S0+`), the other tests use their own state. `calibrate` finds what the generator itself
+can send and receive, so that a result at that level is known to be a limit of it, `--tests` picks
+`forwarding` (ft-replay) or `tcp` (iperf3, through a namespace on the LAN port to the WAN port,
+without NAT), both by default.
 
 At the end, or after a failure or Ctrl-C, the run resets the router with `firstboot -y && reboot`,
 removes what it made on the generator (namespaces, addresses, chronyd), gives the LAN port
@@ -287,8 +303,8 @@ listed in a section of their own.
 
 ## Limits
 
-- There is no NAT. A replayed reply cannot be translated back, so the masquerading of the WAN zone is
-  off, and the numbers are those of routing and firewalling.
+- There is no NAT, except in the second half of `tcp`. A replayed reply cannot be translated back,
+  so the masquerading of the WAN zone is off, and the numbers are those of routing and firewalling.
 - The firewall forwards from the WAN to the LAN. A replay at a fixed rate does not keep the gaps of
   the profile, so a reply of `small` can reach the WAN port before its request has passed the LAN
   port, and some flows of `mix` start with a packet of the server. The default firewall rejects such

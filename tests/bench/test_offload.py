@@ -335,5 +335,63 @@ class DumpTest(unittest.TestCase):
         self.assertEqual(bench_module.missed_dumps(polls, 100, 200), 1)
 
 
+class NoHardwareDut(FakeDut):
+    """A router that fails the test when anything asks it for hardware offloading."""
+
+    def set_flow_offloading(self, mode: str) -> list[str] | None:
+        if mode == "hw":
+            raise AssertionError("hardware offloading was requested")
+        return super().set_flow_offloading(mode)
+
+
+class EligibleTest(unittest.TestCase):
+    def bench(
+        self, tests: list[str], states: list[str], flows: bool = True
+    ) -> "bench_module.Bench":
+        bench = bench_module.Bench.__new__(bench_module.Bench)
+        bench.args = argparse.Namespace(tests=tests, states=states)
+        bench.meta = {"present": {"marmot-mod-flows": flows}}
+        bench.skipped = {}
+        bench.dut = NoHardwareDut()
+        return bench
+
+    def test_tests_without_states_need_no_probe(self) -> None:
+        bench = self.bench(
+            ["footprint", "flows", "blocklist", "inventory", "alerts"], ["S0+", "S4"]
+        )
+        self.assertFalse(bench.needs_hw_offload())
+
+    def test_accuracy_has_no_s0_plus(self) -> None:
+        self.assertFalse(self.bench(["accuracy"], ["S0", "S0+"]).needs_hw_offload())
+        self.assertTrue(self.bench(["accuracy"], ["S4"]).needs_hw_offload())
+
+    def test_s4_without_the_flows_package_needs_no_probe(self) -> None:
+        self.assertFalse(self.bench(["idle"], ["S4"], flows=False).needs_hw_offload())
+        self.assertTrue(self.bench(["idle"], ["S0+"], flows=False).needs_hw_offload())
+
+    def test_a_state_test_with_a_hardware_state_needs_it(self) -> None:
+        for test in ("idle", "forwarding", "tcp"):
+            self.assertTrue(self.bench([test], list(bench_module.ALL_STATES)).needs_hw_offload())
+
+    def test_accuracy_with_s0_plus_only_runs_nothing(self) -> None:
+        bench = self.bench(["accuracy"], ["S0+"])
+        bench.traffic = mock.Mock(side_effect=AssertionError("traffic was prepared"))
+        bench.test_accuracy()
+        self.assertNotIn("hw_offload", bench.meta)
+
+
+class DiscoveryTest(unittest.TestCase):
+    def test_a_software_table_needs_the_ports_too(self) -> None:
+        with self.assertRaisesRegex(RuntimeError, "br-lan"):
+            testbed.hw_flowtable(SW_TABLE + "===\n===\nwan\n")
+        with self.assertRaisesRegex(RuntimeError, "WAN"):
+            testbed.hw_flowtable(SW_TABLE + "===\nlan1\n===\n")
+
+    def test_output_without_its_parts_raises(self) -> None:
+        for text in (SW_TABLE, HW_TABLE, SW_TABLE + "===\nlan1\n"):
+            with self.assertRaisesRegex(RuntimeError, "incomplete"):
+                testbed.hw_flowtable(text)
+
+
 if __name__ == "__main__":
     unittest.main()

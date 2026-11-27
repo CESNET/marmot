@@ -1,0 +1,207 @@
+"""Tests the flow offloading of the states on the host: `python3 -m unittest test_offload`."""
+
+import argparse
+import contextlib
+import io
+import json
+import re
+import subprocess
+import tempfile
+import unittest
+from unittest import mock
+
+import testbed
+from test_search import bench_module
+
+# As OpenWrt 25.12 prints them on an Archer C6 v3.
+HW_TABLE = """table inet fw4 {
+	flowtable ft {
+		hook ingress priority filter
+		devices = { "lan1", "lan2", "lan3", "lan4", "wan" }
+		flags offload
+		counter
+	}
+}
+"""
+SW_TABLE = """table inet fw4 {
+	flowtable ft {
+		hook ingress priority filter
+		devices = { "br-lan", "wan" }
+		counter
+	}
+}
+"""
+
+
+class FakeDut(testbed.Dut):
+    """A router that keeps the two options of fw4 and loads a flowtable as fw4 does, the hardware
+    one only when `hw_capable`."""
+
+    def __init__(self, hw_capable: bool = True) -> None:
+        super().__init__()
+        self.options = {"flow_offloading": "0", "flow_offloading_hw": "0"}
+        self.hw_capable, self.reloads = hw_capable, 0
+
+    def run(self, script: str, check: bool = True, timeout: float = 60) -> str:
+        del check, timeout  # Nothing runs.
+        if script == testbed.OFFLOAD_GET:
+            return (
+                self.options["flow_offloading"] + "\n" + self.options["flow_offloading_hw"] + "\n"
+            )
+        if script.startswith("uci set"):
+            for name, value in re.findall(r"defaults\[0\]\.(\w+)=(\d)", script):
+                self.options[name] = value
+            self.reloads += 1
+            return ""
+        if script.startswith("nft list flowtable"):
+            if self.options["flow_offloading"] != "1":
+                return ""
+            hw = self.options["flow_offloading_hw"] == "1" and self.hw_capable
+            return HW_TABLE if hw else SW_TABLE
+        raise AssertionError(script)
+
+
+class FlowtableTest(unittest.TestCase):
+    def test_hardware_table_gives_its_devices(self) -> None:
+        self.assertEqual(testbed.parse_flowtable(HW_TABLE), ["lan1", "lan2", "lan3", "lan4", "wan"])
+
+    def test_software_or_no_table_is_none(self) -> None:
+        self.assertIsNone(testbed.parse_flowtable(SW_TABLE))
+        self.assertIsNone(testbed.parse_flowtable(""))
+        self.assertIsNone(testbed.parse_flowtable("devices = { }\nflags offload\n"))
+
+
+@mock.patch("time.sleep", lambda _: None)
+class SetOffloadingTest(unittest.TestCase):
+    def test_each_mode_sets_both_options(self) -> None:
+        dut = FakeDut()
+        expected = {"hw": ("1", "1"), "off": ("0", "0"), "sw": ("1", "0")}
+        # From hardware to none clears both, as on the way from S0+ to S1.
+        for mode in ("hw", "off", "sw", "hw", "sw", "off"):
+            result = dut.set_flow_offloading(mode)
+            options = (dut.options["flow_offloading"], dut.options["flow_offloading_hw"])
+            self.assertEqual(options, expected[mode], mode)
+            if mode == "hw":
+                self.assertEqual(result, ["lan1", "lan2", "lan3", "lan4", "wan"])
+            else:
+                self.assertIsNone(result)
+
+    def test_no_reload_when_nothing_changes(self) -> None:
+        dut = FakeDut()
+        dut.set_flow_offloading("off")
+        self.assertEqual(dut.reloads, 0)
+        dut.set_flow_offloading("hw")
+        dut.set_flow_offloading("hw")
+        self.assertEqual(dut.reloads, 1)
+
+    def test_fallback_to_software_is_none(self) -> None:
+        self.assertIsNone(FakeDut(hw_capable=False).set_flow_offloading("hw"))
+
+
+@mock.patch("time.sleep", lambda _: None)
+class StatesTest(unittest.TestCase):
+    def bench(self, flows: bool, hw_capable: bool) -> "bench_module.Bench":
+        bench = bench_module.Bench.__new__(bench_module.Bench)
+        bench.args = argparse.Namespace(states=list(bench_module.ALL_STATES))
+        bench.meta = {"present": {"marmot-mod-flows": flows}}
+        bench.skipped = {}
+        bench.dut = FakeDut(hw_capable)
+        return bench
+
+    def states(self, bench: "bench_module.Bench") -> list[str]:
+        with contextlib.redirect_stdout(io.StringIO()):
+            return bench.states("idle")
+
+    def test_all_states_with_everything(self) -> None:
+        bench = self.bench(flows=True, hw_capable=True)
+        self.assertEqual(self.states(bench), ["S0", "S0+", "S1", "S2", "S3", "S4"])
+        self.assertEqual(bench.skipped, {})
+
+    def test_s0_plus_needs_no_flows_package(self) -> None:
+        bench = self.bench(flows=False, hw_capable=True)
+        self.assertEqual(self.states(bench), ["S0", "S0+", "S1"])
+        for state in ("S2", "S3", "S4"):
+            self.assertEqual(bench.skipped[f"idle {state}"], "skipped: package missing")
+
+    def test_hardware_states_skipped_without_hardware_offloading(self) -> None:
+        bench = self.bench(flows=True, hw_capable=False)
+        self.assertEqual(self.states(bench), ["S0", "S1", "S2", "S3"])
+        for state in ("S0+", "S4"):
+            self.assertEqual(
+                bench.skipped[f"idle {state}"], "skipped: hardware offloading unavailable"
+            )
+        self.assertFalse(bench.meta["hw_offload"])
+
+
+class LenientDut(FakeDut):
+    """A FakeDut that answers any other script with nothing, for set_state()."""
+
+    def run(self, script: str, check: bool = True, timeout: float = 60) -> str:
+        try:
+            return super().run(script, check, timeout)
+        except AssertionError:
+            return ""
+
+
+@mock.patch("time.sleep", lambda _: None)
+class SetStateTest(unittest.TestCase):
+    def bench(self, hw_capable: bool) -> "bench_module.Bench":
+        bench = bench_module.Bench.__new__(bench_module.Bench)
+        bench.meta, bench.dut, bench.gen = {}, LenientDut(hw_capable), mock.Mock()
+        return bench
+
+    def test_hardware_state_records_its_flowtable(self) -> None:
+        bench = self.bench(hw_capable=True)
+        bench.set_state("S0+")
+        self.assertEqual(
+            bench.meta["hw_flowtable"], {"S0+": ["lan1", "lan2", "lan3", "lan4", "wan"]}
+        )
+        self.assertEqual(bench.state, "S0+")
+
+    def test_hardware_state_without_hardware_offloading_raises(self) -> None:
+        with self.assertRaises(RuntimeError):
+            self.bench(hw_capable=False).set_state("S0+")
+
+
+# Lines of /proc/net/nf_conntrack: a replayed flow in hardware, one offloaded in software, one not
+# offloaded, and one of the WAN link that the scan leaves out.
+CONNTRACK = """\
+ipv4     2 udp      17 29 src=10.0.1.1 dst=198.18.0.5 sport=40000 dport=9000 packets=2 bytes=100 \
+src=198.18.0.5 dst=10.0.1.1 sport=9000 dport=40000 packets=2 bytes=100 [HW_OFFLOAD] mark=0 use=3
+ipv4     2 tcp      6 300 ESTABLISHED src=10.0.1.2 dst=198.18.0.6 sport=40001 dport=443 packets=3 \
+bytes=150 src=198.18.0.6 dst=10.0.1.2 sport=443 dport=40001 packets=1 bytes=50 [OFFLOAD] mark=0 use=2
+ipv4     2 udp      17 29 src=10.0.1.3 dst=198.18.0.7 sport=40002 dport=53 packets=1 bytes=60 \
+src=198.18.0.7 dst=10.0.1.3 sport=53 dport=40002 packets=1 bytes=40 mark=0 use=2
+ipv4     2 udp      17 29 src=198.18.0.2 dst=198.18.0.1 sport=123 dport=123 packets=1 bytes=76 \
+src=198.18.0.1 dst=198.18.0.2 sport=123 dport=123 packets=1 bytes=76 mark=0 use=2
+"""
+
+
+class PollTest(unittest.TestCase):
+    def test_scan_is_parsed(self) -> None:
+        with tempfile.NamedTemporaryFile("w", suffix=".txt") as table:
+            table.write(CONNTRACK)
+            table.flush()
+
+            class ScanDut(testbed.Dut):
+                def run(self, script: str, check: bool = True, timeout: float = 60) -> str:
+                    del check, timeout  # Runs on the host.
+                    scan = script.removeprefix(testbed.POLL)
+                    out = subprocess.run(
+                        ["sh", "-c", scan.replace("/proc/net/nf_conntrack", table.name)],
+                        capture_output=True,
+                        text=True,
+                        check=True,
+                    ).stdout
+                    status = {"modules": [{"name": "traffic", "counters": {"dumps_done": 3}}]}
+                    return "{}\n" + json.dumps(status) + "\n" + out
+
+            poll = ScanDut().poll(scan=True)
+        self.assertIsNotNone(poll)
+        expected = {"flows": 3, "offload_flows": 2, "hw_offload_flows": 1, "bytes": 500}
+        self.assertEqual({k: poll[k] for k in expected}, expected)
+        self.assertEqual(poll["offload_bytes"], 400)
+
+
+if __name__ == "__main__":
+    unittest.main()

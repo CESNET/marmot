@@ -18,9 +18,20 @@ keeps up with, how many devices and alerts Marmot handles, and what it costs in 
 The router is put in one of these states (the Marmot configuration and data are reset every time):
 
 - `S0`: marmotd and ipfixprobe stopped, the router alone.
+- `S0+`: `S0` with hardware flow offloading.
 - `S1`: marmotd with its defaults and a webhook channel, the flows module off.
 - `S2`: `S1` with the flows module on and ipfixprobe capturing on `br-lan`.
 - `S3`: `S2` with software flow offloading.
+- `S4`: `S2` with hardware flow offloading.
+
+Hardware flow offloading is `flow_offloading` and `flow_offloading_hw` of fw4 (it takes the second
+only with the first). fw4 falls back to software offloading on a router that cannot offload to
+hardware, so after the firewall is reloaded the harness reads the flowtable that it loaded, which
+must have `flags offload`, and keeps its devices in `meta.json` (`hw_flowtable`). That shows that
+hardware offloading is configured, not that the hardware forwards anything. The harness tries it
+once before the first state that needs it (`hw_offload` in `meta.json`), and on a router where the
+flowtable has no `flags offload` it skips `S0+` and `S4` ("skipped: hardware offloading
+unavailable"). The other states turn both options off, `S3` turns on the first only.
 
 Every trial runs a ping from an emulated host to the generator (RTT p50, p95, p99), and a sampler
 on the router that records once a second the CPU (total, softirq, marmotd, ipfixprobe, in percent of
@@ -34,7 +45,7 @@ call took. The `forwarding` and `flows` tests fail a trial when it loses more th
 | `idle` | 60 s without traffic in each state |
 | `forwarding` | in each state, for the profiles `small` (64 byte frames) and `mix` (a 1 Gbit/s traffic profile of FlowTest), the highest Mbit/s with a loss of at most 0.1 % |
 | `flows` | `S2`, the highest number of new flows per second (one UDP datagram each, without the ping) that the flows module counts: a loss within `--loss`, `records` of the module at least as many as the datagrams delivered, `dropped` 0 |
-| `accuracy` | `S1`, `S2` and `S3` (`--states`), the `mix` profile played once at 10 Mbit/s in each (about 7 minutes, 509 MB of frames at 10 Mbit/s, plus 90 s for the export), the bytes per host that the traffic module and the flows module counted, and the top 10 peers of the flows module, against the ground truth of the profile |
+| `accuracy` | `S1` to `S4` (`--states`, not `S0` and `S0+`), the `mix` profile played once at 10 Mbit/s in each (about 7 minutes, 509 MB of frames at 10 Mbit/s, plus 90 s for the export), the bytes per host that the traffic module and the flows module counted, and the top 10 peers of the flows module, against the ground truth of the profile |
 | `blocklist` | `S2`, two checks of the IP blocklists of the flows module: `ioc_hit` fires for the host that sent datagrams to a listed peer and not for the host that sent the same ones to an unlisted peer, and the alert reaches the receiver. The memory of marmotd and the files in `/tmp` with Spamhaus DROP loaded, against without it (3 minutes idle each) |
 | `inventory` | `S1` and `S2`, hosts up to 10 % more than `max_devices` appear: devices, dropped, evicted, memory, the size of the saved inventory and the time to load it again after a restart |
 | `alerts` | `S1` with new device alerts only, bursts of 16, 32, 64, ... new devices: the highest burst for which Marmot opens one alert per device, and the highest burst for which the webhook receiver gets one message per device (the trials at both ends of the second bracket are repeated too) |
@@ -73,12 +84,18 @@ see a dump that marmotd counts (`traffic_dumps_missed`), the bytes of `traffic` 
 next rate would be taken for both minutes. `traffic_overruns` is the change of the counter of the traffic
 module that tells it lost conntrack events.
 
-In `S3` the same poll also reads the replayed flows of the conntrack table. `offload_flows_peak` is
-the most of them that showed `[OFFLOAD]`, `offload_flows_share` and `offload_bytes_share` are the
-medians over the polls during the replay of their share of the flows and of the bytes in the table.
-The bytes of a marked flow include those that were counted before it was offloaded, and a flow that
-is over stays in the table without the mark, so they are only a rough measure. The other states do
-not read the table, it costs the router CPU.
+In `S3` and `S4` the same poll also reads the replayed flows of the conntrack table.
+`offload_flows_peak` is the most of them that showed `[OFFLOAD]` or `[HW_OFFLOAD]`,
+`offload_flows_share` and `offload_bytes_share` are the medians over the polls during the replay of
+their share of the flows and of the bytes in the table. The bytes of a marked flow include those
+that were counted before it was offloaded, and a flow that is over stays in the table without the
+mark, so they are only a rough measure. They are a share of the bytes that conntrack counted: a
+driver that does not count what the hardware forwards leaves those bytes out of both.
+`hw_offload_flows_peak` is the most that showed `[HW_OFFLOAD]`, which the kernel sets when the
+driver accepted the rule of a flow. It does not show that the hardware forwarded a packet of it, a
+driver can accept a rule before its hardware takes the flow, and the harness does not read the
+tables of the hardware, which are particular to each driver. The other states do not read the
+conntrack table, it costs the router CPU, so the `forwarding` test has none of these.
 
 A lost SYN,ACK leaves a flow in `SYN_SENT`, and conntrack counts none of the packets after it (a
 replay sends no packet again), so the bytes of `traffic` are only exact while almost nothing is lost.
@@ -203,7 +220,7 @@ MAC=02:11:22:33:44:55                                # the MAC address of br-lan
 one. `--quick` runs the `mix` profile in `S0` and `S2`, one trial per level and a coarse search, for
 `idle`, `forwarding`, `flows` and `alerts`. `--drop-dir` is the snapshot of Spamhaus DROP for
 `blocklist` (see above). `--states` is for `idle`, `forwarding` and `accuracy`
-(which has no `S0`), the other tests use their own state. `calibrate` finds what the generator
+(which has no `S0` and `S0+`), the other tests use their own state. `calibrate` finds what the generator
 itself can send and receive, so that a result at that level is known to be a limit of it.
 
 At the end, or after a failure or Ctrl-C, the run resets the router with `firstboot -y && reboot`,
@@ -231,13 +248,13 @@ that finds another router stops before it changes anything and does not reset.
   ping, the CPU, memory and conntrack, the time of the status call, and the change of the counters of
   Marmot (flows records, dropped, alerts opened, devices, channels, without `flows.capture_drops`,
   the `capture_drops` of the trial below is the measured one), and how many dumps of the
-  conntrack table ended during the traffic (`traffic_dumps`). In `S2` and `S3` it has the packets
+  conntrack table ended during the traffic (`traffic_dumps`). In `S2` to `S4` it has the packets
   that ipfixprobe read (`capture_packets_read`) and the packets that the kernel dropped because the
   capture ring was full (`capture_drops`), from `ubus call ipfixprobe.marmot stats` (the totals since
   ipfixprobe started) before the trial and 2 s after the traffic, which is `null` when either answer
   is missing or invalid or ipfixprobe restarted. The drops explain a shortfall of the records, they
   do not decide a trial. A trial fails when a service that the state needs (`marmotd` from `S1` on,
-  `ipfixprobe` in `S2` and `S3`) restarted (`restarted`), which is when its pid or start time is not
+  `ipfixprobe` in `S2` to `S4`) restarted (`restarted`), which is when its pid or start time is not
   the same before and after the trial, or when it is missing before. The harness finds the processes
   through procd (the service `marmot`, and the instance `marmot` of the service `ipfixprobe`), and
   hands their pids to the sampler. The change of the counters is `null` when marmotd restarted.

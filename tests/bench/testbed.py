@@ -65,9 +65,16 @@ echo
 ubus call marmot status | tr -d '\n\t'
 echo
 """
+# Prints the flow offloading options of fw4, software and hardware.
+OFFLOAD_GET = """
+uci -q get firewall.@defaults[0].flow_offloading || echo 0
+uci -q get firewall.@defaults[0].flow_offloading_hw || echo 0
+"""
 # Prints for the flows of the replayed traffic (an address of 198.18.0.0/15 that is not an end of
-# the WAN link) in the conntrack table: their number, the number of those that are offloaded, and the
-# bytes of all and of the offloaded ones. It reads the whole table, which costs the router CPU.
+# the WAN link) in the conntrack table: their number, the number of those that are offloaded
+# (`[OFFLOAD]` or `[HW_OFFLOAD]`), the number of those that the driver took into hardware
+# (`[HW_OFFLOAD]`), and the bytes of all and of the offloaded ones. It reads the whole table, which
+# costs the router CPU.
 SCAN = r"""
 awk '
 function replayed(a) { return a ~ /^198\.1[89]\./ && a != "198.18.0.1" && a != "198.18.0.2" }
@@ -81,14 +88,25 @@ function replayed(a) { return a ~ /^198\.1[89]\./ && a != "198.18.0.1" && a != "
 	if (!hit) next
 	n++
 	all += size
-	if ($0 ~ /\[OFFLOAD\]/) {
+	if ($0 ~ /\[(HW_)?OFFLOAD\]/) {
 		off++
 		offsize += size
 	}
+	if ($0 ~ /\[HW_OFFLOAD\]/) hw++
 }
-END { printf "%.0f %.0f %.0f %.0f\n", n, off, all, offsize }
+END { printf "%.0f %.0f %.0f %.0f %.0f\n", n, off, hw, all, offsize }
 ' /proc/net/nf_conntrack
 """
+
+
+def parse_flowtable(text: str) -> list[str] | None:
+    """Returns the devices of a flowtable as `nft list flowtable` prints it, None when it is not
+    offloaded to hardware (no `flags offload`) or has no devices."""
+    devices = re.search(r"devices = \{([^}]*)\}", text)
+    if not devices or not re.search(r"^\s*flags\b.*\boffload\b", text, re.MULTILINE):
+        return None
+    names = [d.strip().strip('"') for d in devices.group(1).split(",") if d.strip()]
+    return names or None
 
 
 def stat_script(name: str) -> str:
@@ -273,7 +291,7 @@ class Dut:
                 "dumps_done": modules["traffic"]["dumps_done"],
             }
             if scan:
-                keys = ("flows", "offload_flows", "bytes", "offload_bytes")
+                keys = ("flows", "offload_flows", "hw_offload_flows", "bytes", "offload_bytes")
                 poll.update(zip(keys, (int(x) for x in lines[2].split()), strict=True))
         except (RuntimeError, ValueError, IndexError, KeyError, subprocess.TimeoutExpired):
             return None
@@ -385,15 +403,21 @@ start-stop-daemon -S -b -x /tmp/bench-apply.sh
             timeout=120,
         )
 
-    def set_flow_offloading(self, on: bool) -> None:
-        if self.run("uci -q get firewall.@defaults[0].flow_offloading || echo 0").strip() != str(
-            int(on)
-        ):
+    def set_flow_offloading(self, mode: str) -> list[str] | None:
+        """Sets the flow offloading of fw4, "off", "sw" or "hw" (fw4 takes hardware offloading only
+        with software offloading on). With "hw" it returns the devices of the flowtable that the
+        firewall loaded, None when that has no `flags offload` (fw4 fell back to software)."""
+        wanted = [str(int(mode != "off")), str(int(mode == "hw"))]
+        if self.run(OFFLOAD_GET).split() != wanted:
             self.run(
-                f"uci set firewall.@defaults[0].flow_offloading={int(on)}; "
+                f"uci set firewall.@defaults[0].flow_offloading={wanted[0]}; "
+                f"uci set firewall.@defaults[0].flow_offloading_hw={wanted[1]}; "
                 "uci commit firewall; /etc/init.d/firewall reload"
             )
             time.sleep(5)
+        if mode != "hw":
+            return None
+        return parse_flowtable(self.run("nft list flowtable inet fw4 ft 2>/dev/null", check=False))
 
     def marmot_reset(self, config: str) -> None:
         """Stops marmotd, forgets its state, writes the config and starts it again."""

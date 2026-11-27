@@ -47,9 +47,18 @@ ALL_TESTS = [
     "inventory",
     "alerts",
 ]
-ALL_STATES = ["S0", "S1", "S2", "S3"]
+ALL_STATES = ["S0", "S0+", "S1", "S2", "S3", "S4"]
+# The flow offloading of a state, the others have none.
+OFFLOAD = {"S0+": "hw", "S3": "sw", "S4": "hw"}
+NO_MARMOT = ("S0", "S0+")  # The states with marmotd and ipfixprobe stopped.
+FLOW_STATES = ("S2", "S3", "S4")  # The states with the flows module.
 # The services that a state needs, a trial in which one restarts fails.
-SERVICES = {"S1": ["marmotd"], "S2": ["marmotd", "ipfixprobe"], "S3": ["marmotd", "ipfixprobe"]}
+SERVICES = {
+    "S1": ["marmotd"],
+    "S2": ["marmotd", "ipfixprobe"],
+    "S3": ["marmotd", "ipfixprobe"],
+    "S4": ["marmotd", "ipfixprobe"],
+}
 FLOWTEST_COMMIT = "59d4069d85ba94891f1122a4b6b1154f2c00dae4"
 ACCURACY_MBPS = 10  # Low, so that the capture ring of ipfixprobe does not overflow.
 EXPORT_WAIT_S = 60  # The inactive timeout of ipfixprobe (30 s), its export and a margin.
@@ -605,9 +614,14 @@ class Bench:
         self, state: str, extra: str = "", speak: bool = True, tag: str = "alerts"
     ) -> None:
         dut = self.dut
-        dut.set_flow_offloading(state == "S3")
-        flows = state in ("S2", "S3")
-        if state == "S0":
+        mode = OFFLOAD.get(state, "off")
+        flowtable = dut.set_flow_offloading(mode)
+        if mode == "hw":
+            if flowtable is None:
+                raise RuntimeError("the firewall did not load a flowtable offloaded to hardware")
+            self.meta.setdefault("hw_flowtable", {})[state] = flowtable
+        flows = state in FLOW_STATES
+        if state in NO_MARMOT:
             dut.stop_marmot()
             dut.run(
                 "/etc/init.d/marmot disable; /etc/init.d/ipfixprobe stop || true; "
@@ -967,7 +981,7 @@ class Bench:
         self.write()
 
     def test_accuracy(self) -> None:
-        states = [state for state in self.states("accuracy") if state != "S0"]
+        states = [state for state in self.states("accuracy") if state not in NO_MARMOT]
         pcap, report = self.traffic("mix")
         truth: dict[str, list[int]] = {}
         peers: dict[str, int] = {}
@@ -993,7 +1007,7 @@ class Bench:
         hosts = {traffic.host_mac(i): traffic.host_ip(i) for i in range(traffic.HOSTS)}
 
         def body(t: Trial) -> dict[str, Any]:
-            poller = Poller(self.dut, state == "S3")
+            poller = Poller(self.dut, state in OFFLOAD)
             poller.start()
             try:
                 self.play(t, pcap, ["-M", str(ACCURACY_MBPS)], 1, 900)
@@ -1011,7 +1025,7 @@ class Bench:
                 }
             by_flows: dict[str, tuple[int, int]] | None = None
             peers_seen: dict[str, int] = {}
-            if state in ("S2", "S3"):
+            if state in FLOW_STATES:
                 by_flows = {}
                 for mac, ip in hosts.items():
                     data = self.dut.json(
@@ -1037,6 +1051,7 @@ class Bench:
                 if by_flows is not None
                 else None,
                 "offload_flows_peak": max([p["offload_flows"] for p in live], default=None),
+                "hw_offload_flows_peak": max([p["hw_offload_flows"] for p in live], default=None),
                 "offload_flows_share": median_share(live, "offload_flows", "flows"),
                 "offload_bytes_share": median_share(live, "offload_bytes", "bytes"),
             }
@@ -1449,15 +1464,28 @@ class Bench:
         self.write()
 
     def states(self, test: str) -> list[str]:
-        """Returns the states to run, those that need the flows module are skipped without it."""
+        """Returns the states to run, those that need the flows module are skipped without it, those
+        with hardware offloading where the firewall cannot load it."""
         states = []
         for state in self.args.states:
-            if state in ("S0", "S1", "calibrate") or self.has_flows():
-                states.append(state)
+            why = None
+            if state in FLOW_STATES and not self.has_flows():
+                why = "skipped: package missing"
+            elif OFFLOAD.get(state) == "hw" and not self.has_hw_offload():
+                why = "skipped: hardware offloading unavailable"
+            if why:
+                self.skipped[f"{test} {state}"] = why
+                print(f"  {test} {state}: {why}")
             else:
-                self.skipped[f"{test} {state}"] = "skipped: package missing"
-                print(f"  {test} {state}: skipped: package missing")
+                states.append(state)
         return states
+
+    def has_hw_offload(self) -> bool:
+        """Whether fw4 loads a flowtable offloaded to hardware, tried once (fw4 falls back to software
+        offloading on a router that cannot)."""
+        if "hw_offload" not in self.meta:
+            self.meta["hw_offload"] = self.dut.set_flow_offloading("hw") is not None
+        return self.meta["hw_offload"]
 
     def has_flows(self) -> bool:
         return self.meta["present"]["marmot-mod-flows"]
@@ -1749,6 +1777,7 @@ COLUMNS = {
         "flows_host_error_max",
         "flows_top10_overlap",
         "offload_flows_peak",
+        "hw_offload_flows_peak",
         "offload_flows_share",
         "offload_bytes_share",
     ],

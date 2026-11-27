@@ -1188,11 +1188,11 @@ struct StatsEnv : Env {
     /// Makes the script print @p answer.
     void answer(const std::string& answer) const { stats("echo '" + answer + "'"); }
 
-    /// Makes the script store its process ID, wait for @p seconds, print a valid answer and write
-    /// the done file.
-    void killable(const std::string& seconds) const {
-        stats("echo $$ > " + pidFile() + "\nsleep " + seconds + "\necho '" + kValid +
-              "' && touch " + doneFile());
+    /// Makes the script store its process ID, wait for @p delay seconds, print a valid answer and
+    /// write the done file.
+    void killable(const std::string& delay) const {
+        stats("echo $$ > " + pidFile() + "\nsleep " + delay + "\necho '" + kValid + "' && touch " +
+              doneFile());
     }
 
     /// Returns how often the script was started.

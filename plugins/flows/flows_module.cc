@@ -369,8 +369,11 @@ void FlowsModule::onCaptureAnswer(const std::expected<std::string, std::string>&
     const BlobView view = reply->view();
     const auto read = view.find("packets_read");
     const auto dropped = view.find("dropped");
-    const auto count = dropped ? dropped->asInt64() : std::nullopt;
-    if (!read || !read->asInt64() || !count || *count < 0) {
+    if (!read || !read->asInt64() || !dropped) {
+        return;
+    }
+    const auto count = dropped->asInt64();
+    if (!count || *count < 0) {
         return;
     }
     capture_drops_ = static_cast<uint64_t>(*count);

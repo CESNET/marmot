@@ -852,19 +852,27 @@ class Bench:
             levels.setdefault(level, []).append(summary)
             return summary["pass"]
 
-        low = high = None
-        level = start
-        while level >= 1:
-            if run(level):
+        def below(high: int) -> tuple[int | None, int]:
+            """Halves the level below a failed one until a trial passes, returns the bracket."""
+            level = high // 2
+            while level >= 1:
+                if run(level):
+                    return level, high
+                high, level = level, level // 2
+            return None, high
+
+        low: int | None = None
+        high: int | None = None
+        if run(start):
+            low = start
+            while low < ceiling:
+                level = min(low * 2, ceiling)
+                if not run(level):
+                    high = level
+                    break
                 low = level
-                if high or level >= ceiling:
-                    break
-                level = min(level * 2, ceiling)
-            else:
-                high = level
-                if low:
-                    break
-                level //= 2  # Fails already at the start, so look below it.
+        else:
+            low, high = below(start)  # Fails already at the start, so look below it.
 
         def bisect(low: int | None, high: int | None) -> tuple[int | None, int | None]:
             steps = 0
@@ -896,13 +904,8 @@ class Bench:
                 [lv for lv, ss in levels.items() if lv < high and all(s["pass"] for s in ss)],
                 default=None,
             )
-            level = high // 2
-            while not low and level >= 1:  # Nothing below passed, so look lower as at the start.
-                if run(level):
-                    low = level
-                else:
-                    high = level
-                    level //= 2
+            if not low:  # Nothing below passed, so look lower as at the start.
+                low, high = below(high)
             low, high = bisect(low, high)
             confirm(low, high)
         passed, failed = bracket(levels, "pass")

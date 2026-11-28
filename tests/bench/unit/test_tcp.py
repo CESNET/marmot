@@ -1,4 +1,4 @@
-"""Tests the tcp test (iperf3) on the host: `python3 -m unittest test_tcp`."""
+"""Tests the tcp test (iperf3) on the host."""
 
 import argparse
 import json

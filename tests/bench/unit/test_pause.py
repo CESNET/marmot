@@ -1,4 +1,4 @@
-"""Tests how a trial that the generator did not reach is judged: `python3 -m unittest test_pause`."""
+"""Tests how a trial that the generator did not reach is judged."""
 
 import unittest
 

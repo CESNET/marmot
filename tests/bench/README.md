@@ -135,7 +135,7 @@ A few flows carry most of the bytes, so near the capacity the result also depend
 lose it.
 
 The search, the synthetic blocklists and the fixture of the `blocklist` test are tested on the host,
-no router or generator needed: `python3 -m unittest` in this directory.
+no router or generator needed: `python3 -m unittest discover -s unit` in this directory.
 
 ### The blocklist test
 

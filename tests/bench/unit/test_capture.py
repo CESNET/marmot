@@ -1,4 +1,4 @@
-"""Tests the readers of the capture totals and the identity of a service: `python3 -m unittest`."""
+"""Tests the readers of the capture totals and the identity of a service."""
 
 import unittest
 

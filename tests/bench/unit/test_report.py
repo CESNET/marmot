@@ -1,4 +1,4 @@
-"""Tests the report and the checks that need no router: `python3 -m unittest test_report`."""
+"""Tests the report and the checks that need no router."""
 
 import argparse
 import contextlib

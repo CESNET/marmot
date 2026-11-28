@@ -1,4 +1,4 @@
-"""Tests the search of marmot-bench with a fake trial function: `python3 -m unittest test_search`."""
+"""Tests the search of marmot-bench with a fake trial function."""
 
 import argparse
 import contextlib
@@ -12,7 +12,7 @@ from typing import Any
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SPEC = importlib.util.spec_from_loader(
-    "marmot_bench", importlib.machinery.SourceFileLoader("marmot_bench", HERE + "/marmot-bench")
+    "marmot_bench", importlib.machinery.SourceFileLoader("marmot_bench", HERE + "/../marmot-bench")
 )
 bench_module = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(bench_module)

@@ -1,4 +1,4 @@
-"""Tests the helpers of the blocklist test on the host: `python3 -m unittest test_blocklist`."""
+"""Tests the helpers of the blocklist test on the host."""
 
 import socket
 import struct

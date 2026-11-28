@@ -1,4 +1,4 @@
-"""Tests the flow offloading of the states on the host: `python3 -m unittest test_offload`."""
+"""Tests the flow offloading of the states on the host."""
 
 import argparse
 import contextlib

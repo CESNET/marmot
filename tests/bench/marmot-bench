@@ -76,7 +76,6 @@ SERVICES = {
     "S3": ["marmotd", "ipfixprobe"],
     "S4": ["marmotd", "ipfixprobe"],
 }
-FLOWTEST_COMMIT = "59d4069d85ba94891f1122a4b6b1154f2c00dae4"
 ACCURACY_MBPS = 10  # Low, so that the capture ring of ipfixprobe does not overflow.
 TCP_S = 30  # The length of an iperf3 test, after 2 s that it leaves out.
 EXPORT_WAIT_S = 60  # The inactive timeout of ipfixprobe (30 s), its export and a margin.
@@ -1719,7 +1718,6 @@ def generator_facts() -> dict[str, Any]:
         "kernel": os.uname().release,
         "cpu": cpu[0] if cpu else None,
         "cpus": len(cpu),
-        "flowtest_commit": FLOWTEST_COMMIT,
         "memory_kb": int(Path("/proc/meminfo").read_text().split()[1]),
     }
 

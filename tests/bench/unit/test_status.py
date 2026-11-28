@@ -1,6 +1,7 @@
-"""Tests the waits on the status of marmotd on the host."""
+"""Tests the ubus calls to marmotd and the waits on its status on the host."""
 
 import argparse
+import shlex
 import unittest
 from typing import Any
 from unittest import mock
@@ -19,6 +20,37 @@ class StatusDut(testbed.Dut):
     def status(self, tries: int = 3) -> dict[str, Any] | None:
         del tries
         return self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]
+
+
+class UbusDut(testbed.Dut):
+    """A router that records the scripts and answers each with `answer`."""
+
+    def __init__(self, answer: str) -> None:
+        super().__init__()
+        self.answer, self.scripts = answer, []
+
+    def run(self, script: str, check: bool = True, timeout: float = 60) -> str:
+        del check, timeout  # Nothing runs.
+        self.scripts.append(script)
+        return self.answer
+
+
+class UbusTest(unittest.TestCase):
+    def test_parameters_are_one_quoted_argument(self) -> None:
+        dut = UbusDut('{"addrs": []}')
+        self.assertEqual(dut.ubus("device", {"mac": "02:00:0a:00:01:01"}), {"addrs": []})
+        self.assertEqual(
+            shlex.split(dut.scripts[0]),
+            ["ubus", "call", "marmot", "device", '{"mac": "02:00:0a:00:01:01"}'],
+        )
+
+    def test_no_parameters(self) -> None:
+        dut = UbusDut("{}")
+        dut.ubus("status")
+        self.assertEqual(dut.scripts, ["ubus call marmot status"])
+
+    def test_an_answer_that_is_no_json_is_none(self) -> None:
+        self.assertIsNone(UbusDut("Command failed: Not found").ubus("status"))
 
 
 def bench(dut: testbed.Dut) -> "bench_module.Bench":

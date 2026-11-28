@@ -772,7 +772,9 @@ class Bench:
         macs: list[str] = []
         offset = 0
         while True:
-            page = self.dut.json(f'ubus call marmot devices \'{{"limit":100,"offset":{offset}}}\'')
+            page = self.dut.ubus("devices", {"limit": 100, "offset": offset})
+            if page is None:
+                raise RuntimeError("marmotd does not list its devices")
             macs += [d["mac"] for d in page["devices"]]
             offset += len(page["devices"])
             if not page["devices"] or offset >= page["total"]:
@@ -784,9 +786,7 @@ class Bench:
         offset = 0
         while True:
             for _ in range(tries):
-                page = self.dut.json(
-                    f'ubus call marmot alerts \'{{"limit":100,"offset":{offset}}}\''
-                )
+                page = self.dut.ubus("alerts", {"limit": 100, "offset": offset})
                 if page:
                     break
                 time.sleep(1)
@@ -818,14 +818,12 @@ class Bench:
 
     def peers_seen(self, mac: str) -> set[str]:
         """Returns the peers in the flow statistics of a device, in every hour that Marmot returns."""
-        data = self.dut.json(
-            f'ubus call marmot module_device \'{{"module":"flows","mac":"{mac}"}}\''
-        )
+        data = self.dut.ubus("module_device", {"module": "flows", "mac": mac})
         return {p["ip"] for hour in (data or {}).get("hours", []) for p in hour.get("peers", [])}
 
     def owns(self, mac: str, ip: str) -> bool:
         """Tells whether the inventory has the device with this address as its own."""
-        device = self.dut.json(f'ubus call marmot device \'{{"mac":"{mac}"}}\'')
+        device = self.dut.ubus("device", {"mac": mac})
         return any(a["ip"] == ip and a.get("owner") for a in (device or {}).get("addrs", []))
 
     # The search.
@@ -1160,9 +1158,7 @@ class Bench:
                 by_flows, reads_failed = {}, 0
                 for mac, ip in hosts.items():
                     # Every host is known to Marmot, so no answer is a failed read, not no data.
-                    data = self.dut.json(
-                        f'ubus call marmot module_device \'{{"module":"flows","mac":"{mac}"}}\''
-                    )
+                    data = self.dut.ubus("module_device", {"module": "flows", "mac": mac})
                     if data is None:
                         reads_failed += 1
                         continue

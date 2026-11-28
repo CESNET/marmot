@@ -9,6 +9,7 @@ import http.server
 import json
 import os
 import re
+import shlex
 import signal
 import subprocess
 import threading
@@ -285,7 +286,11 @@ class Dut:
     def run(self, script: str, check: bool = True, timeout: float = 60) -> str:
         return run(*SSH, "root@" + self.host, script, check=check, timeout=timeout)
 
-    def json(self, script: str) -> dict[str, Any] | None:
+    def ubus(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any] | None:
+        """Calls a method of marmotd over ubus, returns its answer or None when it did not answer."""
+        script = f"ubus call marmot {method}"
+        if params is not None:
+            script += " " + shlex.quote(json.dumps(params))
         try:
             return json.loads(self.run(script, timeout=30))
         except (RuntimeError, ValueError, subprocess.TimeoutExpired):
@@ -294,7 +299,7 @@ class Dut:
     def status(self, tries: int = 3) -> dict[str, Any] | None:
         """Returns the status of marmotd, None when it does not answer."""
         for _ in range(tries):
-            status = self.json("ubus call marmot status")
+            status = self.ubus("status")
             if status:
                 return status
             time.sleep(1)

@@ -1,0 +1,66 @@
+"""Tests the waits on the status of marmotd on the host."""
+
+import argparse
+import unittest
+from typing import Any
+from unittest import mock
+
+import testbed
+from test_search import bench_module
+
+
+class StatusDut(testbed.Dut):
+    """A router whose marmotd answers with the given statuses in turn, the last one forever."""
+
+    def __init__(self, *statuses: dict[str, Any] | None) -> None:
+        super().__init__()
+        self.statuses = list(statuses)
+
+    def status(self, tries: int = 3) -> dict[str, Any] | None:
+        del tries
+        return self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]
+
+
+def bench(dut: testbed.Dut) -> "bench_module.Bench":
+    bench = bench_module.Bench.__new__(bench_module.Bench)
+    bench.dut = dut
+    return bench
+
+
+class AlertCeilingTest(unittest.TestCase):
+    """The ceiling of the alert search, with the search itself left out."""
+
+    def ceiling(self, quick: bool) -> tuple[int, list[str]]:
+        events: list[str] = []
+        b = bench_module.Bench.__new__(bench_module.Bench)
+        b.args = argparse.Namespace(quick=quick)
+        b.dut = mock.Mock()
+        b.dut.wait_status.side_effect = lambda: (
+            events.append("status") or {"counters": {"device_limit": 500}}
+        )
+        b.set_state = lambda *_, **__: events.append("S1")
+        b.write = lambda: None
+        b.search = mock.Mock(return_value=({}, {}))
+        b.test_alerts()
+        return b.search.call_args.args[4], events
+
+    def test_quick_reads_no_limit(self) -> None:
+        self.assertEqual(self.ceiling(quick=True), (32, []))
+
+    def test_the_limit_is_read_after_s1_is_set(self) -> None:
+        self.assertEqual(self.ceiling(quick=False), (450, ["S1", "status"]))
+
+
+@mock.patch("time.sleep", lambda _: None)
+class WaitStableTest(unittest.TestCase):
+    def test_silent_marmotd_raises(self) -> None:
+        with self.assertRaisesRegex(RuntimeError, "marmotd does not answer"):
+            bench(StatusDut(None)).wait_stable(limit=0.01)
+
+    def test_returns_the_last_status(self) -> None:
+        status = {"counters": {"devices": 5}}
+        self.assertEqual(bench(StatusDut(None, status)).wait_stable(settle=0), status)
+
+
+if __name__ == "__main__":
+    unittest.main()

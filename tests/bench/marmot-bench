@@ -709,9 +709,8 @@ class Bench:
                 dut.run("/etc/init.d/ipfixprobe enable; /etc/init.d/ipfixprobe restart")
                 end = time.time() + 90
                 while time.time() < end:
-                    status = dut.status()
-                    module = next(m for m in status["modules"] if m["name"] == "flows")
-                    if module["state"] == "running" and "raw;i=br-lan" in dut.run(
+                    module = flows_module(dut.status())
+                    if module.get("state") == "running" and "raw;i=br-lan" in dut.run(
                         "ps", check=False
                     ):
                         break
@@ -727,8 +726,9 @@ class Bench:
 
     def wait_stable(
         self, counter: str = "devices", minimum: int = 0, settle: float = 15, limit: float = 180
-    ) -> Status | None:
-        """Waits until a counter has not changed for `settle` seconds (or the limit), returns the status."""
+    ) -> Status:
+        """Waits until a counter has not changed for `settle` seconds (or the limit), returns the status.
+        Raises when marmotd never answered."""
         end, last, since, status = time.time() + limit, -1, time.time(), None
         while time.time() < end:
             status = self.dut.status() or status
@@ -740,6 +740,8 @@ class Bench:
             if count >= minimum and time.time() - since >= settle:
                 break
             time.sleep(2)
+        if status is None:
+            raise RuntimeError("marmotd does not answer")
         return status
 
     def wait_alerted(self, limit: float = 240) -> None:
@@ -1453,7 +1455,7 @@ class Bench:
 
     def inventory_state(self, state: str) -> None:
         self.set_state(state, speak=False)
-        limit = self.dut.status()["counters"]["device_limit"]
+        limit = self.dut.wait_status()["counters"]["device_limit"]
         extra = limit // 10
         self.gen.ensure_hosts(limit + extra)
         result: dict[str, Any] = {}
@@ -1508,7 +1510,7 @@ class Bench:
                 s["reload_s"] = round(time.time() - start, 1)
                 break
             time.sleep(1)
-        s["pass"] = s["pass"] and s["reload_s"] is not None and s["devices_end"] <= limit
+        s["pass"] = s["pass"] and s["reload_s"] is not None and devices <= limit
         why = f"{devices} devices, reload {s['reload_s']} s, {s['evicted']} evicted"
         s["why"] = ", ".join(filter(None, [s["why"], why]))
         self.write()
@@ -1524,18 +1526,13 @@ class Bench:
             result: dict[str, Any] = {}
 
             def body(t: Trial) -> dict[str, Any]:
-                base = self.dut.status()["counters"]["devices"]
+                base = self.dut.wait_status()["counters"]["devices"]
                 t.begin()
                 t0 = time.time()
                 self.gen.speak(range(level), level)
                 self.wait_stable(minimum=base + level, settle=10, limit=120)
                 self.wait_alerted()
-                end = time.time() + 180
-                while time.time() < end:
-                    channel = self.dut.status()["channels"][0]
-                    if channel["queued"] == 0:
-                        break
-                    time.sleep(5)
+                self.wait_delivered()
                 t.end()
                 seen = {}
                 for when, m in list(self.receiver.messages):
@@ -1546,7 +1543,7 @@ class Bench:
                 result["delivery_pass"] = result["delivered"] == level
                 result["channel"] = {
                     k: v
-                    for k, v in self.dut.status()["channels"][0].items()
+                    for k, v in self.dut.wait_status()["channels"][0].items()
                     if k in ("queued", "sent", "dropped")
                 }
                 return result
@@ -1572,10 +1569,12 @@ class Bench:
             s["delivery_pass"] = s["delivery_pass"] and not s["restarted"]
             return s
 
-        limit = self.dut.status()["counters"]["device_limit"] if self.dut.status() else 500
-        result, levels = self.search(
-            "alerts", "S1", None, 16, 32 if self.args.quick else limit * 9 // 10, trial, "delivered"
-        )
+        ceiling = 32
+        if not self.args.quick:
+            # marmotd may be stopped by the state before, the limit is read from a running S1.
+            self.set_state("S1", ALERT_CONFIG, speak=False)
+            ceiling = self.dut.wait_status()["counters"]["device_limit"] * 9 // 10
+        result, levels = self.search("alerts", "S1", None, 16, ceiling, trial, "delivered")
         # The delivery has its own bracket, the search did not stop at the first failure of it.
         # Its edges are repeated like those of the search, the bracket is not refined again.
         for edge in bracket(levels, "delivery_pass"):

@@ -31,7 +31,16 @@ from pathlib import Path
 from typing import Any
 
 import traffic
-from testbed import BENCH_IP, DEFAULT_IP, Dut, Generator, Receiver, stop
+from testbed import (
+    BENCH_IP,
+    DEFAULT_IP,
+    STEERING_GET,
+    STEERING_SET,
+    Dut,
+    Generator,
+    Receiver,
+    stop,
+)
 
 Status = dict[str, Any]
 Summary = dict[str, Any]
@@ -313,6 +322,27 @@ def missed_dumps(polls: list[dict[str, Any]], began: float, ended: float) -> int
     return missed + (not times or min(times) > began) + (not times or max(times) < ended)
 
 
+def paused(s: Summary) -> int:
+    """Returns the pause frames (XOFF) that the ports of the generator received during a trial. The
+    router sends them when it cannot take more, then a level that the generator did not reach is a
+    limit of the router and not of the generator."""
+    return sum(s["nic"][port].get("rx_flow_control_xoff", 0) for port in ("lan", "wan"))
+
+
+def shortfall(s: Summary, offered: float, level: float, unit: str, router: bool) -> str | None:
+    """Judges a trial in which the generator sent less than 95 % of the level: None when it did not,
+    else why it failed, and `generator_limit` is set only when the router did not pause it. Without
+    a router (`calibrate`) the pause frames come from the other port of the generator."""
+    s["paused"] = paused(s) if router else 0
+    short = offered < 0.95 * level
+    s["generator_limit"] = short and not s["paused"]
+    if not short:
+        return None
+    if s["paused"]:
+        return f"the router paused the generator ({s['paused']} pause frames), it sent {offered} {unit}"
+    return f"the generator sent only {offered} {unit}"
+
+
 def accuracy_verdict(s: Summary) -> tuple[bool, str]:
     """Judges an accuracy trial: it passes when it measured what it should, whatever the shortfall."""
     gaps = []
@@ -571,7 +601,9 @@ class Bench:
             else None
         )
         summary["nic"] = {
-            p: {k: t.nic1[p][k] - t.nic0[p].get(k, 0) for k in t.nic1[p]} for p in ("lan", "wan")
+            # A counter that the first reading lacks has no difference, its total is not the trial's.
+            p: {k: t.nic1[p][k] - t.nic0[p][k] for k in t.nic1[p] if k in t.nic0[p]}
+            for p in ("lan", "wan")
         }
         summary["seconds"] = round(seconds, 1)
         if dut:
@@ -982,9 +1014,9 @@ class Bench:
                 self.play(t, pcap, ["-M", str(level)], 0, self.args.trial_s)
 
             def judge(s: Summary) -> tuple[bool, str]:
-                s["generator_limit"] = s["offered_mbps"] < 0.95 * level
-                if s["generator_limit"]:
-                    return False, f"the generator sent only {s['offered_mbps']} Mbit/s"
+                why = shortfall(s, s["offered_mbps"], level, "Mbit/s", self.dut is not None)
+                if why:
+                    return False, why
                 ok = s["loss_pct"] is not None and s["loss_pct"] <= self.args.loss
                 return ok, f"loss {s['loss_pct']} %"
 
@@ -1026,9 +1058,9 @@ class Bench:
                     and s["conntrack_max"] is not None
                     and s["conntrack_peak"] >= s["conntrack_max"]
                 )
-                s["generator_limit"] = s["flows_offered_s"] < 0.95 * level
-                if s["generator_limit"]:
-                    return False, f"the generator sent only {s['flows_offered_s']} flows/s"
+                why = shortfall(s, s["flows_offered_s"], level, "flows/s", True)
+                if why:
+                    return False, why
                 # The datagrams that came through the router are those that reached the WAN port.
                 delivered = s["nic"]["wan"]["rx_packets"] - (s["ping_received"] or 0)
                 records, dropped = self.delta(s, "flows.records"), self.delta(s, "flows.dropped")
@@ -1737,6 +1769,11 @@ def cmd_run(args: argparse.Namespace) -> None:
         dut.wait_synced()
         # The probe of hardware offloading comes first, then the router boots with both options off:
         # the PPE forwards a flow that it had forwarded again, also after an earlier run.
+        if args.packet_steering is not None:
+            dut.run(STEERING_SET.format(args.packet_steering))
+            bench.meta["packet_steering"] = dut.run(STEERING_GET).strip()
+            if bench.meta["packet_steering"] != args.packet_steering:
+                raise RuntimeError(f"packet_steering is {bench.meta['packet_steering']}, not set")
         if bench.needs_hw_offload():
             bench.has_hw_offload()
         print("rebooting the router")
@@ -2153,6 +2190,11 @@ def main() -> None:
             p.add_argument(
                 "--drop-dir",
                 help="the directory of the DROP snapshot for `blocklist`, see README.md",
+            )
+            p.add_argument(
+                "--packet-steering",
+                choices=["0", "1", "2"],
+                help="sets packet_steering of the router for the run (default: leave it as it is)",
             )
             p.add_argument(
                 "--no-reset",

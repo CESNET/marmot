@@ -81,15 +81,19 @@ it is offloaded in `S0+` and `S4` and costs the modules of Marmot one connection
 best case next to `mix`. The generator sends and receives every byte, `calibrate` measures what it
 manages over the cable alone.
 
-The capacity tests double the level until a trial fails, then bisect until the bracket is within
-10 %, then repeat the trials at both ends of the bracket (`--repeats`, 3 by default). When a repeat
-at the lower end fails, that level becomes the upper end, the lower end becomes the highest level
-below it that passed in all its trials (a lower one is tried when none did), and the search
-bisects and repeats again (at most twice). After that bound the reported level may be unconfirmed,
-with fewer repeats than `--repeats`. The result is the highest level that passed in all trials and
-the lowest that failed. When the ceiling passes (twice the speed of the ports, 20000 flows per
-second, 90 % of `max_devices`), or when the generator could not send the level that failed (less
-than 95 % of it), it is a lower bound.
+The capacity tests double the level until a trial fails, then bisect until the bracket is within 10
+%, then repeat the trials at both ends of the bracket (`--repeats`, 3 by default). When a repeat at
+the lower end fails, that level becomes the upper end, the lower end becomes the highest level below
+it that passed in all its trials (a lower one is tried when none did), and the search bisects and
+repeats again (at most twice). After that bound the reported level may be unconfirmed, with fewer
+repeats than `--repeats`. The result is the highest level that passed in all trials and the lowest
+that failed. When the ceiling passes (twice the speed of the ports, 20000 flows per second, 90 % of
+`max_devices`), or when the generator could not send the level that failed (less than 95 % of it),
+it is a lower bound. A router that cannot take more can also hold the generator back with pause
+frames (the ports negotiate flow control), then the shortfall is a limit of the router: such a trial
+fails as "the router paused the generator" with the pause frames that the generator received
+(`paused`, `rx_flow_control_xoff` of its ports, the name of the counter of the driver `igc`), and
+the result is no lower bound.
 
 The traffic is made once and kept in `/var/cache/marmot-bench`: the profile is generated, then
 rewritten for the testbed, so that the clients are 60 emulated hosts (10.0.0.0/16, a macvlan each),
@@ -252,7 +256,9 @@ one. `--quick` runs the `mix` profile in `S0` and `S2`, one trial per level and 
 `S0` and `S0+`), the other tests use their own state. `calibrate` finds what the generator itself
 can send and receive, so that a result at that level is known to be a limit of it, `--tests` picks
 `forwarding` (ft-replay) or `tcp` (iperf3, through a namespace on the LAN port to the WAN port,
-without NAT), both by default.
+without NAT), both by default. `--packet-steering` sets `packet_steering` of the router (0, 1 or 2)
+before the reboot at the start of the run, without it the router keeps its own (OpenWrt's default is
+1), `meta.json` records it with `netdev_max_backlog`.
 
 At the end, or after a failure or Ctrl-C, the run resets the router with `firstboot -y && reboot`,
 removes what it made on the generator (namespaces, addresses, chronyd), gives the LAN port
@@ -325,5 +331,14 @@ listed in a section of their own.
 - The capture drops are recorded, not judged: the verdict of the `flows` test stays the flow records
   against the datagrams that came through, and a shortfall of the capture shows there first.
 - The router is reset with `firstboot` after a run, so use one that may be reset.
+- With hardware offloading the CPU still handles the packets that the PPE does not take, the first
+  packets of every flow and the short flows, and they come in bursts. On the MT7621 (Archer C6 v3)
+  OpenWrt's default `packet_steering` 1 hands every received packet to the backlog of one CPU, which
+  holds `netdev_max_backlog` (1,000) packets, and a burst overfills it while the CPU is idle on
+  average. Such a packet is counted in the `dropped` of `/proc/net/softnet_stat`. The limits of
+  `mix` were 162 (`S0+`) and 94 Mbit/s (`S4`) with it and 450 and 325 Mbit/s with `packet_steering`
+  2, where the CPU is the limit, and `small` lost 0.07 to 0.12 % with it and nothing with 2. A trial
+  flushes conntrack first, so all flows of `small` start on the CPU at once. A larger
+  `netdev_max_backlog` does not help that burst.
 - The generator has its own limits (CPU, network cards), `calibrate` tells what it manages. Use the
   same generator and cables every time to compare results.

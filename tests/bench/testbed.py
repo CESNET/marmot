@@ -91,6 +91,13 @@ done
 uci commit firewall
 /etc/init.d/firewall reload
 """
+# Prints packet_steering of the network (OpenWrt's default is 1 when it is not set).
+STEERING_GET = "uci -q get network.globals.packet_steering || echo unset"
+# Sets packet_steering and applies it.
+STEERING_SET = (
+    "uci set network.globals.packet_steering={}; uci commit network; "
+    "/etc/init.d/packet_steering reload"
+)
 # Prints the flow offloading options of fw4, software and hardware.
 OFFLOAD_GET = """
 uci -q get firewall.@defaults[0].flow_offloading || echo 0
@@ -409,6 +416,9 @@ class Dut:
             ),
             "neigh_gc_thresh3": int(self.run("cat /proc/sys/net/ipv4/neigh/default/gc_thresh3")),
             "cpus": int(self.run("grep -c ^processor /proc/cpuinfo")),
+            # Where the received packets are handled, it decides the backlog drops of S0+ and S4.
+            "packet_steering": self.run(STEERING_GET).strip(),
+            "netdev_max_backlog": int(self.run("cat /proc/sys/net/core/netdev_max_backlog")),
             "present": packages,
             "lan_mac": self.run("cat /sys/class/net/br-lan/address").strip(),
             "wan_mac": self.run(f"cat /sys/class/net/{wan}/address").strip(),
@@ -571,7 +581,8 @@ class Generator:
             }
             for line in run("ethtool", "-S", ifname, check=False).splitlines():
                 name, _, value = line.strip().partition(": ")
-                if re.search("miss|drop", name) and value.isdigit():
+                # The pause frames that the port received tell that the other end held it back.
+                if re.search("miss|drop|flow_control_xoff", name) and value.isdigit():
                     out[port][name] = int(value)
         return out
 

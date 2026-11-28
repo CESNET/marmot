@@ -137,11 +137,11 @@ class InventoryJudgeTest(unittest.TestCase):
 class WaitUntilTest(unittest.TestCase):
     def test_returns_the_first_true_value(self) -> None:
         answers = iter([None, 0, "ready"])
-        self.assertEqual(testbed.wait_until(lambda: next(answers), 60, 1), "ready")
+        self.assertEqual(testbed.wait_until(lambda: next(answers), 60, 1, "ready"), "ready")
 
     def test_gives_up_after_the_limit(self) -> None:
         calls = []
-        self.assertIsNone(testbed.wait_until(lambda: calls.append(1), 0, 1))
+        self.assertIsNone(testbed.wait_until(lambda: calls.append(1), 0, 1, "nothing"))
         self.assertEqual(len(calls), 1)  # It checks once even without time.
 
     def test_no_call_starts_after_the_limit(self) -> None:
@@ -152,8 +152,37 @@ class WaitUntilTest(unittest.TestCase):
             now[0] += seconds
 
         with mock.patch("time.time", lambda: now[0]), mock.patch("time.sleep", sleep):
-            self.assertIsNone(testbed.wait_until(lambda: calls.append(now[0]), 5, 2))
+            self.assertIsNone(testbed.wait_until(lambda: calls.append(now[0]), 5, 2, "nothing"))
         self.assertEqual(calls, [0, 2, 4])
+
+    def test_logs_only_a_real_wait(self) -> None:
+        with self.assertNoLogs("marmot-bench"):
+            testbed.wait_until(lambda: True, 60, 1, "nothing")
+        answers = iter([None, "ready"])
+        with self.assertLogs("marmot-bench") as logs:
+            testbed.wait_until(lambda: next(answers), 60, 1, "the router")
+        self.assertEqual(logs.output, ["INFO:marmot-bench:waiting up to 60 s for the router"])
+
+
+@mock.patch("time.sleep", lambda _: None)
+class WaitForTest(unittest.TestCase):
+    def test_gives_up_with_the_link_of_the_port(self) -> None:
+        dut = testbed.Dut(port="lo")  # Every host has it, with a link that does not change.
+        with (
+            self.assertLogs("marmot-bench"),
+            self.assertRaisesRegex(
+                RuntimeError,
+                r"^gave up waiting for the router after 0 s \(lo has a link, it changed 0 times",
+            ),
+        ):
+            dut.wait_for(lambda: False, 0, 1, "the router")
+
+    def test_without_a_port_no_link(self) -> None:
+        with (
+            self.assertLogs("marmot-bench"),
+            self.assertRaisesRegex(RuntimeError, r"^gave up waiting for marmotd after 0 s$"),
+        ):
+            testbed.Dut().wait_for(lambda: None, 0, 1, "marmotd")
 
 
 @mock.patch("time.sleep", lambda _: None)

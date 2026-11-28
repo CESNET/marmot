@@ -270,6 +270,13 @@ of the overlay. The reset is done when the router at 192.168.1.1 has the same MA
 router has the MAC address, and after 5 minutes when the router does not come back reset. A run
 that finds another router stops before it changes anything and does not reset.
 
+The run logs every step with a timestamp, also into `run.log` of its results, and before each wait
+that does not end at once, what it waits for and for how long. A wait for the router that runs out
+names the link of the LAN port and how often it changed. An error is logged when it happens, before
+the cleanup. After Ctrl-C (or SIGTERM) the run logs each step of the cleanup, and a second Ctrl-C
+stops the reset and logs the command that resets the router later. The run exits with 1 after an
+error and 130 after Ctrl-C.
+
 ## The results
 
 `results/<UTC time>-<board>/` holds:
@@ -277,6 +284,9 @@ that finds another router stops before it changes anything and does not reset.
 - `meta.json`: the board, OpenWrt release, packages (the Marmot commit is in their version), disk and
   memory, the Marmot configuration of every state, the parameters, the profiles with seed and the
   sha256 of the source, the facts of the generator, and the provenance of the DROP snapshot.
+  `ended` is `completed`, `interrupted` or `failed: <error>`, results without it come from a run
+  that was killed.
+- `run.log`: the log of the run.
 - `summary.json`: every trial and the search results (`passed`, `failed`, the levels with their
   repeats) per test, state and profile. A value that was measured as zero is 0, one that could not
   be measured is `null`.

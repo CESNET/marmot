@@ -7,6 +7,7 @@ Everything runs on the generator as root. The standard library only.
 import contextlib
 import http.server
 import json
+import logging
 import os
 import re
 import shlex
@@ -21,6 +22,7 @@ from typing import Any, TypeVar
 import traffic
 
 T = TypeVar("T")
+log = logging.getLogger("marmot-bench")
 
 SSH = [
     "ssh",
@@ -226,15 +228,20 @@ def shell(script: str, check: bool = True) -> str:
     return run("sh", "-c", script, check=check)
 
 
-def wait_until(check: Callable[[], T], limit: float, interval: float) -> T | None:
+def wait_until(check: Callable[[], T], limit: float, interval: float, what: str) -> T | None:
     """Calls `check` every `interval` seconds until it returns a true value, which it returns, or
-    the limit has passed, then None. No call starts after the limit."""
+    the limit has passed, then None. No call starts after the limit. When the first call does not
+    succeed, it logs `what` it waits for."""
     end = time.time() + limit
-    while not (result := check()):
+    if result := check():
+        return result
+    log.info("waiting up to %d s for %s", limit, what)
+    while True:
         time.sleep(interval)
         if time.time() >= end:
             return None
-    return result
+        if result := check():
+            return result
 
 
 class Receiver:
@@ -295,8 +302,9 @@ class Receiver:
 class Dut:
     """The router under test, reached over SSH."""
 
-    def __init__(self, host: str = DEFAULT_IP) -> None:
+    def __init__(self, host: str = DEFAULT_IP, port: str | None = None) -> None:
         self.host = host
+        self.port = port  # The port of the generator cabled to its LAN, for the link in errors.
 
     def run(self, script: str, check: bool = True, timeout: float = 60) -> str:
         return run(*SSH, "root@" + self.host, script, check=check, timeout=timeout)
@@ -397,9 +405,38 @@ class Dut:
         )
         return done.returncode == 0
 
-    def wait(self, host: str, seconds: float = 180) -> None:
-        if not wait_until(lambda: self.alive(host), seconds, 2):
-            raise RuntimeError("the router does not answer at " + host)
+    def link_changes(self) -> int:
+        """Returns how often the link of the port changed since the generator booted, 0 without a
+        port."""
+        if not self.port:
+            return 0
+        return int(Path(f"/sys/class/net/{self.port}/carrier_changes").read_text())
+
+    def link_note(self, since: int) -> str:
+        """Returns the link of the port and how often it changed after `since`, for an error."""
+        if not self.port:
+            return ""
+        try:
+            up = Path(f"/sys/class/net/{self.port}/carrier").read_text().strip() == "1"
+        except OSError:  # The port is down.
+            up = False
+        changes = self.link_changes() - since
+        state = "has a link" if up else "has no link"
+        return f" ({self.port} {state}, it changed {changes} times while waiting)"
+
+    def wait_for(self, check: Callable[[], T], limit: float, interval: float, what: str) -> T:
+        """wait_until() for the router, raises with the state of the link when the limit passed."""
+        before = self.link_changes()
+        result = wait_until(check, limit, interval, what)
+        if not result:
+            raise RuntimeError(
+                f"gave up waiting for {what} after {limit:.0f} s{self.link_note(before)}"
+            )
+        return result
+
+    def wait_answer(self, host: str, seconds: float = 180) -> None:
+        """Waits until the router answers over SSH at `host` and uses that address."""
+        self.wait_for(lambda: self.alive(host), seconds, 2, f"the router to answer at {host}")
         self.host = host
 
     def has(self, package: str) -> bool:
@@ -499,6 +536,7 @@ start-stop-daemon -S -b -x /tmp/bench-apply.sh
         firewall loaded, None when that has no `flags offload` (fw4 fell back to software)."""
         wanted = [str(int(mode != "off")), str(int(mode == "hw"))]
         if self.run(OFFLOAD_GET).split() != wanted:
+            log.info("setting the flow offloading of the firewall to %s", mode)
             self.run(
                 f"uci set firewall.@defaults[0].flow_offloading={wanted[0]}; "
                 f"uci set firewall.@defaults[0].flow_offloading_hw={wanted[1]}; "
@@ -528,36 +566,37 @@ start-stop-daemon -S -b -x /tmp/bench-apply.sh
 
     def wait_status(self, seconds: float = 60) -> dict[str, Any]:
         """Returns the status of marmotd, raises when it does not answer within `seconds`."""
-        status = wait_until(lambda: self.status(1), seconds, 0)
-        if not status:
-            raise RuntimeError("marmotd does not answer")
-        return status
+        return self.wait_for(lambda: self.status(1), seconds, 0, "marmotd to answer")
 
     def wait_synced(self, seconds: float = 240) -> None:
         """Waits for the marker that the NTP hotplug script makes, which marmotd reads as `synced`."""
-        if not wait_until(
-            lambda: self.alive(script="test -e /var/run/marmot/time-synced"), seconds, 3
-        ):
-            raise RuntimeError("the clock of the router is not synced")
+        self.wait_for(
+            lambda: self.alive(script="test -e /var/run/marmot/time-synced"),
+            seconds,
+            3,
+            "the clock of the router to sync with the generator",
+        )
 
     def flush_conntrack(self) -> None:
         self.run("echo f > /proc/net/nf_conntrack", check=False)
 
     def reboot(self) -> None:
         """Reboots the router and waits until it answers after a new boot with its clock synced."""
+        log.info("rebooting the router")
         boot_id = self.run("cat /proc/sys/kernel/random/boot_id").strip()
         with contextlib.suppress(subprocess.TimeoutExpired):
             self.run("reboot", check=False, timeout=20)
-        end = time.time() + 300
-        while time.time() < end:
-            # A router that goes down may hang.
-            with contextlib.suppress(subprocess.TimeoutExpired):
+
+        def booted() -> bool:
+            with contextlib.suppress(
+                subprocess.TimeoutExpired
+            ):  # A router that goes down may hang.
                 now = self.run("cat /proc/sys/kernel/random/boot_id", check=False, timeout=15)
-                if now.strip() and now.strip() != boot_id:
-                    self.wait_synced()
-                    return
-            time.sleep(3)
-        raise RuntimeError("the router has not come back after a reboot")
+                return bool(now.strip()) and now.strip() != boot_id
+            return False
+
+        self.wait_for(booted, 300, 3, "the router to boot again")
+        self.wait_synced()
 
 
 class Generator:

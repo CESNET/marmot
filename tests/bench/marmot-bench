@@ -17,6 +17,7 @@ import datetime
 import ipaddress
 import itertools
 import json
+import logging
 import os
 import re
 import signal
@@ -43,6 +44,9 @@ from testbed import (
     stop,
     wait_until,
 )
+
+log = logging.getLogger("marmot-bench")
+LOG_FORMAT, LOG_DATEFMT = "%(asctime)s %(levelname)s %(message)s", "%Y-%m-%d %H:%M:%S"
 
 Status = dict[str, Any]
 Summary = dict[str, Any]
@@ -159,11 +163,17 @@ def read_snapshot(directory: str) -> tuple[dict[str, bytes], dict[str, dict[str,
             for name, data in files.items()
         }
     except (OSError, ValueError, KeyError) as e:
-        raise SystemExit(
+        raise RuntimeError(
             f"--drop-dir {directory}: sources.txt or a list is missing or malformed "
             f"({type(e).__name__}: {e}), see README.md"
         ) from None
     return files, provenance
+
+
+def pause(seconds: float, why: str) -> None:
+    """Sleeps for a wait of fixed length and logs why."""
+    log.info("waiting %d s %s", seconds, why)
+    time.sleep(seconds)
 
 
 def always(_summary: Summary) -> tuple[bool, str]:
@@ -541,6 +551,7 @@ class Bench:
         self.skipped: dict[str, str] = {}
         self.drop: dict[str, bytes] | None = None  # The files of the DROP snapshot.
         self.hw_loaded = False  # Hardware offloading was on since the router booted.
+        self.current: str | None = None  # The trial that runs.
 
     # The results.
 
@@ -562,6 +573,8 @@ class Bench:
         **fields: object,
     ) -> Summary:
         """Runs a trial, writes its directory and returns its summary. `judge` gives (passed, why)."""
+        log.info("%s: started", name)
+        self.current = name
         directory = os.path.join(self.dir, name)
         os.makedirs(directory, exist_ok=True)
         dut = self.dut
@@ -575,6 +588,9 @@ class Bench:
             dut.start_sampler({name: i0[name].split("/")[0] for name in services if i0.get(name)})
         try:
             extra = body(t) or {}
+        except BaseException:
+            log.info("%s: stopping the ping and the sampler on the router (up to 120 s)", name)
+            raise
         finally:
             t.cleanup()
         if not t.t1:
@@ -633,22 +649,19 @@ class Bench:
             )
         self.trials.append(summary)
         self.save(summary)
+        self.current = None
         return summary
 
     def save(self, summary: Summary) -> None:
-        """Writes the summary of a trial into its directory and the results, and prints its verdict.
+        """Writes the summary of a trial into its directory and the results, and logs its verdict.
         A trial that measure() could not run, like the DROP lists that did not load, is saved here."""
         directory = os.path.join(self.dir, summary["name"])
         os.makedirs(directory, exist_ok=True)
         with Path(directory, "summary.json").open("w") as f:
             json.dump(summary, f, indent=2)
         self.write()
-        print(
-            "  {}: {} {}".format(
-                summary["name"], "pass" if summary["pass"] else "FAIL", summary["why"]
-            ),
-            flush=True,
-        )
+        verdict = "pass" if summary["pass"] else "FAIL"
+        log.info("%s: %s", summary["name"], " ".join(filter(None, [verdict, summary["why"]])))
 
     def services(self) -> list[str]:
         """Returns the services that the state needs, none without a router."""
@@ -663,6 +676,14 @@ class Bench:
 
     def play(self, t: Trial, pcap: str, rate: list[str], loops: int, seconds: float) -> None:
         """Replays a pcap for `seconds` (less when it ends before), the traffic window is in `t`."""
+        unit = {"-M": "Mbit/s", "-p": "packets/s"}[rate[0]]
+        log.info(
+            "replaying %s at %s %s for up to %d s",
+            os.path.basename(os.path.dirname(pcap)),
+            rate[1],
+            unit,
+            seconds,
+        )
         t.nic0 = self.gen.nic()
         before = sum(p["tx_packets"] for p in t.nic0.values())
         proc = self.gen.replay(pcap, rate, loops)
@@ -674,6 +695,9 @@ class Bench:
             t.begin()
             with contextlib.suppress(subprocess.TimeoutExpired):
                 proc.wait(timeout=seconds)
+        except BaseException:
+            log.info("stopping ft-replay (up to 15 s)")
+            raise
         finally:
             # None when the time was up first, a replay of every loop exits with 0.
             t.replay_exit = proc.poll()
@@ -690,6 +714,14 @@ class Bench:
     ) -> None:
         dut = self.dut
         mode = OFFLOAD.get(state, "off")
+        flows = state in FLOW_STATES
+        marmot = "stopped" if state in NO_MARMOT else "with" if flows else "without"
+        log.info(
+            "state %s: flow offloading %s, marmotd %s",
+            state,
+            mode,
+            marmot if marmot == "stopped" else f"{marmot} the flows module",
+        )
         if mode != "hw" and self.hw_loaded:
             # The PPE forwards a flow that it had forwarded again, also without a flowtable, so a
             # state without hardware offloading starts from a boot without it.
@@ -702,7 +734,6 @@ class Bench:
             if flowtable is None:
                 raise RuntimeError("the firewall did not load a flowtable offloaded to hardware")
             self.meta.setdefault("hw_flowtable", {})[state] = flowtable
-        flows = state in FLOW_STATES
         if state in NO_MARMOT:
             dut.stop_marmot()
             dut.run(f"/etc/init.d/marmot disable; {IPFIXPROBE_OFF}; rm -rf /etc/marmot")
@@ -723,9 +754,8 @@ class Bench:
                         "ps", check=False
                     )
 
-                if not wait_until(running, 90, 2):
-                    raise RuntimeError("the flows module does not run")
-                time.sleep(10)  # The module may reload ipfixprobe once more.
+                dut.wait_for(running, 90, 2, "the flows module and ipfixprobe to run")
+                pause(10, "for the flows module, which may reload ipfixprobe once more")
         self.state = state
         self.gen.speak_ping()
         if speak:
@@ -737,6 +767,13 @@ class Bench:
     ) -> Status:
         """Waits until a counter has not changed for `settle` seconds (or the limit), returns the status.
         Raises when marmotd never answered."""
+        log.info(
+            "waiting up to %d s for %s to stay at %d or more for %d s",
+            limit,
+            counter,
+            minimum,
+            settle,
+        )
         end, last, since, status = time.time() + limit, -1, time.time(), None
         while time.time() < end:
             status = self.dut.status() or status
@@ -755,6 +792,7 @@ class Bench:
     def wait_alerted(self, limit: float = 240) -> None:
         """Waits until every device that Marmot knows has its new device alert (the rule waits a minute
         for a DHCP lease, then looks at its next tick)."""
+        log.info("waiting up to %d s for the new device alerts of all devices", limit)
         end, since = time.time() + limit, None
         while time.time() < end:
             status = self.dut.status()
@@ -803,10 +841,11 @@ class Bench:
             status = self.dut.status()
             return bool(status) and status["channels"][0]["queued"] == 0
 
-        wait_until(delivered, limit, 5)
+        wait_until(delivered, limit, 5, "marmotd to deliver the queued alerts to the receiver")
 
     def wait_lists(self, ids: list[str], limit: float = 60) -> tuple[bool, dict[str, Any]]:
         """Waits until the lists are loaded (or the limit), returns whether they are and the flows module."""
+        log.info("waiting up to %d s for the blocklists %s to load", limit, ", ".join(ids))
         end = time.time() + limit
         while True:
             module = flows_module(self.dut.status(1))
@@ -922,16 +961,14 @@ class Bench:
         }
         self.searches.append(result)
         self.write()
-        print(
-            "  {} {} {}: passed {}, failed {}{}".format(
-                test,
-                state,
-                profile,
-                result["passed"],
-                result["failed"],
-                " (lower bound)" if result["lower_bound"] else "",
-            ),
-            flush=True,
+        log.info(
+            "%s %s %s: passed %s, failed %s%s",
+            test,
+            state,
+            profile,
+            result["passed"],
+            result["failed"],
+            " (lower bound)" if result["lower_bound"] else "",
         )
         return result, levels
 
@@ -947,7 +984,7 @@ class Bench:
 
             def body(t: Trial) -> None:
                 t.begin()
-                time.sleep(seconds)
+                pause(seconds, "with the router idle")
                 t.end()
 
             self.measure(
@@ -1049,13 +1086,13 @@ class Bench:
             return
         self.set_state("S2")
         # The pings of the setup are exported as flows, they would count in the first trial.
-        time.sleep(EXPORT_WAIT_S)
+        pause(EXPORT_WAIT_S, "for ipfixprobe to export the flows of the setup")
         pcap = self.traffic("flowrate")[0]
 
         def trial(level: int, repeat: int) -> Summary:
             def body(t: Trial) -> dict[str, Any]:
                 self.play(t, pcap, ["-p", str(level)], 1, self.args.trial_s)
-                time.sleep(EXPORT_WAIT_S)
+                pause(EXPORT_WAIT_S, "for ipfixprobe to export the flows")
                 # The flows that the generator sent, without the ping.
                 ping_sent = parse_ping(os.path.join(t.directory, "ping.txt"))["ping_sent"] or 0
                 sent = t.nic1["lan"]["tx_packets"] - t.nic0["lan"]["tx_packets"] - ping_sent
@@ -1126,7 +1163,7 @@ class Bench:
             self.set_state(state)
             # The setup is exported, and the traffic module has made its second dump, the first one
             # that a replay can be counted from.
-            time.sleep(EXPORT_WAIT_S)
+            pause(EXPORT_WAIT_S, "for the export of the setup and the second dump of traffic")
             self.accuracy_state(state, pcap, truth, peers)
 
     def accuracy_state(
@@ -1141,7 +1178,7 @@ class Bench:
             poller.start()
             try:
                 self.play(t, pcap, ["-M", str(ACCURACY_MBPS)], 1, 900)
-                time.sleep(90)
+                pause(90, "for the last export of ipfixprobe and dump of the traffic module")
             finally:
                 poller.stop()
             Path(t.directory, "accuracy.json").write_text(json.dumps(poller.polls, indent=1))
@@ -1216,7 +1253,7 @@ class Bench:
             self.blocklist_memory(self.drop)
         else:
             self.skipped["blocklist memory"] = "skipped: no DROP snapshot"
-            print("  blocklist memory: skipped: no DROP snapshot")
+            log.info("blocklist memory: skipped: no DROP snapshot")
 
     def blocklist_detection(self) -> None:
         """Two hosts send the same datagrams, to a listed peer and to an unlisted one. Marmot must
@@ -1245,7 +1282,8 @@ class Bench:
                     module["counters"].get("blocklist_bench_fixture_failed"),
                     module["message"],
                 )
-            if wait_until(lambda: all(self.owns(*host) for host in (listed, unlisted)), 60, 2):
+            hosts = "Marmot to know both hosts with their addresses"
+            if wait_until(lambda: all(self.owns(*h) for h in (listed, unlisted)), 60, 2, hosts):
                 return ""
             return "Marmot does not know both hosts with their addresses"
 
@@ -1261,7 +1299,7 @@ class Bench:
             before = {a["id"] for a in known}
             self.receiver.messages.clear()
             self.play(t, pcap, ["-p", "10"], 1, 60)
-            time.sleep(EXPORT_WAIT_S)
+            pause(EXPORT_WAIT_S, "for ipfixprobe to export the flows")
             self.wait_delivered()
             found = self.alerts()
             if found is None:
@@ -1371,7 +1409,7 @@ class Bench:
 
         def body(t: Trial, after_lists: bool = False) -> dict[str, Any]:
             t.begin()
-            time.sleep(DROP_IDLE_S)
+            pause(DROP_IDLE_S, "with the router idle")
             t.end()
             return self.memory_facts(t, after_lists)
 
@@ -1408,7 +1446,7 @@ class Bench:
             self.trials.append(summary)
             self.save(summary)
             return
-        time.sleep(30)
+        pause(30, "for marmotd to settle after loading the lists")
         identities.append(self.dut.identity("marmotd"))
 
         def loaded_body(t: Trial) -> dict[str, Any]:
@@ -1512,7 +1550,11 @@ class Bench:
                     and status["counters"]["devices"] >= devices
                 )
 
-            s["reload_s"] = round(time.time() - start, 1) if wait_until(reloaded, 180, 1) else None
+            s["reload_s"] = (
+                round(time.time() - start, 1)
+                if wait_until(reloaded, 180, 1, "marmotd to know the devices again")
+                else None
+            )
             why = f"{devices} devices, reload {s['reload_s']} s, {s['evicted']} evicted"
             if s["inventory_bytes"] is None:
                 return False, "inventory.jsonl not read, " + why
@@ -1624,7 +1666,7 @@ class Bench:
 
     def skip(self, test: str, state: str, why: str) -> None:
         self.skipped[f"{test} {state}"] = why
-        print(f"  {test} {state}: {why}")
+        log.info("%s %s: %s", test, state, why)
 
     def needs_hw_offload(self) -> bool:
         """Whether a test of the run takes S0+ or S4, the same rule as states()."""
@@ -1650,7 +1692,7 @@ class Bench:
         if self.has_flows():
             return True
         self.skipped[test] = "skipped: package missing"
-        print(f"  {test}: skipped: package missing")
+        log.info("%s: skipped: package missing", test)
         return False
 
 
@@ -1669,6 +1711,8 @@ def find_router(gen: Generator, dut: Dut, mac: str) -> None:
     Another router may answer at 192.168.1.1. When none has the MAC address, the generator is
     left at the first contact addressing and it is an error.
     """
+    log.info("looking for the router %s at %s and %s", mac, DEFAULT_IP, BENCH_IP)
+    before = dut.link_changes()
     seen = []
     for mode, host in (("default", DEFAULT_IP), ("bench", BENCH_IP)):
         gen.plumb(mode)
@@ -1680,8 +1724,8 @@ def find_router(gen: Generator, dut: Dut, mac: str) -> None:
             seen.append(f"{found} at {host}")
     gen.plumb("default")
     raise RuntimeError(
-        "no router with the MAC address {} answers (seen: {}), check the cabling".format(
-            mac, ", ".join(seen) or "none"
+        "no router with the MAC address {} answers (seen: {}){}, check the cabling".format(
+            mac, ", ".join(seen) or "none", dut.link_note(before)
         )
     )
 
@@ -1689,8 +1733,9 @@ def find_router(gen: Generator, dut: Dut, mac: str) -> None:
 def reset(gen: Generator, mac: str) -> None:
     """Resets the router with the MAC address `mac` to its defaults and the generator to the first
     contact addressing."""
-    dut = Dut()
+    dut = Dut(port=gen.lan)
     find_router(gen, dut, mac)
+    log.info("resetting the router to its defaults with firstboot and a reboot")
     boot_id = dut.run("cat /proc/sys/kernel/random/boot_id").strip()
     # firstboot returns 0 even when it deleted nothing, so the file shows that it did.
     with contextlib.suppress(subprocess.TimeoutExpired):
@@ -1702,21 +1747,43 @@ def reset(gen: Generator, mac: str) -> None:
         )
     gen.plumb("default")
     dut.host = DEFAULT_IP
-    end = time.time() + 300
-    while time.time() < end:
-        # A router that goes down may hang.
-        with contextlib.suppress(subprocess.TimeoutExpired):
+
+    def done() -> bool:
+        with contextlib.suppress(subprocess.TimeoutExpired):  # A router that goes down may hang.
             now = dut.run(
                 "cat /sys/class/net/br-lan/address /proc/sys/kernel/random/boot_id; "
                 "ls /etc/marmot-bench-reset 2>/dev/null",
                 check=False,
                 timeout=15,
             ).split()
-            if len(now) == 2 and now[0].lower() == mac and now[1] != boot_id:
-                print(f"the router is at {DEFAULT_IP} with its defaults")
-                return
-        time.sleep(3)
-    raise RuntimeError(f"the router has not come back reset at {DEFAULT_IP}")
+            return len(now) == 2 and now[0].lower() == mac and now[1] != boot_id
+        return False
+
+    dut.wait_for(done, 300, 3, f"the router to come back reset at {DEFAULT_IP}")
+    log.info("the router is at %s with its defaults", DEFAULT_IP)
+
+
+def reset_after(gen: Generator, args: argparse.Namespace) -> bool:
+    """Resets the router at the end of a run. When that fails or Ctrl+C stops it, logs how to
+    reset it later and returns False. Once firstboot was sent, the router resets itself anyway."""
+    command = f"{sys.argv[0]} reset --lan {args.lan} --wan {args.wan} --dut-mac {args.dut_mac}"
+    log.info("resetting the router (up to 6 min)")
+    try:
+        reset(gen, args.dut_mac)
+    except KeyboardInterrupt:
+        log.warning("the reset was interrupted, reset the router with: %s", command)
+        return False
+    except RuntimeError as e:
+        log.error("the router was not reset: %s. Reset it with: %s", e, command)
+        return False
+    return True
+
+
+def log_to(directory: str) -> None:
+    """Writes the log into the directory of the results too."""
+    handler = logging.FileHandler(os.path.join(directory, "run.log"))
+    handler.setFormatter(logging.Formatter(LOG_FORMAT, LOG_DATEFMT))
+    logging.getLogger().addHandler(handler)
 
 
 def generator_facts() -> dict[str, Any]:
@@ -1739,13 +1806,12 @@ def cmd_run(args: argparse.Namespace) -> None:
         args.tests = [t for t in ("idle", "forwarding", "flows", "alerts") if t in args.tests]
     snapshot = read_snapshot(args.drop_dir) if args.drop_dir and "blocklist" in args.tests else None
     gen = Generator(args.lan, args.wan)
-    dut = Dut()
-    try:
-        find_router(gen, dut, args.dut_mac)
-    except RuntimeError as e:
-        raise SystemExit(str(e)) from None
+    dut = Dut(port=args.lan)
+    find_router(gen, dut, args.dut_mac)
     meta = dut.meta()
     directory = start_directory(args, meta["board"])
+    log_to(directory)
+    log.info("results in %s", directory)
     bench = Bench(args, gen, dut, directory)
     bench.meta = dict(
         meta,
@@ -1762,43 +1828,62 @@ def cmd_run(args: argparse.Namespace) -> None:
     )
     if snapshot:
         bench.drop, bench.meta["drop_snapshot"] = snapshot
-    print("results in " + directory)
+    status = 0
     try:
         if dut.host == DEFAULT_IP:
+            log.info("giving the router the benchmark addressing, %s", BENCH_IP)
             dut.configure_network()
             time.sleep(4)
         gen.plumb("bench")
-        dut.wait(BENCH_IP, 90)
+        dut.wait_answer(BENCH_IP, 90)
+        log.info("starting NTP, %d emulated hosts and the webhook receiver", traffic.HOSTS)
         gen.start_ntp()
         gen.start_hosts()
         gen.ensure_hosts(traffic.HOSTS)
         bench.receiver = Receiver()
         bench.macs = {"lan": meta["lan_mac"], "wan": meta["wan_mac"], "gen_wan": gen.mac(args.wan)}
-        print("waiting for the clock of the router")
         dut.wait_synced()
         # The probe of hardware offloading comes first, then the router boots with both options off:
         # the PPE forwards a flow that it had forwarded again, also after an earlier run.
         if args.packet_steering is not None:
+            log.info("setting packet_steering to %s", args.packet_steering)
             dut.run(STEERING_SET.format(args.packet_steering))
             bench.meta["packet_steering"] = dut.run(STEERING_GET).strip()
             if bench.meta["packet_steering"] != args.packet_steering:
                 raise RuntimeError(f"packet_steering is {bench.meta['packet_steering']}, not set")
         if bench.needs_hw_offload():
+            log.info("probing whether the firewall can offload flows to hardware")
             bench.has_hw_offload()
-        print("rebooting the router")
         dut.set_flow_offloading("off")
         dut.reboot()
         bench.hw_loaded = False
         for test in args.tests:
-            print(test, flush=True)
+            log.info("test %s", test)
             getattr(bench, "test_" + test)()
-    finally:
-        bench.meta["skipped"] = bench.skipped
-        bench.write()
-        if bench.receiver:
-            bench.receiver.close()
-        if not args.no_reset:
-            reset(gen, args.dut_mac)
+        bench.meta["ended"] = "completed"
+    except KeyboardInterrupt:
+        log.warning(
+            "interrupted%s, cleaning up", f" during {bench.current}" if bench.current else ""
+        )
+        bench.meta["ended"], status = "interrupted", 130
+    except Exception as e:  # Logged, and the router is reset all the same.
+        if isinstance(e, RuntimeError):
+            log.error("%s, cleaning up", e)
+        else:
+            log.exception("unexpected error, cleaning up")
+        bench.meta["ended"], status = f"failed: {e}", 1
+    log.info("writing the results")
+    bench.meta["skipped"] = bench.skipped
+    bench.write()
+    if bench.receiver:
+        bench.receiver.close()
+    if args.no_reset:
+        log.info("leaving the router configured (--no-reset)")
+    elif not reset_after(gen, args):
+        status = status or 1
+    log.info("results in %s (%s)", directory, bench.meta["ended"])
+    if status:
+        raise SystemExit(status)
 
 
 def cmd_calibrate(args: argparse.Namespace) -> None:
@@ -1811,10 +1896,11 @@ def cmd_calibrate(args: argparse.Namespace) -> None:
     # The frames of the upload leave the LAN port and enter the WAN port, the replies the other way.
     bench.macs = {"lan": gen.mac(args.wan), "wan": gen.mac(args.lan), "gen_wan": gen.mac(args.wan)}
     bench.meta = {"board": "calibrate", "parameters": vars(args), "generator": generator_facts()}
-    print("results in " + directory)
+    log_to(directory)
+    log.info("results in %s", directory)
     try:
         for test in args.tests:
-            print(test, flush=True)
+            log.info("test %s", test)
             getattr(bench, "test_" + test)()
     finally:
         bench.write()
@@ -2133,7 +2219,8 @@ def cmd_report(args: argparse.Namespace) -> None:
 
 
 def terminate(_signum: int, _frame: object) -> None:
-    sys.exit(1)
+    """Stops a run on SIGTERM like Ctrl+C does."""
+    raise KeyboardInterrupt
 
 
 def main() -> None:
@@ -2216,15 +2303,23 @@ def main() -> None:
     if args.command == "report":
         cmd_report(args)
         return
+    logging.basicConfig(format=LOG_FORMAT, datefmt=LOG_DATEFMT, level=logging.INFO)
     if os.geteuid():
         raise SystemExit("run it as root")
     signal.signal(signal.SIGTERM, terminate)
-    if args.command == "reset":
-        reset(Generator(args.lan, args.wan), args.dut_mac)
-    elif args.command == "run":
-        cmd_run(args)
-    else:
-        cmd_calibrate(args)
+    try:
+        if args.command == "reset":
+            reset(Generator(args.lan, args.wan), args.dut_mac)
+        elif args.command == "run":
+            cmd_run(args)
+        else:
+            cmd_calibrate(args)
+    except RuntimeError as e:
+        log.error("%s", e)
+        raise SystemExit(1) from None
+    except KeyboardInterrupt:
+        log.warning("interrupted")
+        raise SystemExit(130) from None
 
 
 if __name__ == "__main__":

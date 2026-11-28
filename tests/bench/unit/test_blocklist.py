@@ -63,10 +63,10 @@ class SnapshotTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             for sources in ("drop.txt http://a\n", "drop.txt http://a 2026-11-26\n"):
                 self.make(directory, sources)
-                with self.assertRaises(SystemExit):
+                with self.assertRaises(RuntimeError):
                     bench_module.read_snapshot(directory)
             Path(directory, "drop.txt").unlink()
-            with self.assertRaises(SystemExit):
+            with self.assertRaises(RuntimeError):
                 bench_module.read_snapshot(directory)
 
 

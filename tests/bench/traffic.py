@@ -12,6 +12,7 @@ flows of the blocklist test. The standard library only.
 import csv
 import glob
 import hashlib
+import logging
 import mmap
 import os
 import random
@@ -22,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 Macs = dict[str, str]
+log = logging.getLogger("marmot-bench")
 
 CACHE = "/var/cache/marmot-bench"
 PROFILE_CSV = "/opt/bench-data/profile_trimmed_360s_10s.csv"
@@ -177,7 +179,8 @@ def generate(name: str, seed: int) -> tuple[str, str]:
     if not os.path.exists(report):
         os.makedirs(directory, exist_ok=True)
         if name == "mix" and sha256(PROFILE_CSV) != PROFILE_SHA256:
-            raise SystemExit(f"{PROFILE_CSV} does not have the expected sha256")
+            raise RuntimeError(f"{PROFILE_CSV} does not have the expected sha256")
+        log.info("generating the traffic of %s (seed %d) with ft-generator, once", name, seed)
         profile, config = make_profile(name, directory, seed)
         run(
             [
@@ -228,7 +231,7 @@ def rewrite(src_pcap: str, src_report: str, dst_pcap: str, dst_report: str, macs
     with Path(src_pcap).open("rb") as f, Path(dst_pcap).open("wb") as out:
         head = f.read(24)
         if head[:4] not in (b"\xd4\xc3\xb2\xa1", b"\x4d\x3c\xb2\xa1"):
-            raise SystemExit(f"{src_pcap} is not a little-endian pcap")
+            raise RuntimeError(f"{src_pcap} is not a little-endian pcap")
         out.write(head)
         while True:
             record = f.read(16)
@@ -381,6 +384,7 @@ def prepare(name: str, seed: int, macs: Macs) -> tuple[str, str]:
     base = os.path.join(directory, "rewritten-" + key)
     pcap, report, done = base + ".pcap", base + ".csv", base + ".done"
     if not os.path.exists(done):
+        log.info("writing the pcap of %s for the MAC addresses of the testbed, once", name)
         for old in glob.glob(os.path.join(directory, "rewritten-*")):
             os.remove(old)
         if name in WRITERS:

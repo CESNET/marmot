@@ -37,6 +37,8 @@ SSH = [
 ]
 DEFAULT_IP, BENCH_IP = "192.168.1.1", "10.0.0.1"
 GEN_LAN_IP, GEN_WAN_IP, DUT_WAN_IP = "10.0.0.2", "198.18.0.1", "198.18.0.2"
+RECEIVER_PORT = 8080
+RECEIVER_URL = f"http://{GEN_LAN_IP}:{RECEIVER_PORT}/"  # The webhook receiver, see Receiver.
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOSTS_NS, PING_NS = "bench-hosts", "bench-ping"
 TCP_NS = "bench-tcp"  # The client of iperf3 in the calibration, on the LAN port.
@@ -282,7 +284,7 @@ class Receiver:
             def log_message(self, *args: object) -> None:
                 pass
 
-        self.server = http.server.ThreadingHTTPServer((GEN_LAN_IP, 8080), Handler)
+        self.server = http.server.ThreadingHTTPServer((GEN_LAN_IP, RECEIVER_PORT), Handler)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     def close(self) -> None:
@@ -570,6 +572,13 @@ class Generator:
 
     def speed(self) -> int:
         return min(int(Path(f"/sys/class/net/{i}/speed").read_text()) for i in (self.lan, self.wan))
+
+    def tx_packets(self) -> int:
+        """Returns the packets that both ports sent, without the slower counters of nic()."""
+        return sum(
+            int(Path(f"/sys/class/net/{i}/statistics/tx_packets").read_text())
+            for i in (self.lan, self.wan)
+        )
 
     def nic(self) -> dict[str, dict[str, int]]:
         """Returns the counters of both ports, with the drop counters of the driver."""

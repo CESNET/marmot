@@ -34,6 +34,7 @@ import traffic
 from testbed import (
     BENCH_IP,
     DEFAULT_IP,
+    RECEIVER_URL,
     STEERING_GET,
     STEERING_SET,
     Dut,
@@ -80,9 +81,10 @@ SERVICES = {
 ACCURACY_MBPS = 10  # Low, so that the capture ring of ipfixprobe does not overflow.
 TCP_S = 30  # The length of an iperf3 test, after 2 s that it leaves out.
 EXPORT_WAIT_S = 60  # The inactive timeout of ipfixprobe (30 s), its export and a margin.
-LISTS_URL = "http://10.0.0.2:8080/lists/"  # The receiver serves the blocklists there.
+LISTS_URL = RECEIVER_URL + "lists/"  # The receiver serves the blocklists there.
 DROP_LISTS = {"drop_v4": "drop.txt", "drop_v6": "drop_v6.txt"}  # The id of a list and its file.
 DROP_IDLE_S = 180
+IPFIXPROBE_OFF = "/etc/init.d/ipfixprobe stop || true; /etc/init.d/ipfixprobe disable || true"
 NO_ALERTS = "marmotd does not list its alerts"
 IOC_DETAILS = ("list", "direction", "peer")  # What an ioc_hit says besides the device.
 ALERT_CONFIG = """
@@ -575,6 +577,8 @@ class Bench:
             extra = body(t) or {}
         finally:
             t.cleanup()
+        if not t.t1:
+            raise RuntimeError(f"the body of {name} did not call end()")
         s1 = None
         restarted: list[str] = []
         if dut:
@@ -663,7 +667,7 @@ class Bench:
         before = sum(p["tx_packets"] for p in t.nic0.values())
         proc = self.gen.replay(pcap, rate, loops)
         try:
-            while sum(p["tx_packets"] for p in self.gen.nic().values()) < before + 10:
+            while self.gen.tx_packets() < before + 10:
                 if proc.poll() is not None:
                     raise RuntimeError("ft-replay stopped without sending")
                 time.sleep(0.02)
@@ -701,17 +705,12 @@ class Bench:
         flows = state in FLOW_STATES
         if state in NO_MARMOT:
             dut.stop_marmot()
-            dut.run(
-                "/etc/init.d/marmot disable; /etc/init.d/ipfixprobe stop || true; "
-                "/etc/init.d/ipfixprobe disable || true; rm -rf /etc/marmot"
-            )
+            dut.run(f"/etc/init.d/marmot disable; {IPFIXPROBE_OFF}; rm -rf /etc/marmot")
         else:
             if not flows:
-                dut.run(
-                    "/etc/init.d/ipfixprobe stop || true; /etc/init.d/ipfixprobe disable || true"
-                )
+                dut.run(IPFIXPROBE_OFF)
             dut.run("ip neigh flush dev br-lan; echo 1 > /sys/class/net/br-lan/bridge/flush")
-            config = "config main 'main'\n\nconfig notifier 'bench'\n\toption type 'webhook'\n\toption url 'http://10.0.0.2:8080/'\n"
+            config = f"config main 'main'\n\nconfig notifier 'bench'\n\toption type 'webhook'\n\toption url '{RECEIVER_URL}'\n"
             config += f"\nconfig module 'flows'\n\toption enabled '{int(flows)}'\n{extra}"
             self.meta.setdefault("uci_marmot", {})[state + ("+" + tag if extra else "")] = config
             dut.marmot_reset(config)

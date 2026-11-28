@@ -97,6 +97,12 @@ class SaveTest(unittest.TestCase):
             saved = json.loads(Path(directory, "inventory-S1", "summary.json").read_text())
         self.assertEqual(saved, summary)
 
+    def test_a_body_that_does_not_end_raises(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            bench = bench_module.Bench(argparse.Namespace(), None, None, directory)
+            with self.assertRaisesRegex(RuntimeError, "did not call end"):
+                bench.measure("idle-S0", lambda _t: None, bench_module.always)
+
 
 class ReportTest(unittest.TestCase):
     def test_unconfirmed_passed_level(self) -> None:

@@ -40,6 +40,7 @@ from testbed import (
     Generator,
     Receiver,
     stop,
+    wait_until,
 )
 
 Status = dict[str, Any]
@@ -716,15 +717,14 @@ class Bench:
             dut.marmot_reset(config)
             if flows:
                 dut.run("/etc/init.d/ipfixprobe enable; /etc/init.d/ipfixprobe restart")
-                end = time.time() + 90
-                while time.time() < end:
+
+                def running() -> bool:
                     module = flows_module(dut.status())
-                    if module.get("state") == "running" and "raw;i=br-lan" in dut.run(
+                    return module.get("state") == "running" and "raw;i=br-lan" in dut.run(
                         "ps", check=False
-                    ):
-                        break
-                    time.sleep(2)
-                else:
+                    )
+
+                if not wait_until(running, 90, 2):
                     raise RuntimeError("the flows module does not run")
                 time.sleep(10)  # The module may reload ipfixprobe once more.
         self.state = state
@@ -799,12 +799,12 @@ class Bench:
 
     def wait_delivered(self, limit: float = 180) -> None:
         """Waits until the channel of the receiver has nothing queued (or the limit)."""
-        end = time.time() + limit
-        while time.time() < end:
+
+        def delivered() -> bool:
             status = self.dut.status()
-            if status and status["channels"][0]["queued"] == 0:
-                return
-            time.sleep(5)
+            return bool(status) and status["channels"][0]["queued"] == 0
+
+        wait_until(delivered, limit, 5)
 
     def wait_lists(self, ids: list[str], limit: float = 60) -> tuple[bool, dict[str, Any]]:
         """Waits until the lists are loaded (or the limit), returns whether they are and the flows module."""
@@ -1243,11 +1243,8 @@ class Bench:
                     module["counters"].get("blocklist_bench_fixture_failed"),
                     module["message"],
                 )
-            end = time.time() + 60
-            while time.time() < end:
-                if all(self.owns(*host) for host in (listed, unlisted)):
-                    return ""
-                time.sleep(2)
+            if wait_until(lambda: all(self.owns(*host) for host in (listed, unlisted)), 60, 2):
+                return ""
             return "Marmot does not know both hosts with their addresses"
 
         def body(t: Trial) -> dict[str, Any]:
@@ -1507,13 +1504,12 @@ class Bench:
         s["inventory_bytes"] = int(self.dut.run("wc -c < /etc/marmot/inventory.jsonl").split()[0])
         start = time.time()
         self.dut.run("/etc/init.d/marmot start")
-        s["reload_s"] = None
-        while time.time() - start < 180:
+
+        def reloaded() -> bool:
             status = self.dut.status()
-            if status and devices is not None and status["counters"]["devices"] >= devices:
-                s["reload_s"] = round(time.time() - start, 1)
-                break
-            time.sleep(1)
+            return bool(status) and devices is not None and status["counters"]["devices"] >= devices
+
+        s["reload_s"] = round(time.time() - start, 1) if wait_until(reloaded, 180, 1) else None
         s["pass"] = s["pass"] and s["reload_s"] is not None and devices <= limit
         why = f"{devices} devices, reload {s['reload_s']} s, {s['evicted']} evicted"
         s["why"] = ", ".join(filter(None, [s["why"], why]))

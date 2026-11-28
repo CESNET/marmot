@@ -14,11 +14,13 @@ import signal
 import subprocess
 import threading
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 import traffic
+
+T = TypeVar("T")
 
 SSH = [
     "ssh",
@@ -222,6 +224,17 @@ def shell(script: str, check: bool = True) -> str:
     return run("sh", "-c", script, check=check)
 
 
+def wait_until(check: Callable[[], T], limit: float, interval: float) -> T | None:
+    """Calls `check` every `interval` seconds until it returns a true value, which it returns, or
+    the limit has passed, then None. No call starts after the limit."""
+    end = time.time() + limit
+    while not (result := check()):
+        time.sleep(interval)
+        if time.time() >= end:
+            return None
+    return result
+
+
 class Receiver:
     """The webhook receiver, it records the time and the JSON of every POST and answers 204.
 
@@ -383,13 +396,9 @@ class Dut:
         return done.returncode == 0
 
     def wait(self, host: str, seconds: float = 180) -> None:
-        end = time.time() + seconds
-        while time.time() < end:
-            if self.alive(host):
-                self.host = host
-                return
-            time.sleep(2)
-        raise RuntimeError("the router does not answer at " + host)
+        if not wait_until(lambda: self.alive(host), seconds, 2):
+            raise RuntimeError("the router does not answer at " + host)
+        self.host = host
 
     def has(self, package: str) -> bool:
         return self.run("apk info -e " + package + " 2>/dev/null", check=False).strip() != ""
@@ -516,21 +525,18 @@ start-stop-daemon -S -b -x /tmp/bench-apply.sh
         self.run("/etc/init.d/marmot stop; while pidof marmotd >/dev/null; do sleep 1; done")
 
     def wait_status(self, seconds: float = 60) -> dict[str, Any]:
-        end = time.time() + seconds
-        while time.time() < end:
-            status = self.status(1)
-            if status:
-                return status
-        raise RuntimeError("marmotd does not answer")
+        """Returns the status of marmotd, raises when it does not answer within `seconds`."""
+        status = wait_until(lambda: self.status(1), seconds, 0)
+        if not status:
+            raise RuntimeError("marmotd does not answer")
+        return status
 
     def wait_synced(self, seconds: float = 240) -> None:
         """Waits for the marker that the NTP hotplug script makes, which marmotd reads as `synced`."""
-        end = time.time() + seconds
-        while time.time() < end:
-            if self.alive(script="test -e /var/run/marmot/time-synced"):
-                return
-            time.sleep(3)
-        raise RuntimeError("the clock of the router is not synced")
+        if not wait_until(
+            lambda: self.alive(script="test -e /var/run/marmot/time-synced"), seconds, 3
+        ):
+            raise RuntimeError("the clock of the router is not synced")
 
     def flush_conntrack(self) -> None:
         self.run("echo f > /proc/net/nf_conntrack", check=False)

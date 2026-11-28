@@ -84,6 +84,29 @@ class AlertCeilingTest(unittest.TestCase):
 
 
 @mock.patch("time.sleep", lambda _: None)
+class WaitUntilTest(unittest.TestCase):
+    def test_returns_the_first_true_value(self) -> None:
+        answers = iter([None, 0, "ready"])
+        self.assertEqual(testbed.wait_until(lambda: next(answers), 60, 1), "ready")
+
+    def test_gives_up_after_the_limit(self) -> None:
+        calls = []
+        self.assertIsNone(testbed.wait_until(lambda: calls.append(1), 0, 1))
+        self.assertEqual(len(calls), 1)  # It checks once even without time.
+
+    def test_no_call_starts_after_the_limit(self) -> None:
+        now = [0.0]
+        calls = []
+
+        def sleep(seconds: float) -> None:
+            now[0] += seconds
+
+        with mock.patch("time.time", lambda: now[0]), mock.patch("time.sleep", sleep):
+            self.assertIsNone(testbed.wait_until(lambda: calls.append(now[0]), 5, 2))
+        self.assertEqual(calls, [0, 2, 4])
+
+
+@mock.patch("time.sleep", lambda _: None)
 class WaitStableTest(unittest.TestCase):
     def test_silent_marmotd_raises(self) -> None:
         with self.assertRaisesRegex(RuntimeError, "marmotd does not answer"):

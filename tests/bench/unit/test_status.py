@@ -2,6 +2,7 @@
 
 import argparse
 import shlex
+import subprocess
 import unittest
 from typing import Any
 from unittest import mock
@@ -81,6 +82,55 @@ class AlertCeilingTest(unittest.TestCase):
 
     def test_the_limit_is_read_after_s1_is_set(self) -> None:
         self.assertEqual(self.ceiling(quick=False), (450, ["S1", "status"]))
+
+
+class InventoryJudgeTest(unittest.TestCase):
+    """The verdict of the inventory trial, which restarts marmotd in its judge."""
+
+    def verdict(
+        self, size: str, failing: str = "", error: Exception | None = None
+    ) -> tuple[bool, str]:
+        """Returns the verdict, the command that starts with `failing` raises `error`."""
+
+        def run(script: str, **_: object) -> str:
+            if failing and script.startswith(failing):
+                raise error
+            return size if script.startswith("wc") else ""
+
+        b = bench_module.Bench.__new__(bench_module.Bench)
+        b.meta = {"neigh_gc_thresh3": 1024}
+        b.set_state = lambda *_, **__: None
+        b.gen = mock.Mock()
+        b.dut = mock.Mock()
+        b.dut.wait_status.return_value = {"counters": {"device_limit": 100}}
+        b.dut.status.return_value = {"counters": {"devices": 100}}
+        b.dut.run.side_effect = run
+        summary = {"devices_end": 100, "evicted": 0}
+        verdicts = []
+        b.measure = lambda _name, _body, judge, **_: verdicts.append(judge(summary))
+        b.inventory_state("S1")
+        return verdicts[0]
+
+    def test_reload_passes(self) -> None:
+        ok, why = self.verdict("5300\n")
+        self.assertTrue(ok, why)
+
+    def test_missing_inventory_fails_the_trial(self) -> None:
+        ok, why = self.verdict("")
+        self.assertFalse(ok)
+        self.assertIn("inventory.jsonl not read", why)
+
+    def test_failed_start_fails_the_trial(self) -> None:
+        error = RuntimeError("ssh failed: Connection refused")
+        ok, why = self.verdict("5300\n", "/etc/init.d/marmot start", error)
+        self.assertFalse(ok)
+        self.assertIn("the restart of marmotd failed: ssh failed: Connection refused", why)
+
+    def test_timed_out_read_fails_the_trial(self) -> None:
+        error = subprocess.TimeoutExpired("ssh", 60)
+        ok, why = self.verdict("5300\n", "wc", error)
+        self.assertFalse(ok)
+        self.assertIn("the restart of marmotd failed", why)
 
 
 @mock.patch("time.sleep", lambda _: None)

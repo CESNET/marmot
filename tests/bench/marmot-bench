@@ -637,7 +637,7 @@ class Bench:
 
     def save(self, summary: Summary) -> None:
         """Writes the summary of a trial into its directory and the results, and prints its verdict.
-        A test that adds to a summary after measure() saves it again."""
+        A trial that measure() could not run, like the DROP lists that did not load, is saved here."""
         directory = os.path.join(self.dir, summary["name"])
         os.makedirs(directory, exist_ok=True)
         with Path(directory, "summary.json").open("w") as f:
@@ -1487,35 +1487,47 @@ class Bench:
             t.end()
             return result
 
-        name = f"inventory-{state}"
-        s = self.measure(
-            name,
+        def judge(s: Summary) -> tuple[bool, str]:
+            """Restarts marmotd: the size of its file and the time until it knows the devices
+            again. measure() has read the services before, so the restart counts as no crash."""
+            devices = s["devices_end"]
+            s["device_limit"] = limit
+            s["neigh_gc_thresh3"] = self.meta["neigh_gc_thresh3"]
+            s["inventory_bytes"] = s["reload_s"] = None
+            # A failed command fails the trial, so that measure() saves it.
+            try:
+                self.dut.stop_marmot()
+                size = self.dut.run("wc -c < /etc/marmot/inventory.jsonl", check=False).split()
+                s["inventory_bytes"] = int(size[0]) if size and size[0].isdigit() else None
+                start = time.time()
+                self.dut.run("/etc/init.d/marmot start")
+            except (RuntimeError, subprocess.TimeoutExpired) as e:
+                return False, f"the restart of marmotd failed: {e}"
+
+            def reloaded() -> bool:
+                status = self.dut.status()
+                return (
+                    bool(status)
+                    and devices is not None
+                    and status["counters"]["devices"] >= devices
+                )
+
+            s["reload_s"] = round(time.time() - start, 1) if wait_until(reloaded, 180, 1) else None
+            why = f"{devices} devices, reload {s['reload_s']} s, {s['evicted']} evicted"
+            if s["inventory_bytes"] is None:
+                return False, "inventory.jsonl not read, " + why
+            return s["reload_s"] is not None and devices <= limit, why
+
+        self.measure(
+            f"inventory-{state}",
             body,
-            always,
+            judge,
             test="inventory",
             state=state,
             profile=None,
             level=limit,
             repeat=0,
         )
-        # Restart marmotd: the size of the file and the time until it knows the devices again.
-        devices = s["devices_end"]
-        s["device_limit"] = limit
-        s["neigh_gc_thresh3"] = self.meta["neigh_gc_thresh3"]
-        self.dut.stop_marmot()
-        s["inventory_bytes"] = int(self.dut.run("wc -c < /etc/marmot/inventory.jsonl").split()[0])
-        start = time.time()
-        self.dut.run("/etc/init.d/marmot start")
-
-        def reloaded() -> bool:
-            status = self.dut.status()
-            return bool(status) and devices is not None and status["counters"]["devices"] >= devices
-
-        s["reload_s"] = round(time.time() - start, 1) if wait_until(reloaded, 180, 1) else None
-        s["pass"] = s["pass"] and s["reload_s"] is not None and devices <= limit
-        why = f"{devices} devices, reload {s['reload_s']} s, {s['evicted']} evicted"
-        s["why"] = ", ".join(filter(None, [s["why"], why]))
-        self.save(s)
 
     def test_alerts(self) -> None:
         def trial(level: int, repeat: int) -> Summary:

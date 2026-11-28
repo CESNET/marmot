@@ -85,6 +85,19 @@ class DeltaTest(unittest.TestCase):
         self.assertEqual(delta, {"alerts.opened": 2})
 
 
+class SaveTest(unittest.TestCase):
+    def test_a_summary_saved_again_rewrites_its_trial_file(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            bench = bench_module.Bench(argparse.Namespace(), None, None, directory)
+            summary = {"name": "inventory-S1", "pass": True, "why": ""}
+            with contextlib.redirect_stdout(io.StringIO()):
+                bench.save(summary)
+                summary.update({"pass": False, "why": "reload None s"})
+                bench.save(summary)
+            saved = json.loads(Path(directory, "inventory-S1", "summary.json").read_text())
+        self.assertEqual(saved, summary)
+
+
 class ReportTest(unittest.TestCase):
     def test_unconfirmed_passed_level(self) -> None:
         trials = trial(75, [True], 20) + trial(80, [False, False, False], 20)

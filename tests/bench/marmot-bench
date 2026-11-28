@@ -626,15 +626,24 @@ class Bench:
             summary["why"] = ", ".join(
                 filter(None, [summary["why"], " and ".join(restarted) + " restarted"])
             )
+        self.trials.append(summary)
+        self.save(summary)
+        return summary
+
+    def save(self, summary: Summary) -> None:
+        """Writes the summary of a trial into its directory and the results, and prints its verdict.
+        A test that adds to a summary after measure() saves it again."""
+        directory = os.path.join(self.dir, summary["name"])
+        os.makedirs(directory, exist_ok=True)
         with Path(directory, "summary.json").open("w") as f:
             json.dump(summary, f, indent=2)
-        self.trials.append(summary)
         self.write()
         print(
-            "  {}: {} {}".format(name, "pass" if summary["pass"] else "FAIL", summary["why"]),
+            "  {}: {} {}".format(
+                summary["name"], "pass" if summary["pass"] else "FAIL", summary["why"]
+            ),
             flush=True,
         )
-        return summary
 
     def services(self) -> list[str]:
         """Returns the services that the state needs, none without a router."""
@@ -1402,8 +1411,7 @@ class Bench:
                 failed or "none", module["message"]
             )
             self.trials.append(summary)
-            self.write()
-            print("  blocklist-S2-drop-loaded: FAIL " + summary["why"], flush=True)
+            self.save(summary)
             return
         time.sleep(30)
         identities.append(self.dut.identity("marmotd"))
@@ -1513,8 +1521,7 @@ class Bench:
         s["pass"] = s["pass"] and s["reload_s"] is not None and devices <= limit
         why = f"{devices} devices, reload {s['reload_s']} s, {s['evicted']} evicted"
         s["why"] = ", ".join(filter(None, [s["why"], why]))
-        self.write()
-        print(f"  inventory {state}: {s['why']}", flush=True)
+        self.save(s)
 
     def test_alerts(self) -> None:
         def trial(level: int, repeat: int) -> Summary:
@@ -1550,13 +1557,14 @@ class Bench:
 
             def judge(s: Summary) -> tuple[bool, str]:
                 opened = self.delta(s, "alerts_opened")
+                s["delivery_pass"] = s["delivery_pass"] and not s["restarted"]
                 return (
                     opened == level,
                     f"{opened} alerts opened, {s.get('delivered', 0)} of {level} delivered",
                 )
 
             name = f"alerts-S1-{level}-r{repeat}"
-            s = self.measure(
+            return self.measure(
                 name,
                 body,
                 judge,
@@ -1566,8 +1574,6 @@ class Bench:
                 level=level,
                 repeat=repeat,
             )
-            s["delivery_pass"] = s["delivery_pass"] and not s["restarted"]
-            return s
 
         ceiling = 32
         if not self.args.quick:

@@ -27,8 +27,9 @@ The router is put in one of these states (the Marmot configuration and data are 
 Hardware flow offloading is `flow_offloading` and `flow_offloading_hw` of fw4 (it takes the second
 only with the first). fw4 falls back to software offloading on a router that cannot offload to
 hardware, so after the firewall is reloaded the harness reads the flowtable that it loaded, which
-must have `flags offload` and every port of `br-lan` and the WAN device (a VLAN by its lower device,
-as fw4 resolves them), and keeps its devices in `meta.json` (`hw_flowtable`). That shows that
+must have `flags offload` and every port of `br-lan` and the WAN device (a device that netifd calls
+a VLAN or a bridge by its lower devices, as fw4 resolves them, so a swconfig VLAN like `eth0.1` is
+itself), and keeps its devices in `meta.json` (`hw_flowtable`). That shows that
 hardware offloading is configured, not that the hardware forwards anything. The harness tries it
 once at the start of a run (`hw_offload` in `meta.json`), and on a router where the flowtable has no
 `flags offload` it skips `S0+` and `S4` ("skipped: hardware offloading unavailable"). A flowtable

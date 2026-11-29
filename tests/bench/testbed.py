@@ -74,15 +74,18 @@ ubus call marmot status | tr -d '\n\t'
 echo
 """
 # Prints the flowtable of fw4 and the devices that it must have, the ports of br-lan and the WAN
-# device, each part after a line ===. A VLAN is printed as its lower device, like fw4 resolves it
-# (resolve_lower_devices). It fails when the flowtable cannot be read.
+# device, each part after a line ===. A device that netifd calls a VLAN or a bridge is printed as its
+# lower devices, like fw4 resolves it (resolve_lower_devices), so a swconfig VLAN like eth0.1 stays
+# itself. It fails when the flowtable cannot be read.
 FLOWTABLE = """
 lower() {
-	if grep -qx DEVTYPE=vlan /sys/class/net/$1/uevent 2>/dev/null; then
-		for l in /sys/class/net/$1/lower_*; do [ -e "$l" ] && echo "${l##*/lower_}"; done
-	else
-		echo "$1"
-	fi
+	local l
+	case "$(ubus call network.device status "{\\"name\\":\\"$1\\"}" | jsonfilter -e @.devtype)" in
+	vlan|bridge)
+		for l in /sys/class/net/$1/lower_*; do [ -e "$l" ] && lower "${l##*/lower_}"; done ;;
+	*)
+		echo "$1" ;;
+	esac
 }
 nft list flowtable inet fw4 ft || exit 1
 echo ===

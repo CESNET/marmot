@@ -117,7 +117,9 @@ sources missed: it fails as "not measured" when the replay did not end by itself
 when a read of the flow statistics of a host failed (`flows_reads_failed`, every host is known to
 Marmot, so no answer is a failure and not an empty history, and the `flows_*` are then null).
 
-In `S3` and `S4` the same poll also reads the replayed flows of the conntrack table.
+In `S3` and `S4` every poll also reads the replayed flows of the conntrack table, in a call of its
+own after the dump status, so a scan that is slow or fails (after 30 s) leaves out only its own
+numbers, not the dump.
 `offload_flows_peak` is the most of them that showed `[OFFLOAD]` or `[HW_OFFLOAD]`,
 `offload_flows_share` and `offload_bytes_share` are the medians over the polls during the replay of
 their share of the flows and of the bytes in the table. The bytes of a marked flow include those

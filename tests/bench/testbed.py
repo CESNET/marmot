@@ -382,21 +382,24 @@ class Dut:
         return ""
 
     def poll(self, scan: bool) -> dict[str, Any] | None:
-        """Reads the rates of the traffic module (POLL) and with `scan` the replayed flows (SCAN), None
-        if it failed."""
+        """Reads the rates of the traffic module (POLL), None if it failed, and with `scan` the replayed
+        flows (SCAN) in a call of its own, so that a slow scan does not lose the dump. The poll lacks
+        them when the scan failed."""
         try:
-            lines = self.run(POLL + (SCAN if scan else ""), timeout=30).splitlines()
+            lines = self.run(POLL, timeout=30).splitlines()
             modules = {m["name"]: m["counters"] for m in json.loads(lines[1])["modules"]}
             poll = {
                 "epoch": round(time.time(), 1),
                 "dump": json.loads(lines[0]),
                 "dumps_done": modules["traffic"]["dumps_done"],
             }
-            if scan:
-                keys = ("flows", "offload_flows", "hw_offload_flows", "bytes", "offload_bytes")
-                poll.update(zip(keys, (int(x) for x in lines[2].split()), strict=True))
         except (RuntimeError, ValueError, IndexError, KeyError, subprocess.TimeoutExpired):
             return None
+        if scan:
+            keys = ("flows", "offload_flows", "hw_offload_flows", "bytes", "offload_bytes")
+            with contextlib.suppress(RuntimeError, ValueError, subprocess.TimeoutExpired):
+                out = self.run(SCAN, timeout=30).split()
+                poll.update(dict(zip(keys, (int(x) for x in out), strict=True)))
         return poll
 
     def put(self, path: str, text: str, mode: str = "0644") -> None:

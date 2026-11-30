@@ -248,30 +248,50 @@ src=198.18.0.1 dst=198.18.0.2 sport=123 dport=123 packets=1 bytes=76 mark=0 use=
 """
 
 
+class PollDut(testbed.Dut):
+    """Answers POLL with a traffic module that has made 3 dumps."""
+
+    def run(self, script: str, check: bool = True, timeout: float = 60) -> str:
+        del check, timeout
+        assert script == testbed.POLL
+        status = {"modules": [{"name": "traffic", "counters": {"dumps_done": 3}}]}
+        return "{}\n" + json.dumps(status) + "\n"
+
+
 class PollTest(unittest.TestCase):
     def test_scan_is_parsed(self) -> None:
         with tempfile.NamedTemporaryFile("w", suffix=".txt") as table:
             table.write(CONNTRACK)
             table.flush()
 
-            class ScanDut(testbed.Dut):
+            class ScanDut(PollDut):
                 def run(self, script: str, check: bool = True, timeout: float = 60) -> str:
-                    del check, timeout  # Runs on the host.
-                    scan = script.removeprefix(testbed.POLL)
-                    out = subprocess.run(
-                        ["sh", "-c", scan.replace("/proc/net/nf_conntrack", table.name)],
+                    if script != testbed.SCAN:
+                        return super().run(script, check, timeout)
+                    return subprocess.run(  # Runs on the host.
+                        ["sh", "-c", script.replace("/proc/net/nf_conntrack", table.name)],
                         capture_output=True,
                         text=True,
                         check=True,
                     ).stdout
-                    status = {"modules": [{"name": "traffic", "counters": {"dumps_done": 3}}]}
-                    return "{}\n" + json.dumps(status) + "\n" + out
 
             poll = ScanDut().poll(scan=True)
         self.assertIsNotNone(poll)
         expected = {"flows": 3, "offload_flows": 2, "hw_offload_flows": 1, "bytes": 500}
         self.assertEqual({k: poll[k] for k in expected}, expected)
         self.assertEqual(poll["offload_bytes"], 400)
+
+    def test_slow_scan_keeps_the_dump(self) -> None:
+        class SlowScanDut(PollDut):
+            def run(self, script: str, check: bool = True, timeout: float = 60) -> str:
+                if script == testbed.SCAN:
+                    raise subprocess.TimeoutExpired(script, timeout)
+                return super().run(script, check, timeout)
+
+        poll = SlowScanDut().poll(scan=True)
+        self.assertIsNotNone(poll)
+        self.assertEqual(poll["dumps_done"], 3)
+        self.assertNotIn("flows", poll)
 
 
 class RebootDut(LenientDut):

@@ -302,13 +302,18 @@ def level_table(levels: dict[int, list[Summary]], keys: list[str]) -> dict[str, 
 def integrate(polls: list[dict[str, Any]], after: float) -> dict[str, list[float]]:
     """Returns the bytes [upload, download] per MAC address that the traffic module counted after a time.
 
-    Its rates are averages between two dumps, all series of a dump have the same `time`, and
-    several polls see the same dump. Each rate counts for the time since the dump before it.
+    Its rates are averages between two dumps, and several polls see the same dump. Each rate counts
+    for the time since the dump before it. marmotd gives the time of a dump in whole seconds of the
+    wall clock, so one dump can show two times a second apart, also within a poll. Dumps are a
+    minute apart, so times within a few seconds are taken as the first of them.
     """
+    first: dict[int, int] = {}
+    for when in sorted({series["time"] for poll in polls for series in poll["dump"]["series"]}):
+        first[when] = first[max(first)] if first and when - max(first) <= 5 else when
     rates: dict[tuple[str, int], float] = {}
     for poll in polls:
         for series in poll["dump"]["series"]:
-            rates[series["id"], series["time"]] = series["last"]
+            rates[series["id"], first[series["time"]]] = series["last"]
     times = sorted({when for _, when in rates})
     previous = dict(zip(times[1:], times, strict=False))
     out: dict[str, list[float]] = {}

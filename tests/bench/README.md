@@ -108,7 +108,8 @@ is negative when it counted too much, `host_error_*` are absolute deviations of 
 module, so its `flows_*` are null. During the trial the harness polls the router every 10 s (the
 polls are in `accuracy.json`). The traffic module gives rates between two dumps, one minute apart,
 so its bytes are the rates integrated over the dumps after the replay began. The dumps have their
-times in whole seconds, which makes the total uncertain by about 0.25 %. When the polls did not see
+times in whole seconds, which makes the total uncertain by about 0.25 %, and one dump can show
+two times a second apart, so times within 5 s are taken as one dump. When the polls did not see
 a dump that marmotd counts (`traffic_dumps_missed`), the bytes of `traffic` are null, since the next
 rate would be taken for both minutes. `traffic_overruns` is the change of the counter of the traffic
 module that tells it lost conntrack events. A trial passes when it measured everything, whatever the

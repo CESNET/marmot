@@ -19,7 +19,11 @@ SPEC.loader.exec_module(bench_module)
 
 
 def search(
-    passes: Callable[[int, int], bool], start: int = 50, ceiling: int = 400, quick: bool = False
+    passes: Callable[[int, int], bool],
+    start: int = 50,
+    ceiling: int = 400,
+    quick: bool = False,
+    step: int | None = None,
 ) -> tuple[dict[str, Any], dict[int, list[dict[str, Any]]]]:
     """Runs the search with a trial that passes when `passes(level, repeat)`."""
     bench = bench_module.Bench.__new__(bench_module.Bench)
@@ -31,7 +35,7 @@ def search(
         return {"pass": passes(level, repeat), "level": level}
 
     with contextlib.redirect_stdout(io.StringIO()):
-        return bench.search("test", "S0", None, start, ceiling, trial, "level")
+        return bench.search("test", "S0", None, start, ceiling, trial, "level", step)
 
 
 class SearchTest(unittest.TestCase):
@@ -104,6 +108,23 @@ class SearchTest(unittest.TestCase):
         result, levels = search(lambda level, _: level <= 100, quick=True)
         self.assertTrue(all(len(ss) == 1 for ss in levels.values()))
         self.assertEqual(result["passed"], max(lv for lv in levels if lv <= 100))
+
+    def test_linear_step(self) -> None:
+        result, levels = search(lambda level, _: level <= 100, start=10, step=10)
+        # Every step up to the first failure, nothing bisected.
+        self.assertEqual(sorted(levels), list(range(10, 120, 10)))
+        self.assertEqual((result["passed"], result["failed"]), (100, 110))
+        self.assertEqual(len(levels[110]), 3)
+        self.assert_confirmed(result, levels)
+
+    def test_linear_step_lower_end_fails_its_repeats(self) -> None:
+        # The repeats of 100 fail, so the level a step below is the one reported as passed.
+        result, levels = search(
+            lambda level, repeat: level < 100 or (level == 100 and not repeat), start=10, step=10
+        )
+        self.assertEqual((result["passed"], result["failed"]), (90, 100))
+        self.assertTrue(all(lv % 10 == 0 for lv in levels))
+        self.assert_confirmed(result, levels)
 
 
 if __name__ == "__main__":

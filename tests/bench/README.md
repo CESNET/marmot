@@ -255,14 +255,17 @@ MAC=02:11:22:33:44:55                                # the MAC address of br-lan
 
 `--lan` is the port of the generator that is cabled to the LAN port of the router, `--wan` the other
 one. `--quick` runs the `mix` profile in `S0` and `S2`, one trial per level and a coarse search, for
-`idle`, `forwarding`, `flows` and `alerts`. `--drop-dir` is the snapshot of Spamhaus DROP for
-`blocklist` (see above). `--states` is for `idle`, `forwarding`, `tcp` and `accuracy` (which has no
-`S0` and `S0+`), the other tests use their own state. `calibrate` finds what the generator itself
-can send and receive, so that a result at that level is known to be a limit of it, `--tests` picks
-`forwarding` (ft-replay) or `tcp` (iperf3, through a namespace on the LAN port to the WAN port,
-without NAT), both by default. `--packet-steering` sets `packet_steering` of the router (0, 1 or 2)
-before the reboot at the start of the run, without it the router keeps its own (OpenWrt's default is
-1), `meta.json` records it with `netdev_max_backlog`.
+`idle`, `forwarding`, `flows` and `alerts`. `--linear-step` makes the search of `forwarding` start
+at that many Mbit/s and climb by it until a trial fails, without bisecting, for a curve with evenly
+spaced levels (e.g. `--tests forwarding --states S2 --profiles mix --linear-step 10`). `--drop-dir`
+is the snapshot of Spamhaus DROP for `blocklist` (see above). `--states` is for `idle`,
+`forwarding`, `tcp` and `accuracy` (which has no `S0` and `S0+`), the other tests use their own
+state. `calibrate` finds what the generator itself can send and receive, so that a result at that
+level is known to be a limit of it, `--tests` picks `forwarding` (ft-replay) or `tcp` (iperf3,
+through a namespace on the LAN port to the WAN port, without NAT), both by default.
+`--packet-steering` sets `packet_steering` of the router (0, 1 or 2) before the reboot at the start
+of the run, without it the router keeps its own (OpenWrt's default is 1), `meta.json` records it
+with `netdev_max_backlog`.
 
 At the end, or after a failure or Ctrl-C, the run resets the router with `firstboot -y && reboot`,
 removes what it made on the generator (namespaces, addresses, chronyd), gives the LAN port

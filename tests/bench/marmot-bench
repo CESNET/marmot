@@ -880,10 +880,12 @@ class Bench:
         ceiling: int,
         trial: Callable[[int, int], Summary],
         metric: str,
+        step: int | None = None,
     ) -> tuple[dict[str, Any], dict[int, list[Summary]]]:
         """Doubles the level until a trial fails (halves it when the first one fails), bisects, and
         repeats the trials at the bracket. When a repeat at the lower end fails, that level becomes the
-        upper end and the search goes on below it (at most twice).
+        upper end and the search goes on below it (at most twice). With `step`, the level climbs by it
+        instead of doubling and is not bisected, so that the levels are evenly spaced.
 
         `trial(level, repeat)` returns a summary with `pass`. Records the bracket: the highest level
         that passed in all trials and the lowest level that failed in one."""
@@ -909,7 +911,7 @@ class Bench:
         if run(start):
             low = start
             while low < ceiling:
-                level = min(low * 2, ceiling)
+                level = min(low + step if step else low * 2, ceiling)
                 if not run(level):
                     high = level
                     break
@@ -919,7 +921,9 @@ class Bench:
 
         def bisect(low: int | None, high: int | None) -> tuple[int | None, int | None]:
             steps = 0
-            while low and high and high - low > 0.1 * low and steps < (1 if quick else 4):
+            while (
+                not step and low and high and high - low > 0.1 * low and steps < (1 if quick else 4)
+            ):
                 middle = round((low + high) / 2)
                 if middle in (low, high):
                     break
@@ -1084,7 +1088,10 @@ class Bench:
                 repeat=repeat,
             )
 
-        self.search("forwarding", state, profile, 50, ceiling, trial, "forwarded_mbps")
+        step = self.args.linear_step
+        self.search(
+            "forwarding", state, profile, step or 50, ceiling, trial, "forwarded_mbps", step
+        )
 
     def test_flows(self) -> None:
         if not self.needs_flows("flows"):
@@ -1896,6 +1903,7 @@ def cmd_calibrate(args: argparse.Namespace) -> None:
     gen.plumb("bare")
     directory = start_directory(args, "calibrate")
     args.quick = False
+    args.linear_step = None
     args.states = ["calibrate"]
     bench = Bench(args, gen, None, directory)
     # The frames of the upload leave the LAN port and enter the WAN port, the replies the other way.
@@ -2287,6 +2295,11 @@ def main() -> None:
                 "--quick",
                 action="store_true",
                 help="a short run, the mix profile, S0 and S2, one trial per level",
+            )
+            p.add_argument(
+                "--linear-step",
+                type=int,
+                help="forwarding climbs in steps of this many Mbit/s instead of doubling",
             )
             p.add_argument(
                 "--drop-dir",

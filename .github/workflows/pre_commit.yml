@@ -1,6 +1,7 @@
 name: pre-commit
 on:
   push:
+  pull_request:
 
 permissions:
   contents: read
@@ -14,6 +15,10 @@ env:
 
 jobs:
   pre-commit:
+    # A pull request from a branch of this repository is already tested by the push of the branch.
+    if: >-
+      github.event_name == 'push' ||
+      github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 60
     container: ubuntu:26.04

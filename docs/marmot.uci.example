@@ -88,7 +88,7 @@
 # sends a test message to one.
 #config notifier 'chat'
 	# Where the messages go: `discord`, `slack` or `mattermost` (a webhook of that service),
-	# `webhook` (the JSON of Marmot to any receiver, described in the README) or `email` (the
+	# `webhook` (the JSON of Marmot to any receiver, described in docs/notifications.md) or `email` (the
 	# plugin marmot-mod-email, see the next section).
 	#option type 'discord'
 	# 1 (the default) sends, 0 stops the channel.

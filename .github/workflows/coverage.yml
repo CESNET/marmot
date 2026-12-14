@@ -27,8 +27,6 @@ jobs:
       - uses: actions/checkout@v7
 
       - uses: ./.github/actions/host-deps
-        with:
-          deploy-key: ${{ secrets.FEED_DEPLOY_KEY }}
 
       # actions/setup-python has no builds for this image.
       - name: Install gcovr

@@ -29,8 +29,6 @@ jobs:
 
       # clang-tidy reads the headers of libubox, ubus and uci from the host prefix.
       - uses: ./.github/actions/host-deps
-        with:
-          deploy-key: ${{ secrets.FEED_DEPLOY_KEY }}
 
       # The checkout is owned by the runner's user, not root.
       - name: Trust the checkout

@@ -4,11 +4,6 @@ description: >-
   ~/.local/owrt-host, where the CMake presets look for it. It is restored from the cache and built
   by scripts/build-host-deps.sh when the script, its patches or the feed changed.
 
-inputs:
-  deploy-key:
-    description: SSH key with read access to the private CESNET/feed-the-marmots repository.
-    required: true
-
 runs:
   using: composite
   steps:
@@ -22,10 +17,12 @@ runs:
           libjson-c-dev libunwind-dev liblz4-dev libssl-dev libfuse3-dev \
           libatomic1 libpcap-dev
 
-    - uses: ./.github/actions/feed-access
+    - name: Find the feed commit
       id: feed
-      with:
-        deploy-key: ${{ inputs.deploy-key }}
+      shell: bash
+      run: |
+        commit=$(git ls-remote https://github.com/CESNET/feed-the-marmots.git HEAD | cut -f1)
+        echo "commit=$commit" >> "$GITHUB_OUTPUT"
 
     # Keep the image name in sync with `container` of the jobs.
     - uses: actions/cache@v6
@@ -43,6 +40,6 @@ runs:
         apt-get install -y --no-install-recommends \
           build-essential cmake ninja-build patch autoconf automake libtool pkg-config \
           libpcap-dev libssl-dev liblz4-dev libfuse3-dev libunwind-dev
-        git clone -q git@github.com:CESNET/feed-the-marmots.git "$RUNNER_TEMP/feed"
+        git clone -q https://github.com/CESNET/feed-the-marmots.git "$RUNNER_TEMP/feed"
         git -C "$RUNNER_TEMP/feed" checkout -q "$FEED_COMMIT"
         FEED_DIR="$RUNNER_TEMP/feed" scripts/build-host-deps.sh

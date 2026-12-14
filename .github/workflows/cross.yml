@@ -40,10 +40,6 @@ jobs:
 
       - uses: actions/checkout@v7
 
-      - uses: ./.github/actions/feed-access
-        with:
-          deploy-key: ${{ secrets.FEED_DEPLOY_KEY }}
-
       - name: Find the SDK
         id: sdk
         run: |
@@ -76,7 +72,7 @@ jobs:
         run: |
           cd ~/sdk/unpacked
           cp feeds.conf.default feeds.conf
-          echo "src-git marmot git@github.com:CESNET/feed-the-marmots.git" >> feeds.conf
+          echo "src-git marmot https://github.com/CESNET/feed-the-marmots.git" >> feeds.conf
           ./scripts/feeds update -a
           ./scripts/feeds install nemea-framework
           printf 'CONFIG_PACKAGE_libtrap=m\nCONFIG_PACKAGE_libunirec=m\n' > .config

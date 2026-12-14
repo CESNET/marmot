@@ -41,6 +41,6 @@ In particular, review `luci-mod-system-config`, `luci-mod-system-ssh`, `luci-mod
 
 ## API clients
 
-The same groups govern authenticated JSON-RPC requests through uhttpd's `/ubus` endpoint. An integration using `session.login` to read status, devices or measurements can use the viewer role. Give each integration only the permissions it needs. See the [LuCI ACL definitions](../luci-app-marmot/root/usr/share/rpcd/acl.d/luci-app-marmot.json) for the method lists.
+The same groups govern authenticated [ubus API](ubus.md#calling-marmot-from-another-application) requests through uhttpd's `/ubus` endpoint. An integration using `session.login` to read status, devices or measurements can use the viewer role. Give each integration only the permissions it needs. See the [LuCI ACL definitions](../luci-app-marmot/root/usr/share/rpcd/acl.d/luci-app-marmot.json) for the method lists.
 
 [Back to Marmot](../README.md)

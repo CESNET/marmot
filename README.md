@@ -102,6 +102,7 @@ For manual configuration, edit `/etc/config/marmot` and run `ubus call marmot re
 - [Flow analysis, scan detection and IP blocklists](docs/flows.md)
 - [Managed switches and SNMP compatibility](docs/snmp.md)
 - [LuCI roles and access control](docs/access-control.md)
+- [ubus API reference and examples](docs/ubus.md)
 - [Hardware recommendations and performance measurements](docs/performance.md)
 - [UCI configuration reference with defaults](docs/marmot.uci.example)
 

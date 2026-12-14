@@ -15,16 +15,10 @@ env:
 jobs:
   # Builds the host prefix once, so that the jobs of the matrix only restore it from the cache.
   host-deps:
-    runs-on: [self-hosted, linux, x64, marmot-runner]
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     container: ubuntu:26.04
     steps:
-      # The container runs as root, so the runner cannot delete what earlier jobs left in the home
-      # and temp folders it mounts from the host. Only entries owned by root are removed, the
-      # runner's own files of this job are not.
-      - name: Remove the leftovers of earlier jobs
-        run: find "$HOME" "$RUNNER_TEMP" -mindepth 1 -maxdepth 1 -user root -exec rm -rf {} +
-
       - name: Install tools
         run: |
           apt-get update
@@ -39,7 +33,7 @@ jobs:
   test:
     name: test (${{ matrix.preset }})
     needs: host-deps
-    runs-on: [self-hosted, linux, x64, marmot-runner]
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     container: ubuntu:26.04
     strategy:
@@ -47,12 +41,6 @@ jobs:
       matrix:
         preset: [asan, gcc14, clang, release]
     steps:
-      # The container runs as root, so the runner cannot delete what earlier jobs left in the home
-      # and temp folders it mounts from the host. Only entries owned by root are removed, the
-      # runner's own files of this job are not.
-      - name: Remove the leftovers of earlier jobs
-        run: find "$HOME" "$RUNNER_TEMP" -mindepth 1 -maxdepth 1 -user root -exec rm -rf {} +
-
       - name: Install build dependencies
         run: |
           apt-get update

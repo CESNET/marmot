@@ -18,7 +18,7 @@ jobs:
   # free of OpenWrt libraries under qemu-user, which finds unaligned reads and byte order bugs.
   flows:
     name: flows (${{ matrix.target }})
-    runs-on: [self-hosted, linux, x64, marmot-runner]
+    runs-on: ubuntu-latest
     timeout-minutes: 90
     container: ubuntu:26.04
     strategy:
@@ -31,12 +31,6 @@ jobs:
       FORCE: 1
       FORCE_UNSAFE_CONFIGURE: 1
     steps:
-      # The container runs as root, so the runner cannot delete what earlier jobs left in the home
-      # and temp folders it mounts from the host. Only entries owned by root are removed, the
-      # runner's own files of this job are not.
-      - name: Remove the leftovers of earlier jobs
-        run: find "$HOME" "$RUNNER_TEMP" -mindepth 1 -maxdepth 1 -user root -exec rm -rf {} +
-
       - name: Install tools
         run: |
           apt-get update

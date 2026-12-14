@@ -46,7 +46,7 @@ An ignore rule can match an alert type, a particular device or port, or both. Fo
 
 Only open `port_down` and `speed_changed` alerts can be disregarded. For a disconnected port, the link must come back up and fail again before a new alert opens.
 
-For a speed change, Marmot normally expects the first valid speed it observed. If a gigabit computer is replaced with a 100 Mbit/s printer, disregarding the alert makes 100 Mbit/s the expected speed. Connecting a gigabit computer again would then count as a new change. If the link is down when the alert is disregarded, the next valid speed becomes the expected one.
+For a speed change, Marmot normally expects the first valid speed it observed. If a gigabit computer is replaced with a 100 Mbit/s printer, disregarding the alert makes 100 Mbit/s the expected speed. Connecting a gigabit computer again would then count as a new change and open a new alert. If the link is down when the alert is disregarded, the next valid speed becomes the expected one.
 
 In LuCI, select **Disregard** on the alert. From the shell, find an open alert marked `disregardable` and use its numeric ID in place of `42`.
 

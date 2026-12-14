@@ -32,9 +32,9 @@ The core daemon measures how much traffic each device generates. The recommended
 
 ## Requirements
 
-Marmot targets OpenWrt 25.12 and routers with at least **16 MB of flash and 128 MB of RAM**. The complete suite and its dependencies take about **5-6 MiB installed from APKs** or **2 MiB built into compressed firmware**. The full APK installation can fit on a 16 MB router but may leave too little overlay space for other packages. Building Marmot into the firmware is recommended on these devices.
+Marmot targets OpenWrt 25.12 and has been tested on routers with as little as **16 MB of flash and 128 MB of RAM**. In the [December 2026 evaluation](docs/performance.md#about-the-measurements), the complete suite and its additional dependencies took about **5-6 MiB installed from APKs**, with an estimated **2 MiB built into compressed firmware**. Installing the APKs on a 16 MB router can leave too little overlay space for other packages, so building Marmot into the firmware is recommended on these devices.
 
-Flow analysis processes individual packets and uses memory for each monitored network. Routers with 128 MB of RAM can typically monitor flows on a few networks. Faster routers can handle gigabit transfers, depending on the [traffic mix](docs/performance.md#forwarding-and-capture).
+Flow analysis processes individual packets and uses memory for each monitored network. On a router with 128 MB of RAM, start with one network and [check resource use under load](docs/performance.md#checking-the-router-under-load) before adding more. In the [throughput tests](docs/performance.md#measured-throughput), the WR3000H monitored four TCP streams at close to gigabit speed but handled less mixed traffic at comparable capture accuracy.
 
 Disable hardware flow offloading for reliable traffic statistics, as offloaded packets can bypass the capture. Software flow offloading can stay enabled.
 

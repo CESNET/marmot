@@ -21,7 +21,7 @@ For example, with new-device alerts enabled, a channel set to `info` receives a 
 
 A full new-device alert might identify the phone as `android-1234` and include its IP and MAC addresses. This can help an administrator find the right record, but those details may be unnecessary in a shared chat.
 
-With `detail_level` set to `minimal`, the same message reports a new device without its network addresses or advertised hostname. The router name and any name assigned to the device in Marmot remain visible. A name such as “Reception printer” can be useful here, whereas a person's name may disclose more than intended.
+With `detail_level` set to `minimal`, the same message reports a new device without its network addresses or advertised hostname. The router name and any name assigned to the device in Marmot remain visible. A name such as "Reception printer" can be useful here, whereas a person's name may disclose more than intended.
 
 To configure channels manually, use one named `notifier` section per channel in `/etc/config/marmot`. Keep this file at mode `0600` and protect configuration backups. Webhook URLs often contain secret tokens.
 

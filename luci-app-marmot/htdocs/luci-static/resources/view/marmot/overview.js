@@ -222,7 +222,7 @@ return view.extend({
                         ]),
                         E('td', { 'class': 'td right' }, [ format.formatRate(talker.rate) ])
                     ])))
-                : E('em', {}, [ _('No traffic yet') ]) ]));
+                : E('em', {}, [ _('No traffic now') ]) ]));
 
         if (tiles.system) {
             const system = tiles.system;

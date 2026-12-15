@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(marmot VERSION 0.0.0 LANGUAGES CXX)
+project(marmot VERSION 0.1.0 LANGUAGES CXX)
 
 include(GNUInstallDirs)
 
